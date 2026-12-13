@@ -2,6 +2,8 @@
 //! panel): the playlist's enabled movies and series, each with its view page. Play waits for
 //! the in-app player, as the main UI's does.
 
+use std::collections::HashMap;
+
 use laravel::db::{self, Condition, col};
 use laravel::prelude::*;
 use laravel::session::Session;
@@ -11,6 +13,7 @@ use laravel_rust_wayfinder::{Page, typescript};
 use serde::Serialize;
 
 use super::{Guest, GuestShell};
+use crate::http::handlers::ui::content::actor_filmography::{self, Credit, Person, PersonQuery};
 use crate::http::handlers::ui::content::channels::limit;
 use crate::http::handlers::ui::content::detail::{self, MediaDetail, SeasonView};
 use crate::http::handlers::ui::content::vods;
@@ -28,6 +31,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/playlist/v/{uuid}/vod/{record}", vod_show);
     route.get("/playlist/v/{uuid}/series", series_index);
     route.get("/playlist/v/{uuid}/series/{record}", series_show);
+    route.get("/playlist/v/{uuid}/actor-filmography", filmography);
 }
 
 /// A guest list page (`ListVod`, `ListSeries`, `ListGuestDvrRules`).
@@ -296,7 +300,8 @@ async fn vod_show(
         .await?
         .or_abort(404)?;
     let environment = detail::logos_environment(&request).await?;
-    let media = detail::vod_media(&channel, &environment).await?;
+    let mut media = detail::vod_media(&channel, &environment).await?;
+    media.link_cast(&guest.path("actor-filmography"), None);
     Ok(Show {
         shell: guest.shell().await?,
         title: media.name.clone(),
@@ -452,7 +457,8 @@ async fn series_show(
         .await?
         .or_abort(404)?;
     let environment = detail::logos_environment(&request).await?;
-    let (media, seasons) = detail::series_media(&series, &environment).await?;
+    let (mut media, seasons) = detail::series_media(&series, &environment).await?;
+    media.link_cast(&guest.path("actor-filmography"), None);
     Ok(Show {
         shell: guest.shell().await?,
         title: media.name.clone(),
@@ -462,6 +468,82 @@ async fn series_show(
         },
         media,
         seasons,
+    }
+    .render()
+    .into_response())
+}
+
+/// Actor Filmography (`GuestActorFilmography`): the actor's credits the playlist has, each
+/// opening its VOD or Series page here.
+#[derive(Page)]
+#[page("guest/ActorFilmography")]
+pub struct ActorFilmography {
+    shell: GuestShell,
+    title: String,
+    name: String,
+    person: Option<Person>,
+    filmography: Vec<Credit>,
+}
+
+/// The first of the scope's records with each of these TMDB ids, by id.
+fn first_by_tmdb_id(records: impl IntoIterator<Item = (i64, Option<String>)>) -> HashMap<i64, i64> {
+    let mut found = HashMap::new();
+    for (id, tmdb_id) in records {
+        let tmdb_id = tmdb_id.as_deref().map_or(0, crate::support::numbers::int);
+        if tmdb_id > 0 {
+            found.entry(tmdb_id).or_insert(id);
+        }
+    }
+    found
+}
+
+/// `filterFilmographyToPlaylist()` over what the guest's VOD and Series pages show, so each
+/// credit opens a page the guest can see.
+async fn filmography(
+    Params(uuid): Params<String>,
+    session: Session,
+    Query(query): Query<PersonQuery>,
+) -> laravel::Result<Response> {
+    let guest = Guest::load(&session, &uuid).await?;
+    if let Some(redirect) = sign_in_first(&guest) {
+        return Ok(redirect);
+    }
+    let name = query.name().to_owned();
+    let (person, credits) = actor_filmography::lookup(query.person_id(), &name).await?;
+    let wanted = |tv: bool| -> Vec<String> {
+        credits
+            .iter()
+            .filter(|item| (item.get("media_type").and_then(serde_json::Value::as_str) == Some("tv")) == tv)
+            .filter_map(|item| item.get("tmdb_id").map(crate::support::json::int))
+            .filter(|id| *id > 0)
+            .map(|id| id.to_string())
+            .collect()
+    };
+    let series = series_scope(&guest.playlist)
+        .await?
+        .filter(Series::tmdb_id.is_in(wanted(true)))
+        .order_by(Series::id.asc())
+        .get()
+        .await?;
+    let movies = vod_scope(&guest.playlist)
+        .await?
+        .filter(Channel::tmdb_id.is_in(wanted(false)))
+        .order_by(Channel::id.asc())
+        .get()
+        .await?;
+    let local = (
+        first_by_tmdb_id(series.into_iter().map(|series| (series.id, series.tmdb_id))),
+        first_by_tmdb_id(movies.into_iter().map(|channel| (channel.id, channel.tmdb_id))),
+    );
+    let filmography = actor_filmography::filmography(&credits, Some(&local), |tv, id| {
+        guest.path(&format!("{}/{id}", if tv { "series" } else { "vod" }))
+    });
+    Ok(ActorFilmography {
+        shell: guest.shell().await?,
+        title: actor_filmography::page_title(&name),
+        name,
+        person,
+        filmography,
     }
     .render()
     .into_response())

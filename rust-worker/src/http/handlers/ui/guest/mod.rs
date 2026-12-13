@@ -3,6 +3,7 @@
 //! Its pages draw in the guest layout (`resources/js/layouts/guest-layout.tsx`), with the
 //! navigation the login reaches (`GuestShell`).
 
+mod aiostreams;
 mod content;
 mod dvr;
 mod request_content;
@@ -27,6 +28,7 @@ pub(super) fn routes(route: &mut Router) {
     content::routes(route);
     dvr::routes(route);
     request_content::routes(route);
+    aiostreams::routes(route);
 }
 
 /// The guest layout's header: the playlist and the pages the login reaches.

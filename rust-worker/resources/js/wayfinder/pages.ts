@@ -91,7 +91,11 @@ recurrence_mode: string, gap_seconds: number, edit_url: string,
  */
 settings_url: string, };
 
-export type CastMember = { name: string, character: string | null, photo: string | null, };
+export type CastMember = { name: string, character: string | null, photo: string | null, 
+/**
+ * The actor's filmography page, when the member has a TMDB person id.
+ */
+url: string | null, };
 
 /**
  * A select's option.
@@ -1259,6 +1263,26 @@ export type GroupsIndex = {
 };
 
 /**
+ * Actor Filmography (`GuestActorFilmography`): the actor's credits the playlist has, each
+ * opening its VOD or Series page here.
+ */
+export type GuestActorFilmography = {
+    shell: GuestShell;
+    title: string;
+    name: string;
+    person: Person | null;
+    filmography: Array<Credit>;
+};
+
+/** The props of the page `guest/AioStreams`. */
+export type GuestAioStreams = {
+    shell: GuestShell;
+    catalogs: Array<BrowseCatalog>;
+    max_items: number;
+    max_series_with_latest_season: number;
+};
+
+/**
  * Browse Shows (`GuestBrowseShows`): the main UI's page over the playlist's own DVR setting,
  * its rules made for the session.
  */
@@ -1787,6 +1811,8 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'guest/ActorFilmography': GuestActorFilmography;
+    'guest/AioStreams': GuestAioStreams;
     'guest/BrowseShows': GuestBrowseShows;
     'guest/Details': GuestDetails;
     'guest/Dvr': GuestDvr;

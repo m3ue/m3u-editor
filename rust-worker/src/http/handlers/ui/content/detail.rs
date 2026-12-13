@@ -84,6 +84,28 @@ pub struct CastMember {
     name: String,
     character: Option<String>,
     photo: Option<String>,
+    /// The actor's filmography page, when the member has a TMDB person id.
+    url: Option<String>,
+    #[serde(skip)]
+    person_id: i64,
+}
+
+impl MediaDetail {
+    /// Links each cast member with a TMDB person id to the filmography page at `base`
+    /// (`cast-section`'s `$filmographyPage`), scoped to the playlist when given.
+    pub(crate) fn link_cast(&mut self, base: &str, playlist_id: Option<i64>) {
+        use crate::support::url::urlencode;
+        for member in &mut self.cast_list {
+            if member.person_id <= 0 {
+                continue;
+            }
+            let mut url = format!("{base}?personId={}&name={}", member.person_id, urlencode(&member.name));
+            if let Some(playlist_id) = playlist_id {
+                url.push_str(&format!("&playlistId={playlist_id}"));
+            }
+            member.url = Some(url);
+        }
+    }
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -127,6 +149,8 @@ fn cast_list(value: Option<&Value>) -> Vec<CastMember> {
                 name: text(member.get("name"))?,
                 character: text(member.get("character")),
                 photo: text(member.get("photo")).filter(|photo| photo.starts_with("http") || photo.starts_with('/')),
+                url: None,
+                person_id: member.get("id").map_or(0, crate::support::json::int),
             })
         })
         .take(20)
@@ -204,7 +228,8 @@ pub async fn show_series(
 ) -> laravel::Result<laravel::inertia::Page> {
     let record = series::find(&user, id).await?;
     let environment = logos_environment(&request).await?;
-    let (media, seasons) = series_media(&record, &environment).await?;
+    let (mut media, seasons) = series_media(&record, &environment).await?;
+    media.link_cast("/actor-filmography", record.playlist_id);
     let enabled = media.enabled;
     Ok(Show {
         title: media.name.clone(),
@@ -279,7 +304,8 @@ pub async fn show_vod(
 ) -> laravel::Result<laravel::inertia::Page> {
     let channel = vods::find(&user, id).await?;
     let environment = logos_environment(&request).await?;
-    let media = vod_media(&channel, &environment).await?;
+    let mut media = vod_media(&channel, &environment).await?;
+    media.link_cast("/actor-filmography", channel.playlist_id);
     let enabled = media.enabled;
     Ok(Show {
         title: media.name.clone(),

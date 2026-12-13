@@ -3,6 +3,14 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../../wayfinder';
 
+/** `GET|HEAD /playlist/v/{uuid}/actor-filmography`: `app::http::handlers::ui::guest::content::filmography` */
+export const filmography = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::guest::content::filmography',
+    methods: ['get', 'head'],
+    uri: '/playlist/v/{uuid}/actor-filmography',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'actor-filmography'],
+});
+
 /** `GET|HEAD /playlist/v/{uuid}/series`: `app::http::handlers::ui::guest::content::series_index` */
 export const seriesIndex = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['get', 'head']>({
     handler: 'app::http::handlers::ui::guest::content::series_index',
@@ -35,4 +43,4 @@ export const vodShow = $action<{ uuid: $Value; record: $Value } | [uuid: $Value,
     segments: ['playlist', 'v', ['', { name: 'uuid' }], 'vod', ['', { name: 'record' }]],
 });
 
-export default { seriesIndex, seriesShow, vodIndex, vodShow };
+export default { filmography, seriesIndex, seriesShow, vodIndex, vodShow };

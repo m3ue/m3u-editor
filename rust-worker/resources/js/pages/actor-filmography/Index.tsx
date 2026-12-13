@@ -3,7 +3,7 @@ import { Film, Tv, User } from 'lucide-react';
 
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
-import { type Credit, type PageProps } from '@/wayfinder/pages';
+import { type Credit, type PageProps, type Person } from '@/wayfinder/pages';
 
 /** A credit's poster with its kind and year, its title and role shown on hover. */
 function CreditTile({ item }: { item: Credit }) {
@@ -51,7 +51,18 @@ export default function Index({ title, name, person, filmography }: PageProps<'a
         <>
             <Head title={title} />
             <PageHeader title={title} />
-            <div className="grid gap-6 p-4">
+            <div className="p-4">
+                <Filmography name={name} person={person} filmography={filmography} />
+            </div>
+        </>
+    );
+}
+
+/** The actor's photo and biography above their credits. */
+export function Filmography({ name, person, filmography }: { name: string; person: Person | null; filmography: Credit[] }) {
+    return (
+        <>
+            <div className="grid gap-6">
                 <div className="flex items-center gap-4">
                     <div className="size-20 shrink-0 overflow-hidden rounded-full bg-muted">
                         {person?.photo ? (

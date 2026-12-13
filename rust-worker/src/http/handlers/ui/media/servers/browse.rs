@@ -107,7 +107,10 @@ async fn integration(user: &User, id: i64) -> laravel::Result<Integration> {
 }
 
 /// `enabledCatalogs()`: every catalog, or only the picked ones, of one type or all.
-fn enabled_catalogs(integration: &Integration, kind: Option<&str>) -> Vec<BrowseCatalog> {
+pub(in crate::http::handlers::ui) fn enabled_catalogs(
+    integration: &Integration,
+    kind: Option<&str>,
+) -> Vec<BrowseCatalog> {
     let catalogs = match integration.aiostreams_catalogs.as_ref() {
         Some(Value::Array(catalogs)) => catalogs.clone(),
         Some(Value::Object(catalogs)) => catalogs.values().cloned().collect(),
@@ -171,8 +174,15 @@ pub async fn row(
     Params(id): Params<i64>,
     Query(query): Query<RowQuery>,
 ) -> laravel::Result<Json<CatalogPage>> {
-    let integration = integration(&user, id).await?;
-    let known = enabled_catalogs(&integration, None)
+    Ok(Json(row_of(&integration(&user, id).await?, &query).await?))
+}
+
+/// The row's page from the integration.
+pub(in crate::http::handlers::ui) async fn row_of(
+    integration: &Integration,
+    query: &RowQuery,
+) -> laravel::Result<CatalogPage> {
+    let known = enabled_catalogs(integration, None)
         .iter()
         .any(|catalog| catalog.id == query.id && catalog.kind == query.r#type);
     laravel::abort_if(!known, 404)?;
@@ -182,17 +192,17 @@ pub async fn row(
         key.push_str(&format!("_skip{skip}"));
     }
     if let Some(Value::Array(items)) = php_cache::get(&key).await {
-        return Ok(Json(CatalogPage { items: Some(items) }));
+        return Ok(CatalogPage { items: Some(items) });
     }
     let Some(base) = integration.manifest_base_url() else {
-        return Ok(Json(CatalogPage { items: None }));
+        return Ok(CatalogPage { items: None });
     };
     let mut path = format!("catalog/{}/{}", query.r#type, query.id);
     if skip > 0 {
         path.push_str(&format!("/skip={skip}"));
     }
     let Ok(answer) = get(&format!("{base}/{path}.json"), 15).await else {
-        return Ok(Json(CatalogPage { items: None }));
+        return Ok(CatalogPage { items: None });
     };
     let items = if answer.successful() {
         metas(&answer.json)
@@ -200,7 +210,7 @@ pub async fn row(
         Vec::new()
     };
     php_cache::put(&key, &Value::Array(items.clone()), ROW_SECONDS).await;
-    Ok(Json(CatalogPage { items: Some(items) }))
+    Ok(CatalogPage { items: Some(items) })
 }
 
 /// A catalog answer's titles: those with an id.
@@ -231,16 +241,23 @@ pub async fn search(
     Params(id): Params<i64>,
     Query(query): Query<SearchQuery>,
 ) -> laravel::Result<Json<Vec<Value>>> {
-    let integration = integration(&user, id).await?;
+    Ok(Json(search_in(&integration(&user, id).await?, &query).await?))
+}
+
+/// The search over the integration's catalogs.
+pub(in crate::http::handlers::ui) async fn search_in(
+    integration: &Integration,
+    query: &SearchQuery,
+) -> laravel::Result<Vec<Value>> {
     let term = query.term.trim();
     if term.chars().count() < 2 {
-        return Ok(Json(Vec::new()));
+        return Ok(Vec::new());
     }
     let settings = GeneralSettings::load().await?;
-    let service = AioStreams::new(&integration, &settings, app_time::instant());
+    let service = AioStreams::new(integration, &settings, app_time::instant());
     let mut seen = HashSet::new();
     let mut results = Vec::new();
-    for catalog in enabled_catalogs(&integration, query.r#type.as_deref()) {
+    for catalog in enabled_catalogs(integration, query.r#type.as_deref()) {
         if !catalog.searchable {
             continue;
         }
@@ -256,7 +273,7 @@ pub async fn search(
             }
         }
     }
-    Ok(Json(results))
+    Ok(results)
 }
 
 #[laravel::query]
@@ -372,7 +389,14 @@ pub async fn detail(
     Params(id): Params<i64>,
     Query(query): Query<TitleQuery>,
 ) -> laravel::Result<Json<TitleDetail>> {
-    let integration = integration(&user, id).await?;
+    Ok(Json(detail_of(integration(&user, id).await?, &query).await?))
+}
+
+/// The title's details from the integration.
+pub(in crate::http::handlers::ui) async fn detail_of(
+    integration: Integration,
+    query: &TitleQuery,
+) -> laravel::Result<TitleDetail> {
     let settings = GeneralSettings::load().await?;
     let is_series = query.r#type == "series";
     let meta = match query.season {
@@ -381,12 +405,12 @@ pub async fn detail(
         None => match fetch_meta(&integration, &query.r#type, &query.id).await? {
             Some(meta) => Some(meta),
             None => {
-                return Ok(Json(TitleDetail {
+                return Ok(TitleDetail {
                     meta: None,
                     seasons: Vec::new(),
                     season: None,
                     episodes: Vec::new(),
-                }));
+                });
             }
         },
     };
@@ -409,12 +433,12 @@ pub async fn detail(
         }
         seasons = numbers;
     }
-    Ok(Json(TitleDetail {
+    Ok(TitleDetail {
         meta: meta.map(Value::Object),
         seasons,
         season,
         episodes,
-    }))
+    })
 }
 
 #[laravel::input]

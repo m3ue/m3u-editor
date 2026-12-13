@@ -4,7 +4,7 @@
 //! bouquet), Merge Same ID and the TMDB actions the content tables share (`find_replace`,
 //! `add_to`, `merge`, `tmdb`).
 
-mod actor_filmography;
+pub(super) mod actor_filmography;
 mod add_to;
 mod cached_downloads;
 mod categories;

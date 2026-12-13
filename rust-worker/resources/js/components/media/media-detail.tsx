@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import { ExternalLink, Film, Tv } from 'lucide-react';
 
 import { tones } from '@/components/resource/data-table';
@@ -83,22 +84,39 @@ export function MediaDetailBody({ media, seasons }: { media: MediaDetail; season
                     </CardHeader>
                     <CardContent>
                         <div className="flex gap-4 overflow-x-auto pb-2">
-                            {media.cast_list.map((member) => (
-                                <div key={`${member.name}-${member.character ?? ''}`} className="w-24 shrink-0 text-center">
-                                    {member.photo ? (
-                                        <img
-                                            src={member.photo}
-                                            alt={member.name}
-                                            loading="lazy"
-                                            className="mx-auto h-32 w-24 rounded-md object-cover"
-                                        />
-                                    ) : (
-                                        <div className="mx-auto h-32 w-24 rounded-md bg-muted" />
-                                    )}
-                                    <p className="mt-1 truncate text-xs font-medium">{member.name}</p>
-                                    {member.character && <p className="truncate text-xs text-muted-foreground">{member.character}</p>}
-                                </div>
-                            ))}
+                            {media.cast_list.map((member) => {
+                                const tile = (
+                                    <>
+                                        {member.photo ? (
+                                            <img
+                                                src={member.photo}
+                                                alt={member.name}
+                                                loading="lazy"
+                                                className="mx-auto h-32 w-24 rounded-md object-cover"
+                                            />
+                                        ) : (
+                                            <div className="mx-auto h-32 w-24 rounded-md bg-muted" />
+                                        )}
+                                        <p className="mt-1 truncate text-xs font-medium">{member.name}</p>
+                                        {member.character && <p className="truncate text-xs text-muted-foreground">{member.character}</p>}
+                                    </>
+                                );
+                                const key = `${member.name}-${member.character ?? ''}`;
+                                return member.url ? (
+                                    <Link
+                                        key={key}
+                                        href={member.url}
+                                        title={`${__('View filmography')} - ${member.name}`}
+                                        className="w-24 shrink-0 text-center transition-opacity hover:opacity-80"
+                                    >
+                                        {tile}
+                                    </Link>
+                                ) : (
+                                    <div key={key} className="w-24 shrink-0 text-center">
+                                        {tile}
+                                    </div>
+                                );
+                            })}
                         </div>
                     </CardContent>
                 </Card>

@@ -63,6 +63,16 @@ pub struct PersonQuery {
     playlist_id: Option<i64>,
 }
 
+impl PersonQuery {
+    pub(in crate::http::handlers::ui) fn person_id(&self) -> Option<i64> {
+        self.person_id
+    }
+
+    pub(in crate::http::handlers::ui) fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or_default()
+    }
+}
+
 /// `filmographyPlaylistId()`: the playlist to scope to, if the user may (admins any, others
 /// their own).
 async fn scoped_playlist(user: &User, playlist_id: Option<i64>) -> laravel::Result<Option<i64>> {
@@ -100,40 +110,87 @@ pub async fn index(
     Query(query): Query<PersonQuery>,
 ) -> laravel::Result<laravel::inertia::Page> {
     let name = query.name.clone().unwrap_or_default();
-    let settings = GeneralSettings::load().await?;
-    let mut person = None;
-    let mut credits = Vec::new();
-    if let Some(config) = tmdb_config(&settings) {
-        let mut person_id = query.person_id.unwrap_or(0);
-        if person_id <= 0 && !name.is_empty() {
-            person_id = people::search_person_id(&config, &name).await?.unwrap_or(0);
-        }
-        if person_id > 0 {
-            person = people::person_details(&config, person_id).await?;
-            credits = people::combined_credits(&config, person_id).await?;
-        }
-    }
-
-    let text = |item: &Value, key: &str| {
-        item.get(key)
-            .filter(|value| !value.is_null())
-            .map(json::to_string)
-            .filter(|value| !value.is_empty())
-    };
+    let (person, credits) = lookup(query.person_id, &name).await?;
     let playlist_id = scoped_playlist(&user, query.playlist_id).await?;
-    let (series, movies) = match playlist_id {
-        Some(id) => (local(id, "series").await?, local(id, "channels").await?),
-        None => (HashMap::new(), HashMap::new()),
+    let local = match playlist_id {
+        Some(id) => Some((local(id, "series").await?, local(id, "channels").await?)),
+        None => None,
     };
-    let filmography = credits
+    let filmography = filmography(&credits, local.as_ref(), |tv, id| {
+        if tv {
+            format!("/series/{id}/edit")
+        } else {
+            format!("/vods/{id}/edit")
+        }
+    });
+    Ok(ActorFilmography {
+        title: page_title(&name),
+        name,
+        person,
+        filmography,
+    }
+    .render())
+}
+
+/// The page's title: the actor's name as asked for, else "Actor Filmography".
+pub(in crate::http::handlers::ui) fn page_title(name: &str) -> String {
+    if name.is_empty() {
+        crate::support::lang::get("Actor Filmography")
+    } else {
+        name.to_owned()
+    }
+}
+
+fn text(item: &Value, key: &str) -> Option<String> {
+    item.get(key)
+        .filter(|value| !value.is_null())
+        .map(json::to_string)
+        .filter(|value| !value.is_empty())
+}
+
+/// The actor (found by name when there's no id) and their TMDB credits, when TMDB is set up.
+pub(in crate::http::handlers::ui) async fn lookup(
+    person_id: Option<i64>,
+    name: &str,
+) -> laravel::Result<(Option<Person>, Vec<Value>)> {
+    let settings = GeneralSettings::load().await?;
+    let Some(config) = tmdb_config(&settings) else {
+        return Ok((None, Vec::new()));
+    };
+    let mut person_id = person_id.unwrap_or(0);
+    if person_id <= 0 && !name.is_empty() {
+        person_id = people::search_person_id(&config, name).await?.unwrap_or(0);
+    }
+    if person_id <= 0 {
+        return Ok((None, Vec::new()));
+    }
+    let person = people::person_details(&config, person_id).await?.map(|person| Person {
+        name: text(&person, "name").unwrap_or_default(),
+        photo: text(&person, "photo"),
+        bio: text(&person, "bio"),
+    });
+    Ok((person, people::combined_credits(&config, person_id).await?))
+}
+
+/// A playlist's series and movies by TMDB id, as the id of the first of each.
+pub(in crate::http::handlers::ui) type LocalTitles = (HashMap<i64, i64>, HashMap<i64, i64>);
+
+/// The credits, only those the playlist has (its series and movies by TMDB id) when scoped to
+/// one, each linking to `url(is_tv, id)` (`filterFilmographyToPlaylist()`).
+pub(in crate::http::handlers::ui) fn filmography(
+    credits: &[Value],
+    local: Option<&LocalTitles>,
+    url: impl Fn(bool, i64) -> String,
+) -> Vec<Credit> {
+    credits
         .iter()
         .filter_map(|item| {
             let tmdb_id = item.get("tmdb_id").map_or(0, json::int);
             let media_type = text(item, "media_type").unwrap_or_else(|| "movie".to_owned());
-            let url = match playlist_id {
+            let url = match local {
                 // Only what the playlist has
-                Some(_) if media_type == "tv" => Some(format!("/series/{}/edit", series.get(&tmdb_id)?)),
-                Some(_) => Some(format!("/vods/{}/edit", movies.get(&tmdb_id)?)),
+                Some((series, _)) if media_type == "tv" => Some(url(true, *series.get(&tmdb_id)?)),
+                Some((_, movies)) => Some(url(false, *movies.get(&tmdb_id)?)),
                 None => None,
             };
             Some(Credit {
@@ -146,21 +203,5 @@ pub async fn index(
                 url,
             })
         })
-        .collect();
-    let person = person.map(|person| Person {
-        name: text(&person, "name").unwrap_or_default(),
-        photo: text(&person, "photo"),
-        bio: text(&person, "bio"),
-    });
-    Ok(ActorFilmography {
-        title: if name.is_empty() {
-            crate::support::lang::get("Actor Filmography")
-        } else {
-            name.clone()
-        },
-        name,
-        person,
-        filmography,
-    }
-    .render())
+        .collect()
 }

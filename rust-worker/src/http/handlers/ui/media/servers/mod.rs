@@ -4,7 +4,7 @@
 //! The create and edit form is in `form`, its Plex Management and Networks tabs in `plex`.
 
 pub(super) mod aio;
-pub(super) mod browse;
+pub(in crate::http::handlers::ui) mod browse;
 pub(super) mod emby;
 pub(super) mod form;
 pub(super) mod plex;

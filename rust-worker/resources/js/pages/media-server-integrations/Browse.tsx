@@ -18,7 +18,7 @@ import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type PageProps } from '@/wayfinder/pages';
+import { type BrowseCatalog, type PageProps } from '@/wayfinder/pages';
 
 /** A Stremio meta, as the addon sends it. */
 interface Meta {
@@ -488,16 +488,44 @@ function DetailSheet({
 }
 
 /** An AIOStreams server's Browse Catalog page (`ViewAioStreamsCatalog`, `AioStreamsBrowse`). */
-export default function Browse({
-    server,
+export default function Browse({ server, ...props }: PageProps<'media-server-integrations/Browse'>) {
+    return (
+        <>
+            <Head title={server.name} />
+            <PageHeader
+                title={server.name}
+                actions={
+                    <HeaderIconButton label={__('Back to Media Server')} href={server.edit_url}>
+                        <ArrowLeft />
+                    </HeaderIconButton>
+                }
+            />
+            <div className="p-4 pb-24">
+                <CatalogBrowser base={`/media-server-integrations/${server.id}/browse`} canAdd {...props} />
+            </div>
+        </>
+    );
+}
+
+/**
+ * The catalogs, search and title details over `base`'s routes; `canAdd` offers "Add to
+ * Library" (the playlist viewer's browser only reads, as the guest mode did).
+ */
+export function CatalogBrowser({
+    base,
+    canAdd,
     catalogs,
     profiles,
     max_items,
     max_series_with_latest_season,
-}: PageProps<'media-server-integrations/Browse'>) {
-    const base = `/media-server-integrations/${server.id}/browse`;
-    const canAdd = true;
-
+}: {
+    base: string;
+    canAdd: boolean;
+    catalogs: BrowseCatalog[];
+    profiles: [string, string][];
+    max_items: number;
+    max_series_with_latest_season: number;
+}) {
     const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
     const [term, setTerm] = useState('');
     const [searched, setSearched] = useState<string | null>(null);
@@ -662,16 +690,7 @@ export default function Browse({
 
     return (
         <>
-            <Head title={server.name} />
-            <PageHeader
-                title={server.name}
-                actions={
-                    <HeaderIconButton label={__('Back to Media Server')} href={server.edit_url}>
-                        <ArrowLeft />
-                    </HeaderIconButton>
-                }
-            />
-            <div className="space-y-6 p-4 pb-24">
+            <div className="space-y-6">
                 <div className="flex flex-col gap-2 sm:flex-row">
                     <form
                         className="flex flex-1 gap-2"
