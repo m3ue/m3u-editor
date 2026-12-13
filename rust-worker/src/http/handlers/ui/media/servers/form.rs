@@ -1067,7 +1067,7 @@ async fn resolve_user_login(
 }
 
 fn sign_in_failed(message: &str) -> laravel::Result<Redirect> {
-    toast("danger", "Sign In Failed", Some(message))?;
+    toast("error", "Sign In Failed", Some(message))?;
     Ok(Redirect::back())
 }
 
@@ -1484,7 +1484,7 @@ pub async fn test_discover(
     let timezone = timezone().await?;
     let result = server_sync::test_form_connection(&connection, &timezone).await?;
     if !result.success {
-        toast("danger", "Connection Failed", Some(&result.message))?;
+        toast("error", "Connection Failed", Some(&result.message))?;
         return Ok(Redirect::back());
     }
     let libraries = server_sync::fetch_form_libraries(&connection, &timezone).await?;
@@ -1538,7 +1538,7 @@ pub async fn test_webdav(
     if result.success {
         toast("success", "Connection Successful", Some(&result.message))?;
     } else {
-        toast("danger", "Connection Failed", Some(&result.message))?;
+        toast("error", "Connection Failed", Some(&result.message))?;
     }
     Ok(Redirect::back())
 }
@@ -1579,7 +1579,7 @@ pub async fn scan_local(
     let timezone = timezone().await?;
     let result = server_sync::test_form_connection(&connection, &timezone).await?;
     if !result.success {
-        toast("danger", "Path Validation Failed", Some(&result.message))?;
+        toast("error", "Path Validation Failed", Some(&result.message))?;
         return Ok(Redirect::back());
     }
     let libraries = server_sync::fetch_form_libraries(&connection, &timezone).await?;
@@ -1623,7 +1623,7 @@ pub async fn test_aiostreams(
     let (catalogs, message) = match server_sync::fetch_manifest(&manifest_url, &timezone().await?).await? {
         Ok(found) => found,
         Err(message) => {
-            toast("danger", "Connection Failed", Some(&message))?;
+            toast("error", "Connection Failed", Some(&message))?;
             return Ok(Redirect::back());
         }
     };

@@ -613,7 +613,7 @@ pub async fn connect(
                 pending
             }
             Err(Error::Remote(failure)) => {
-                toast("danger", "Could not start the sign-in", Some(&failure.message))?;
+                toast("error", "Could not start the sign-in", Some(&failure.message))?;
                 return Ok(Redirect::to("/watch-history-integrations").into_response());
             }
             Err(Error::App(error)) => return Err(error),
@@ -681,7 +681,7 @@ pub async fn approve(
     {
         Ok(status) => status,
         Err(Error::Remote(failure)) => {
-            toast("danger", "Sign-in failed", Some(&failure.message))?;
+            toast("error", "Sign-in failed", Some(&failure.message))?;
             return Ok(Redirect::back());
         }
         Err(Error::App(error)) => return Err(error),

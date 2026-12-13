@@ -153,7 +153,7 @@ pub async fn approve(
             .filter(col("user_code").eq(user_code.as_str()) & col("status").eq("pending"))
             .delete()
             .await?;
-        toast("danger", "Invalid or expired code", None)?;
+        toast("error", "Invalid or expired code", None)?;
         return Ok(Redirect::back());
     };
 
@@ -177,7 +177,7 @@ pub async fn approve(
     };
     if ids.is_empty() || owned as usize != ids.len() {
         rate_limiter::hit(&limiter, 600, now).await;
-        toast("danger", "Invalid or expired code", None)?;
+        toast("error", "Invalid or expired code", None)?;
         return Ok(Redirect::back());
     }
 

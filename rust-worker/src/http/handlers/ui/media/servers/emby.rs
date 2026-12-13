@@ -929,7 +929,7 @@ pub async fn paths(
 
 /// A validation error on `field`, sent as a toast too (it may be on a hidden field).
 fn fail<T>(field: &str, message: String) -> laravel::Result<T> {
-    toast("danger", &message, None)?;
+    toast("error", &message, None)?;
     invalid!(field.to_owned() => message);
 }
 

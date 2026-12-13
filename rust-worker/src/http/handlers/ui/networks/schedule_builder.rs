@@ -201,13 +201,13 @@ pub async fn add(
         .await?
     else {
         return Ok(Json(Outcome {
-            toast: toast("danger", lang::get("Content not found")),
+            toast: toast("error", lang::get("Content not found")),
             ..Outcome::default()
         }));
     };
     if let Added::ProgrammeMissing = builder.add(&day, &item, input.after).await? {
         return Ok(Json(Outcome {
-            toast: toast("danger", lang::get("Programme not found")),
+            toast: toast("error", lang::get("Programme not found")),
             ..Outcome::default()
         }));
     }

@@ -70,7 +70,7 @@ pub async fn approve(Authenticated(user): Authenticated<User>, Params(id): Param
                 &[("title", &title), ("server", &server)],
             )),
         )?,
-        Reviewed::Failed(error) => toast("danger", "Approval Failed", Some(&error))?,
+        Reviewed::Failed(error) => toast("error", "Approval Failed", Some(&error))?,
         Reviewed::Missing => {}
     }
     Ok(Redirect::back())

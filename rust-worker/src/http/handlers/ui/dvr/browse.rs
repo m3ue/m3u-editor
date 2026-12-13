@@ -235,7 +235,7 @@ fn recorded(result: Recorded, kind: &str) -> laravel::Result<Redirect> {
             toast("success", &lang::trans(message, &[("title", &title)]), None)?;
         }
         Recorded::NoSetting => toast("warning", "Select a DVR Setting first.", None)?,
-        Recorded::NotFound => toast("danger", "Programme not found.", None)?,
+        Recorded::NotFound => toast("error", "Programme not found.", None)?,
         Recorded::Exists(title) => match kind {
             "once" => toast("warning", "A Once rule for this programme already exists.", None)?,
             _ => toast(

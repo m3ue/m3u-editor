@@ -589,7 +589,7 @@ pub async fn test(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     let timezone = timezone().await?;
     let result = media::server_sync::test_connection(server.id, &timezone).await?;
     if !result.success {
-        toast("danger", "Connection Failed", Some(&result.message))?;
+        toast("error", "Connection Failed", Some(&result.message))?;
         return Ok(Redirect::back());
     }
     // The connection test may have stored AIOStreams' catalogs, which its libraries are

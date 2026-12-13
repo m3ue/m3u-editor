@@ -352,7 +352,7 @@ pub async fn destroy_selected(
     let ids: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
     let viewers = owned(&user, ids).await?;
     if viewers.iter().any(|viewer| viewer.is_admin) {
-        toast("danger", "Admin viewers cannot be deleted", None)?;
+        toast("error", "Admin viewers cannot be deleted", None)?;
         return Ok(Redirect::back());
     }
     for viewer in viewers {

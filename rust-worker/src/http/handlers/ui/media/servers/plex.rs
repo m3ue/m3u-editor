@@ -470,7 +470,7 @@ async fn managed(user: &User, id: i64) -> laravel::Result<Integration> {
 fn notify(result: Result<String, String>, success: &str, failure: &str) -> laravel::Result<Redirect> {
     match result {
         Ok(message) => persistent_toast("success", success, Some(&message))?,
-        Err(message) => persistent_toast("danger", failure, Some(&message))?,
+        Err(message) => persistent_toast("error", failure, Some(&message))?,
     }
     Ok(Redirect::back())
 }
@@ -562,7 +562,7 @@ pub async fn force_sync(user: Authenticated<User>, Params(id): Params<i64>) -> l
         };
         persistent_toast("success", title, Some(&outcome.message))?;
     } else {
-        persistent_toast("danger", "Sync Failed", Some(&outcome.message))?;
+        persistent_toast("error", "Sync Failed", Some(&outcome.message))?;
     }
     Ok(Redirect::back())
 }
