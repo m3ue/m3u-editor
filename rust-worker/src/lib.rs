@@ -1,3 +1,6 @@
+// The API docs' operations are large `json!` literals (`http::handlers::api_docs`)
+#![recursion_limit = "256"]
+
 mod app;
 pub mod backup;
 mod config;

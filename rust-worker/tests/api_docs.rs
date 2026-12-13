@@ -53,8 +53,40 @@ async fn the_docs_are_for_admins_once_settings_turns_them_on(app: Application) -
     assert_eq!(document["info"]["title"], "m3u editor API");
     assert!(document["components"]["securitySchemes"]["http"].is_object());
     let paths = document["paths"].as_object().expect("the paths");
-    assert_eq!(paths["/channel/get"]["get"]["tags"][0], "Channel");
-    assert_eq!(paths["/channel/get"]["get"]["operationId"], "get-channel-get");
+    assert_eq!(paths["/channel/get"]["get"]["tags"][0], "Channels");
+    assert_eq!(paths["/channel/get"]["get"]["operationId"], "channels.index");
+    assert_eq!(paths["/channel/get"]["get"]["summary"], "List channels");
+    assert_eq!(document["tags"][0]["name"], "User");
+    assert!(document["components"]["schemas"]["Channel"].is_object());
+    // A sync is public
+    assert_eq!(paths["/playlist/{uuid}/sync"]["get"]["security"], serde_json::json!([]));
+
+    // Every operation is described, and every description is a route's
+    let mut operations: Vec<(String, String)> = paths
+        .iter()
+        .flat_map(|(path, methods)| {
+            methods
+                .as_object()
+                .expect("the methods")
+                .keys()
+                .map(move |method| (method.clone(), path.clone()))
+        })
+        .collect();
+    let mut described: Vec<(String, String)> = app::http::handlers::api_docs::described()
+        .into_iter()
+        .map(|(method, path)| (method.to_owned(), path.to_owned()))
+        .collect();
+    operations.sort();
+    described.sort();
+    assert_eq!(operations, described);
+    for (path, methods) in paths {
+        for (method, operation) in methods.as_object().expect("the methods") {
+            assert!(
+                operation["summary"].as_str().is_some_and(|summary| !summary.is_empty()),
+                "{method} {path}"
+            );
+        }
+    }
     assert!(paths.contains_key("/player_api.php"));
     assert!(paths.contains_key("/user/playlists"));
     // Not the UI's own routes, the short URLs, or the 405 answers
