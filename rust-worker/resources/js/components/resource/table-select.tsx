@@ -256,9 +256,10 @@ function TableSelectDialog({
                         </SelectContent>
                     </Select>
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-card">
-                    <Table>
-                        <TableHeader className="sticky top-0 z-10 bg-table-header">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+                    {/* The table's own container scrolls, so the header can stick to it. */}
+                    <Table containerClassName="min-h-0 flex-1 overflow-auto">
+                        <TableHeader className="sticky top-0 z-10 bg-table-header shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
                             <TableRow className="hover:bg-transparent">
                                 <TableHead className="w-10">
                                     <Checkbox
