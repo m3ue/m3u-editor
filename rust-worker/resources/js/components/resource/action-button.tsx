@@ -231,8 +231,8 @@ const STANDARD_ACTIONS: Record<string, { order: number; icon: NonNullable<Action
 };
 
 /**
- * A page header's actions, kept compact: its menus, then one "More actions" menu of every other
- * action, then the standard ones as icon buttons: Back first, then View, Edit and Delete, then
+ * A page header's actions, kept compact: its menus, with every other action in its plain
+ * three-dot menu (or a "More actions" menu when it has none), then the standard ones as icon buttons: Back first, then View, Edit and Delete, then
  * Create.
  */
 export function HeaderActions({
@@ -248,8 +248,13 @@ export function HeaderActions({
         .sort((a, b) => STANDARD_ACTIONS[a.name].order - STANDARD_ACTIONS[b.name].order)
         .map((action) => ({ ...action, icon: action.icon ?? STANDARD_ACTIONS[action.name].icon, icon_only: true }));
     const back = standard.filter((action) => action.name === 'back');
-    const groups = actions.filter((action) => action.children.length > 0);
-    const others = actions.filter((action) => action.children.length === 0 && !STANDARD_ACTIONS[action.name]);
+    const loose = actions.filter((action) => action.children.length === 0 && !STANDARD_ACTIONS[action.name]);
+    // The other actions join the page's own plain three-dot menu when it has one, rather than a second
+    const plain = actions.find((action) => action.children.length > 0 && !action.modal && (action.icon === null || action.icon === 'ellipsis'));
+    const groups = actions
+        .filter((action) => action.children.length > 0)
+        .map((action) => (action === plain ? { ...action, children: [...loose, ...action.children] } : action));
+    const others = plain ? [] : loose;
     const button = (action: Action) => (
         <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />
     );
