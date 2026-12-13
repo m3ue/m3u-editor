@@ -1244,6 +1244,7 @@
     ":provider sync failed for :auth": ":auth 的 :provider 同步失败",
     ":provider sync finished for :auth": ":auth 的 :provider 同步已完成",
     ":rate kbps audio": ":rate kbps 音频",
+    ":running running, :queued queued": ":running running, :queued queued",
     ":sent sent to :arr, :skipped already cached or queued, :unavailable without a cacheable source.": ":sent 个已发送到 :arr，:skipped 个已缓存或已排队，:unavailable 个没有可缓存的来源。",
     ":series series linked, :episodes episode failover relationship(s) created or updated.": "已关联 :series 个剧集系列，已创建或更新 :episodes 个分集故障转移关系。",
     ":series series, :fetched with episodes": ":series 部剧集，其中 :fetched 部含分集",

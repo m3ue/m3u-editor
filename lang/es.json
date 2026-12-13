@@ -1244,6 +1244,7 @@
     ":provider sync failed for :auth": "La sincronización con :provider falló para :auth",
     ":provider sync finished for :auth": "Sincronización con :provider completada para :auth",
     ":rate kbps audio": ":rate kbps de audio",
+    ":running running, :queued queued": ":running running, :queued queued",
     ":sent sent to :arr, :skipped already cached or queued, :unavailable without a cacheable source.": ":sent enviados a :arr, :skipped ya en caché o en cola, :unavailable sin una fuente que se pueda guardar en caché.",
     ":series series linked, :episodes episode failover relationship(s) created or updated.": ":series serie(s) vinculada(s), :episodes relación(es) de respaldo de episodios creada(s) o actualizada(s).",
     ":series series, :fetched with episodes": ":series series, :fetched con episodios",

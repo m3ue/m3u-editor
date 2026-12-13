@@ -106,6 +106,8 @@ pub struct Shared {
     table_preferences: std::collections::BTreeMap<String, serde_json::Value>,
     /// The user must choose a new password before going on (`ForcePasswordChange`).
     must_change_password: bool,
+    /// The header shows the queue indicator: to admins, while General's "Show queue indicator" is on.
+    queue_indicator: bool,
 }
 
 pub struct HandleInertiaRequests;
@@ -131,6 +133,12 @@ impl inertia::Middleware for HandleInertiaRequests {
             must_change_password: user
                 .as_ref()
                 .is_some_and(|user| user.must_change_password && account::auth::manages_password(user)),
+            queue_indicator: match &user {
+                Some(user) if user.is_admin => crate::support::settings::GeneralSettings::load()
+                    .await?
+                    .bool("show_queue_indicator", true),
+                _ => false,
+            },
         }
         .into_props())
     }

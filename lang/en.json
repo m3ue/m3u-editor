@@ -2256,6 +2256,7 @@
     ":provider sync failed for :auth": ":provider sync failed for :auth",
     ":provider sync finished for :auth": ":provider sync finished for :auth",
     ":rate kbps audio": ":rate kbps audio",
+    ":running running, :queued queued": ":running running, :queued queued",
     ":sent sent to :arr, :skipped already cached or queued, :unavailable without a cacheable source.": ":sent sent to :arr, :skipped already cached or queued, :unavailable without a cacheable source.",
     ":series series linked, :episodes episode failover relationship(s) created or updated.": ":series series linked, :episodes episode failover relationship(s) created or updated.",
     ":series series, :fetched with episodes": ":series series, :fetched with episodes",

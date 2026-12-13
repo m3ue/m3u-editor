@@ -3,6 +3,14 @@
 
 import { action as $action } from '../../../../../../wayfinder';
 
+/** `POST /settings/sync/reset-queue`: `app::http::handlers::ui::settings::sync::reset_queue` */
+export const resetQueue = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::settings::sync::reset_queue',
+    methods: ['post'],
+    uri: '/settings/sync/reset-queue',
+    segments: ['settings', 'sync', 'reset-queue'],
+});
+
 /** `GET|HEAD /settings/sync`: `app::http::handlers::ui::settings::sync::show` */
 export const show = $action<void, ['get', 'head']>({
     handler: 'app::http::handlers::ui::settings::sync::show',
@@ -19,4 +27,4 @@ export const update = $action<void, ['put']>({
     segments: ['settings', 'sync'],
 });
 
-export default { show, update };
+export default { resetQueue, show, update };

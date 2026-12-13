@@ -282,3 +282,22 @@ async fn reset_queue_restarts_the_workers_and_fails_whats_processing(app: Applic
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn the_queue_indicator_is_for_admins(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let bob = user("bob@example.com", false).await?;
+
+    app.get("/queue-monitor/indicator")
+        .acting_as(&bob)
+        .await
+        .assert_forbidden();
+    app.get("/queue-monitor/indicator")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_path("running", 0)
+        .assert_json_count_at("running_jobs", 0)
+        .assert_json_count_at("upcoming", 0);
+    Ok(())
+}

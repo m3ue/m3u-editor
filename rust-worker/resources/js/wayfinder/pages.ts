@@ -1630,6 +1630,8 @@ export type SharedData = {
     table_preferences: { [key in string]: JsonValue };
     /** The user must choose a new password before going on (`ForcePasswordChange`). */
     must_change_password: boolean;
+    /** The header shows the queue indicator: to admins, while General's "Show queue indicator" is on. */
+    queue_indicator: boolean;
 };
 
 /** Each page's props, by the page's component. */

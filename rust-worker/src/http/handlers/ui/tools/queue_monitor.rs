@@ -23,6 +23,7 @@ use crate::support::settings::GeneralSettings;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/queue-monitor/queue-monitors", index);
+    route.get("/queue-monitor/indicator", indicator);
     route.delete("/queue-monitor/queue-monitors/history", clear_history);
     route.post("/queue-monitor/queue-monitors/retry", retry_selected);
     route.post("/queue-monitor/queue-monitors/reset-queue", reset_queue);
@@ -78,16 +79,23 @@ struct RunningJob {
 
 /// The jobs Horizon has reserved, oldest first; none when Horizon's store can't be read.
 async fn running_jobs() -> Vec<RunningJob> {
-    let Ok(jobs) = laravel_horizon::repositories::jobs::JobRepository::current() else {
-        return Vec::new();
-    };
+    horizon_jobs().await.map(|(running, _)| running).unwrap_or_default()
+}
+
+/// Horizon's pending jobs: those reserved (running, oldest first) and those still waiting; none
+/// when its store can't be read.
+async fn horizon_jobs() -> Option<(Vec<RunningJob>, Vec<RunningJob>)> {
+    let jobs = laravel_horizon::repositories::jobs::JobRepository::current().ok()?;
     let mut running = Vec::new();
+    let mut waiting = Vec::new();
     let mut after = None;
     for _ in 0..HORIZON_PAGES {
         let records = match jobs.get_by_type("pending_jobs", after).await {
             Ok(records) => records,
             Err(error) => {
                 tracing::warn!(%error, "couldn't read Horizon's pending jobs");
+                // Unreadable from the start, Horizon's store is down; later, what was read stands
+                after?;
                 break;
             }
         };
@@ -97,11 +105,8 @@ async fn running_jobs() -> Vec<RunningJob> {
         after = last.get("index").and_then(Value::as_i64);
         for record in &records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-            if text("status") != "reserved" {
-                continue;
-            }
             let payload: Value = serde_json::from_str(&text("payload")).unwrap_or_default();
-            running.push(RunningJob {
+            let job = RunningJob {
                 id: text("id"),
                 name: text("name"),
                 queue: text("queue"),
@@ -110,14 +115,92 @@ async fn running_jobs() -> Vec<RunningJob> {
                     .parse::<f64>()
                     .ok()
                     .and_then(|seconds| Timestamp::from_second(seconds as i64).ok()),
-            });
+            };
+            if text("status") == "reserved" {
+                running.push(job);
+            } else {
+                waiting.push(job);
+            }
         }
         if records.len() < 50 {
             break;
         }
     }
     running.sort_by_key(|job| job.reserved_at);
-    running
+    Some((running, waiting))
+}
+
+/// A job in the queue indicator (`QueueIndicatorService::normalizeJobs()`).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct IndicatorJob {
+    id: String,
+    name: String,
+    human_name: String,
+    queue: String,
+}
+
+/// The queue indicator's snapshot (`QueueIndicatorService::getSnapshot()`). The worker runs no
+/// job batches, so there are none to list.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Snapshot {
+    running: usize,
+    queued: u64,
+    running_jobs: Vec<IndicatorJob>,
+    upcoming: Vec<IndicatorJob>,
+    degraded: bool,
+}
+
+/// The most jobs of each kind the indicator lists.
+const INDICATOR_LIMIT: usize = 10;
+
+async fn snapshot() -> Snapshot {
+    let Some((running, waiting)) = horizon_jobs().await else {
+        return Snapshot {
+            running: 0,
+            queued: 0,
+            running_jobs: Vec::new(),
+            upcoming: Vec::new(),
+            degraded: true,
+        };
+    };
+    let listed = |jobs: &[RunningJob]| {
+        jobs.iter()
+            .take(INDICATOR_LIMIT)
+            .map(|job| IndicatorJob {
+                id: job.id.clone(),
+                name: job.name.clone(),
+                human_name: headline(&job.name),
+                queue: job.queue.clone(),
+            })
+            .collect()
+    };
+    // `resolveQueuedCount()`: the queues' lengths, else the waiting jobs counted
+    let lengths: u64 = laravel_horizon::repositories::workload::workload()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|queue| queue.get("length").and_then(Value::as_u64))
+        .sum();
+    Snapshot {
+        running: running.len(),
+        queued: if lengths > 0 { lengths } else { waiting.len() as u64 },
+        running_jobs: listed(&running),
+        upcoming: listed(&waiting),
+        degraded: false,
+    }
+}
+
+/// The header's queue indicator (`QueueIndicatorController`, admins only, as only they see it),
+/// kept five seconds.
+async fn indicator(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Snapshot>> {
+    access(&user)?;
+    let snapshot = laravel::cache::remember(
+        "queue-indicator-snapshot",
+        laravel::time::SignedDuration::from_secs(5),
+        async || Ok(snapshot().await),
+    )
+    .await?;
+    Ok(Json(snapshot))
 }
 
 /// `Str::headline(class_basename($name))`: a job's name as words.

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { AppSidebar } from '@/components/app-sidebar';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { NavLink } from '@/components/nav-link';
+import { QueueIndicator } from '@/components/queue-indicator';
 import { isActive, isCurrent, navigation, type NavPage } from '@/components/navigation';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
@@ -70,7 +71,10 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
             <PageTabs />
             <PageTitle title={title} />
-            <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+                <QueueIndicator />
+                {actions}
+            </div>
         </header>
     );
 }
