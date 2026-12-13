@@ -1,7 +1,7 @@
 //! The token API's proxy routes (`ProxyController::status()` and `streams()`), registered
 //! while the proxy integration is enabled. The streams are the m3u-proxy's, kept to the
 //! caller's playlists as `M3uProxyService::fetchActiveStreams()` keeps them; a proxy answer
-//! PHP would throw on (a missing field, text it can't parse) is the editor's.
+//! PHP would throw on (a missing field, text it can't parse) is the editor's 500.
 
 use std::collections::{HashMap, HashSet};
 

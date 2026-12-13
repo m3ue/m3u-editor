@@ -240,8 +240,8 @@ pub fn provider() -> OpenApiServiceProvider {
 }
 
 /// The paths Scramble documented: these prefixes, less the short URLs (`playlist/v/`). Fortify's
-/// `/user/*` routes are the UI's, and the editor's 405 answers for a path's other methods aren't
-/// operations.
+/// `/user/*` routes are the UI's, and the routes the token API registers only to answer as the
+/// editor's router does (`sanctum_api::routing_only()`) aren't operations.
 fn documented(route: &ApiRoute) -> bool {
     let uri = route.uri.trim_start_matches('/');
     const PREFIXES: &[&str] = &[
@@ -259,23 +259,6 @@ fn documented(route: &ApiRoute) -> bool {
     PREFIXES.iter().any(|prefix| uri.starts_with(prefix))
         && !uri.starts_with("playlist/v/")
         && !route.handler.starts_with("laravel_fortify")
-        && !METHOD_NOT_ALLOWED
-            .iter()
-            .any(|(method, path)| route.methods.iter().any(|m| m == method) && uri == *path)
+        && !super::sanctum_api::routing_only()
+            .any(|(method, path)| route.methods.iter().any(|m| m == method) && uri == path.trim_start_matches('/'))
 }
-
-/// The routes `sanctum_api` registers only to give the editor's 405 (see "The editor's 405").
-const METHOD_NOT_ALLOWED: &[(&str, &str)] = &[
-    ("GET", "channel/check-availability"),
-    ("GET", "channel/{id}/stability-test"),
-    ("GET", "channel/{id}/failovers"),
-    ("GET", "channel/bulk-set-failovers"),
-    ("GET", "channel/trigger-failover"),
-    ("GET", "custom-playlist/{uuid}/channels/{id}"),
-    ("GET", "custom-playlist/{uuid}/groups/{id}"),
-    ("GET", "group/{id}/move-channels"),
-    ("GET", "channel/toggle"),
-    ("POST", "proxy/status"),
-    ("POST", "proxy/streams/active"),
-    ("GET", "channel/bulk-update"),
-];

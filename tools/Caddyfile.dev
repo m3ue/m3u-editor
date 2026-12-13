@@ -94,7 +94,7 @@
 		@api path_regexp ^/api/(?:m3u-proxy/(?:failover-resolver|webhooks|broadcast/callback)|dvr/callback|device/(?:code|token)|accounts/token(?:/refresh)?/?|channels/(?:profiles|channels)/?|vod/movies/[0-9]+(?:/providers)?/?|webhooks/arr/[^/]+|epg/(?:playlist/)?[^/]+/data|epg/playlist/[^/]+/groups|tv/[^/]+/[^/]+/(?:notifications(?:/[^/]+/read)?|broadcasting/auth|push/(?:subscribe|unsubscribe)|player-stream/stop|logs))$
 		import rust @api
 
-		@user_api path_regexp ^/(?:user/(?:playlists|epgs)|channel/(?:get|toggle|bulk-update|check-availability|bulk-set-failovers|trigger-failover|[0-9]+(?:/(?:health|availability|stability-test|failovers))?|playlist/[^/]+/health/[^/]+)|group(?:/(?:get|[0-9]+(?:/move-channels)?))?|playlist/[^/]+/stats|custom-playlist/[^/]+/(?:channels|groups)(?:/[0-9]+)?|proxy/(?:status|streams/active))$
+		@user_api path_regexp ^/(?:user/(?:playlists|epgs)|channel/(?:get|toggle|bulk-update|check-availability|bulk-set-failovers|trigger-failover|[0-9]+(?:/(?:health|availability|stability-test|failovers))?|playlist/[^/]+/health/[^/]+)|group(?:/(?:get|[0-9]+(?:/move-channels)?))?|playlist/[^/]+(?:/(?:stats|sync|merge-channels))?|epg/[^/]+/sync|custom-playlist/[^/]+/(?:channels|groups)(?:/[0-9]+)?|proxy/(?:status|streams/active))$
 		import rust @user_api
 
 		# Media streams: DVR recordings, media servers, local media, cached content

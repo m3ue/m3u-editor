@@ -1,18 +1,17 @@
 //! The token API's Custom Playlist writes (`CustomPlaylistController`): attaching and
 //! detaching channels (queued for the editor's jobs, as the controller queues them), a
-//! channel's pivot and group, and the playlist's group tags. Group tags are Spatie tags; a
-//! name this module would create or rename is printable ASCII in the `en` locale, so its
-//! JSON and slug read the same as the editor writes them.
+//! channel's pivot and group, and the playlist's group tags, each after its rules (`rules`).
+//! Group tags are Spatie tags, keyed by the `en` locale this module writes them in.
 
 use laravel::db::{self, Builder, Raw, Selection, Values, col};
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::http::response::php_json;
-use super::writes::{Field, all_exist, answer, fresh_timestamp, integer, numeric, refuse, string, unprocessable};
-use super::{Call, Refused, not_found, owned_custom_playlist};
+use super::writes::{Field, answer, fresh_timestamp, integer, numeric, refuse, string, unprocessable};
+use super::{Call, Refused, not_found, owned_custom_playlist, rules, validated};
 use crate::custom_playlist::items::Request;
+use crate::http::response::php_json;
 use crate::jobs::{AddItemsToCustomPlaylist, DetachItemsFromCustomPlaylist};
 use crate::models::Tag;
 use crate::playlist::output::Playlist;
@@ -35,19 +34,21 @@ fn english() -> bool {
         .is_none_or(|locale| locale == "en")
 }
 
-/// A tag name this module may create or rename (see the module docs).
+/// A validated tag name. Another app locale would key the tag's JSON by itself, which this
+/// module doesn't write: the editor's 500.
 fn tag_text(input: &Map<String, Value>, key: &str) -> Result<Field<String>, Refused> {
     let field = string(input, key, 255)?;
-    if let Some(Some(text)) = &field
-        && !(english() && text.bytes().all(|byte| (0x20..0x7f).contains(&byte)))
-    {
+    if matches!(field, Some(Some(_))) && !english() {
         return refuse();
     }
     Ok(field)
 }
 
-/// `Str::slug()` of printable ASCII (which `Str::ascii()` leaves alone).
+/// `Str::slug()`: printable ASCII as `Str::ascii()` leaves it, other text transliterated.
 fn slug(title: &str) -> String {
+    if !title.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
+        return crate::support::strings::slug(title);
+    }
     let replaced = collapse_underscores(title).replace('@', "-at-").to_lowercase();
     let kept: String = replaced
         .chars()
@@ -211,7 +212,8 @@ async fn create_group_response(call: &Call<'_>, uuid: &str) -> Result<Response, 
         Ok(playlist) => playlist,
         Err(response) => return Ok(response),
     };
-    let Some(Some(name)) = tag_text(call.input.all(), "name")? else {
+    let input = validated!(call, &[("name", "required|string|max:255")]);
+    let Some(Some(name)) = tag_text(&input, "name")? else {
         return refuse();
     };
     let tag = find_or_create_tag(call, &name, &playlist.uuid).await?;
@@ -241,7 +243,13 @@ async fn update_group_response(call: &Call<'_>, uuid: &str, id: i64) -> Result<R
         return Ok(not_found("Group not found"));
     };
 
-    let input = call.input.all();
+    let input = &validated!(
+        call,
+        &[
+            ("name", "sometimes|string|max:255"),
+            ("order_column", "sometimes|integer|min:0")
+        ]
+    );
     let name = match tag_text(input, "name")? {
         Some(None) => return refuse(),
         name => name.flatten(),
@@ -306,21 +314,16 @@ async fn update_group_response(call: &Call<'_>, uuid: &str, id: i64) -> Result<R
     ))
 }
 
-/// `required|array|min:1` channel ids the user owns.
-async fn channel_ids(call: &Call<'_>) -> Result<Vec<i64>, Refused> {
-    let Some(Value::Array(items)) = call.input.all().get("ids") else {
+/// The validated `ids`.
+fn channel_ids(input: &Map<String, Value>) -> Result<Vec<i64>, Refused> {
+    let Some(Value::Array(items)) = input.get("ids") else {
         return refuse();
     };
-    let ids: Vec<i64> = items
-        .iter()
-        .map(|item| item.as_i64().ok_or(Refused::Editor))
-        .collect::<Result<_, _>>()?;
-    if ids.is_empty() {
-        return refuse();
-    }
-    all_exist("channels", &ids, call.user_id).await?;
-    Ok(ids)
+    items.iter().map(|item| item.as_i64().ok_or(Refused::Editor)).collect()
 }
+
+/// The `ids` rules attaching and detaching share.
+const IDS: [(&str, &str); 2] = [("ids", "required|array|min:1"), ("ids.*", "integer|exists:channels")];
 
 /// `CustomPlaylistController::attachChannels()`.
 pub(super) async fn attach_channels(call: &Call<'_>, uuid: &str) -> laravel::Result<Response> {
@@ -332,11 +335,20 @@ async fn attach_channels_response(call: &Call<'_>, uuid: &str) -> Result<Respons
         Ok(playlist) => playlist,
         Err(response) => return Ok(response),
     };
-    let input = call.input.all();
+    let input = &validated!(
+        call,
+        &[
+            IDS[0],
+            IDS[1],
+            ("group", "sometimes|nullable|string|max:255"),
+            ("channel_number", "sometimes|nullable|integer|min:0"),
+            ("channel_minor", "sometimes|nullable|integer|min:1|max:9999"),
+        ]
+    );
     let group = string(input, "group", 255)?.flatten();
     let channel_number = integer(input, "channel_number", 0, i64::from(i32::MAX))?.flatten();
     let channel_minor = integer(input, "channel_minor", 1, 9999)?.flatten();
-    let ids = channel_ids(call).await?;
+    let ids = channel_ids(input)?;
     let channel_minor = channel_number.and(channel_minor);
 
     if channel_number.is_some() && ids.len() != 1 {
@@ -410,7 +422,8 @@ async fn detach_channels_response(call: &Call<'_>, uuid: &str) -> Result<Respons
         Ok(playlist) => playlist,
         Err(response) => return Ok(response),
     };
-    let ids = channel_ids(call).await?;
+    let input = validated!(call, &IDS);
+    let ids = channel_ids(&input)?;
     DetachItemsFromCustomPlaylist {
         request: Request {
             user_id: call.user_id,
@@ -457,7 +470,15 @@ async fn update_channel_pivot_response(call: &Call<'_>, uuid: &str, id: i64) -> 
         return Ok(not_found("Channel is not attached to this custom playlist"));
     }
 
-    let input = call.input.all();
+    let input = &validated!(
+        call,
+        &[
+            ("group", "sometimes|nullable|string|max:255"),
+            ("channel_number", "sometimes|nullable|integer|min:0"),
+            ("channel_minor", "sometimes|nullable|integer|min:1|max:9999"),
+            ("sort", "sometimes|nullable|numeric|min:0"),
+        ]
+    );
     let group = tag_text(input, "group")?;
     let channel_number = integer(input, "channel_number", 0, i64::from(i32::MAX))?;
     let channel_minor = integer(input, "channel_minor", 1, 9999)?;

@@ -286,7 +286,7 @@ pub async fn auto_login(auth: Auth<User>, request: Request, next: Next) -> larav
     Ok(next.run(request).await)
 }
 
-async fn auto_login_user() -> laravel::Result<Option<User>> {
+pub(crate) async fn auto_login_user() -> laravel::Result<Option<User>> {
     let by_email = User::query()
         .filter(col("email").eq(crate::config::auto_login_email()))
         .first()

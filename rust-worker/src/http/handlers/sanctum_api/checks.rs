@@ -13,10 +13,10 @@ use laravel::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
-use crate::http::response::{editor, php_json};
 use super::writes::{answer, refuse};
-use super::{Call, Refused, forbidden, not_found};
-use crate::playlist::output::{self, Kind};
+use super::{Call, Refused, forbidden, not_found, route_not_found, rules, validated};
+use crate::http::response::php_json;
+use crate::playlist::output;
 use crate::playlist::stream_probe::probe_stream_stats;
 
 const AVAILABILITY_AGENT: &str = "Mozilla/5.0 (m3u-editor availability check)";
@@ -77,12 +77,12 @@ impl Checked {
         self.name_custom.as_deref().or(self.name.as_deref())
     }
 
-    /// The URL `Http::head()` takes: PHP throws on a missing one (a `TypeError`) and Guzzle
-    /// on an empty one, both the editor's.
+    /// The URL `Http::head()` takes: PHP throws a `TypeError` (a 500) on a missing one, and
+    /// an empty one fails the request.
     fn head_url(&self) -> Result<&str, Refused> {
         match self.url.as_deref() {
-            Some(url) if !url.is_empty() => Ok(url),
-            _ => refuse(),
+            Some(url) => Ok(url),
+            None => refuse(),
         }
     }
 
@@ -166,12 +166,11 @@ pub(super) async fn health(call: &Call<'_>, id: i64) -> laravel::Result<Response
     ))
 }
 
-/// `ChannelController::healthcheckByPlaylist()`, for a standard playlist (the others reach
-/// their channels through the editor's relations).
+/// `ChannelController::healthcheckByPlaylist()`.
 pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> laravel::Result<Response> {
     // The editor routes on the decoded path, where an encoded slash splits the segment
     if call.request.uri().path().to_ascii_lowercase().contains("%2f") {
-        return Ok(editor(call.request));
+        return Ok(route_not_found(call.request));
     }
     let Some(playlist) = output::resolve(uuid).await? else {
         return Ok(not_found("Playlist not found"));
@@ -179,16 +178,7 @@ pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> 
     if playlist.user_id != call.user_id {
         return Ok(forbidden("You do not have permission to access this playlist"));
     }
-    if playlist.kind != Kind::Standard {
-        return Ok(editor(call.request));
-    }
 
-    // The playlist's `channels()` relation as a subquery, as the editor scopes the search
-    let related = db::table("channels")
-        .select(["channels.id"])
-        .filter(col("channels.playlist_id").eq(playlist.id))
-        .filter(col("channels.playlist_id").is_not_null())
-        .filter(col("channels.is_aio_failover_clone").eq(false));
     // `like`: the Postgres grammar casts the column to text, and compares case
     let pattern = format!("%{search}%");
     let matches = db::any(
@@ -204,7 +194,9 @@ pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> 
     );
     let channels = checked_channels()
         .filter(col("user_id").eq(call.user_id))
-        .filter(col("id").is_in(related))
+        // The playlist's `channels()` relation, which reaches a custom, merged or alias
+        // playlist's channels
+        .filter(col("id").is_in(output::channels::related(&playlist).await?.select(["channels.id"])))
         .filter(matches)
         .filter(col("channels.is_aio_failover_clone").eq(false))
         .get::<Checked>()
@@ -284,18 +276,20 @@ pub(super) async fn batch_availability(call: &Call<'_>) -> laravel::Result<Respo
 }
 
 async fn batch_availability_response(call: &Call<'_>) -> Result<Response, Refused> {
-    // `required|array|min:1|max:50` of `integer`s that exist for the user
-    let Some(Value::Array(items)) = call.input.all().get("channel_ids") else {
+    let input = validated!(
+        call,
+        &[
+            ("channel_ids", "required|array|min:1|max:50"),
+            ("channel_ids.*", "integer|exists:channels"),
+        ]
+    );
+    let Some(Value::Array(items)) = input.get("channel_ids") else {
         return refuse();
     };
-    if items.is_empty() || items.len() > 50 {
-        return refuse();
-    }
     let ids = items
         .iter()
         .map(|item| item.as_i64().ok_or(Refused::Editor))
         .collect::<Result<Vec<_>, _>>()?;
-    super::writes::all_exist("channels", &ids, call.user_id).await?;
 
     let channels = checked_channels()
         .filter(col("id").is_in(ids.clone()))
@@ -332,7 +326,7 @@ async fn batch_availability_response(call: &Call<'_>) -> Result<Response, Refuse
     ))
 }
 
-/// `sometimes|integer|min:$min|max:$max`, for a JSON integer.
+/// A validated `sometimes|integer|min:$min|max:$max`, or its default.
 fn ranged(input: &Map<String, Value>, key: &str, min: i64, max: i64, default: i64) -> Result<i64, Refused> {
     match input.get(key) {
         None => Ok(default),
@@ -353,7 +347,14 @@ async fn stability_response(call: &Call<'_>, id: i64) -> Result<Response, Refuse
         Ok(channel) => channel,
         Err(response) => return Ok(response),
     };
-    let input = call.input.all();
+    let input = &validated!(
+        call,
+        &[
+            ("duration", "sometimes|integer|min:1|max:30"),
+            ("checks", "sometimes|integer|min:1|max:10"),
+            ("pause_between", "sometimes|integer|min:0|max:10"),
+        ]
+    );
     let duration = ranged(input, "duration", 1, 30, 5)?;
     let checks = ranged(input, "checks", 1, 10, 3)?;
     let pause = ranged(input, "pause_between", 0, 10, 1)?;

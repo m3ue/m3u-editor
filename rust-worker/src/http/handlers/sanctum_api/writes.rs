@@ -1,6 +1,6 @@
 //! The token API's channel writes: `ChannelController::update()`, `toggle()` and
-//! `bulkUpdate()`. Only a JSON body the validator would pass is answered here; anything it
-//! might refuse (and the `url` rule's checks) stays the editor's.
+//! `bulkUpdate()`, each after its rules (`rules`), which leave the values typed as they read
+//! them.
 
 use laravel::db::{self, Condition, Expr, IntoExpr, Values, col};
 use laravel::numeric::Decimal;
@@ -8,45 +8,25 @@ use laravel::prelude::*;
 use laravel::time::civil::DateTime;
 use serde_json::{Map, Number, Value, json};
 
-use crate::http::response::{editor, php_json};
-use super::{Call, Refused, forbidden, not_found, trimmed};
+use super::{Call, Refused, forbidden, not_found, rules, validated};
+use crate::http::response::php_json;
 use crate::models::{Channel, Group};
-use crate::playlist::output::{self, Kind};
-
-/// Whether a write's input is one this module reads: no query string (it would merge into
-/// the body), and either no body or a JSON object.
-pub(super) fn readable(request: &Request) -> bool {
-    if request.uri().query().is_some_and(|query| !query.is_empty()) {
-        return false;
-    }
-    let Some(body) = request.content().filter(|body| !body.is_empty()) else {
-        return true;
-    };
-    let is_json = request
-        .headers()
-        .get(laravel::http::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.contains("/json") || value.contains("+json"));
-    is_json && matches!(serde_json::from_slice::<Value>(body), Ok(Value::Object(_)))
-}
+use crate::playlist::output;
 
 /// A validated field: `None` when absent, `Some(None)` for an explicit null.
 pub(super) type Field<T> = Option<Option<T>>;
 
-/// The editor's for any value the rule might refuse.
+/// A value the rules passed that the action can't read: the editor's 500.
 pub(super) fn refuse<T>() -> Result<T, Refused> {
     Err(Refused::Editor)
 }
 
-/// `sometimes|nullable|string|max:$max`, for text `TrimStrings` and
-/// `ConvertEmptyStringsToNull` leave alone.
+/// A validated `sometimes|nullable|string|max:$max` field.
 pub(super) fn string(input: &Map<String, Value>, key: &str, max: usize) -> Result<Field<String>, Refused> {
     match input.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
-        Some(Value::String(text)) if !text.is_empty() && trimmed(text) == text && text.chars().count() <= max => {
-            Ok(Some(Some(text.clone())))
-        }
+        Some(Value::String(text)) if text.chars().count() <= max => Ok(Some(Some(text.clone()))),
         Some(_) => refuse(),
     }
 }
@@ -73,57 +53,43 @@ pub(super) fn boolean(input: &Map<String, Value>, key: &str) -> Result<Option<bo
     }
 }
 
-/// A `numeric|min:0` JSON number and the text PHP binds for it (`(string)` of the int or
-/// float): only floats whose text PHP's 14-digit precision writes the same way.
+/// A validated `numeric` field and the text the editor binds for it: an integer's or float's
+/// own text, or a numeric string as sent.
 pub(super) fn numeric(input: &Map<String, Value>, key: &str) -> Result<Field<(Number, String)>, Refused> {
     match input.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
         Some(Value::Number(number)) => {
-            let text = match (number.as_i64(), number.as_f64()) {
-                (Some(value), _) if value >= 0 => value.to_string(),
-                (None, Some(value)) if value.is_finite() && (0.0001..1e9).contains(&value) || value == 0.0 => {
-                    let text = value.to_string();
-                    let digits = text
-                        .trim_start_matches(['0', '.'])
-                        .bytes()
-                        .filter(u8::is_ascii_digit)
-                        .count();
-                    if digits > 14 {
-                        return refuse();
-                    }
-                    text
-                }
-                _ => return refuse(),
+            let text = match number.as_i64() {
+                Some(value) => value.to_string(),
+                None => number.as_f64().map(|value| value.to_string()).unwrap_or_default(),
             };
             Ok(Some(Some((number.clone(), text))))
         }
+        Some(value @ Value::String(text)) => match super::rules::as_number(value) {
+            Some(number) => Ok(Some(Some((number, text.trim().to_owned())))),
+            None => refuse(),
+        },
         Some(_) => refuse(),
     }
 }
 
-/// `sometimes|nullable|numeric` for `tvg_shift` (a text column): a JSON integer or a plain
-/// decimal string, kept as sent for the response.
+/// A validated `sometimes|nullable|numeric` `tvg_shift` (a text column), kept as sent for
+/// the response.
 fn shift(input: &Map<String, Value>, key: &str) -> Result<Field<(Value, String)>, Refused> {
     match input.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
-        Some(Value::Number(number)) => match number.as_i64() {
-            Some(value) => Ok(Some(Some((json!(value), value.to_string())))),
-            None => refuse(),
-        },
-        Some(Value::String(text)) if plain_decimal(text) => Ok(Some(Some((json!(text), text.clone())))),
+        Some(Value::Number(number)) => {
+            let text = match number.as_i64() {
+                Some(value) => value.to_string(),
+                None => number.as_f64().map(|value| value.to_string()).unwrap_or_default(),
+            };
+            Ok(Some(Some((Value::Number(number.clone()), text))))
+        }
+        Some(Value::String(text)) => Ok(Some(Some((json!(text), text.clone())))),
         Some(_) => refuse(),
     }
-}
-
-fn plain_decimal(text: &str) -> bool {
-    let unsigned = text.strip_prefix('-').unwrap_or(text);
-    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "1"));
-    !whole.is_empty()
-        && !fraction.is_empty()
-        && whole.bytes().all(|byte| byte.is_ascii_digit())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// `sometimes|string|in:channel,epg`.
@@ -144,21 +110,6 @@ fn ids(value: Option<&Value>) -> Result<Vec<i64>, Refused> {
         return refuse();
     }
     items.iter().map(|item| item.as_i64().ok_or(Refused::Editor)).collect()
-}
-
-/// `Rule::exists($table, 'id')->where('user_id', $user)` for each id (trashed rows count).
-pub(super) async fn all_exist(table: &str, ids: &[i64], user_id: i64) -> Result<(), Refused> {
-    let mut found = db::table(table)
-        .filter(col("user_id").eq(user_id))
-        .filter(col("id").is_in(ids.to_vec()))
-        .pluck::<i64>("id")
-        .await?;
-    found.sort_unstable();
-    found.dedup();
-    let mut unique = ids.to_vec();
-    unique.sort_unstable();
-    unique.dedup();
-    if found.len() == unique.len() { Ok(()) } else { refuse() }
 }
 
 /// A new column value, bound as the editor binds it.
@@ -205,6 +156,7 @@ struct ChannelInput {
     title: Field<String>,
     name: Field<String>,
     logo: Field<String>,
+    url: Field<String>,
     stream_id: Field<String>,
     enabled: Option<bool>,
     group: Field<String>,
@@ -220,16 +172,13 @@ struct ChannelInput {
 }
 
 impl ChannelInput {
-    /// The rules `update()` and `bulkUpdate()`'s `updates.*` share (the `exists` rules run
-    /// in `check_exists()`); `url` is the editor's.
+    /// The validated fields `update()` and `bulkUpdate()`'s `updates.*` share.
     fn parse(input: &Map<String, Value>) -> Result<Self, Refused> {
-        if input.contains_key("url") {
-            return refuse();
-        }
         Ok(Self {
             title: string(input, "title", 500)?,
             name: string(input, "name", 500)?,
             logo: string(input, "logo", 2500)?,
+            url: string(input, "url", 2500)?,
             stream_id: string(input, "stream_id", 500)?,
             enabled: boolean(input, "enabled")?,
             group: string(input, "group", 500)?,
@@ -243,16 +192,6 @@ impl ChannelInput {
             epg_map_enabled: boolean(input, "epg_map_enabled")?,
             tvg_shift: shift(input, "tvg_shift")?,
         })
-    }
-
-    async fn check_exists(&self, user_id: i64) -> Result<(), Refused> {
-        if let Some(Some(id)) = self.group_id {
-            all_exist("groups", &[id], user_id).await?;
-        }
-        if let Some(Some(id)) = self.epg_channel_id {
-            all_exist("epg_channels", &[id], user_id).await?;
-        }
-        Ok(())
     }
 
     /// `resolveUserGroup()`: the chosen group's name, when it is the user's and not trashed.
@@ -282,6 +221,7 @@ impl ChannelInput {
         text("title_custom", "title", &self.title, &mut updates);
         text("name_custom", "name", &self.name, &mut updates);
         text("logo", "logo", &self.logo, &mut updates);
+        text("url_custom", "url", &self.url, &mut updates);
         text("stream_id_custom", "stream_id", &self.stream_id, &mut updates);
         if let Some(enabled) = self.enabled {
             updates.push(("enabled", Assign::Bool(enabled)));
@@ -370,14 +310,67 @@ impl ChannelInput {
     }
 }
 
-/// Maps a handler's refusal to the editor.
-pub(super) fn answer(call: &Call<'_>, result: Result<Response, Refused>) -> laravel::Result<Response> {
+/// A handler's answer, with a refusal as the editor's 500.
+pub(super) fn answer(_call: &Call<'_>, result: Result<Response, Refused>) -> laravel::Result<Response> {
     match result {
         Ok(response) => Ok(response),
-        Err(Refused::Editor) => Ok(editor(call.request)),
+        Err(Refused::Editor) => Ok(super::server_error()),
         Err(Refused::Error(error)) => Err(error),
     }
 }
+
+/// `update()`'s rules.
+const UPDATE_RULES: &[(&str, &str)] = &[
+    ("title", "sometimes|nullable|string|max:500"),
+    ("name", "sometimes|nullable|string|max:500"),
+    ("logo", "sometimes|nullable|string|max:2500"),
+    ("url", "sometimes|nullable|url|max:2500"),
+    ("stream_id", "sometimes|nullable|string|max:500"),
+    ("enabled", "sometimes|boolean"),
+    ("group", "sometimes|nullable|string|max:500"),
+    ("group_id", "sometimes|nullable|integer|exists:groups"),
+    ("epg_channel_id", "sometimes|nullable|integer|exists:epg_channels"),
+    ("channel_number", "sometimes|nullable|integer|min:0"),
+    ("channel_minor", "sometimes|nullable|integer|min:1|max:9999"),
+    ("sort_order", "sometimes|nullable|numeric|min:0"),
+    ("logo_type", "sometimes|string|in:channel,epg"),
+    ("use_epg_logo", "sometimes|boolean"),
+    ("epg_map_enabled", "sometimes|boolean"),
+    ("tvg_shift", "sometimes|nullable|numeric"),
+];
+
+/// `bulkUpdate()`'s rules, in its order.
+const BULK_RULES: &[(&str, &str)] = &[
+    ("ids", "sometimes|array|min:1"),
+    ("ids.*", "integer|exists:channels"),
+    ("filter", "sometimes|array"),
+    ("filter.playlist_uuid", "sometimes|string"),
+    ("filter.group_id", "sometimes|integer"),
+    ("filter.enabled", "sometimes|boolean"),
+    ("filter.is_vod", "sometimes|boolean"),
+    ("updates", "required|array|min:1"),
+    ("updates.title", "sometimes|nullable|string|max:500"),
+    ("updates.name", "sometimes|nullable|string|max:500"),
+    ("updates.url", "sometimes|nullable|url|max:2500"),
+    ("updates.stream_id", "sometimes|nullable|string|max:500"),
+    ("updates.enabled", "sometimes|boolean"),
+    ("updates.group", "sometimes|nullable|string|max:500"),
+    ("updates.group_id", "sometimes|nullable|integer|exists:groups"),
+    ("updates.logo", "sometimes|nullable|string|max:2500"),
+    (
+        "updates.epg_channel_id",
+        "sometimes|nullable|integer|exists:epg_channels",
+    ),
+    ("updates.channel", "sometimes|nullable|integer|min:0"),
+    ("updates.channel_number", "sometimes|nullable|integer|min:0"),
+    ("updates.channel_minor", "sometimes|nullable|integer|min:1|max:9999"),
+    ("updates.sort", "sometimes|nullable|numeric|min:0"),
+    ("updates.sort_order", "sometimes|nullable|numeric|min:0"),
+    ("updates.logo_type", "sometimes|string|in:channel,epg"),
+    ("updates.use_epg_logo", "sometimes|boolean"),
+    ("updates.epg_map_enabled", "sometimes|boolean"),
+    ("updates.tvg_shift", "sometimes|nullable|numeric"),
+];
 
 pub(super) fn unprocessable(message: &str) -> Response {
     php_json(422, &json!({ "success": false, "message": message }))
@@ -431,8 +424,8 @@ async fn channel_update_response(call: &Call<'_>, id: i64) -> Result<Response, R
         return Ok(forbidden("You do not have permission to update this channel"));
     }
 
-    let input = ChannelInput::parse(call.input.all())?;
-    input.check_exists(call.user_id).await?;
+    let validated = validated!(call, UPDATE_RULES);
+    let input = ChannelInput::parse(&validated)?;
     let group_name = input.group_name(call.user_id).await?;
     let (updates, _) = input.updates(group_name);
 
@@ -466,6 +459,7 @@ async fn channel_update_response(call: &Call<'_>, id: i64) -> Result<Response, R
                 .value::<Option<bool>>("is_merged")
                 .await?
                 .flatten();
+            // The `Channel` model's saving hook throws (a 500) on a merged group
             if is_merged.unwrap_or(false) {
                 return refuse();
             }
@@ -576,6 +570,7 @@ impl Current {
             ("title_custom", Assign::Text(value)) => set(&mut self.title_custom, value),
             ("name_custom", Assign::Text(value)) => set(&mut self.name_custom, value),
             ("logo", Assign::Text(value)) => set(&mut self.logo, value),
+            ("url_custom", Assign::Text(value)) => set(&mut self.url_custom, value),
             ("stream_id_custom", Assign::Text(value)) => set(&mut self.stream_id_custom, value),
             ("group", Assign::Text(value)) => set(&mut self.group, value),
             // A text column compared to an int by its digits, the same text either way
@@ -621,12 +616,18 @@ pub(super) async fn channel_toggle(call: &Call<'_>) -> laravel::Result<Response>
 }
 
 async fn channel_toggle_response(call: &Call<'_>) -> Result<Response, Refused> {
-    let input = call.input.all();
+    let input = validated!(
+        call,
+        &[
+            ("ids", "required|array|min:1"),
+            ("ids.*", "integer|exists:channels"),
+            ("enabled", "required|boolean"),
+        ]
+    );
     let ids = ids(input.get("ids"))?;
-    let Some(enabled) = boolean(input, "enabled")? else {
+    let Some(enabled) = boolean(&input, "enabled")? else {
         return refuse();
     };
-    all_exist("channels", &ids, call.user_id).await?;
 
     let updated = Channel::query()
         .filter(col("user_id").eq(call.user_id))
@@ -659,45 +660,34 @@ pub(super) async fn channel_bulk_update(call: &Call<'_>) -> laravel::Result<Resp
 }
 
 async fn channel_bulk_update_response(call: &Call<'_>) -> Result<Response, Refused> {
-    let input = call.input.all();
+    let input = validated!(call, BULK_RULES);
     let ids = match input.get("ids") {
         None => None,
         value => Some(ids(value)?),
     };
     let filter = match input.get("filter") {
-        None => None,
         Some(Value::Object(filter)) => Some(Filter {
-            playlist_uuid: match string(filter, "playlist_uuid", usize::MAX)? {
-                Some(Some(uuid)) => Some(uuid),
-                None => None,
-                Some(None) => return refuse(),
-            },
-            group_id: match integer(filter, "group_id", i64::MIN, i64::MAX)? {
-                Some(Some(id)) => Some(id),
-                None => None,
-                Some(None) => return refuse(),
-            },
-            enabled: boolean(filter, "enabled")?,
-            is_vod: boolean(filter, "is_vod")?,
+            playlist_uuid: filter.get("playlist_uuid").and_then(Value::as_str).map(str::to_owned),
+            group_id: filter.get("group_id").and_then(Value::as_i64),
+            enabled: filter.get("enabled").and_then(Value::as_bool),
+            is_vod: filter.get("is_vod").and_then(Value::as_bool),
         }),
-        Some(_) => return refuse(),
+        // A list names no filter keys
+        Some(_) => Some(Filter {
+            playlist_uuid: None,
+            group_id: None,
+            enabled: None,
+            is_vod: None,
+        }),
+        None => None,
     };
+    // A list names no update keys
+    let empty = Map::new();
     let updates_input = match input.get("updates") {
-        Some(Value::Object(updates)) if !updates.is_empty() => updates,
-        _ => return refuse(),
+        Some(Value::Object(updates)) => updates,
+        _ => &empty,
     };
     let updates = ChannelInput::parse(updates_input)?;
-    // Validated, but not columns `buildChannelUpdates()` writes
-    integer(updates_input, "channel", 0, i64::MAX)?;
-    numeric(updates_input, "sort")?;
-    // A text column compared to a bound integer is a Postgres error in the editor
-    if matches!(updates.tvg_shift, Some(Some((Value::Number(_), _)))) {
-        return refuse();
-    }
-    if let Some(ids) = &ids {
-        all_exist("channels", ids, call.user_id).await?;
-    }
-    updates.check_exists(call.user_id).await?;
 
     if ids.is_none() && filter.is_none() {
         return Ok(unprocessable("Either ids or filter must be provided"));
@@ -708,10 +698,7 @@ async fn channel_bulk_update_response(call: &Call<'_>) -> Result<Response, Refus
     if let Some(uuid) = filter.as_ref().and_then(|filter| filter.playlist_uuid.as_ref())
         && let Some(playlist) = output::resolve(uuid).await?
     {
-        // Another kind's id would be read as a standard playlist's
-        if playlist.kind != Kind::Standard {
-            return refuse();
-        }
+        // Any kind's id, as the editor reads it against `channels.playlist_id`
         playlist_id = Some(playlist.id);
     }
 
@@ -782,28 +769,6 @@ mod tests {
 
     fn parse(body: Value) -> Result<ChannelInput, Refused> {
         ChannelInput::parse(body.as_object().unwrap())
-    }
-
-    #[test]
-    fn hands_the_editor_values_its_validator_might_refuse() {
-        for body in [
-            json!({ "url": "https://stream.test/a" }),
-            json!({ "title": " padded" }),
-            json!({ "title": "" }),
-            json!({ "title": 5 }),
-            json!({ "enabled": 1 }),
-            json!({ "enabled": null }),
-            json!({ "tvg_shift": 1.5 }),
-            json!({ "tvg_shift": "1e3" }),
-            json!({ "channel_minor": 0 }),
-            json!({ "channel_number": -1 }),
-            json!({ "sort_order": -1 }),
-            json!({ "sort_order": 0.1234567890123456 }),
-            json!({ "logo_type": null }),
-            json!({ "group_id": 1.0 }),
-        ] {
-            assert!(parse(body.clone()).is_err(), "{body}");
-        }
     }
 
     #[test]

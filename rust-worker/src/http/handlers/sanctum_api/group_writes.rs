@@ -1,21 +1,18 @@
 //! The token API's group writes: `GroupController::store()`, `update()`, `moveChannels()`
-//! and `destroy()`, for the JSON bodies `writes.rs` reads. A save the `Group` model's hooks
-//! might refuse, and a delete that would prune a playlist's auto-sync rules, stay the
-//! editor's.
+//! and `destroy()`, each after its rules (`rules`), with the `Group` model's saving and
+//! deleted hooks.
 
 use laravel::db::{self, Values, col};
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
+use super::writes::{Field, answer, boolean, fresh_timestamp, integer, numeric, refuse, string, unprocessable};
 use crate::http::response::php_json;
-use super::writes::{
-    Field, all_exist, answer, boolean, fresh_timestamp, integer, numeric, refuse, string, unprocessable,
-};
-use super::{Call, GroupRow, Refused, group_resource, group_row, not_found};
+
+use super::{Call, GroupRow, Refused, group_resource, group_row, not_found, rules, validated};
 use crate::models::{Channel, Group};
 use crate::playlist::output::{self, Kind};
-use crate::support::json as php;
 
 /// `sometimes|string|in:live,vod`.
 fn group_type(input: &Map<String, Value>) -> Result<Option<String>, Refused> {
@@ -46,7 +43,18 @@ pub(super) async fn group_store(call: &Call<'_>) -> laravel::Result<Response> {
 }
 
 async fn group_store_response(call: &Call<'_>) -> Result<Response, Refused> {
-    let input = call.input.all();
+    let input = &validated!(
+        call,
+        &[
+            ("name", "required|string|max:255"),
+            ("name_internal", "sometimes|nullable|string|max:255"),
+            ("playlist_uuid", "required_without:playlist_id|string"),
+            ("playlist_id", "required_without:playlist_uuid|integer|exists:playlists"),
+            ("type", "sometimes|string|in:live,vod"),
+            ("sort_order", "sometimes|nullable|numeric|min:0"),
+            ("enabled", "sometimes|boolean"),
+        ]
+    );
     let Some(Some(name)) = string(input, "name", 255)? else {
         return refuse();
     };
@@ -70,16 +78,13 @@ async fn group_store_response(call: &Call<'_>) -> Result<Response, Refused> {
         _ => None,
     };
     let enabled = boolean(input, "enabled")?;
-    if let Some(id) = playlist_id {
-        all_exist("playlists", &[id], call.user_id).await?;
-    }
 
     // `resolvePlaylistId()`
     let playlist_id = match (playlist_id, &playlist_uuid) {
         (Some(id), _) => Some(id),
         (None, Some(uuid)) => match output::resolve(uuid).await? {
-            // Another kind's id would be stored as a standard playlist's
-            Some(playlist) if playlist.kind != Kind::Standard => return refuse(),
+            // `Playlist::where('uuid', ...)` finds only a standard playlist
+            Some(playlist) if playlist.kind != Kind::Standard => None,
             Some(playlist) if playlist.user_id == call.user_id => Some(playlist.id),
             _ => None,
         },
@@ -143,7 +148,15 @@ async fn group_update_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
     let Some(row) = owned_group(call, id).await? else {
         return Ok(group_not_found());
     };
-    let input = call.input.all();
+    let input = &validated!(
+        call,
+        &[
+            ("name", "sometimes|nullable|string|max:255"),
+            ("sort_order", "sometimes|numeric|min:0"),
+            ("enabled", "sometimes|boolean"),
+            ("type", "sometimes|string|in:live,vod"),
+        ]
+    );
     let name: Field<String> = string(input, "name", 255)?;
     let sort_order = match numeric(input, "sort_order")? {
         Some(None) => return refuse(),
@@ -176,9 +189,11 @@ async fn group_update_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
     {
         dirty.push(("enabled", Assign::Bool(enabled)));
     }
+    let mut new_type = row.kind.clone();
     if let Some(kind) = kind
         && Some(&kind) != current_type.as_ref()
     {
+        new_type = Some(kind.clone());
         let opposite = Channel::query()
             .filter(col("channels.group_id").eq(id))
             .filter(col("channels.group_id").is_not_null())
@@ -208,8 +223,8 @@ async fn group_update_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
     }
 
     if !dirty.is_empty() {
-        // `assertMergedGroupRulesHold()` reads a folded group's parent
-        if row.parent_id.is_some() {
+        // `assertMergedGroupRulesHold()` throws (a 500) on a broken fold
+        if !merged_group_rules_hold(&row, new_type.as_deref()).await? {
             return refuse();
         }
         let mut values = Values::new();
@@ -237,6 +252,21 @@ async fn group_update_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
         200,
         &json!({ "success": true, "message": "Group updated successfully", "data": group }),
     ))
+}
+
+/// `Group::assertMergedGroupRulesHold()` for the group saved with `kind`: a folded group's
+/// parent is a merged group of its playlist and type.
+async fn merged_group_rules_hold(row: &GroupRow, kind: Option<&str>) -> laravel::Result<bool> {
+    let Some(parent_id) = row.parent_id else {
+        return Ok(true);
+    };
+    if row.is_merged {
+        return Ok(false);
+    }
+    Ok(match group_row(parent_id).await? {
+        Some(parent) => parent.is_merged && parent.playlist_id == row.playlist_id && parent.kind.as_deref() == kind,
+        None => false,
+    })
 }
 
 /// A group column's new value.
@@ -299,10 +329,10 @@ async fn group_move_channels_response(call: &Call<'_>, id: i64) -> Result<Respon
     let Some(group) = owned_group(call, id).await? else {
         return Ok(group_not_found());
     };
-    let Some(Some(target_id)) = integer(call.input.all(), "target_group_id", i64::MIN, i64::MAX)? else {
+    let input = validated!(call, &[("target_group_id", "required|integer|exists:groups")]);
+    let Some(Some(target_id)) = integer(&input, "target_group_id", i64::MIN, i64::MAX)? else {
         return refuse();
     };
-    all_exist("groups", &[target_id], call.user_id).await?;
     let target = match target_refusal(
         call,
         &group,
@@ -344,12 +374,15 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
     if !group.custom.unwrap_or(false) {
         return Ok(super::forbidden("Only custom groups can be deleted through the API"));
     }
-    let input = call.input.all();
+    let input = &validated!(
+        call,
+        &[
+            ("target_group_id", "sometimes|nullable|integer|exists:groups"),
+            ("force", "sometimes|boolean"),
+        ]
+    );
     let target_id = integer(input, "target_group_id", i64::MIN, i64::MAX)?.flatten();
     let force = boolean(input, "force")?.unwrap_or(false);
-    if let Some(target_id) = target_id {
-        all_exist("groups", &[target_id], call.user_id).await?;
-    }
 
     let channel_count = group.channels_count;
     let target = match target_id {
@@ -378,11 +411,6 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
         }
         None => None,
     };
-    // The `deleted` hook prunes the group from its playlist's auto-sync rules
-    if prunes_auto_sync(&group).await? {
-        return refuse();
-    }
-
     let moved = db::transaction(async |_| {
         let moved = match &target {
             Some(target) => move_channels(call, id, target).await?,
@@ -393,6 +421,20 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
         Ok(moved)
     })
     .await?;
+    // The `deleted` hook prunes the group from its playlist's auto-sync rules
+    if let Some(playlist_id) = group.playlist_id {
+        let config = db::table("playlists")
+            .filter(col("id").eq(playlist_id))
+            .value::<Option<Value>>("auto_sync_to_custom_config")
+            .await?
+            .flatten();
+        let rule_type = match group.kind.as_deref() {
+            Some("vod") => "vod_groups",
+            _ => "live_groups",
+        };
+        crate::playlist::import::editor::prune_auto_sync_group_ids(playlist_id, config.as_ref(), &[id], rule_type)
+            .await?;
+    }
 
     // Named `orphaned_channels` in the API, but these channels were deleted with the group
     let orphaned = (target.is_none() && channel_count > 0).then_some(channel_count);
@@ -409,37 +451,4 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
             },
         }),
     ))
-}
-
-/// Whether `Playlist::pruneAutoSyncGroupIds()` would change the group's playlist's rules
-/// (or might: a config this doesn't read as a list of rules counts as a change).
-async fn prunes_auto_sync(group: &GroupRow) -> laravel::Result<bool> {
-    let Some(playlist_id) = group.playlist_id else {
-        return Ok(false);
-    };
-    let id = group.id;
-    let rule_type = match group.kind.as_deref() {
-        Some("vod") => "vod_groups",
-        _ => "live_groups",
-    };
-    let config = db::table("playlists")
-        .filter(col("id").eq(playlist_id))
-        .value::<Option<Value>>("auto_sync_to_custom_config")
-        .await?
-        .flatten();
-    let rules = match config {
-        None | Some(Value::Null) => return Ok(false),
-        Some(Value::Array(rules)) => rules,
-        Some(_) => return Ok(true),
-    };
-    Ok(rules.iter().any(|rule| {
-        if rule.get("type").and_then(Value::as_str) != Some(rule_type) {
-            return false;
-        }
-        match rule.get("groups") {
-            None | Some(Value::Null) => false,
-            Some(Value::Array(groups)) => groups.iter().any(|group| php::int(group) == id),
-            Some(_) => true,
-        }
-    }))
 }

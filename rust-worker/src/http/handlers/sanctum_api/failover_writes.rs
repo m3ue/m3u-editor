@@ -1,13 +1,13 @@
 //! The token API's failover writes: `ChannelController::setFailovers()`, `clearFailovers()`,
-//! `bulkSetFailovers()` and `triggerFailover()`, for the JSON bodies `writes.rs` reads.
+//! `bulkSetFailovers()` and `triggerFailover()`, each after its rules (`rules`).
 
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+use super::writes::{answer, boolean, fresh_timestamp, refuse, unprocessable};
+use super::{Call, Refused, failover_resources, not_found, rules, validated};
 use crate::http::response::php_json;
-use super::writes::{all_exist, answer, boolean, fresh_timestamp, refuse, unprocessable};
-use super::{Call, Refused, failover_resources, not_found, trimmed};
 use crate::models::{Channel, ChannelFailover};
 
 /// `Channel::where('user_id', $user)->find($id)` (clones excluded): whether it's found.
@@ -20,49 +20,37 @@ async fn owned_channel_exists(call: &Call<'_>, id: i64) -> laravel::Result<bool>
         .await
 }
 
-/// `array` of `integer|distinct` channel ids (a JSON list of integers, none repeated).
-fn distinct_ids(value: Option<&Value>) -> Result<Vec<i64>, Refused> {
+/// Validated channel ids.
+fn ids(value: Option<&Value>) -> Result<Vec<i64>, Refused> {
     let Some(Value::Array(items)) = value else {
         return refuse();
     };
-    if items.is_empty() {
-        return refuse();
-    }
-    let ids = items
-        .iter()
-        .map(|item| item.as_i64().ok_or(Refused::Editor))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut unique = ids.clone();
-    unique.sort_unstable();
-    unique.dedup();
-    if unique.len() != ids.len() {
-        return refuse();
-    }
-    Ok(ids)
+    items.iter().map(|item| item.as_i64().ok_or(Refused::Editor)).collect()
 }
 
-/// `sometimes|nullable|array` metadata as `$metadata ? json_encode($metadata) : null` stores
-/// it, for values that come back from PHP's arrays as they were sent: no text `TrimStrings`
-/// or `ConvertEmptyStringsToNull` would change, no object PHP would turn into a list, and no
-/// number past what a float holds exactly.
+/// Validated `sometimes|nullable|array` metadata as `$metadata ? json_encode($metadata) : null`
+/// stores it: through PHP's arrays, where an object keyed `0..n` is a list and an empty one
+/// `[]`.
 fn metadata(value: Option<&Value>) -> Result<Option<String>, Refused> {
-    fn unchanged(value: &Value) -> bool {
+    fn through_php(value: &Value) -> Value {
         match value {
-            Value::String(text) => !text.is_empty() && trimmed(text) == text,
-            Value::Number(number) => number.is_i64() || number.as_f64().is_some_and(|float| float.abs() < 1e15),
-            Value::Array(items) => items.iter().all(unchanged),
+            Value::Array(items) => Value::Array(items.iter().map(through_php).collect()),
             Value::Object(map) => {
                 let listed = map.keys().enumerate().all(|(index, key)| *key == index.to_string());
-                !map.is_empty() && !listed && map.values().all(unchanged)
+                if listed {
+                    Value::Array(map.values().map(through_php).collect())
+                } else {
+                    Value::Object(map.iter().map(|(key, item)| (key.clone(), through_php(item))).collect())
+                }
             }
-            Value::Null | Value::Bool(_) => true,
+            scalar => scalar.clone(),
         }
     }
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(items)) if items.is_empty() => Ok(None),
         Some(Value::Object(map)) if map.is_empty() => Ok(None),
-        Some(value @ (Value::Array(_) | Value::Object(_))) if unchanged(value) => Ok(Some(value.to_string())),
+        Some(value @ (Value::Array(_) | Value::Object(_))) => Ok(Some(through_php(value).to_string())),
         Some(_) => refuse(),
     }
 }
@@ -147,9 +135,16 @@ async fn set_failovers_response(call: &Call<'_>, id: i64) -> Result<Response, Re
     if !owned_channel_exists(call, id).await? {
         return Ok(not_found("Channel not found"));
     }
-    let input = call.input.all();
-    let failovers = distinct_ids(input.get("failover_channel_ids"))?;
-    all_exist("channels", &failovers, call.user_id).await?;
+    let input = &validated!(
+        call,
+        &[
+            ("failover_channel_ids", "required|array|min:1"),
+            ("failover_channel_ids.*", "integer|distinct|exists:channels"),
+            ("deactivate_failover_channels", "sometimes|boolean"),
+            ("metadata", "sometimes|nullable|array"),
+        ]
+    );
+    let failovers = ids(input.get("failover_channel_ids"))?;
     let deactivate = boolean(input, "deactivate_failover_channels")?.unwrap_or(false);
     let metadata = metadata(input.get("metadata"))?;
     if failovers.contains(&id) {
@@ -206,14 +201,27 @@ pub(super) async fn bulk_set_failovers(call: &Call<'_>) -> laravel::Result<Respo
 }
 
 async fn bulk_set_failovers_response(call: &Call<'_>) -> Result<Response, Refused> {
-    let input = call.input.all();
-    // `required|array|min:1`, read as a JSON list (an object's keys would name the indexes)
-    let Some(Value::Array(items)) = input.get("mappings") else {
-        return refuse();
+    let input = &validated!(
+        call,
+        &[
+            ("mappings", "required|array|min:1"),
+            (
+                "mappings.*.primary_channel_id",
+                "required|integer|distinct|exists:channels"
+            ),
+            // Duplicates only within a mapping: `distinct` on the items would compare every
+            // mapping's failovers together
+            ("mappings.*.failover_channel_ids", "required|array|min:1|distinct_items"),
+            ("mappings.*.failover_channel_ids.*", "integer|exists:channels"),
+            ("mappings.*.metadata", "sometimes|nullable|array"),
+            ("deactivate_failover_channels", "sometimes|boolean"),
+        ]
+    );
+    let items: Vec<&Value> = match input.get("mappings") {
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(Value::Object(items)) => items.values().collect(),
+        _ => return refuse(),
     };
-    if items.is_empty() {
-        return refuse();
-    }
     let mut mappings = Vec::new();
     for item in items {
         let Value::Object(item) = item else {
@@ -224,18 +232,10 @@ async fn bulk_set_failovers_response(call: &Call<'_>) -> Result<Response, Refuse
         };
         mappings.push(Mapping {
             primary,
-            failovers: distinct_ids(item.get("failover_channel_ids"))?,
+            failovers: ids(item.get("failover_channel_ids"))?,
             metadata: metadata(item.get("metadata"))?,
         });
     }
-    // `distinct` compares the primaries across the whole list; failovers are only distinct
-    // within their own mapping, so mappings can share a failover channel
-    let primaries = distinct_ids(Some(&Value::Array(
-        mappings.iter().map(|mapping| Value::from(mapping.primary)).collect(),
-    )))?;
-    let failovers: Vec<i64> = mappings.iter().flat_map(|mapping| mapping.failovers.clone()).collect();
-    all_exist("channels", &primaries, call.user_id).await?;
-    all_exist("channels", &failovers, call.user_id).await?;
     let deactivate = boolean(input, "deactivate_failover_channels")?.unwrap_or(false);
 
     for (index, mapping) in mappings.iter().enumerate() {
@@ -268,7 +268,10 @@ pub(super) async fn trigger_failover(call: &Call<'_>) -> laravel::Result<Respons
 }
 
 async fn trigger_failover_response(call: &Call<'_>) -> Result<Response, Refused> {
-    let input: &Map<String, Value> = call.input.all();
+    let input = &validated!(
+        call,
+        &[("channel_id", "required|integer"), ("active_only", "sometimes|boolean")]
+    );
     let Some(channel_id) = input.get("channel_id").and_then(Value::as_i64) else {
         return refuse();
     };
@@ -295,53 +298,27 @@ async fn trigger_failover_response(call: &Call<'_>) -> Result<Response, Refused>
 mod tests {
     use serde_json::json;
 
-    use super::{Refused, distinct_ids, metadata};
+    use super::{Refused, metadata};
 
     #[test]
-    fn stores_metadata_php_keeps_as_sent() {
+    fn stores_metadata_as_php_encodes_it() {
         assert_eq!(metadata(None).ok(), Some(None));
         assert_eq!(metadata(Some(&json!(null))).ok(), Some(None));
         assert_eq!(metadata(Some(&json!([]))).ok(), Some(None));
         assert_eq!(metadata(Some(&json!({}))).ok(), Some(None));
         assert_eq!(
-            metadata(Some(&json!({"source": "api", "rank": [1, 2.5, null, true]}))).ok(),
-            Some(Some(r#"{"source":"api","rank":[1,2.5,null,true]}"#.into()))
+            metadata(Some(&json!({"source": " api", "rank": [1, 2.5, null, true]}))).ok(),
+            Some(Some(r#"{"source":" api","rank":[1,2.5,null,true]}"#.into()))
         );
         assert_eq!(
             metadata(Some(&json!(["a", "b"]))).ok(),
             Some(Some(r#"["a","b"]"#.into()))
         );
-    }
-
-    #[test]
-    fn leaves_metadata_php_would_change_to_the_editor() {
-        let refused = |value| matches!(metadata(Some(&value)), Err(Refused::Editor));
-        // `TrimStrings` and `ConvertEmptyStringsToNull` reach nested text
-        assert!(refused(json!({"a": " padded"})));
-        assert!(refused(json!({"a": ""})));
-        assert!(refused(json!([["", "x"]])));
         // PHP decodes these objects to arrays it encodes as a list, or an empty one as `[]`
-        assert!(refused(json!({"0": "a", "1": "b"})));
-        assert!(refused(json!({"a": {}})));
-        // Not an array, or a number past what a float holds exactly
-        assert!(refused(json!("text")));
-        assert!(refused(json!(5)));
-        assert!(refused(json!({"big": 1e20})));
-    }
-
-    #[test]
-    fn reads_distinct_integer_ids() {
-        assert_eq!(distinct_ids(Some(&json!([3, 1, 2]))).ok(), Some(vec![3, 1, 2]));
-        for value in [
-            json!([]),
-            json!([1, 1]),
-            json!(["1"]),
-            json!([1.5]),
-            json!({"0": 1}),
-            json!(null),
-        ] {
-            assert!(matches!(distinct_ids(Some(&value)), Err(Refused::Editor)), "{value}");
-        }
-        assert!(matches!(distinct_ids(None), Err(Refused::Editor)));
+        assert_eq!(
+            metadata(Some(&json!({"0": "a", "1": {}}))).ok(),
+            Some(Some(r#"["a",[]]"#.into()))
+        );
+        assert!(matches!(metadata(Some(&json!("text"))), Err(Refused::Editor)));
     }
 }

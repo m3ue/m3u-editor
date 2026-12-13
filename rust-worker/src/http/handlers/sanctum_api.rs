@@ -20,7 +20,7 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
 use crate::http::input::Input;
-use crate::http::response::{editor, php_json};
+use crate::http::response::php_json;
 use crate::http::sanctum::{self, Lookup};
 use crate::models::{Channel, EpgChannel, Group, Series, Tag};
 use crate::playlist::output::channels;
@@ -35,6 +35,7 @@ mod failover_writes;
 mod group_writes;
 mod playlist_writes;
 mod proxy_status;
+mod rules;
 mod writes;
 
 pub(super) fn routes(router: &mut Router) {
@@ -44,20 +45,19 @@ pub(super) fn routes(router: &mut Router) {
     router.get("/user/epgs", |request: Request| guarded(request, Action::UserEpgs));
     router.get("/channel/get", |request: Request| guarded(request, Action::Channels));
     router.get("/channel/{id}", |Params(id): Params<String>, request: Request| {
-        with_id(request, id, Action::Channel)
+        with_id(request, id, Miss::NotAllowed("PATCH"), Action::Channel)
     });
     router.get("/group/get", |request: Request| guarded(request, Action::Groups));
     router.get("/group/{id}", |Params(id): Params<String>, request: Request| {
-        with_id(request, id, Action::Group)
+        with_id(request, id, Miss::NotFound, Action::Group)
     });
     router.get(
         "/playlist/{uuid}/stats",
         |Params(uuid): Params<String>, request: Request| guarded(request, Action::PlaylistStats(uuid)),
     );
-    router.patch(
-        "/playlist/{uuid}",
-        |Params(uuid): Params<String>, request: Request| guarded(request, Action::PlaylistUpdate(uuid)),
-    );
+    router.patch("/playlist/{uuid}", |Params(uuid): Params<String>, request: Request| {
+        guarded(request, Action::PlaylistUpdate(uuid))
+    });
     router.post(
         "/playlist/{uuid}/merge-channels",
         |Params(uuid): Params<String>, request: Request| guarded(request, Action::PlaylistMerge(uuid)),
@@ -67,10 +67,9 @@ pub(super) fn routes(router: &mut Router) {
         "/playlist/{uuid}/sync",
         |Params(uuid): Params<String>, request: Request| playlist_writes::sync_playlist(request, uuid),
     );
-    router.get(
-        "/epg/{uuid}/sync",
-        |Params(uuid): Params<String>, request: Request| playlist_writes::sync_epg(request, uuid),
-    );
+    router.get("/epg/{uuid}/sync", |Params(uuid): Params<String>, request: Request| {
+        playlist_writes::sync_epg(request, uuid)
+    });
     router.get(
         "/custom-playlist/{uuid}/channels",
         |Params(uuid): Params<String>, request: Request| guarded(request, Action::CustomChannels(uuid)),
@@ -81,7 +80,7 @@ pub(super) fn routes(router: &mut Router) {
     );
 
     router.patch("/channel/{id}", |Params(id): Params<String>, request: Request| {
-        with_id(request, id, Action::ChannelUpdate)
+        with_id(request, id, Miss::Thrown, Action::ChannelUpdate)
     });
     router.post("/channel/toggle", |request: Request| {
         guarded(request, Action::ChannelToggle)
@@ -92,14 +91,16 @@ pub(super) fn routes(router: &mut Router) {
 
     router.post("/group", |request: Request| guarded(request, Action::GroupStore));
     router.patch("/group/{id}", |Params(id): Params<String>, request: Request| {
-        with_id(request, id, Action::GroupUpdate)
+        with_id(request, id, Miss::NotFound, Action::GroupUpdate)
     });
     router.post(
         "/group/{id}/move-channels",
-        |Params(id): Params<String>, request: Request| with_id(request, id, Action::GroupMoveChannels),
+        |Params(id): Params<String>, request: Request| {
+            with_id(request, id, Miss::NotAllowed("GET, HEAD"), Action::GroupMoveChannels)
+        },
     );
     router.delete("/group/{id}", |Params(id): Params<String>, request: Request| {
-        with_id(request, id, Action::GroupDestroy)
+        with_id(request, id, Miss::NotFound, Action::GroupDestroy)
     });
 
     router.post(
@@ -113,7 +114,7 @@ pub(super) fn routes(router: &mut Router) {
     router.patch(
         "/custom-playlist/{uuid}/channels/{id}",
         |Params((uuid, id)): Params<(String, String)>, request: Request| {
-            with_id(request, id, move |id| Action::CustomPivot(uuid, id))
+            with_id(request, id, Miss::NotFound, move |id| Action::CustomPivot(uuid, id))
         },
     );
     router.post(
@@ -123,13 +124,15 @@ pub(super) fn routes(router: &mut Router) {
     router.patch(
         "/custom-playlist/{uuid}/groups/{id}",
         |Params((uuid, id)): Params<(String, String)>, request: Request| {
-            with_id(request, id, move |id| Action::CustomGroupUpdate(uuid, id))
+            with_id(request, id, Miss::NotFound, move |id| {
+                Action::CustomGroupUpdate(uuid, id)
+            })
         },
     );
 
     router.get(
         "/channel/{id}/health",
-        |Params(id): Params<String>, request: Request| with_id(request, id, Action::Health),
+        |Params(id): Params<String>, request: Request| with_id(request, id, Miss::Thrown, Action::Health),
     );
     router.get(
         "/channel/playlist/{uuid}/health/{search}",
@@ -139,22 +142,28 @@ pub(super) fn routes(router: &mut Router) {
     );
     router.get(
         "/channel/{id}/availability",
-        |Params(id): Params<String>, request: Request| with_id(request, id, Action::Availability),
+        |Params(id): Params<String>, request: Request| with_id(request, id, Miss::Stream, Action::Availability),
     );
     router.post("/channel/check-availability", |request: Request| {
         guarded(request, Action::BatchAvailability)
     });
     router.post(
         "/channel/{id}/stability-test",
-        |Params(id): Params<String>, request: Request| with_id(request, id, Action::Stability),
+        |Params(id): Params<String>, request: Request| {
+            with_id(request, id, Miss::NotAllowed("GET, HEAD"), Action::Stability)
+        },
     );
     router.post(
         "/channel/{id}/failovers",
-        |Params(id): Params<String>, request: Request| with_id(request, id, Action::FailoversSet),
+        |Params(id): Params<String>, request: Request| {
+            with_id(request, id, Miss::NotAllowed("GET, HEAD"), Action::FailoversSet)
+        },
     );
     router.delete(
         "/channel/{id}/failovers",
-        |Params(id): Params<String>, request: Request| with_id(request, id, Action::FailoversClear),
+        |Params(id): Params<String>, request: Request| {
+            with_id(request, id, Miss::NotAllowed("GET, HEAD"), Action::FailoversClear)
+        },
     );
     router.post("/channel/bulk-set-failovers", |request: Request| {
         guarded(request, Action::FailoversBulkSet)
@@ -170,48 +179,101 @@ pub(super) fn routes(router: &mut Router) {
         guarded(request, Action::ProxyStreams)
     });
 
-    // The editor's 405 for the methods these paths don't take
-    router.get("/channel/check-availability", |request: Request| async move {
-        editor(&request)
-    });
-    router.get("/channel/{id}/stability-test", |request: Request| async move {
-        editor(&request)
-    });
-    router.get(
-        "/channel/{id}/failovers",
-        |request: Request| async move { editor(&request) },
-    );
-    router.get("/channel/bulk-set-failovers", |request: Request| async move {
-        editor(&request)
-    });
-    router.get("/channel/trigger-failover", |request: Request| async move {
-        editor(&request)
-    });
-    router.get("/custom-playlist/{uuid}/channels/{id}", |request: Request| async move {
-        editor(&request)
-    });
-    router.get("/custom-playlist/{uuid}/groups/{id}", |request: Request| async move {
-        editor(&request)
-    });
-    router.get("/group", |request: Request| async move { editor(&request) });
-    router.get("/group/{id}/move-channels", |request: Request| async move {
-        editor(&request)
-    });
-    router.get("/channel/toggle", |request: Request| async move { editor(&request) });
-    router.post("/proxy/status", |request: Request| async move { editor(&request) });
-    router.post(
-        "/proxy/streams/active",
-        |request: Request| async move { editor(&request) },
-    );
-    router.get(
-        "/channel/bulk-update",
-        |request: Request| async move { editor(&request) },
-    );
+    // A 405 for the methods these paths don't take
+    for (method, path, allowed) in METHOD_NOT_ALLOWED {
+        let answer = move |request: Request| async move { method_not_allowed(method, request.uri().path(), allowed) };
+        if *method == "GET" {
+            router.get(path, answer);
+        } else {
+            router.post(path, answer);
+        }
+    }
+    for path in STREAM_PATHS {
+        router.get(path, super::stream::direct_route);
+    }
+    for path in PATCHED_AS_ID {
+        router.patch(path, |request: Request| guarded(request, Action::Thrown));
+    }
+}
 
-    // The same paths' writes, not ported yet
+/// The paths a method doesn't take, and those it does, as `MethodNotAllowedHttpException`.
+const METHOD_NOT_ALLOWED: &[(&str, &str, &str)] = &[
+    // `PATCH channel/{id}` takes any id, so these paths take a PATCH too
+    ("GET", "/channel/check-availability", "POST, PATCH"),
+    ("GET", "/channel/bulk-set-failovers", "POST, PATCH"),
+    ("GET", "/channel/trigger-failover", "POST, PATCH"),
+    ("GET", "/channel/toggle", "POST, PATCH"),
+    ("GET", "/channel/bulk-update", "POST, PATCH"),
+    ("GET", "/custom-playlist/{uuid}/channels/{id}", "PATCH"),
+    ("GET", "/custom-playlist/{uuid}/groups/{id}", "PATCH"),
+    ("GET", "/group", "POST"),
+    ("POST", "/proxy/status", "GET, HEAD"),
+    ("POST", "/proxy/streams/active", "GET, HEAD"),
+];
+
+/// The routes registered only to answer as the editor's router does (a 405, the stream route
+/// or a thrown `int $id`), which aren't operations of the API docs: method and path.
+pub(super) fn routing_only() -> impl Iterator<Item = (&'static str, &'static str)> {
+    METHOD_NOT_ALLOWED
+        .iter()
+        .map(|(method, path, _)| (*method, *path))
+        .chain(STREAM_PATHS.iter().map(|path| ("GET", *path)))
+        .chain(PATCHED_AS_ID.iter().map(|path| ("PATCH", *path)))
+}
+
+/// GETs of a POST route's path that fall through to the `/{username}/{password}/{id}` stream
+/// route.
+const STREAM_PATHS: &[&str] = &[
+    "/channel/{id}/stability-test",
+    "/channel/{id}/failovers",
+    "/group/{id}/move-channels",
+];
+
+/// The channel paths `PATCH channel/{id}` takes as an id, which its `int $id` throws on.
+const PATCHED_AS_ID: &[&str] = &[
+    "/channel/get",
+    "/channel/toggle",
+    "/channel/bulk-update",
+    "/channel/check-availability",
+    "/channel/bulk-set-failovers",
+    "/channel/trigger-failover",
+];
+
+/// Laravel's 405: the method, the route and the methods it takes.
+fn method_not_allowed(method: &str, path: &str, allowed: &str) -> Response {
+    let mut response = super::xtream::pretty_json(
+        405,
+        &json!({
+            "message": format!(
+                "The {method} method is not supported for route {}. Supported methods: {allowed}.",
+                path.trim_start_matches('/')
+            ),
+        }),
+    );
+    if let Ok(value) = header::HeaderValue::from_str(allowed) {
+        response.headers_mut().insert(header::ALLOW, value);
+    }
+    response
+}
+
+/// The 404 of a path no route matches (the editor registers the proxy routes only while the
+/// proxy integration is on, and its `{id}`s take digits only).
+fn route_not_found(request: &Request) -> Response {
+    let path = request.uri().path().trim_start_matches('/');
+    super::xtream::pretty_json(
+        404,
+        &json!({ "message": format!("The route {path} could not be found.") }),
+    )
+}
+
+/// `auth:sanctum`'s 401.
+fn unauthenticated() -> Response {
+    php_json(401, &json!({ "message": "Unauthenticated." }))
 }
 
 enum Action {
+    /// A route whose controller throws: its 500, once the caller is authenticated.
+    Thrown,
     UserPlaylists,
     UserEpgs,
     Channels,
@@ -248,39 +310,37 @@ enum Action {
     ProxyStreams,
 }
 
-impl Action {
-    /// A write, whose JSON body is its input.
-    fn writes(&self) -> bool {
-        !matches!(
-            self,
-            Self::UserPlaylists
-                | Self::UserEpgs
-                | Self::Channels
-                | Self::Channel(_)
-                | Self::Groups
-                | Self::Group(_)
-                | Self::PlaylistStats(_)
-                | Self::CustomChannels(_)
-                | Self::CustomGroups(_)
-                | Self::Health(_)
-                | Self::HealthSearch(..)
-                | Self::Availability(_)
-                | Self::ProxyStatus
-                | Self::ProxyStreams
-        )
-    }
+/// A `{id}` constrained to `[0-9]+`; anything else matches no route of the group.
+/// What the editor does with an `{id}` that isn't digits.
+enum Miss {
+    /// No route matches the path.
+    NotFound,
+    /// Another route takes the path with these methods.
+    NotAllowed(&'static str),
+    /// The route takes it (no `[0-9]+` constraint) and its `int $id` throws.
+    Thrown,
+    /// A GET falls through to the `/{username}/{password}/{id}` stream route.
+    Stream,
 }
 
-/// A `{id}` constrained to `[0-9]+`; anything else matches no route of the group.
-async fn with_id(request: Request, id: String, action: impl FnOnce(i64) -> Action) -> laravel::Result<Response> {
-    match id
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| id.parse::<i64>().ok())
-        .flatten()
-    {
+async fn with_id(
+    request: Request,
+    id: String,
+    miss: Miss,
+    action: impl FnOnce(i64) -> Action,
+) -> laravel::Result<Response> {
+    let digits = id.bytes().all(|byte| byte.is_ascii_digit());
+    match digits.then(|| id.parse::<i64>().ok()).flatten() {
         Some(id) => guarded(request, action(id)).await,
-        None => Ok(editor(&request)),
+        None => match miss {
+            Miss::NotFound => Ok(route_not_found(&request)),
+            Miss::NotAllowed(allowed) => {
+                let path = request.uri().path().to_owned();
+                Ok(method_not_allowed(request.method().as_str(), &path, allowed))
+            }
+            Miss::Thrown => guarded(request, Action::Thrown).await,
+            Miss::Stream => super::stream::direct_route(request).await,
+        },
     }
 }
 
@@ -294,43 +354,31 @@ struct Call<'a> {
     now: Timestamp,
 }
 
-/// `auth:sanctum` (`Laravel\Sanctum\Guard`), then the controller action.
+/// `auth:sanctum` (`Laravel\Sanctum\Guard`), then the controller action. The `web` guard comes
+/// first, which with `AUTO_LOGIN` is the auto-login user; else the bearer token's.
 async fn guarded(request: Request, action: Action) -> laravel::Result<Response> {
-    let unrouted = matches!(action, Action::ProxyStatus | Action::ProxyStreams)
-        && !crate::xtream::features::proxy_integration_enabled();
-    if unrouted || editor_may_know_caller(&request, action.writes()) {
-        return Ok(editor(&request));
-    }
-    let Some(plain_text) = super::dispatcharr::bearer_token(&request) else {
-        return Ok(editor(&request));
-    };
-    // `isValidBearerToken()`: an `{id}|{secret}` token's id is digits
-    if let Some((id, _)) = plain_text.split_once('|')
-        && !id.bytes().all(|byte| byte.is_ascii_digit())
+    if matches!(action, Action::ProxyStatus | Action::ProxyStreams)
+        && !crate::xtream::features::proxy_integration_enabled()
     {
-        return Ok(editor(&request));
+        return Ok(route_not_found(&request));
     }
-    let Lookup::Found(token) = sanctum::find_token(&plain_text).await? else {
-        return Ok(editor(&request));
-    };
     let settings = GeneralSettings::load().await?;
     let timezone = settings.timezone();
     let now = app_time::instant();
-    let wall_clock = app_time::wall_clock(now, &timezone);
-    if token.expired(wall_clock) {
-        return Ok(editor(&request));
-    }
-    token.touch(wall_clock).await?;
+    let Some(user_id) = caller(&request, &timezone, now).await? else {
+        return Ok(unauthenticated());
+    };
 
     let call = Call {
         request: &request,
         input: super::xtream::input(&request),
-        user_id: token.user_id,
+        user_id,
         settings,
         timezone,
         now,
     };
     match action {
+        Action::Thrown => Ok(server_error()),
         Action::UserPlaylists => user_playlists(&call).await,
         Action::UserEpgs => user_epgs(&call).await,
         Action::Channels => channel_index(&call).await,
@@ -368,34 +416,32 @@ async fn guarded(request: Request, action: Action) -> laravel::Result<Response> 
     }
 }
 
-/// Requests the editor answers differently than a token alone would: `AUTO_LOGIN` signs every
-/// request in and a cookie may carry a panel session (the `web` guard wins over the token),
-/// `HandleCors` answers an `Origin`, and a body would join the query string as input (a
-/// write reads only a JSON body, with no query string).
-fn editor_may_know_caller(request: &Request, writes: bool) -> bool {
-    let auto_login = crate::config::editor()
-        .auto_login
-        .as_deref()
-        .is_some_and(crate::xtream::features::php_env_truthy);
-    let headers = request.headers();
-    auto_login
-        || headers.contains_key(header::COOKIE)
-        || headers.contains_key(header::ORIGIN)
-        || if writes {
-            !writes::readable(request)
-        } else {
-            request.content().is_some_and(|body| !body.is_empty())
-        }
-}
-
-/// A query value the validator and `TrimStrings` / `ConvertEmptyStringsToNull` leave as it
-/// came: `Ok(None)` when absent, `Err` for arrays, blank or padded text (the editor's).
-fn param<'a>(input: &'a Input, key: &str) -> Result<Option<&'a str>, ()> {
-    match input.get(key) {
-        None => Ok(None),
-        Some(Value::String(text)) if !text.is_empty() && trimmed(text) == text => Ok(Some(text)),
-        Some(_) => Err(()),
+/// The user the request acts as: the auto-login user with `AUTO_LOGIN`, else the owner of a
+/// valid, unexpired bearer token (touched as used).
+async fn caller(request: &Request, timezone: &TimeZone, now: Timestamp) -> laravel::Result<Option<i64>> {
+    if crate::config::auto_login()
+        && let Some(user) = crate::http::handlers::ui::account::auth::auto_login_user().await?
+    {
+        return Ok(Some(user.id));
     }
+    let Some(plain_text) = super::dispatcharr::bearer_token(request) else {
+        return Ok(None);
+    };
+    // `isValidBearerToken()`: an `{id}|{secret}` token's id is digits
+    if let Some((id, _)) = plain_text.split_once('|')
+        && !id.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Ok(None);
+    }
+    let Lookup::Found(token) = sanctum::find_token(&plain_text).await? else {
+        return Ok(None);
+    };
+    let wall_clock = app_time::wall_clock(now, timezone);
+    if token.expired(wall_clock) {
+        return Ok(None);
+    }
+    token.touch(wall_clock).await?;
+    Ok(Some(token.user_id))
 }
 
 /// `TrimStrings`' pattern: whitespace and the zero-width marks at either end.
@@ -599,10 +645,7 @@ async fn user_playlists(call: &Call<'_>) -> laravel::Result<Response> {
                 continue;
             };
             let target = match kind {
-                Kind::Alias => match alias_target(&playlist).await? {
-                    Some(target) => Some(target),
-                    None => return Ok(editor(call.request)),
-                },
+                Kind::Alias => alias_target(&playlist).await?,
                 _ => None,
             };
             let mut summary = Map::new();
@@ -772,17 +815,33 @@ impl ChannelFilters {
 async fn channel_index(call: &Call<'_>) -> laravel::Result<Response> {
     match channel_index_response(call).await {
         Ok(response) => Ok(response),
-        Err(Refused::Editor) => Ok(editor(call.request)),
+        Err(Refused::Editor) => Ok(server_error()),
         Err(Refused::Error(error)) => Err(error),
     }
 }
 
 /// Why an action can't answer.
 enum Refused {
-    /// The editor answers (validation, or a path PHP throws on).
+    /// A path the editor throws on: its 500.
     Editor,
     Error(laravel::Error),
 }
+
+/// The editor's 500 for an exception, as JSON.
+fn server_error() -> Response {
+    super::xtream::pretty_json(500, &json!({ "message": "Server Error" }))
+}
+
+/// `$request->validate()` of the action's rules: the input as they read it, or the 422.
+macro_rules! validated {
+    ($call:expr, $rules:expr) => {
+        match rules::check($call.input.all(), $rules, $call.user_id).await? {
+            Ok(input) => input,
+            Err(response) => return Ok(response),
+        }
+    };
+}
+pub(super) use validated;
 
 impl<E: Into<laravel::Error>> From<E> for Refused {
     fn from(error: E) -> Self {
@@ -791,33 +850,33 @@ impl<E: Into<laravel::Error>> From<E> for Refused {
 }
 
 async fn channel_index_response(call: &Call<'_>) -> Result<Response, Refused> {
-    let input = &call.input;
-    let read = |key: &str| param(input, key).map_err(|()| Refused::Editor);
-    let ranged = |key: &str, min: i64, max: Option<i64>| -> Result<Option<i64>, Refused> {
-        match read(key)? {
-            None => Ok(None),
-            Some(text) => match integer(text) {
-                Some(number) if number >= min && max.is_none_or(|max| number <= max) => Ok(Some(number)),
-                _ => Err(Refused::Editor),
-            },
-        }
-    };
-    let limit = ranged("limit", 1, Some(1000))?.unwrap_or(50);
-    let offset = ranged("offset", 0, None)?.unwrap_or(0);
-    let group_id = ranged("group_id", i64::MIN, None)?;
-    let search = read("search")?;
-    if search.is_some_and(|search| search.chars().count() > 255) {
-        return Err(Refused::Editor);
-    }
-    let sort = read("sort")?.unwrap_or("id");
-    if !matches!(sort, "id" | "title" | "name" | "channel" | "created_at") {
-        return Err(Refused::Editor);
-    }
-    let order = match read("order")? {
-        None | Some("asc") => "ASC",
+    let input = validated!(
+        call,
+        &[
+            ("limit", "sometimes|integer|min:1|max:1000"),
+            ("offset", "sometimes|integer|min:0"),
+            ("enabled", "sometimes"),
+            ("playlist_uuid", "sometimes|string"),
+            ("group_id", "sometimes|integer"),
+            ("is_vod", "sometimes"),
+            ("search", "sometimes|string|max:255"),
+            ("sort", "sometimes|string|in:id,title,name,channel,created_at"),
+            ("order", "sometimes|string|in:asc,desc"),
+        ]
+    );
+    let number = |key: &str| input.get(key).and_then(Value::as_i64);
+    // `$request->get()`: an unvalidated value as text, as `filter_var()` reads it
+    let text = |key: &str| input.get(key).map(php::to_string);
+    let limit = number("limit").unwrap_or(50);
+    let offset = number("offset").unwrap_or(0);
+    let group_id = number("group_id");
+    let search = input.get("search").and_then(Value::as_str);
+    let sort = input.get("sort").and_then(Value::as_str).unwrap_or("id");
+    let order = match input.get("order").and_then(Value::as_str) {
         Some("desc") => "DESC",
-        Some(_) => return Err(Refused::Editor),
+        _ => "ASC",
     };
+    let read = |key: &str| -> Result<Option<&str>, Refused> { Ok(input.get(key).and_then(Value::as_str)) };
     let playlist = match read("playlist_uuid")? {
         Some(uuid) => output::resolve(uuid)
             .await?
@@ -825,10 +884,10 @@ async fn channel_index_response(call: &Call<'_>) -> Result<Response, Refused> {
         None => None,
     };
     let filters = ChannelFilters {
-        enabled: read("enabled")?.map(boolean),
+        enabled: text("enabled").as_deref().map(boolean),
         playlist,
         group_id,
-        is_vod: read("is_vod")?.map(boolean),
+        is_vod: text("is_vod").as_deref().map(boolean),
         search: search.map(str::to_owned),
     };
 
@@ -1014,7 +1073,7 @@ async fn channel_resource(
 async fn channel_show(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
     match channel_show_response(call, id).await {
         Ok(response) => Ok(response),
-        Err(Refused::Editor) => Ok(editor(call.request)),
+        Err(Refused::Editor) => Ok(server_error()),
         Err(Refused::Error(error)) => Err(error),
     }
 }
@@ -1233,16 +1292,15 @@ async fn group_playlists(ids: Vec<i64>) -> laravel::Result<HashMap<i64, Value>> 
 
 /// `GroupController::index()` (`GroupSummaryResource`).
 async fn group_index(call: &Call<'_>) -> laravel::Result<Response> {
-    let (Ok(uuid), Ok(with_channels)) = (param(&call.input, "playlist_uuid"), param(&call.input, "with_channels"))
-    else {
-        return Ok(editor(call.request));
-    };
-    // The `boolean` rule, then `filter_var()`
-    let with_channels = match with_channels {
-        None | Some("1") => true,
-        Some("0") => false,
-        Some(_) => return Ok(editor(call.request)),
-    };
+    let input = validated!(
+        call,
+        &[
+            ("playlist_uuid", "sometimes|string"),
+            ("with_channels", "sometimes|boolean")
+        ]
+    );
+    let uuid = input.get("playlist_uuid").and_then(Value::as_str);
+    let with_channels = input.get("with_channels").and_then(Value::as_bool).unwrap_or(true);
     let playlist_id = match uuid {
         Some(uuid) => output::resolve(uuid).await?.map(|playlist| playlist.id),
         None => None,
@@ -1394,14 +1452,14 @@ struct PlaylistSync {
     url: Option<String>,
 }
 
-/// `PlaylistController::stats()`, for a standard playlist (the other kinds' relations are
-/// the editor's).
+/// `PlaylistController::stats()`.
 async fn playlist_stats(call: &Call<'_>, uuid: &str) -> laravel::Result<Response> {
     let Some(playlist) = output::resolve(uuid).await? else {
         return Ok(not_found("Playlist not found"));
     };
     if playlist.kind != Kind::Standard {
-        return Ok(editor(call.request));
+        // `channels()` adds its pivot or through key to the aggregate, which Postgres refuses
+        return Ok(server_error());
     }
     // The editor's `selectRaw()` sums: the builder has no conditional aggregates
     let stats = db::table("channels")
@@ -1463,7 +1521,7 @@ async fn playlist_stats(call: &Call<'_>, uuid: &str) -> laravel::Result<Response
         .first::<PlaylistSync>()
         .await?
     else {
-        return Ok(editor(call.request));
+        return Ok(not_found("Playlist not found"));
     };
     // `isProcessing()`: any `true` among the decoded flags
     let is_processing = match row.processing {
@@ -1548,14 +1606,8 @@ async fn custom_channels(call: &Call<'_>, uuid: &str) -> laravel::Result<Respons
         Ok(playlist) => playlist,
         Err(response) => return Ok(response),
     };
-    let per_page = match param(&call.input, "per_page") {
-        Ok(None) => 50,
-        Ok(Some(text)) => match integer(text) {
-            Some(number) if (1..=200).contains(&number) => number,
-            _ => return Ok(editor(call.request)),
-        },
-        Err(()) => return Ok(editor(call.request)),
-    };
+    let input = validated!(call, &[("per_page", "sometimes|integer|min:1|max:200")]);
+    let per_page = input.get("per_page").and_then(Value::as_i64).unwrap_or(50);
     // `Paginator::resolveCurrentPage()`: a valid integer of at least 1, else 1
     let page = match call.input.get("page") {
         Some(Value::String(text)) => integer(trimmed(text)).filter(|page| *page >= 1).unwrap_or(1),

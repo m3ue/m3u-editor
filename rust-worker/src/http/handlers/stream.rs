@@ -54,6 +54,19 @@ pub(super) fn routes(router: &mut Router) {
     );
 }
 
+/// The `/{username}/{password}/{stream}` route for a path another route's method left to it.
+pub(super) async fn direct_route(request: Request) -> laravel::Result<Response> {
+    let segments: Vec<String> = request
+        .uri()
+        .path()
+        .trim_matches('/')
+        .split('/')
+        .map(str::to_owned)
+        .collect();
+    let [username, password, stream] = <[String; 3]>::try_from(segments).unwrap_or_default();
+    entry(request, (username, password, stream), Kind_::Direct).await
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind_ {
     Live,
