@@ -641,8 +641,17 @@ async fn viewer(
         return Ok(Some((user.name, password)));
     }
     let text = |key: &str| input.get(key).filter(|value| php::truthy(value)).map(php::to_string);
-    let (Some(username), Some(password)) = (text("username"), text("password")) else {
-        return Ok(None);
+    let (username, password) = match (text("username"), text("password")) {
+        (Some(username), Some(password)) => (username, password),
+        // The playlist viewer's guide: the login its session signed in to this playlist with
+        _ => match request
+            .session()
+            .ok()
+            .and_then(|session| crate::http::handlers::ui::guest::session::credentials(session, &playlist.uuid))
+        {
+            Some(credentials) => credentials,
+            None => return Ok(None),
+        },
     };
     let login = crate::xtream::login::credentials(&username, &password, app_time::wall_clock(now, timezone)).await?;
     Ok(login

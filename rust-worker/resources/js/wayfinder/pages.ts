@@ -351,6 +351,26 @@ export type GroupSummary = { id: number, name: string, kind: string, playlist: s
 diff: Array<DiffBadge>, tmdb_params: Array<[string, string]>, };
 
 /**
+ * A navigation entry (the panel's top navigation), with its count badge.
+ */
+export type GuestNav = { 
+/**
+ * `live`, `vod`, `series`, `dvr`, `dvr-rules`, `browse-shows`, `request-content` or
+ * `aiostreams`: the page's slug, which picks its icon.
+ */
+key: string, label: string, href: string, badge: string | null, };
+
+/**
+ * The guest layout's header: the playlist and the pages the login reaches.
+ */
+export type GuestShell = { uuid: string, name: string, signed_in: boolean, nav: Array<GuestNav>, };
+
+/**
+ * What the guide viewer reads: the playlist's guide, playable with the session's login.
+ */
+export type GuestViewer = { api_url: string, groups_api_url: string | null, channel_url: string | null, };
+
+/**
  * A section of the report (Filament's `Section`).
  */
 export type HealthSection = { title: string, description: string | null, icon: Icon, collapsed: boolean, details: Array<Detail>, };
@@ -1216,6 +1236,15 @@ export type GroupsIndex = {
     table: Table;
 };
 
+/** Live TV (`GuestDashboard`): the sign-in form, else the playlist's guide. */
+export type GuestLive = {
+    shell: GuestShell;
+    /** The guide, once signed in. */
+    viewer: GuestViewer | null;
+    /** The username the session last signed in with, to fill the form. */
+    username: string;
+};
+
 /** The props of the page `log-viewer/Index`. */
 export type LogViewerIndex = {
     actions: Array<Action>;
@@ -1673,6 +1702,7 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'guest/Live': GuestLive;
     'log-viewer/Index': LogViewerIndex;
     'media-server-integrations/Browse': MediaServerIntegrationsBrowse;
     'media-server-integrations/Edit': MediaServerIntegrationsEdit;
