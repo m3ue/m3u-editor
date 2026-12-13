@@ -192,7 +192,8 @@ async fn a_bouquet_is_created_edited_cleaned_up_and_deleted(app: Application) ->
         .assert_inertia()
         .component("bouquets/Index")
         .has_count("table.rows", 1)
-        .equals("table.rows.0.cells.selection_counts", "1 / 1 / 0");
+        .equals("table.rows.0.cells.selection_counts", "1 / 1 / 0")
+        .equals("table.rows.0.actions", serde_json::json!(["delete", "edit", "clean_up"]));
     app.get("/aliases/bouquets")
         .acting_as(&bob)
         .await

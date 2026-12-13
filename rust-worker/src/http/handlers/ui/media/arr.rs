@@ -226,7 +226,8 @@ pub async fn index(
         poll: None,
         filters,
         empty: lang::get("No Sonarr or Radarr integrations"),
-    };
+    }
+    .offer_every_row_action();
     Ok(Index { table }.render())
 }
 

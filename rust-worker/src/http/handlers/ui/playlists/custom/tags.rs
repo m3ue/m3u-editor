@@ -122,7 +122,8 @@ pub(super) async fn table(playlist: &CombinedPlaylist, kind: TagKind, query: &Ta
             },
             &[],
         ),
-    })
+    }
+    .offer_every_row_action())
 }
 
 /// The tag count of a tab's badge.

@@ -201,7 +201,8 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
         poll: None,
         filters: Vec::new(),
         empty: lang::trans("No playlists", &[]),
-    })
+    }
+    .offer_every_row_action())
 }
 
 /// The pivot toggles a form sends (`contentTypeToggles()`' defaults when one isn't).

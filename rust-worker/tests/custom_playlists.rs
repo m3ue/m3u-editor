@@ -233,7 +233,9 @@ async fn pooled_sources_hold_the_proxy_on(app: Application) -> laravel::Result<(
         .assert_inertia()
         .component("custom-playlists/Index")
         .equals("table.rows.0.cells.live_channels_count", 1)
-        .equals("table.rows.0.cells.enable_proxy", true);
+        .equals("table.rows.0.cells.enable_proxy", true)
+        .equals("table.rows.0.actions.8", "edit")
+        .equals("table.rows.0.actions.9", "view");
     // Switched on quietly as the list draws it
     let proxy: bool = db::table("custom_playlists")
         .filter(col("id").eq(id))

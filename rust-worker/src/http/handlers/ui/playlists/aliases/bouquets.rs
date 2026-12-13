@@ -287,7 +287,8 @@ pub async fn index(
         poll: None,
         filters: Vec::new(),
         empty: lang::trans("No bouquets", &[]),
-    };
+    }
+    .offer_every_row_action();
     Ok(Index { table }.render())
 }
 

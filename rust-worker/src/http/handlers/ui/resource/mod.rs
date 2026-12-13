@@ -55,6 +55,23 @@ pub struct Table {
     pub active_tab: Option<String>,
 }
 
+impl Table {
+    /// Every row offers all of the table's row actions (each of a menu's too), for a list whose
+    /// rows don't differ in what they offer.
+    pub fn offer_every_row_action(mut self) -> Self {
+        let names: Vec<String> = self
+            .row_actions
+            .iter()
+            .flat_map(|action| std::iter::once(action).chain(action.children.iter()))
+            .map(|action| action.name.clone())
+            .collect();
+        for row in &mut self.rows {
+            row.actions = names.clone();
+        }
+        self
+    }
+}
+
 /// One of a table's tabs, with how many rows it holds.
 #[typescript]
 #[derive(Clone, Debug, Serialize)]
