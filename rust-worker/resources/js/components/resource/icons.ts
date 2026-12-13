@@ -23,7 +23,7 @@ import {
     Database,
     DatabaseBackup,
     Download,
-    Ellipsis,
+    EllipsisVertical,
     Eraser,
     ExternalLink,
     Eye,
@@ -115,7 +115,8 @@ export const icons: Record<Icon, LucideIcon> = {
     database: Database,
     'database-backup': DatabaseBackup,
     download: Download,
-    ellipsis: Ellipsis,
+    // Every three-dot menu uses the vertical dots
+    ellipsis: EllipsisVertical,
     eraser: Eraser,
     'external-link': ExternalLink,
     eye: Eye,

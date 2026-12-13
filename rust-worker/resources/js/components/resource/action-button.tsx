@@ -174,9 +174,7 @@ export function ActionDialog({
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent
-                className={cn('max-h-[calc(100svh-2rem)] overflow-x-hidden overflow-y-auto', dialogWidth(action))}
-            >
+            <DialogContent scrollBody className={cn('max-h-[calc(100svh-2rem)]', dialogWidth(action))}>
                 <form onSubmit={submit} className="grid gap-6">
                     <DialogHeader>
                         <DialogTitle>{__(action.confirm?.title ?? action.label)}</DialogTitle>

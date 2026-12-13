@@ -168,4 +168,13 @@
         scrollbar-width: thin;
         scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
     }
+    /* A dialog's scrolling content hides its scrollbar, which would cut across its rounded edge */
+    [data-slot='dialog-content'],
+    [data-slot='dialog-body'] {
+        scrollbar-width: none;
+    }
+    [data-slot='dialog-content']::-webkit-scrollbar,
+    [data-slot='dialog-body']::-webkit-scrollbar {
+        display: none;
+    }
 }

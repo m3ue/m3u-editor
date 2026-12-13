@@ -63,7 +63,7 @@ export function PreviewButton({
                 {__(label)}
             </Button>
             <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+                <DialogContent scrollBody className="max-h-[85vh] sm:max-w-2xl">
                     <DialogHeader>
                         <DialogTitle>{panel?.heading ?? __(label)}</DialogTitle>
                     </DialogHeader>
