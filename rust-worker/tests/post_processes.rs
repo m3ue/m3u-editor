@@ -114,7 +114,9 @@ async fn a_post_process_is_created_assigned_and_deleted(app: Application) -> lar
         .assert_inertia()
         .component("post-processes/Index")
         .equals("table.rows.0.cells.name", "Hook")
-        .equals("table.rows.0.cells.processes_count", 0);
+        .equals("table.rows.0.cells.processes_count", 0)
+        .equals("table.rows.0.actions.0", "edit")
+        .equals("table.rows.0.actions.1", "delete");
     app.get("/post-processes")
         .acting_as(&eve)
         .await

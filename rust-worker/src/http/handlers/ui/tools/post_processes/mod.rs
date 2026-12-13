@@ -113,7 +113,7 @@ pub async fn index(
                 .cell("processes_count", counts.get(&process.id).copied().unwrap_or(0))
                 .cell("created_at", date(process.created_at, &date_format))
                 .cell("updated_at", date(process.updated_at, &date_format))
-                .actions(&["menu"])
+                .actions(&["edit", "delete"])
         })
         .collect();
     let table = Table {

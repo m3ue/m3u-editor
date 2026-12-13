@@ -114,10 +114,14 @@ function usePolling(table: Table) {
 /** The row action a click on the row runs: the table's, else the row's view page, else its edit. */
 function recordAction(table: Table, row: Row): Action | undefined {
     const names = table.record_action ? [table.record_action] : ['view', 'edit'];
+    // An action inside a menu counts too (the row names its menu's actions)
+    const actions = table.row_actions.flatMap((action) => {
+        const drawn = forRow(row, action);
+        return [drawn, ...drawn.children.map((child) => forRow(row, child))];
+    });
     return names
         .filter((name) => row.actions.includes(name))
-        .map((name) => table.row_actions.find((action) => action.name === name))
-        .map((action) => action && forRow(row, action))
+        .map((name) => actions.find((action) => action.name === name))
         .find((action) => action !== undefined);
 }
 

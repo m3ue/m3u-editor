@@ -417,7 +417,8 @@ pub async fn index(
                 Some(error) if recording.status == "failed" => row.tooltip("status", error),
                 _ => row,
             };
-            row.actions(&["menu"]).action(menu(&recording.offered()))
+            let offered = recording.offered();
+            row.actions(&offered).action(menu(&offered))
         })
         .collect();
 
