@@ -4465,12 +4465,6 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->url(fn ($record) => PlaylistFacade::getUrls($record)['hdhr'])
                     ->openUrlInNewTab()
                     ->hidden(fn ($record): bool => $record->is_network_playlist || $record->source_type === PlaylistSourceType::AIOStreams),
-                Action::make('Public URL')
-                    ->label(__('Public URL'))
-                    ->icon('heroicon-o-arrow-top-right-on-square')
-                    ->url(fn ($record) => '/playlist/v/'.$record->uuid)
-                    ->openUrlInNewTab()
-                    ->hidden(fn ($record): bool => $record->source_type === PlaylistSourceType::AIOStreams),
             ]),
 
             // -- MediaFlow Proxy --

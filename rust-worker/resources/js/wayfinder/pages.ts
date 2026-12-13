@@ -383,37 +383,6 @@ export type GroupSummary = { id: number, name: string, kind: string, playlist: s
  */
 diff: Array<DiffBadge>, tmdb_params: Array<[string, string]>, };
 
-export type GuestBack = { label: string, href: string, };
-
-/**
- * A navigation entry (the panel's top navigation), with its count badge.
- */
-export type GuestNav = { 
-/**
- * `live`, `vod`, `series`, `dvr`, `dvr-rules`, `browse-shows`, `request-content` or
- * `aiostreams`: the page's slug, which picks its icon.
- */
-key: string, label: string, href: string, badge: string | null, };
-
-/**
- * A rule of the scheduled series widget (`GuestScheduledSeriesWidget`).
- */
-export type GuestSeriesRule = { title: string, 
-/**
- * The channel's title, "From original source" or "Any channel".
- */
-channel: string, priority: number, };
-
-/**
- * The guest layout's header: the playlist and the pages the login reaches.
- */
-export type GuestShell = { uuid: string, name: string, signed_in: boolean, nav: Array<GuestNav>, };
-
-/**
- * What the guide viewer reads: the playlist's guide, playable with the session's login.
- */
-export type GuestViewer = { api_url: string, groups_api_url: string | null, channel_url: string | null, };
-
 /**
  * A section of the report (Filament's `Section`).
  */
@@ -1262,98 +1231,6 @@ export type GroupsIndex = {
     table: Table;
 };
 
-/**
- * Actor Filmography (`GuestActorFilmography`): the actor's credits the playlist has, each
- * opening its VOD or Series page here.
- */
-export type GuestActorFilmography = {
-    shell: GuestShell;
-    title: string;
-    name: string;
-    person: Person | null;
-    filmography: Array<Credit>;
-};
-
-/** The props of the page `guest/AioStreams`. */
-export type GuestAioStreams = {
-    shell: GuestShell;
-    catalogs: Array<BrowseCatalog>;
-    max_items: number;
-    max_series_with_latest_season: number;
-};
-
-/**
- * Browse Shows (`GuestBrowseShows`): the main UI's page over the playlist's own DVR setting,
- * its rules made for the session.
- */
-export type GuestBrowseShows = {
-    shell: GuestShell;
-    browse: BrowseState;
-};
-
-/** A recording's page (`ViewGuestDvrRecording`). */
-export type GuestDetails = {
-    shell: GuestShell;
-    title: string;
-    back: GuestBack;
-    actions: Array<Action>;
-    details: Array<Detail>;
-};
-
-/** DVR (`ListGuestDvrRecordings`): the session's recordings, below its scheduled series. */
-export type GuestDvr = {
-    shell: GuestShell;
-    table: Table;
-    series_rules: Array<GuestSeriesRule>;
-};
-
-/** A guest list page (`ListVod`, `ListSeries`, `ListGuestDvrRules`). */
-export type GuestList = {
-    shell: GuestShell;
-    title: string;
-    table: Table;
-};
-
-/** Live TV (`GuestDashboard`): the sign-in form, else the playlist's guide. */
-export type GuestLive = {
-    shell: GuestShell;
-    /** The guide, once signed in. */
-    viewer: GuestViewer | null;
-    /** The username the session last signed in with, to fill the form. */
-    username: string;
-};
-
-/** The props of the page `guest/RequestContent`. */
-export type GuestRequestContent = {
-    shell: GuestShell;
-    /** The playlist the requests add to, for the section's description. */
-    playlist: string;
-    /** How many servers the search covers. */
-    servers: number;
-    /** Whether TMDB is set up, so the page browses its titles before a search. */
-    tmdb: boolean;
-    /** Whether the login is a Playlist Auth's, which lists its own requests. */
-    tracks_requests: boolean;
-};
-
-/** A rule's create and edit page (the panel's slide-overs). */
-export type GuestRuleForm = {
-    shell: GuestShell;
-    title: string;
-    back: GuestBack;
-    actions: Array<Action>;
-    form: Form;
-};
-
-/** A guest view page (`ViewVod`, `ViewSeries`): the main UI's hero, with Back. */
-export type GuestShow = {
-    shell: GuestShell;
-    title: string;
-    back: GuestBack;
-    media: MediaDetail;
-    seasons: Array<SeasonView>;
-};
-
 /** The props of the page `log-viewer/Index`. */
 export type LogViewerIndex = {
     actions: Array<Action>;
@@ -1811,16 +1688,6 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
-    'guest/ActorFilmography': GuestActorFilmography;
-    'guest/AioStreams': GuestAioStreams;
-    'guest/BrowseShows': GuestBrowseShows;
-    'guest/Details': GuestDetails;
-    'guest/Dvr': GuestDvr;
-    'guest/List': GuestList;
-    'guest/Live': GuestLive;
-    'guest/RequestContent': GuestRequestContent;
-    'guest/RuleForm': GuestRuleForm;
-    'guest/Show': GuestShow;
     'log-viewer/Index': LogViewerIndex;
     'media-server-integrations/Browse': MediaServerIntegrationsBrowse;
     'media-server-integrations/Edit': MediaServerIntegrationsEdit;

@@ -26,6 +26,13 @@ pub(super) fn routes(router: &mut Router) {
         "/s/{key}/{*path}",
         |Params((key, path)): Params<(String, String)>, request: Request| short_url(request, key, Some(path)),
     );
+    // The old playlist viewer (the guest panel) gave way to the M3U TV web app
+    router.get("/playlist/v/{uuid}", |_: Params<String>| async {
+        Redirect::to("/m3u-tv/")
+    });
+    router.get("/playlist/v/{uuid}/{*path}", |_: Params<(String, String)>| async {
+        Redirect::to("/m3u-tv/")
+    });
     router.get("/m3u-tv", |request: Request| web_app(request, String::new()));
     router.get("/m3u-tv/{*path}", |Params(path): Params<String>, request: Request| {
         web_app(request, path)

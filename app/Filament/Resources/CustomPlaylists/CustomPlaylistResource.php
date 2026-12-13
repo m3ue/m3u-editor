@@ -187,11 +187,6 @@ class CustomPlaylistResource extends Resource implements CopilotResource
                         ->icon('heroicon-o-arrow-top-right-on-square')
                         ->url(fn ($record) => PlaylistFacade::getUrls($record)['hdhr'])
                         ->openUrlInNewTab(),
-                    Action::make('Public URL')
-                        ->label(__('Public URL'))
-                        ->icon('heroicon-o-arrow-top-right-on-square')
-                        ->url(fn ($record) => '/playlist/v/'.$record->uuid)
-                        ->openUrlInNewTab(),
                     Action::make('Duplicate')
                         ->label(__('Duplicate'))
                         ->schema([

@@ -63,16 +63,6 @@ pub struct PersonQuery {
     playlist_id: Option<i64>,
 }
 
-impl PersonQuery {
-    pub(in crate::http::handlers::ui) fn person_id(&self) -> Option<i64> {
-        self.person_id
-    }
-
-    pub(in crate::http::handlers::ui) fn name(&self) -> &str {
-        self.name.as_deref().unwrap_or_default()
-    }
-}
-
 /// `filmographyPlaylistId()`: the playlist to scope to, if the user may (admins any, others
 /// their own).
 async fn scoped_playlist(user: &User, playlist_id: Option<i64>) -> laravel::Result<Option<i64>> {

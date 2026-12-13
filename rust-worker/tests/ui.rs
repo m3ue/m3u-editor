@@ -327,3 +327,15 @@ async fn user_named(email: &str) -> laravel::Result<i64> {
         )
         .await
 }
+
+#[laravel::test]
+async fn the_old_playlist_viewer_sends_viewers_to_m3u_tv(app: Application) -> laravel::Result<()> {
+    let uuid = laravel::str::uuid().to_string();
+    app.get(format!("/playlist/v/{uuid}"))
+        .await
+        .assert_redirect_to("/m3u-tv/");
+    app.get(format!("/playlist/v/{uuid}/vod/12"))
+        .await
+        .assert_redirect_to("/m3u-tv/");
+    Ok(())
+}

@@ -176,8 +176,7 @@ pub async fn index(
             .description("series_count", enabled(enabled_series))
             .cell("enable_proxy", proxy)
             .cell("created_at", formatted(playlist.created_at))
-            .cell("updated_at", formatted(playlist.updated_at))
-            .url("public_url", format!("/playlist/v/{}", playlist.uuid));
+            .cell("updated_at", formatted(playlist.updated_at));
         if pooled {
             row = row
                 .disable("enable_proxy")
@@ -241,7 +240,6 @@ pub async fn index(
                     .icon(Icon::Download),
                     Action::link("hdhr", "HDHomeRun URL", "/custom-playlists/{key}/links/hdhr")
                         .icon(Icon::ExternalLink),
-                    Action::link("public_url", "Public URL", "/playlist/v/{key}").icon(Icon::Globe),
                     Action::post("duplicate", "Duplicate", "/custom-playlists/{key}/duplicate")
                         .icon(Icon::Copy)
                         .confirm(

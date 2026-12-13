@@ -301,8 +301,7 @@ async fn row(
         .cell("exp_date", expiry(playlist, timezone))
         .cell("created_at", formatted(playlist.created_at))
         .cell("updated_at", formatted(playlist.updated_at))
-        .value("name", playlist.name.clone())
-        .url("public_url", format!("/playlist/v/{}", playlist.uuid));
+        .value("name", playlist.name.clone());
     if let Some(active) = provider_active {
         row = row.description("user_info", active);
     }
@@ -348,7 +347,6 @@ fn offered_actions(playlist: &Playlist) -> Vec<&'static str> {
         ("download_epg", !aiostreams),
         ("download_epg_gzip", !aiostreams),
         ("hdhr", !network && !aiostreams),
-        ("public_url", !aiostreams),
         ("duplicate", standard),
         ("copy_changes", standard),
         ("migrate_provider", standard),
@@ -510,7 +508,6 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
             )
             .icon(Icon::Download),
             Action::link("hdhr", "HDHomeRun URL", "/playlists/{key}/links/hdhr").icon(Icon::ExternalLink),
-            Action::link("public_url", "Public URL", "/playlist/v/{key}").icon(Icon::Globe),
         ],
     );
     let management = Action::section(

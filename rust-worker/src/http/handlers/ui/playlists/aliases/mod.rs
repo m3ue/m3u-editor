@@ -290,7 +290,6 @@ pub async fn index(
                 .cell("exp_date", expires.unwrap_or_else(|| "N/A".to_owned()))
                 .cell("created_at", formatted(alias.created_at))
                 .cell("updated_at", formatted(alias.updated_at))
-                .url("public_url", format!("/playlist/v/{}", alias.uuid))
                 .value("name", format!("{} (Copy)", alias.name)),
         );
     }
@@ -351,7 +350,6 @@ pub async fn index(
                     )
                     .icon(Icon::Download),
                     Action::link("hdhr", "HDHomeRun URL", "/aliases/{key}/links/hdhr").icon(Icon::ExternalLink),
-                    Action::link("public_url", "Public URL", "/playlist/v/{key}").icon(Icon::ExternalLink),
                     Action::post("duplicate", "Duplicate", "/aliases/{key}/duplicate")
                         .icon(Icon::Copy)
                         .confirm("Duplicate", Some("Duplicate this alias now?"), "Yes, duplicate now")

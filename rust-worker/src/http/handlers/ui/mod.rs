@@ -10,7 +10,6 @@ pub(crate) mod dashboard;
 mod devices;
 mod dvr;
 mod epg;
-pub(crate) mod guest;
 mod lang;
 mod media;
 mod networks;
@@ -42,8 +41,6 @@ pub fn routes(route: &mut Router) {
         "/api/epg/playlist/{uuid}/data",
         crate::http::handlers::epg_api::playlist_data,
     );
-    // The playlist viewer, for a playlist's own viewers
-    guest::routes(route);
     route.get("/build/{*path}", build::show);
     route.get("/lang/{file}", lang::show);
     route.middleware(account::auth::hide_sign_in).group(|route| {
