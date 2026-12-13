@@ -856,7 +856,6 @@ pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Sele
 /// "Probe Streams" (`ProbeChannels`, then `ProbeChannelStreams` with the channel ids).
 pub async fn probe(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
     let ids = ids(&user, &input.keys).await?;
-    let settings = GeneralSettings::load().await?;
     if vod(&ids).await? {
         probe_vod(&user, ids).await?;
         return done(
@@ -864,7 +863,16 @@ pub async fn probe(user: Authenticated<User>, Valid(input): Valid<Selected>) -> 
             "Stream probing is running in the background. You will be notified once the process is complete.",
         );
     }
-    let channel_ids = (!ids.is_empty()).then_some(ids);
+    probe_live((!ids.is_empty()).then_some(ids)).await?;
+    done(
+        "Stream probing started",
+        "Stream probing is running in the background. You will be notified once the process is complete.",
+    )
+}
+
+/// `ProbeChannelStreams(channelIds: $ids)`: the live channels probed.
+pub(super) async fn probe_live(channel_ids: Option<Vec<i64>>) -> laravel::Result<()> {
+    let settings = GeneralSettings::load().await?;
     // `rustOptions(null)`: no playlist, so its defaults
     ProbeLiveStreams {
         options: LiveOptions {
@@ -882,10 +890,7 @@ pub async fn probe(user: Authenticated<User>, Valid(input): Valid<Selected>) -> 
     }
     .dispatch()
     .await?;
-    done(
-        "Stream probing started",
-        "Stream probing is running in the background. You will be notified once the process is complete.",
-    )
+    Ok(())
 }
 
 pub async fn enable(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {

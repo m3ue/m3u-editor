@@ -423,12 +423,12 @@ export type HealthSection = { title: string, description: string | null, icon: I
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "minus" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "minus" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "star" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "datetime", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "image", url: string | null, empty: string, } | { "type": "select", options: Array<Choice>, default: string | null, 
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "datetime", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "summary", image: string | null, eyebrow: string | null, chips: Array<SummaryChip>, body: string | null, facts: Array<SummaryFact>, copy: SummaryFact | null, } | { "type": "image", url: string | null, empty: string, } | { "type": "select", options: Array<Choice>, default: string | null, 
 /**
  * Another field whose value (a list of [`Choice`]) replaces the options once it holds
  * some (`options_from_field()`).
@@ -794,6 +794,16 @@ export type Stat = { label: string, value: string, description: string, icon: Ic
 export type StateIcon = { icon: Icon, tone: Tone, };
 
 /**
+ * A summary's chip: a short value with an icon (a duration, a rating).
+ */
+export type SummaryChip = { label: string, icon: Icon | null, tone: Tone | null, };
+
+/**
+ * A summary's labelled fact, linking to `url` when it has one.
+ */
+export type SummaryFact = { label: string, value: string, url: string | null, };
+
+/**
  * A table, as the page's props carry it.
  */
 export type Table = { columns: Array<Column>, rows: Array<Row>, 
@@ -1095,6 +1105,26 @@ export type ChannelsEdit = {
 export type ChannelsIndex = {
     subheading: string;
     table: Table;
+};
+
+/** The channel's page. */
+export type ChannelsShow = {
+    title: string;
+    actions: Array<Action>;
+    logo: string;
+    /** Its group, number, catchup and scrubber status, as chips under the title. */
+    chips: Array<SummaryChip>;
+    /** Its identifiers and last scrub. */
+    facts: Array<SummaryFact>;
+    /** The stream and proxy URLs, to copy. */
+    links: Array<SummaryFact>;
+    /** The last probe's headline stats, as tiles. */
+    technical: Array<SummaryFact>;
+    advanced: Array<SummaryFact>;
+    /** When it was last probed. */
+    probed: string | null;
+    /** Why there are no technical details (never probed, failed or probing off). */
+    notice: string | null;
 };
 
 /** The create and edit page. */
@@ -1720,6 +1750,7 @@ export type PagePropsByComponent = {
     'channel-scrubbers/Show': ChannelScrubbersShow;
     'channels/Edit': ChannelsEdit;
     'channels/Index': ChannelsIndex;
+    'channels/Show': ChannelsShow;
     'custom-playlists/Edit': CustomPlaylistsEdit;
     'custom-playlists/Index': CustomPlaylistsIndex;
     'devices/HomeScreenForm': DevicesHomeScreenForm;

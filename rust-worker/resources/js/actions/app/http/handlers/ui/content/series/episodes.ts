@@ -67,4 +67,12 @@ export const probe = $action<void, ['post']>({
     segments: ['episodes', 'probe'],
 });
 
-export default { cacheNow, cacheSelected, disable, disableProbing, enable, enableProbing, flags, probe };
+/** `POST /episodes/{record}/rescan`: `app::http::handlers::ui::content::series::episodes::rescan` */
+export const rescan = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::series::episodes::rescan',
+    methods: ['post'],
+    uri: '/episodes/{record}/rescan',
+    segments: ['episodes', ['', { name: 'record' }], 'rescan'],
+});
+
+export default { cacheNow, cacheSelected, disable, disableProbing, enable, enableProbing, flags, probe, rescan };

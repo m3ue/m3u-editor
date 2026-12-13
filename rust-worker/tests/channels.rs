@@ -687,3 +687,81 @@ async fn imports_and_exports_channels_as_csv(app: Application) -> laravel::Resul
         .assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn viewing_a_channel_and_probing_it(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProbeLiveStreams>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let source = channel(&alice, provider, "Archive", Values::new().set("catchup", "default")).await?;
+    let news = channel(
+        &alice,
+        provider,
+        "News",
+        Values::new()
+            .set("probe_enabled", true)
+            .set("catchup_channel_id", source)
+            .set("stream_stats_probed_at", laravel::now())
+            .set(
+                "stream_stats",
+                json!([
+                    {"stream": {"index": 0, "codec_type": "video", "codec_name": "h264", "profile": "High", "width": 1920, "height": 1080, "refs": 4, "tags": {"variant_bitrate": "5000"}}},
+                    {"stream": {"index": 1, "codec_type": "audio", "codec_name": "aac", "sample_rate": "48000", "tags": {"language": "eng"}}},
+                    {"stream": {"index": 2, "codec_type": "subtitle", "codec_name": "dvb_subtitle"}},
+                ]),
+            ),
+    )
+    .await?;
+    let plain = channel(&alice, provider, "Plain", Values::new().set("probe_enabled", false)).await?;
+
+    app.get(format!("/channels/{news}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .component("channels/Show")
+        .equals("title", "News")
+        .equals("links.0.value", "http://provider.test/News")
+        .equals("chips.0.label", "Catchup")
+        .equals("facts.3.value", "Archive [Provider]")
+        .equals("technical.0.value", "1920x1080")
+        .equals("technical.1.value", "h264 (High)")
+        .equals("notice", serde_json::Value::Null)
+        .equals("actions.1.label", "Re-probe");
+    app.get(format!("/channels/{news}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("advanced.1.value", "48000")
+        .equals(
+            "advanced.2.value",
+            "#0 · video · h264\n#1 · audio · aac · eng\n#2 · subtitle · dvb_subtitle",
+        )
+        .equals("advanced.3.value", "variant_bitrate: 5000");
+    // Probing off: a notice and no probe button
+    app.get(format!("/channels/{plain}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "notice",
+            "Probing is disabled for this channel. Enable it in the channel's edit form to allow probe data collection.",
+        )
+        .equals("actions.1.name", "edit");
+
+    app.post(format!("/channels/{news}/probe"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<ProbeLiveStreams>(|job| job.options.channel_ids.as_deref() == Some(&[news][..]));
+
+    app.get(format!("/channels/{news}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    app.post(format!("/channels/{news}/probe"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    Ok(())
+}

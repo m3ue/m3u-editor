@@ -61,6 +61,7 @@ const PORTED: &[&str] = &[
 
 /// The ported paths whose record page (`/{path}/{record}`, Filament's view page) the UI serves too.
 const RECORD_PORTED: &[&str] = &[
+    "channels",
     "channel-scrubbers",
     "custom-playlists",
     "dvr-recordings",

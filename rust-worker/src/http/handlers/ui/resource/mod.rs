@@ -751,6 +751,7 @@ pub enum Icon {
     Smartphone,
     Sparkles,
     SquarePlus,
+    Star,
     Tag,
     Trash2,
     TriangleAlert,
@@ -953,6 +954,54 @@ pub struct Stat {
     pub value: String,
     pub description: String,
     pub icon: Icon,
+}
+
+/// A summary's chip: a short value with an icon (a duration, a rating).
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct SummaryChip {
+    pub label: String,
+    pub icon: Option<Icon>,
+    pub tone: Option<Tone>,
+}
+
+impl SummaryChip {
+    pub fn new(label: impl Into<String>, icon: Icon) -> Self {
+        Self {
+            label: label.into(),
+            icon: Some(icon),
+            tone: None,
+        }
+    }
+
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+}
+
+/// A summary's labelled fact, linking to `url` when it has one.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct SummaryFact {
+    pub label: String,
+    pub value: String,
+    pub url: Option<String>,
+}
+
+impl SummaryFact {
+    pub fn new(label: &str, value: impl Into<String>) -> Self {
+        Self {
+            label: label.to_owned(),
+            value: value.into(),
+            url: None,
+        }
+    }
+
+    pub fn url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
 }
 
 /// An infolist entry on a record's page (Filament's `TextEntry`, a badge with `tone`, or a
@@ -1276,6 +1325,16 @@ pub enum Input {
     /// Text to read, not a value (Filament's `Callout` and `Placeholder`).
     Display {
         content: String,
+    },
+    /// A designed summary of a title (an episode's details): its image, a line above its
+    /// chips, its text and facts, and a value to copy.
+    Summary {
+        image: Option<String>,
+        eyebrow: Option<String>,
+        chips: Vec<SummaryChip>,
+        body: Option<String>,
+        facts: Vec<SummaryFact>,
+        copy: Option<SummaryFact>,
     },
     /// An image to look at (`url`), else `empty` in its place.
     Image {
@@ -1674,6 +1733,30 @@ impl Field {
             Input::Image {
                 url,
                 empty: empty.to_owned(),
+            },
+        )
+    }
+
+    /// A designed summary of a title (`Input::Summary`), drawn without a label.
+    pub fn summary(
+        name: &str,
+        image: Option<String>,
+        eyebrow: Option<String>,
+        chips: Vec<SummaryChip>,
+        body: Option<String>,
+        facts: Vec<SummaryFact>,
+        copy: Option<SummaryFact>,
+    ) -> Self {
+        Self::new(
+            name,
+            "",
+            Input::Summary {
+                image,
+                eyebrow,
+                chips,
+                body,
+                facts,
+                copy,
             },
         )
     }
@@ -2273,6 +2356,7 @@ impl Field {
             | Input::Toggle { .. }
             | Input::Number { .. }
             | Input::Display { .. }
+            | Input::Summary { .. }
             | Input::Image { .. }
             | Input::File { .. }
             | Input::TmdbSearch { .. }

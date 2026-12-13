@@ -184,6 +184,8 @@ pub(super) fn routes(route: &mut Router) {
     route.put("/vods/{record}/logo-type", vods::logo_type);
     route.get("/channels/create", channels::form::create);
     route.post("/channels", channels::form::store);
+    route.get("/channels/{record}", channels::view::show);
+    route.post("/channels/{record}/probe", channels::view::probe);
     route.get("/channels/{record}/edit", channels::form::edit);
     route.put("/channels/{record}", channels::form::update);
     route.delete("/channels/{record}", channels::form::destroy);

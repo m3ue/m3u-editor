@@ -14,7 +14,7 @@ use crate::http::handlers::ui::content::channels::stats_empty;
 
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
-    self, Action, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast,
+    self, Action, Column, Field, Icon, Row, SummaryChip, SummaryFact, Table, TableQuery, Tone, Variant, toast,
 };
 use crate::jobs::ResolveAioStreamsEpisode;
 use crate::jobs::{CacheNow, QueueCachedContentDownloads};
@@ -250,55 +250,65 @@ fn details_action_base() -> Action {
         .view_only()
 }
 
-/// The episode's details (`infolist()`): its series, season, numbers, metadata and stream URL.
+/// The episode's details (the panel's `infolist()`), as a summary: its still, where it sits in
+/// the series, its runtime, rating and bitrate, plot, IDs and stream URL.
 fn details_action(episode: &Episode, series: &str, season: Option<&str>) -> Action {
-    let shown = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
     let image = info(episode, "movie_image").or_else(|| info(episode, "cover_big"));
-    let tmdb_id = info(episode, "tmdb_id");
-    let mut tmdb = Field::display("tmdb_id", "TMDB ID", shown(tmdb_id.clone()));
-    if let Some(id) = tmdb_id {
-        tmdb = tmdb.link("View on TMDB", &format!("https://www.themoviedb.org/tv/episode/{id}"));
+    let numbering = match (episode.season, episode.episode_num) {
+        (Some(season), Some(number)) => Some(format!("S{season} · E{number}")),
+        (None, Some(number)) => Some(format!("E{number}")),
+        _ => None,
+    };
+    let eyebrow = [Some(series.to_owned()).filter(|name| !name.is_empty()), numbering]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+
+    let mut chips = Vec::new();
+    if let Some(released) = released(info(episode, "release_date")) {
+        chips.push(SummaryChip::new(
+            released.replacen("Released: ", "", 1),
+            Icon::CalendarDays,
+        ));
     }
+    if let Some(duration) = info(episode, "duration") {
+        chips.push(SummaryChip::new(duration, Icon::Clock));
+    }
+    if let Some(rating) = info(episode, "rating").filter(|rating| rating != "0") {
+        chips.push(SummaryChip::new(rating, Icon::Star).tone(Tone::Warning));
+    }
+    if let Some(bitrate) = info(episode, "bitrate").filter(|bitrate| bitrate != "0") {
+        chips.push(SummaryChip::new(format!("{bitrate} kbps"), Icon::Signal));
+    }
+
+    let mut facts = Vec::new();
+    if let Some(season) = season {
+        facts.push(SummaryFact::new("Season", season));
+    }
+    if let Some(season) = info(episode, "season") {
+        facts.push(SummaryFact::new("Season (Metadata)", season));
+    }
+    if let Some(id) = info(episode, "tmdb_id") {
+        facts.push(SummaryFact::new("TMDB ID", id.clone()).url(format!("https://www.themoviedb.org/tv/episode/{id}")));
+    }
+
+    let title = episode_title(episode);
     details_action_base()
-        .confirm("Episode Details", None, "Close")
-        .field(Field::display("series", "Series", series.to_owned()))
-        .field(Field::display("season", "Season", shown(season.map(str::to_owned))))
-        .field(Field::display("title", "Title", shown(episode.title.clone())))
-        .field(Field::display(
-            "episode_num",
-            "Episode Number",
-            shown(episode.episode_num.map(|number| number.to_string())),
+        .confirm(&title, None, "Close")
+        .field(Field::summary(
+            "summary",
+            image,
+            (!eyebrow.is_empty()).then_some(eyebrow),
+            chips,
+            Some(info(episode, "plot").unwrap_or_else(|| lang::get("No plot information available."))),
+            facts,
+            episode
+                .url
+                .clone()
+                .filter(|url| !url.is_empty())
+                .map(|url| SummaryFact::new("Stream URL", url)),
         ))
-        .field(Field::display(
-            "release_date",
-            "Release Date",
-            shown(released(info(episode, "release_date")).map(|text| text.replacen("Released: ", "", 1))),
-        ))
-        .field(Field::image("image", "Episode Image", image, "No image"))
-        .field(Field::display("duration", "Duration", shown(info(episode, "duration"))))
-        .field(Field::display("rating", "Rating", shown(info(episode, "rating"))))
-        .field(Field::display(
-            "bitrate",
-            "Bitrate",
-            shown(info(episode, "bitrate").map(|bitrate| format!("{bitrate} kbps"))),
-        ))
-        .field(Field::display(
-            "info_season",
-            "Season (Metadata)",
-            shown(info(episode, "season")),
-        ))
-        .field(tmdb)
-        .field(Field::display(
-            "plot",
-            "Plot",
-            info(episode, "plot").unwrap_or_else(|| lang::get("No plot information available.")),
-        ))
-        .field(
-            Field::text("url", "Stream URL")
-                .default(&episode.url.clone().unwrap_or_default())
-                .copyable()
-                .disabled(true),
-        )
 }
 
 /// "Rescan for stream candidates" on an AIOStreams episode (`AioStreamsRescanAction`, its

@@ -4,6 +4,7 @@
 
 pub(super) mod actions;
 pub(in crate::http::handlers::ui) mod form;
+pub(super) mod view;
 
 use std::collections::HashMap;
 
@@ -525,9 +526,9 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .cell("created_at", formatted(channel.created_at))
             .cell("updated_at", formatted(channel.updated_at))
             .actions(if channel.is_custom.unwrap_or(false) {
-                &["edit", "delete"]
+                &["view", "edit", "delete"]
             } else {
-                &["edit"]
+                &["view", "edit"]
             });
         if let Some(description) = info_description(channel) {
             row = row.description("info", description);
@@ -616,6 +617,9 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .map(|scope| scope.detach_action())
             .into_iter()
             .chain([
+                Action::visit("view", "View", format!("{PATH}/{{key}}"))
+                    .icon(Icon::Eye)
+                    .icon_only(),
                 Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
                     .icon(Icon::Pencil)
                     .icon_only(),

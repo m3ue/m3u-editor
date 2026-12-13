@@ -675,8 +675,12 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
         .equals("table.rows.0.key", first.to_string())
         .equals("table.rows.0.disabled", json!(["probe_enabled"]))
         .equals("table.rows.0.actions", json!(["details", "rescan"]))
-        .equals("table.rows.0.overrides.details.fields.10.input.content", "55")
-        .equals("table.rows.0.overrides.details.fields.8.input.content", "4000 kbps")
+        .equals("table.rows.0.overrides.details.fields.0.input.facts.1.value", "55")
+        .equals(
+            "table.rows.0.overrides.details.fields.0.input.facts.1.url",
+            "https://www.themoviedb.org/tv/episode/55",
+        )
+        .equals("table.rows.0.overrides.details.fields.0.input.chips.0.label", "4000 kbps")
         .equals("table.rows.2.actions", json!(["details"]))
         .equals("table.rows.1.key", second.to_string())
         .equals("table.rows.1.cells.plot", "Then more.")

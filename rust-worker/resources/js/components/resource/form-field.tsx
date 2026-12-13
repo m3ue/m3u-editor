@@ -1,3 +1,4 @@
+import { SummaryCard } from '@/components/resource/summary-card';
 import { Check, CircleHelp, Copy, ExternalLink, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -48,7 +49,7 @@ import { useRemoteOptions } from './use-remote-options';
 export type FieldValue = string | boolean | string[] | RepeaterItem[] | File | null;
 
 /** Inputs that only show something, and send nothing. */
-export const showsOnly = new Set(['display', 'image', 'callout', 'actions', 'preview']);
+export const showsOnly = new Set(['display', 'summary', 'image', 'callout', 'actions', 'preview']);
 
 /** A field's starting value: the row's, else the field's default. */
 export function initialValue(field: FieldDefinition, values?: Record<string, unknown>): FieldValue {
@@ -71,6 +72,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'number':
             return field.input.default === null ? '' : String(field.input.default);
         case 'display':
+        case 'summary':
         case 'image':
         case 'callout':
         case 'actions':
@@ -564,6 +566,10 @@ export function FormField({
                 {invalid}
             </Field>
         );
+    }
+
+    if (field.input.type === 'summary') {
+        return <SummaryCard {...field.input} />;
     }
 
     if (field.input.type === 'callout') {
