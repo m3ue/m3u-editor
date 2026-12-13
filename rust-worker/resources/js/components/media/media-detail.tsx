@@ -128,16 +128,19 @@ export function MediaDetailBody({ media, seasons }: { media: MediaDetail; season
                     </CardHeader>
                     <CardContent className="min-w-0">
                         <Tabs defaultValue={String(seasons[0].number)}>
-                            <TabsList className="max-w-full justify-start self-center overflow-x-auto overflow-y-hidden">
-                                {seasons.map((season) => (
-                                    <TabsTrigger key={season.number} value={String(season.number)} className="flex-none">
-                                        {season.name}
-                                        <Badge variant="secondary" className="ml-1">
-                                            {season.episodes.length}
-                                        </Badge>
-                                    </TabsTrigger>
-                                ))}
-                            </TabsList>
+                            {/* The strip scrolls in its own box, so its scrollbar doesn't take the tabs' height */}
+                            <div className="max-w-full self-start overflow-x-auto overflow-y-hidden pb-1">
+                                <TabsList className="w-max justify-start">
+                                    {seasons.map((season) => (
+                                        <TabsTrigger key={season.number} value={String(season.number)} className="flex-none">
+                                            {season.name}
+                                            <Badge variant="secondary" className="ml-1">
+                                                {season.episodes.length}
+                                            </Badge>
+                                        </TabsTrigger>
+                                    ))}
+                                </TabsList>
+                            </div>
                             {seasons.map((season) => (
                                 <TabsContent key={season.number} value={String(season.number)} className="grid gap-3 pt-2">
                                     {season.episodes.length === 0 && <p className="text-sm text-muted-foreground">{__('No episodes')}</p>}
