@@ -186,7 +186,7 @@ fn info_description(channel: &Channel) -> Option<String> {
 }
 
 /// `Str::limit($value, $limit)`: cut to fit, ending in "...".
-pub(super) fn limit(value: &str, limit: usize) -> String {
+pub(in crate::http::handlers::ui) fn limit(value: &str, limit: usize) -> String {
     let cut = strings::str_limit(value, limit);
     if cut == value { cut } else { format!("{cut}...") }
 }

@@ -6,6 +6,7 @@ import {
     Check,
     ChevronLeft,
     ChevronRight,
+    ExternalLink,
     GripVertical,
     Info,
     ListFilter,
@@ -93,9 +94,7 @@ function forRow(row: Row, action: Action): Action {
 
 /** Whether the row offers the action (a group, when it offers any of its actions). */
 function offers(row: Row, action: Action): boolean {
-    return action.children.length > 0
-        ? action.children.some((child) => row.actions.includes(child.name))
-        : row.actions.includes(action.name);
+    return action.children.length > 0 ? action.children.some((child) => row.actions.includes(child.name)) : row.actions.includes(action.name);
 }
 
 /** Reloads the rows every `table.poll` seconds while the page is in view (Filament's `poll()`). */
@@ -257,11 +256,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                     )}
                     {selected.length > 0 && (
                         <>
-                            <BulkActions
-                                actions={table.bulk_actions}
-                                keys={selected}
-                                onSuccess={() => setSelected([])}
-                            />
+                            <BulkActions actions={table.bulk_actions} keys={selected} onSuccess={() => setSelected([])} />
                         </>
                     )}
                     {table.columns.length > 1 && <ColumnManager columns={columnManager} />}
@@ -409,8 +404,7 @@ const ALL = '__all';
 function TableTabs({ table }: { table: Table }) {
     const active = table.active_tab ?? table.tabs[0]?.name;
     const pick = (name: string) => visit(table, { activeTab: name, page: null });
-    const count = (badge: number | null | undefined) =>
-        badge !== null && badge !== undefined ? ` (${badge.toLocaleString()})` : '';
+    const count = (badge: number | null | undefined) => (badge !== null && badge !== undefined ? ` (${badge.toLocaleString()})` : '');
     // Many tabs (a playlist each) scroll sideways inside the rounded bar; the picked one is kept
     // in view, and a mouse wheel scrolls them too
     const scroller = useRef<HTMLDivElement>(null);
@@ -463,9 +457,7 @@ function TableTabs({ table }: { table: Table }) {
                                     {Icon && <Icon />}
                                     {__(tab.label)}
                                     {tab.badge !== null && tab.badge !== undefined && (
-                                        <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">
-                                            {tab.badge.toLocaleString()}
-                                        </Badge>
+                                        <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">{tab.badge.toLocaleString()}</Badge>
                                     )}
                                 </TabsTrigger>
                             );
@@ -551,10 +543,7 @@ function FilterMenu({ table }: { table: Table }) {
 
 function FilterSelect({ table, filter }: { table: Table; filter: TableFilter }) {
     return (
-        <Select
-            value={filter.value ?? ALL}
-            onValueChange={(value) => visit(table, { [filter.name]: value === ALL ? null : value, page: null })}
-        >
+        <Select value={filter.value ?? ALL} onValueChange={(value) => visit(table, { [filter.name]: value === ALL ? null : value, page: null })}>
             <SelectTrigger size="sm" className="w-full" aria-label={__(filter.label)}>
                 <SelectValue />
             </SelectTrigger>
@@ -623,8 +612,8 @@ function ColumnHeader({ table, column }: { table: Table; column: Column }) {
         direction === null
             ? { sort: column.name, direction: 'asc' }
             : direction === 'asc'
-                ? { sort: column.name, direction: 'desc' }
-                : { sort: null, direction: null };
+              ? { sort: column.name, direction: 'desc' }
+              : { sort: null, direction: null };
     const Icon = direction === 'asc' ? ArrowUp : direction === 'desc' ? ArrowDown : ArrowUpDown;
 
     return (
@@ -693,16 +682,30 @@ function CellContent({ column, row }: { column: Column; row: Row }) {
     if (column.kind === 'select') {
         return <SelectCell column={column} row={row} />;
     }
+    if (column.kind === 'link' && value !== null && value !== undefined && value !== '') {
+        return (
+            <a
+                href={row.urls[column.name]}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-primary hover:underline"
+                onClick={(event) => event.stopPropagation()}
+            >
+                <ExternalLink className="size-3.5" />
+                {String(value)}
+            </a>
+        );
+    }
     if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) {
-        return <span className="text-muted-foreground">-</span>;
+        return (
+            <span className="text-muted-foreground">
+                {column.kind === 'link' && row.placeholders[column.name] ? __(row.placeholders[column.name]) : '-'}
+            </span>
+        );
     }
     switch (column.kind) {
         case 'boolean':
-            return value ? (
-                <Check className="size-4 text-emerald-600" />
-            ) : (
-                <X className="size-4 text-muted-foreground" />
-            );
+            return value ? <Check className="size-4 text-emerald-600" /> : <X className="size-4 text-muted-foreground" />;
         case 'badge':
             return Array.isArray(value) ? (
                 <div className="flex flex-wrap gap-1">
@@ -718,10 +721,7 @@ function CellContent({ column, row }: { column: Column; row: Row }) {
             return (
                 <div className="flex min-w-24 items-center gap-2">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                        <div
-                            className="h-full rounded-full bg-primary transition-all"
-                            style={{ width: `${percent}%` }}
-                        />
+                        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percent}%` }} />
                     </div>
                     <span className="text-xs text-muted-foreground tabular-nums">{Math.round(percent)}%</span>
                 </div>
@@ -754,8 +754,7 @@ function ToggleCell({ column, row }: { column: Column; row: Row }) {
             disabled={!column.url || row.disabled.includes(column.name)}
             aria-label={__(column.label)}
             onCheckedChange={(value) =>
-                column.url &&
-                router.put(column.url.replace('{key}', row.key), { [column.name]: value }, { preserveScroll: true })
+                column.url && router.put(column.url.replace('{key}', row.key), { [column.name]: value }, { preserveScroll: true })
             }
         />
     );
@@ -773,11 +772,7 @@ function SelectCell({ column, row }: { column: Column; row: Row }) {
             disabled={!column.url || row.disabled.includes(column.name)}
             onValueChange={(picked) =>
                 column.url &&
-                router.put(
-                    column.url.replace('{key}', row.key),
-                    { [column.name]: picked === none ? null : picked },
-                    { preserveScroll: true },
-                )
+                router.put(column.url.replace('{key}', row.key), { [column.name]: picked === none ? null : picked }, { preserveScroll: true })
             }
         >
             <SelectTrigger size="sm" className="min-w-28" aria-label={__(column.label)}>
@@ -863,7 +858,9 @@ function rowItems(table: Table, row: Row): Action[] {
                     return [drawn];
                 }
                 const children = offeredChildren(row, drawn);
-                return children.length <= 2 ? children.map((child) => ({ ...child, icon_only: child.icon !== null && child.icon !== undefined })) : [drawn];
+                return children.length <= 2
+                    ? children.map((child) => ({ ...child, icon_only: child.icon !== null && child.icon !== undefined }))
+                    : [drawn];
             }),
     );
 }

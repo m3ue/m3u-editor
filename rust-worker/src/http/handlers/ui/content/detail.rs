@@ -62,7 +62,7 @@ pub struct EpisodeView {
 pub struct MediaDetail {
     /// `series` or `vod`.
     kind: String,
-    name: String,
+    pub(crate) name: String,
     poster: Option<String>,
     backdrop: Option<String>,
     clear_logo: Option<String>,
@@ -190,7 +190,7 @@ fn header(kind: &str, id: i64, enabled: bool) -> Vec<Action> {
     ]
 }
 
-async fn logos_environment(request: &Request) -> laravel::Result<Environment> {
+pub(crate) async fn logos_environment(request: &Request) -> laravel::Result<Environment> {
     Ok(Environment::new(
         crate::http::base_url::root_url(request),
         GeneralSettings::load().await?,
@@ -204,11 +204,23 @@ pub async fn show_series(
 ) -> laravel::Result<laravel::inertia::Page> {
     let record = series::find(&user, id).await?;
     let environment = logos_environment(&request).await?;
-    let poster = Logos {
-        environment: &environment,
+    let (media, seasons) = series_media(&record, &environment).await?;
+    let enabled = media.enabled;
+    Ok(Show {
+        title: media.name.clone(),
+        actions: header("series", record.id, enabled),
+        media,
+        seasons,
     }
-    .series_logo_url(&record)
-    .await?;
+    .render())
+}
+
+/// A series' hero and its seasons, for its view pages (here and the playlist viewer's).
+pub(crate) async fn series_media(
+    record: &crate::models::Series,
+    environment: &Environment,
+) -> laravel::Result<(MediaDetail, Vec<SeasonView>)> {
+    let poster = Logos { environment }.series_logo_url(record).await?;
     let metadata = record.metadata.clone().unwrap_or(Value::Null);
     let seasons = db::table("seasons")
         .filter(col("series_id").eq(record.id))
@@ -256,14 +268,8 @@ pub async fn show_series(
         ),
         cast_list: cast_list(metadata.get("cast_list")),
     };
-    let seasons = season_views(&record, &environment).await?;
-    Ok(Show {
-        title: name,
-        actions: header("series", record.id, enabled),
-        media,
-        seasons,
-    }
-    .render())
+    let seasons = season_views(record, environment).await?;
+    Ok((media, seasons))
 }
 
 pub async fn show_vod(
@@ -273,11 +279,23 @@ pub async fn show_vod(
 ) -> laravel::Result<laravel::inertia::Page> {
     let channel = vods::find(&user, id).await?;
     let environment = logos_environment(&request).await?;
-    let poster = Logos {
-        environment: &environment,
+    let media = vod_media(&channel, &environment).await?;
+    let enabled = media.enabled;
+    Ok(Show {
+        title: media.name.clone(),
+        actions: header("vod", channel.id, enabled),
+        media,
+        seasons: Vec::new(),
     }
-    .channel_logo_url(&channel)
-    .await?;
+    .render())
+}
+
+/// A VOD's hero, for its view pages (here and the playlist viewer's).
+pub(crate) async fn vod_media(
+    channel: &crate::models::Channel,
+    environment: &Environment,
+) -> laravel::Result<MediaDetail> {
+    let poster = Logos { environment }.channel_logo_url(channel).await?;
     let info = channel.info.clone().unwrap_or(Value::Null);
     let movie_data = channel.movie_data.clone().unwrap_or(Value::Null);
     let movie_info = movie_data.get("info").cloned().unwrap_or(Value::Null);
@@ -342,13 +360,7 @@ pub async fn show_vod(
         ),
         cast_list: cast_list(info.get("cast_list").or_else(|| movie_info.get("cast_list"))),
     };
-    Ok(Show {
-        title: name,
-        actions: header("vod", channel.id, enabled),
-        media,
-        seasons: Vec::new(),
-    }
-    .render())
+    Ok(media)
 }
 
 /// The view page's Enable or Disable (`toggle_enabled`).

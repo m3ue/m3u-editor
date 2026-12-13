@@ -192,6 +192,9 @@ pub enum ColumnKind {
     Select,
     /// An icon for the cell's value, from the column's `icons`.
     Icon,
+    /// The cell's text linking to the row's `url` of the column's name, in a new tab, or the
+    /// row's placeholder while empty (Filament's `url()->openUrlInNewTab()` and `placeholder()`).
+    Link,
 }
 
 impl Column {
@@ -242,6 +245,11 @@ impl Column {
 
     pub fn image(name: &str, label: &str) -> Self {
         Self::new(name, label, ColumnKind::Image)
+    }
+
+    /// A link to each row's `url()` of this name.
+    pub fn link(name: &str, label: &str) -> Self {
+        Self::new(name, label, ColumnKind::Link)
     }
 
     /// A select of `options` saving to `url` (with `{key}`).
@@ -318,13 +326,14 @@ pub struct Row {
     pub values: BTreeMap<String, Value>,
     /// A cell's second, muted line (Filament's `description()`).
     pub descriptions: BTreeMap<String, String>,
-    /// A text input cell's placeholder (and tooltip).
+    /// A text input cell's placeholder (and tooltip), or what an empty link cell says.
     pub placeholders: BTreeMap<String, String>,
     /// A cell's own tooltip (Filament's `tooltip()` over the record).
     pub tooltips: BTreeMap<String, String>,
     /// Row actions shown but not usable, and toggle cells that can't change.
     pub disabled: Vec<String>,
-    /// Where a row action goes for this row, over the action's `url`.
+    /// Where a row action goes for this row, over the action's `url`, and where a link cell
+    /// of the name points.
     pub urls: BTreeMap<String, String>,
     /// The row has a checkbox for bulk actions (`checkIfRecordIsSelectableUsing()`).
     pub selectable: bool,

@@ -110,7 +110,7 @@ icons: { [key in string]: StateIcon }, };
 /**
  * How a column's cells look.
  */
-export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle" | "image" | "text_input" | "select" | "icon";
+export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle" | "image" | "text_input" | "select" | "icon" | "link";
 
 /**
  * A field's width in its section's grid.
@@ -349,6 +349,8 @@ export type GroupSummary = { id: number, name: string, kind: string, playlist: s
  * "Since previous sync": `baseline`, or `+n` and `-n`.
  */
 diff: Array<DiffBadge>, tmdb_params: Array<[string, string]>, };
+
+export type GuestBack = { label: string, href: string, };
 
 /**
  * A navigation entry (the panel's top navigation), with its count badge.
@@ -695,7 +697,7 @@ export type Row = { key: string, cells: { [key in string]: JsonValue }, actions:
  */
 descriptions: { [key in string]: string }, 
 /**
- * A text input cell's placeholder (and tooltip).
+ * A text input cell's placeholder (and tooltip), or what an empty link cell says.
  */
 placeholders: { [key in string]: string }, 
 /**
@@ -707,7 +709,8 @@ tooltips: { [key in string]: string },
  */
 disabled: Array<string>, 
 /**
- * Where a row action goes for this row, over the action's `url`.
+ * Where a row action goes for this row, over the action's `url`, and where a link cell
+ * of the name points.
  */
 urls: { [key in string]: string }, 
 /**
@@ -1236,6 +1239,13 @@ export type GroupsIndex = {
     table: Table;
 };
 
+/** A guest list page (`ListVod`, `ListSeries`). */
+export type GuestList = {
+    shell: GuestShell;
+    title: string;
+    table: Table;
+};
+
 /** Live TV (`GuestDashboard`): the sign-in form, else the playlist's guide. */
 export type GuestLive = {
     shell: GuestShell;
@@ -1243,6 +1253,15 @@ export type GuestLive = {
     viewer: GuestViewer | null;
     /** The username the session last signed in with, to fill the form. */
     username: string;
+};
+
+/** A guest view page (`ViewVod`, `ViewSeries`): the main UI's hero, with Back. */
+export type GuestShow = {
+    shell: GuestShell;
+    title: string;
+    back: GuestBack;
+    media: MediaDetail;
+    seasons: Array<SeasonView>;
 };
 
 /** The props of the page `log-viewer/Index`. */
@@ -1702,7 +1721,9 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'guest/List': GuestList;
     'guest/Live': GuestLive;
+    'guest/Show': GuestShow;
     'log-viewer/Index': LogViewerIndex;
     'media-server-integrations/Browse': MediaServerIntegrationsBrowse;
     'media-server-integrations/Edit': MediaServerIntegrationsEdit;

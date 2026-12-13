@@ -3,6 +3,7 @@
 //! Its pages draw in the guest layout (`resources/js/layouts/guest-layout.tsx`), with the
 //! navigation the login reaches (`GuestShell`).
 
+mod content;
 pub(crate) mod session;
 
 use laravel::db::{self, col};
@@ -21,6 +22,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/playlist/v/{uuid}/live", live);
     route.post("/playlist/v/{uuid}/login", login);
     route.post("/playlist/v/{uuid}/logout", logout);
+    content::routes(route);
 }
 
 /// The guest layout's header: the playlist and the pages the login reaches.

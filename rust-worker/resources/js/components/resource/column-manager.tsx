@@ -28,7 +28,8 @@ function tableKey(name: string | undefined): string {
  */
 export function useTableColumns(table: Table, name?: string) {
     const key = tableKey(name);
-    const saved = usePage().props.table_preferences[key] as unknown as Preference | undefined;
+    const { table_preferences, user } = usePage().props;
+    const saved = table_preferences[key] as unknown as Preference | undefined;
     const [preference, setPreference] = useState<Preference>(() => ({ order: saved?.order ?? [], shown: saved?.shown ?? {} }));
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -48,6 +49,10 @@ export function useTableColumns(table: Table, name?: string) {
         setPreference(next);
         if (timer.current) {
             clearTimeout(timer.current);
+        }
+        // A playlist viewer's guest has no account to keep them on, so theirs last the visit
+        if (!user) {
+            return;
         }
         timer.current = setTimeout(() => {
             void fetchJson('/table-preferences', { method: 'PUT', body: JSON.stringify({ key, ...next }) });
@@ -71,7 +76,9 @@ export function useTableColumns(table: Table, name?: string) {
                 clearTimeout(timer.current);
             }
             setPreference({ order: [], shown: {} });
-            void fetchJson('/table-preferences/reset', { method: 'POST', body: JSON.stringify({ key }) });
+            if (user) {
+                void fetchJson('/table-preferences/reset', { method: 'POST', body: JSON.stringify({ key }) });
+            }
         },
     };
 }

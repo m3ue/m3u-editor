@@ -159,7 +159,7 @@ pub async fn index(
 }
 
 /// The Info column's description: the metadata's description, else its plot, to 200 characters.
-fn info_description(channel: &Channel) -> Option<String> {
+pub(in crate::http::handlers::ui) fn info_description(channel: &Channel) -> Option<String> {
     let info = channel.info.as_ref().filter(|info| info.is_object())?;
     let description = info
         .get("description")
@@ -172,7 +172,7 @@ fn info_description(channel: &Channel) -> Option<String> {
 }
 
 /// `getVodReleaseDate()`: the first of the metadata's release dates and the year that isn't null.
-fn release_date(channel: &Channel) -> String {
+pub(in crate::http::handlers::ui) fn release_date(channel: &Channel) -> String {
     let field = |bag: &Option<Value>, key: &str| {
         bag.as_ref()
             .and_then(|bag| bag.get(key))
@@ -781,7 +781,7 @@ fn filtered(mut records: db::Builder<Channel>, query: &VodQuery) -> db::Builder<
 
 /// The columns' `sortable(query: ...)`, and the playlist's name. Raw where the order is an
 /// expression (or another table's column).
-fn sorted(records: db::Builder<Channel>, column: &str, direction: resource::Direction) -> db::Builder<Channel> {
+pub(in crate::http::handlers::ui) fn sorted(records: db::Builder<Channel>, column: &str, direction: resource::Direction) -> db::Builder<Channel> {
     let asc = direction == resource::Direction::Asc;
     let by = |records: db::Builder<Channel>, first: &str, then: &str| {
         if asc {
