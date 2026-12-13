@@ -449,6 +449,45 @@ impl<'a> Arr<'a> {
         }
     }
 
+    /// Radarr's `fetchReleases()`: the releases its indexers offer for a library movie, the
+    /// approved (unrejected) first; none when Radarr answers with an error.
+    pub async fn fetch_releases(&self, movie_id: i64) -> laravel::Result<Vec<Value>> {
+        let response = match self
+            .client()?
+            .get("/release")
+            .query([("movieId", movie_id)])
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(client::Error::Status(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let releases: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
+        let mut releases: Vec<Value> = releases
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|release| {
+                let field = |key: &str, default: Value| release.get(key).filter(|value| !value.is_null()).cloned().unwrap_or(default);
+                let rejections = field("rejections", json!([]));
+                json!({
+                    "guid": field("guid", Value::Null),
+                    "title": field("title", json!("Unknown")),
+                    "indexerId": field("indexerId", Value::Null),
+                    "size": field("size", json!(0)),
+                    "quality": release.pointer("/quality/quality/name").filter(|name| !name.is_null()).cloned().unwrap_or(json!("Unknown")),
+                    "protocol": field("protocol", json!("unknown")),
+                    "approved": empty(Some(&rejections)),
+                    "rejections": rejections,
+                })
+            })
+            .collect();
+        // `sortByDesc('approved')`, stable
+        releases.sort_by_key(|release| release["approved"] != json!(true));
+        Ok(releases)
+    }
+
     /// Radarr's `deleteMovie()` (through `safeCall()`): the movie and its files removed, without
     /// an import exclusion so it can be added again. Whether it went.
     pub async fn delete_movie(&self, movie_id: i64) -> bool {

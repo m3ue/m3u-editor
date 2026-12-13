@@ -15,6 +15,7 @@ use laravel_rust_wayfinder::Page;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::jobs::MonitorArrSearch;
 use crate::media::arr::Arr;
 use crate::media::tmdb::client::Client as TmdbClient;
 use crate::models::{ArrIntegration, MediaRequest, User};
@@ -164,7 +165,9 @@ pub async fn request(
     Valid(input): Valid<RequestInput>,
 ) -> laravel::Result<Json<RequestOutcome>> {
     access(&user)?;
-    Ok(Json(request_on(&integrations(&user).await?, &input, None).await?))
+    Ok(Json(
+        request_on(&integrations(&user).await?, &input, user.id, None).await?,
+    ))
 }
 
 /// The request on one of these servers. A guest's Playlist Auth that isn't auto-approved
@@ -172,6 +175,7 @@ pub async fn request(
 pub(in crate::http::handlers::ui) async fn request_on(
     servers: &[ArrIntegration],
     input: &RequestInput,
+    user_id: i64,
     pending_for: Option<i64>,
 ) -> laravel::Result<RequestOutcome> {
     let Some(integration) = servers
@@ -227,6 +231,25 @@ pub(in crate::http::handlers::ui) async fn request_on(
         return hold(integration, playlist_auth_id, &payload, sonarr).await;
     }
     let added = Arr::make(integration)?.add(&payload).await;
+    // A movie's releases are checked once Radarr has had time to search
+    let movie_id = added.as_ref().filter(|_| !sonarr).map_or(0, |movie| {
+        crate::support::json::int(movie.get("id").unwrap_or(&Value::Null))
+    });
+    if movie_id != 0 {
+        MonitorArrSearch {
+            integration_id: integration.id,
+            content_id: movie_id,
+            content_title: item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Unknown")
+                .to_owned(),
+            user_id,
+        }
+        .dispatch()
+        .delay(30.seconds())
+        .await?;
+    }
     Ok(match added {
         Some(_) if sonarr && input.seasons.is_some() => RequestOutcome {
             success: true,

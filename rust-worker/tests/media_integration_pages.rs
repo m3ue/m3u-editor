@@ -1,9 +1,11 @@
 //! The Media Servers cluster's Sonarr & Radarr, AIOStreams Profiles and Request Content pages.
 
+use app::jobs::MonitorArrSearch;
 use app::models::User;
 use laravel::crypt;
 use laravel::db::{self, Values, col};
 use laravel::http::client;
+use laravel::queue;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -268,6 +270,7 @@ async fn content_is_searched_and_requested_across_servers(app: Application) -> l
         )
         .with("radarr.test/api/v3/movie", json!({"id": 3}))
         .with("sonarr.test/api/v3/series", json!({"id": 5}));
+    let queue = queue::fake().only::<MonitorArrSearch>();
 
     app.get("/media-server-integrations/request-content")
         .acting_as(&alice)
@@ -308,6 +311,14 @@ async fn content_is_searched_and_requested_across_servers(app: Application) -> l
         let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
         request.method() == "POST" && request.url() == "http://radarr.test/api/v3/movie" && body["tmdbId"] == json!(949)
     });
+    // Radarr's releases are checked half a minute on
+    queue.assert_pushed_where::<MonitorArrSearch>(|job| {
+        job.integration_id == radarr
+            && job.content_id == 3
+            && job.content_title == "Heat"
+            && job.user_id == alice.id
+            && job.delay() == 30.seconds()
+    });
 
     // No season picked is refused before anything is sent
     app.post("/media-server-integrations/request-content/request")
@@ -331,6 +342,7 @@ async fn content_is_searched_and_requested_across_servers(app: Application) -> l
                     {"seasonNumber": 2, "monitored": true},
                 ])
     });
+    queue.assert_pushed_times::<MonitorArrSearch>(1);
 
     // Someone else's server isn't searched or used
     let bob = user("bob@example.com", json!(["use_integrations"])).await?;
@@ -401,7 +413,10 @@ async fn request_content_browses_tmdb_and_resolves_titles_to_servers(app: Applic
     assert_eq!(items[0]["title"], json!("Heat"));
     assert_eq!(items[0]["year"], json!("1995"));
     assert_eq!(items[0]["vote_average"], json!(7.9));
-    assert_eq!(items[0]["poster_url"], json!("https://image.tmdb.org/t/p/w500/heat.jpg"));
+    assert_eq!(
+        items[0]["poster_url"],
+        json!("https://image.tmdb.org/t/p/w500/heat.jpg")
+    );
     assert_eq!(items[0]["isDownloaded"], json!(true));
     assert_eq!(items[1]["media_type"], json!("tv"));
     assert_eq!(items[1]["existsInLibrary"], json!(false));
@@ -425,5 +440,39 @@ async fn request_content_browses_tmdb_and_resolves_titles_to_servers(app: Applic
     assert_eq!(show[0]["integrationId"], json!(sonarr));
     assert_eq!(show[0]["resolvedTmdbId"], json!(1396));
     http.assert_sent(|request| request.url().contains("/series/lookup") && request.url().contains("tvdb%3A81189"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_movie_whose_releases_are_all_rejected_warns_its_requester(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let radarr = arr(&alice, "radarr").await?;
+    let check = |content_id: i64| MonitorArrSearch {
+        integration_id: radarr,
+        content_id,
+        content_title: "Heat".to_owned(),
+        user_id: alice.id,
+    };
+    let _http = client::fake()
+        .with(
+            "radarr.test/api/v3/release?movieId=3",
+            json!([{"guid": "a", "title": "Heat.2160p", "rejections": ["Not wanted in profile"]}]),
+        )
+        .with(
+            "radarr.test/api/v3/release?movieId=4",
+            json!([
+                {"guid": "b", "title": "Heat.720p", "rejections": ["Not wanted in profile"]},
+                {"guid": "c", "title": "Heat.1080p", "rejections": []},
+            ]),
+        );
+
+    check(4).dispatch_sync().await?;
+    assert_eq!(db::table("notifications").count().await?, 0);
+
+    check(3).dispatch_sync().await?;
+    let data: String = db::table("notifications").value("data").await?.expect("the warning");
+    let data: Value = serde_json::from_str(&data)?;
+    assert_eq!(data["title"], json!("No Approved Releases"));
+    assert!(data["body"].as_str().unwrap_or_default().contains("\"Heat\""));
     Ok(())
 }
