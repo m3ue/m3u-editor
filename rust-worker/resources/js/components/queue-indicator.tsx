@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { CircleCheck, ListOrdered } from 'lucide-react';
+import { CircleCheck, Layers } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { index as jobMonitor, indicator } from '@/actions/app/http/handlers/ui/tools/queue_monitor';
@@ -119,7 +119,7 @@ function Indicator() {
                     title={active ? __(':running running, :queued queued', { running: snapshot.running, queued: snapshot.queued }) : __('Queue idle')}
                     aria-label={__('Queue')}
                 >
-                    {snapshot.running > 0 && !loading ? <Spinner className="size-4" /> : <ListOrdered className="size-4" />}
+                    {snapshot.running > 0 && !loading ? <Spinner className="size-4" /> : <Layers className="size-4" />}
                     {active && (
                         <Badge className="absolute -top-1 -right-1 h-5 min-w-5 rounded-full px-1 text-[10px] tabular-nums">
                             {total > 99 ? '99+' : total}
