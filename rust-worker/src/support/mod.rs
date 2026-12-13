@@ -9,6 +9,7 @@ pub mod app_time;
 pub mod callbacks;
 pub mod carbon;
 pub mod cron;
+pub mod csv;
 pub mod eloquent;
 pub mod hash;
 pub mod hashids;

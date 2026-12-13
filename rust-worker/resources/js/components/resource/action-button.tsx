@@ -3,20 +3,8 @@ import { EllipsisVertical } from 'lucide-react';
 import { type ComponentProps, type FormEvent, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { FieldGroup } from '@/components/ui/field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
@@ -44,16 +32,7 @@ type Target = {
 };
 
 /** An action's button: it opens the action's dialog when it confirms or has a form, else runs it. */
-export function ActionButton({
-    action,
-    rowKey,
-    keys,
-    url: target,
-    values,
-    disabled,
-    onSuccess,
-    size = 'sm',
-}: { action: Action } & Target) {
+export function ActionButton({ action, rowKey, keys, url: target, values, disabled, onSuccess, size = 'sm' }: { action: Action } & Target) {
     const [open, setOpen] = useState(false);
     const url = target ?? (rowKey === undefined ? action.url : action.url.replace('{key}', rowKey));
     const Icon = action.icon ? icons[action.icon] : null;
@@ -76,7 +55,7 @@ export function ActionButton({
         <Button {...buttonProps} disabled>
             {content}
         </Button>
-    ) : action.link ? (
+    ) : action.link && action.fields.length === 0 ? (
         <Button {...buttonProps} asChild>
             <a href={url} target="_blank" rel="noopener">
                 {content}
@@ -116,13 +95,7 @@ export function ActionButton({
 }
 
 /** Runs an action: its dialog when it confirms or has a form, else the request. */
-export function runAction(
-    action: Action,
-    url: string,
-    openDialog: () => void,
-    keys?: string[],
-    onSuccess?: () => void,
-) {
+export function runAction(action: Action, url: string, openDialog: () => void, keys?: string[], onSuccess?: () => void) {
     if (action.confirm || action.fields.length > 0) {
         openDialog();
     } else {
@@ -168,6 +141,18 @@ export function ActionDialog({
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
+        // A link with a form (an export's options) opens its URL with the values, in a new tab.
+        if (action.link) {
+            const query = new URLSearchParams();
+            Object.entries(payload(action.fields, form.data)).forEach(([name, value]) =>
+                (Array.isArray(value) ? value : [value]).forEach((item) =>
+                    query.append(Array.isArray(value) ? `${name}[]` : name, String(item ?? '')),
+                ),
+            );
+            window.open(`${url}${url.includes('?') ? '&' : '?'}${query}`, '_blank', 'noopener');
+            onClose();
+            return;
+        }
         form.transform((data) => payload(action.fields, data));
         form.submit(action.method, url, { preserveScroll: true, forceFormData: uploads, onSuccess });
     };
@@ -178,9 +163,7 @@ export function ActionDialog({
                 <form onSubmit={submit} className="grid gap-6">
                     <DialogHeader>
                         <DialogTitle>{__(action.confirm?.title ?? action.label)}</DialogTitle>
-                        {action.confirm?.description && (
-                            <DialogDescription>{__(action.confirm.description)}</DialogDescription>
-                        )}
+                        {action.confirm?.description && <DialogDescription>{__(action.confirm.description)}</DialogDescription>}
                     </DialogHeader>
                     {visible.length > 0 && (
                         <FieldGroup>
@@ -201,11 +184,7 @@ export function ActionDialog({
                             {__(action.view_only ? 'Close' : 'Cancel')}
                         </Button>
                         {!action.view_only && (
-                            <Button
-                                type="submit"
-                                variant={action.variant === 'destructive' ? 'destructive' : 'default'}
-                                disabled={form.processing}
-                            >
+                            <Button type="submit" variant={action.variant === 'destructive' ? 'destructive' : 'default'} disabled={form.processing}>
                                 {__(action.confirm?.submit_label ?? action.label)}
                             </Button>
                         )}
@@ -253,9 +232,7 @@ export function HeaderActions({
         .filter((action) => action.children.length > 0)
         .map((action) => (action === plain ? { ...action, children: [...loose, ...action.children] } : action));
     const others = plain ? [] : loose;
-    const button = (action: Action) => (
-        <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />
-    );
+    const button = (action: Action) => <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />;
 
     return (
         <div className="flex items-center gap-1">
@@ -320,8 +297,7 @@ export function ActionMenu({
 }) {
     const [dialog, setDialog] = useState<Action | null>(null);
     const Trigger = (icon && icons[icon]) || EllipsisVertical;
-    const urlOf = (action: Action) =>
-        urls[action.name] ?? (rowKey === undefined ? action.url : action.url.replace('{key}', rowKey));
+    const urlOf = (action: Action) => urls[action.name] ?? (rowKey === undefined ? action.url : action.url.replace('{key}', rowKey));
 
     return (
         <>
@@ -355,12 +331,8 @@ export function ActionMenu({
                             </>
                         );
 
-                        return action.link ? (
-                            <DropdownMenuItem
-                                key={action.name}
-                                disabled={action.disabled || disabled.includes(action.name)}
-                                asChild
-                            >
+                        return action.link && action.fields.length === 0 ? (
+                            <DropdownMenuItem key={action.name} disabled={action.disabled || disabled.includes(action.name)} asChild>
                                 <a href={url} target="_blank" rel="noopener">
                                     {content}
                                 </a>

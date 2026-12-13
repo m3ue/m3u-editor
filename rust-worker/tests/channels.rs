@@ -603,3 +603,87 @@ async fn creating_editing_and_deleting_a_custom_channel(app: Application) -> lar
     assert_eq!(db::table("channels").filter(col("id").eq(mine)).count().await?, 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn imports_and_exports_channels_as_csv(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let source = playlist(&alice, "My Provider", Values::new()).await?;
+    let theirs = playlist(&bob, "Bob Provider", Values::new()).await?;
+    let news = channel(
+        &alice,
+        source,
+        "News",
+        Values::new().set("group", "Local").set("enabled", false),
+    )
+    .await?;
+    let sports = channel(
+        &alice,
+        source,
+        "Sports",
+        Values::new()
+            .set("group", "Local")
+            .set("enabled", true)
+            .set("channel", 3),
+    )
+    .await?;
+    // A VOD of the same name and group isn't a live channel
+    let movie = channel(
+        &alice,
+        source,
+        "News",
+        Values::new()
+            .set("group", "Local")
+            .set("is_vod", true)
+            .set("enabled", false),
+    )
+    .await?;
+
+    let csv = "Name,Group,Channel,Enabled\nNews,Local,12,1\nSports,Local,7,0\nMissing,Local,1,1\nBroken,Local,-4,1\n";
+    app.post("/channels/import")
+        .acting_as(&alice)
+        .attach(
+            "file",
+            laravel::http::client::Attachment::from_data(csv.as_bytes().to_vec(), "channels.csv"),
+        )
+        .form([("playlist", source.to_string())])
+        .await
+        .assert_redirect();
+    assert_eq!(column::<i32>(news, "channel").await?, 12);
+    assert!(column::<bool>(news, "enabled").await?);
+    assert_eq!(column::<i32>(sports, "channel").await?, 7);
+    assert!(!column::<bool>(sports, "enabled").await?);
+    assert!(!column::<bool>(movie, "enabled").await?);
+
+    // A file without the columns, and someone else's source
+    app.post("/channels/import")
+        .acting_as(&alice)
+        .attach(
+            "file",
+            laravel::http::client::Attachment::from_data(b"title\nNews\n".to_vec(), "channels.csv"),
+        )
+        .form([("playlist", source.to_string())])
+        .await
+        .assert_invalid(&["file"]);
+    app.post("/channels/import")
+        .acting_as(&alice)
+        .attach(
+            "file",
+            laravel::http::client::Attachment::from_data(csv.as_bytes().to_vec(), "channels.csv"),
+        )
+        .form([("playlist", theirs.to_string())])
+        .await
+        .assert_not_found();
+
+    let response = app
+        .get(format!("/channels/export?playlist={source}"))
+        .acting_as(&alice)
+        .await;
+    response.assert_ok();
+    assert_eq!(response.text(), "Name,Group,Channel,Enabled\nNews,Local,12,1\n");
+    app.get(format!("/channels/export?playlist={theirs}"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
+    Ok(())
+}

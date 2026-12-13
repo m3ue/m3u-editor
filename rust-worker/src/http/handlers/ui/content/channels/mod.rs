@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::custom_playlist::CustomScope;
 use super::find_replace::{self, FindReplaceForm};
+use super::import_export;
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
@@ -872,7 +873,7 @@ fn sorted(records: db::Builder<Channel>, column: &str, direction: resource::Dire
 }
 
 /// `getHeaderActions()`: Merge and Unmerge Same ID, the EPG map and its undo, and Find & Replace
-/// with its undo, beside Create Custom Channel. The import and export come later.
+/// with its undo, and the import and export, beside Create Custom Channel.
 async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel::Result<Vec<Action>> {
     let mut actions = vec![
         merge::merge_action(
@@ -912,6 +913,8 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             ("url", "Custom URL (tvg-url)"),
         ],
     ));
+    actions.push(import_export::import_action(format!("{PATH}/import"), playlists));
+    actions.push(import_export::export_action(format!("{PATH}/export"), playlists));
     Ok(vec![
         Action::visit("create", "Create Custom Channel", format!("{PATH}/create"))
             .icon(Icon::Plus)

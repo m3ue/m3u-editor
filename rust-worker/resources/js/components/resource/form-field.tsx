@@ -25,6 +25,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { copyText } from '@/lib/clipboard';
+import { FileUpload } from '@/components/file-upload';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Choice, type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
@@ -723,13 +724,7 @@ export function FormField({
                 <FilePreview value={value} fallback={field.input.preview} onRemove={() => onChange('')} />
             )}
             {field.input.type === 'file' && (
-                <Input
-                    id={id}
-                    type="file"
-                    accept={field.input.accept.join(',')}
-                    required={field.required}
-                    onChange={(event) => onChange(event.target.files?.[0] ?? null)}
-                />
+                <FileUpload id={id} accept={field.input.accept} required={field.required} value={value} onChange={onChange} />
             )}
             {(field.input.type === 'date' || field.input.type === 'datetime') && (
                 <DatePicker

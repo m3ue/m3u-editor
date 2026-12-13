@@ -21,6 +21,7 @@ use super::channels::{
 };
 use super::custom_playlist::CustomScope;
 use super::find_replace;
+use super::import_export;
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::since;
 use crate::http::handlers::ui::resource::{
@@ -929,6 +930,8 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
                 ("url", "Custom URL (tvg-url)"),
             ],
         ),
+        import_export::import_action(format!("{PATH}/import"), playlists),
+        import_export::export_action(format!("{PATH}/export"), playlists),
     ];
     Ok(vec![
         Action::visit("create", "Create Custom Channel", format!("{PATH}/create"))

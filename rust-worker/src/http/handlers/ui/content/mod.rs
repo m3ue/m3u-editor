@@ -15,6 +15,7 @@ mod dynamic_groups;
 mod easy_editor;
 pub(super) mod find_replace;
 mod groups;
+mod import_export;
 pub(super) mod merge;
 pub(super) mod series;
 mod tmdb;
@@ -30,6 +31,8 @@ pub(super) fn routes(route: &mut Router) {
     dynamic_groups::routes(route);
     easy_editor::routes(route);
     route.get("/channels", channels::index);
+    route.post("/channels/import", import_export::import_live);
+    route.get("/channels/export", import_export::export_live);
     route.post("/channels/merge", channels::merge);
     route.post("/channels/unmerge", channels::unmerge);
     route.post("/channels/find-replace", channels::find_replace);
@@ -120,6 +123,8 @@ pub(super) fn routes(route: &mut Router) {
     route.put("/series/{record}/cells", series::cells);
     route.put("/series/{record}/flags", series::flags);
     route.get("/vods", vods::index);
+    route.post("/vods/import", import_export::import_vod);
+    route.get("/vods/export", import_export::export_vod);
     route.post("/vods/merge", vods::merge);
     route.post("/vods/unmerge", vods::unmerge);
     route.post("/vods/process-metadata", vods::process_metadata);
