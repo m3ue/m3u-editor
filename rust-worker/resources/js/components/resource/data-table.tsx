@@ -8,6 +8,7 @@ import {
     ChevronRight,
     GripVertical,
     Info,
+    ListFilter,
     Search,
     X,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Table as TableRoot, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -162,6 +164,9 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
         return order.map((key) => byKey.get(key)).filter((row): row is Row => row !== undefined);
     }, [order, table.rows]);
     const [opened, setOpened] = useState<{ action: Action; row: Row } | null>(null);
+    // Bumped by Clear, so the search box starts again empty
+    const [searchKey, setSearchKey] = useState(0);
+    const filtered = Boolean(table.search) || table.filters.some((filter) => filter.value);
     const keys = useMemo(() => table.rows.filter((row) => row.selectable).map((row) => row.key), [table.rows]);
     const columnManager = useTableColumns(table, name);
     const columns = columnManager.visible;
@@ -241,10 +246,25 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
         <div className="grid min-w-0 gap-3">
             {table.tabs.length > 0 && <TableTabs table={table} />}
             <div className="flex flex-wrap items-center gap-2">
-                {table.searchable && <SearchBox table={table} />}
-                {table.filters.map((filter) => (
-                    <FilterSelect key={filter.name} table={table} filter={filter} />
-                ))}
+                {table.searchable && <SearchBox key={searchKey} table={table} />}
+                {table.filters.length > 0 && <FilterMenu table={table} />}
+                {filtered && (
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            visit(table, {
+                                ...Object.fromEntries(table.filters.map((filter) => [filter.name, null])),
+                                search: null,
+                                page: null,
+                            });
+                            setSearchKey((key) => key + 1);
+                        }}
+                    >
+                        <X />
+                        {__('Clear')}
+                    </Button>
+                )}
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                     {reorder !== undefined && (
                         <Button variant={sorting ? 'default' : 'outline'} size="sm" onClick={() => setSorting(!sorting)}>
@@ -457,19 +477,46 @@ function TableTabs({ table }: { table: Table }) {
     );
 }
 
+/** The filters, in a popover beside the search, with how many are on. */
+function FilterMenu({ table }: { table: Table }) {
+    const active = table.filters.filter((filter) => filter.value).length;
+
+    return (
+        <Popover>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                        <Button variant="outline" size="sm" aria-label={__('Filters')}>
+                            <ListFilter />
+                            {active > 0 && <Badge className="h-5 min-w-5 px-1.5 tabular-nums">{active}</Badge>}
+                        </Button>
+                    </PopoverTrigger>
+                </TooltipTrigger>
+                <TooltipContent>{__('Filters')}</TooltipContent>
+            </Tooltip>
+            <PopoverContent align="start" className="grid w-72 gap-3">
+                {table.filters.map((filter) => (
+                    <div key={filter.name} className="grid gap-1.5">
+                        <span className="text-sm font-medium">{__(filter.label)}</span>
+                        <FilterSelect table={table} filter={filter} />
+                    </div>
+                ))}
+            </PopoverContent>
+        </Popover>
+    );
+}
+
 function FilterSelect({ table, filter }: { table: Table; filter: TableFilter }) {
     return (
         <Select
             value={filter.value ?? ALL}
             onValueChange={(value) => visit(table, { [filter.name]: value === ALL ? null : value, page: null })}
         >
-            <SelectTrigger size="sm" className="w-auto min-w-36" aria-label={__(filter.label)}>
+            <SelectTrigger size="sm" className="w-full" aria-label={__(filter.label)}>
                 <SelectValue />
             </SelectTrigger>
             <SelectContent>
-                <SelectItem value={ALL}>
-                    {__(filter.label)}: {__('All')}
-                </SelectItem>
+                <SelectItem value={ALL}>{__('All')}</SelectItem>
                 {filter.options.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                         {__(option.label)}
