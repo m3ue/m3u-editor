@@ -747,46 +747,71 @@ function TextInputCell({ column, row }: { column: Column; row: Row }) {
     );
 }
 
+/** Where a row action sits: View, Edit and Delete (or another removal) always last, in that order. */
+const LAST_ACTIONS: Record<string, number> = { view: 1, edit: 2, delete: 3, detach: 3, remove: 3 };
+
+function byRowOrder(actions: Action[]): Action[] {
+    return [...actions].sort((a, b) => (LAST_ACTIONS[a.name] ?? 0) - (LAST_ACTIONS[b.name] ?? 0));
+}
+
+/** A menu's actions this row offers, as it draws them. */
+function offeredChildren(row: Row, group: Action): Action[] {
+    return byRowOrder(group.children.filter((child) => row.actions.includes(child.name)).map((child) => forRow(row, child)));
+}
+
+/**
+ * The row's actions as drawn: a menu of only one or two offered actions is drawn as their buttons
+ * instead, and the buttons end with View, Edit and Delete; menus and other actions come first.
+ */
+function rowItems(table: Table, row: Row): Action[] {
+    return byRowOrder(
+        table.row_actions
+            .filter((action) => offers(row, action))
+            .flatMap((action) => {
+                const drawn = forRow(row, action);
+                if (drawn.children.length === 0 || drawn.modal) {
+                    return [drawn];
+                }
+                const children = offeredChildren(row, drawn);
+                return children.length <= 2 ? children.map((child) => ({ ...child, icon_only: child.icon !== null && child.icon !== undefined })) : [drawn];
+            }),
+    );
+}
+
 function RowActions({ table, row }: { table: Table; row: Row }) {
     return (
         <div className="flex justify-end gap-1">
-            {table.row_actions
-                .filter((action) => offers(row, action))
-                .map((action) =>
-                    action.children.length > 0 && action.modal ? (
-                        <GroupModal
-                            key={action.name}
-                            group={action}
-                            actions={action.children
-                                .filter((child) => row.actions.includes(child.name))
-                                .map((child) => forRow(row, child))}
-                            urlOf={(child) => actionUrl(child, row)}
-                            values={row.values}
-                            disabled={row.disabled}
-                        />
-                    ) : action.children.length > 0 ? (
-                        <ActionMenu
-                            key={action.name}
-                            actions={action.children
-                                .filter((child) => row.actions.includes(child.name))
-                                .map((child) => forRow(row, child))}
-                            label={__(action.label)}
-                            icon={action.icon}
-                            rowKey={row.key}
-                            urls={row.urls}
-                            values={row.values}
-                            disabled={row.disabled}
-                        />
-                    ) : (
-                        <ActionButton
-                            key={action.name}
-                            action={forRow(row, action)}
-                            url={actionUrl(action, row)}
-                            values={row.values}
-                            disabled={row.disabled.includes(action.name)}
-                        />
-                    ),
-                )}
+            {rowItems(table, row).map((action) =>
+                action.children.length > 0 && action.modal ? (
+                    <GroupModal
+                        key={action.name}
+                        group={action}
+                        actions={offeredChildren(row, action)}
+                        urlOf={(child) => actionUrl(child, row)}
+                        values={row.values}
+                        disabled={row.disabled}
+                    />
+                ) : action.children.length > 0 ? (
+                    <ActionMenu
+                        key={action.name}
+                        actions={offeredChildren(row, action)}
+                        label={__(action.label)}
+                        icon={action.icon}
+                        rowKey={row.key}
+                        urls={row.urls}
+                        values={row.values}
+                        disabled={row.disabled}
+                    />
+                ) : (
+                    <ActionButton
+                        key={action.name}
+                        action={action}
+                        url={actionUrl(action, row)}
+                        values={row.values}
+                        disabled={row.disabled.includes(action.name)}
+                    />
+                ),
+            )}
         </div>
     );
 }
