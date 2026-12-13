@@ -248,23 +248,6 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
             <div className="flex flex-wrap items-center gap-2">
                 {table.searchable && <SearchBox key={searchKey} table={table} />}
                 {table.filters.length > 0 && <FilterMenu table={table} />}
-                {filtered && (
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                            visit(table, {
-                                ...Object.fromEntries(table.filters.map((filter) => [filter.name, null])),
-                                search: null,
-                                page: null,
-                            });
-                            setSearchKey((key) => key + 1);
-                        }}
-                    >
-                        <X />
-                        {__('Clear')}
-                    </Button>
-                )}
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                     {reorder !== undefined && (
                         <Button variant={sorting ? 'default' : 'outline'} size="sm" onClick={() => setSorting(!sorting)}>
@@ -284,11 +267,28 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                     {table.columns.length > 1 && <ColumnManager columns={columnManager} />}
                 </div>
             </div>
-            <div className="overflow-hidden rounded-lg border">
+            <div className="overflow-hidden rounded-lg border bg-background">
+                {filtered && (
+                    <ActiveFilters
+                        table={table}
+                        onClear={() => {
+                            visit(table, {
+                                ...Object.fromEntries(table.filters.map((filter) => [filter.name, null])),
+                                search: null,
+                                page: null,
+                            });
+                            setSearchKey((key) => key + 1);
+                        }}
+                        onClearSearch={() => {
+                            visit(table, { search: null, page: null });
+                            setSearchKey((key) => key + 1);
+                        }}
+                    />
+                )}
                 {/* The table scrolls in its own box, so its header stays at the top and its
                     actions at the right while the rows scroll */}
                 <TableRoot containerClassName="max-h-[calc(100svh-18rem)] overflow-auto">
-                    <TableHeader className="sticky top-0 z-20 bg-background shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
+                    <TableHeader className="sticky top-0 z-20 bg-muted shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
                         <TableRow className="hover:bg-transparent">
                             {handles && <TableHead className="w-8" />}
                             {selectable && (
@@ -305,7 +305,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                                     <ColumnHeader table={table} column={column} />
                                 </TableHead>
                             ))}
-                            {hasRowActions && <TableHead className={cn('w-0', STICKY_ACTIONS, 'bg-background')} />}
+                            {hasRowActions && <TableHead className={cn('w-0', STICKY_ACTIONS, 'bg-muted')} />}
                         </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -474,6 +474,49 @@ function TableTabs({ table }: { table: Table }) {
                 </div>
             </Tabs>
         </>
+    );
+}
+
+/** The search and filters on, as chips that each clear their own, and a button that clears them all. */
+function ActiveFilters({ table, onClear, onClearSearch }: { table: Table; onClear: () => void; onClearSearch: () => void }) {
+    const chips = [
+        ...(table.search ? [{ key: 'search', label: `${__('Search')}: ${table.search}`, clear: onClearSearch }] : []),
+        ...table.filters
+            .filter((filter) => filter.value)
+            .map((filter) => ({
+                key: filter.name,
+                label: `${__(filter.label)}: ${__(filter.options.find((option) => option.value === filter.value)?.label ?? filter.value ?? '')}`,
+                clear: () => visit(table, { [filter.name]: null, page: null }),
+            })),
+    ];
+
+    return (
+        <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-sm">
+            <span className="shrink-0 text-muted-foreground">{__('Active filters')}</span>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                {chips.map((chip) => (
+                    <Badge key={chip.key} variant="secondary" className="gap-1 pr-1">
+                        <span className="max-w-60 truncate">{chip.label}</span>
+                        <button
+                            type="button"
+                            onClick={chip.clear}
+                            className="rounded-full p-0.5 hover:bg-foreground/10"
+                            aria-label={__('Remove filter')}
+                        >
+                            <X className="size-3" />
+                        </button>
+                    </Badge>
+                ))}
+            </div>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" onClick={onClear} aria-label={__('Clear all filters')}>
+                        <X />
+                    </Button>
+                </TooltipTrigger>
+                <TooltipContent>{__('Clear all filters')}</TooltipContent>
+            </Tooltip>
+        </div>
     );
 }
 

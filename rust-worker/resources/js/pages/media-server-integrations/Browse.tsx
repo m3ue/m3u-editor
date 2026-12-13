@@ -791,7 +791,7 @@ export default function Browse({
             />
 
             <Dialog open={addOpen} onOpenChange={setAddOpen}>
-                <DialogContent className="sm:max-w-md">
+                <DialogContent scrollBody className="max-h-[calc(100svh-2rem)] sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>{__('Add ":name" to Library', { name: detail?.meta?.name ?? __('Unknown') })}</DialogTitle>
                     </DialogHeader>
@@ -813,7 +813,7 @@ export default function Browse({
             </Dialog>
 
             <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>
-                <DialogContent className="sm:max-w-md">
+                <DialogContent scrollBody className="max-h-[calc(100svh-2rem)] sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>{choice('Add :count title to Library|Add :count titles to Library', count)}</DialogTitle>
                         <DialogDescription>

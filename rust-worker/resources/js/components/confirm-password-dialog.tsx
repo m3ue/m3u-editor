@@ -89,7 +89,7 @@ function ConfirmPasswordDialog({
                 }
             }}
         >
-            <DialogContent className="sm:max-w-md">
+            <DialogContent scrollBody className="max-h-[calc(100svh-2rem)] sm:max-w-md">
                 <form onSubmit={submit} className="grid gap-4">
                     <DialogHeader>
                         <DialogTitle>{__('Confirm password')}</DialogTitle>

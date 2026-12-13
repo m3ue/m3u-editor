@@ -256,9 +256,9 @@ function TableSelectDialog({
                         </SelectContent>
                     </Select>
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto rounded-md border">
+                <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-background">
                     <Table>
-                        <TableHeader className="sticky top-0 z-10 bg-background">
+                        <TableHeader className="sticky top-0 z-10 bg-muted">
                             <TableRow className="hover:bg-transparent">
                                 <TableHead className="w-10">
                                     <Checkbox

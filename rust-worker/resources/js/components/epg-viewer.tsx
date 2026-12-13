@@ -813,7 +813,7 @@ function ChannelEditDialog({ url, onClose }: { url: string | null; onClose: () =
 
     return (
         <Dialog open={url !== null} onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className="sm:max-w-xl">
+            <DialogContent scrollBody className="max-h-[calc(100svh-2rem)] sm:max-w-xl">
                 <DialogHeader>
                     <DialogTitle>{__('Edit Channel')}</DialogTitle>
                     <DialogDescription className="sr-only">{__('Edit Channel')}</DialogDescription>

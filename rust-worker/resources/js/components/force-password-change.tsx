@@ -18,7 +18,8 @@ export function ForcePasswordChange() {
                 showCloseButton={false}
                 onEscapeKeyDown={(event) => event.preventDefault()}
                 onInteractOutside={(event) => event.preventDefault()}
-                className="sm:max-w-md"
+                scrollBody
+                className="max-h-[calc(100svh-2rem)] sm:max-w-md"
             >
                 <Form action="/user/password" method="put" resetOnError className="grid gap-4">
                     {({ errors, processing }) => (
