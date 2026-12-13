@@ -105,6 +105,9 @@ export function runAction(action: Action, url: string, openDialog: () => void, k
 
 /** Room for the form: a confirmation stays narrow, a long form (or a checkbox grid) gets wide. */
 function dialogWidth(action: Action): string | undefined {
+    if (action.fields.some((field) => field.input.type === 'tmdb_search')) {
+        return 'sm:max-w-3xl';
+    }
     if (action.fields.some((field) => field.input.type === 'checkboxes') || action.fields.length > 4) {
         return 'sm:max-w-2xl';
     }

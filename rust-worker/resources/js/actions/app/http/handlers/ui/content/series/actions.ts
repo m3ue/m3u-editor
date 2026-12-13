@@ -107,6 +107,14 @@ export const findReplaceSelected = $action<void, ['post']>({
     segments: ['series', 'find-replace-selected'],
 });
 
+/** `POST /series/{record}/manual-tmdb`: `app::http::handlers::ui::content::series::actions::manual_tmdb` */
+export const manualTmdb = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::series::actions::manual_tmdb',
+    methods: ['post'],
+    uri: '/series/{record}/manual-tmdb',
+    segments: ['series', ['', { name: 'record' }], 'manual-tmdb'],
+});
+
 /** `POST /series/{record}/move`: `app::http::handlers::ui::content::series::actions::move_one` */
 export const moveOne = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::content::series::actions::move_one',
@@ -203,4 +211,4 @@ export const syncStrmSelected = $action<void, ['post']>({
     segments: ['series', 'sync-strm-selected'],
 });
 
-export default { cacheAll, cacheAllSelected, cacheSeasons, customPlaylist, destroy, destroySelected, disable, disableProbing, enable, enableProbing, fetchTmdb, fetchTmdbSelected, findReplaceSelected, moveOne, moveSelected, moveTargets, poster, probe, probeSelected, process, processSelected, refreshPosterCache, seriesMoveTargets, syncStrm, syncStrmSelected };
+export default { cacheAll, cacheAllSelected, cacheSeasons, customPlaylist, destroy, destroySelected, disable, disableProbing, enable, enableProbing, fetchTmdb, fetchTmdbSelected, findReplaceSelected, manualTmdb, moveOne, moveSelected, moveTargets, poster, probe, probeSelected, process, processSelected, refreshPosterCache, seriesMoveTargets, syncStrm, syncStrmSelected };

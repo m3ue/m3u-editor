@@ -2,6 +2,8 @@
 //! (`getBulkActionSchema()`): move, the poster, the metadata, TMDB and .strm actions, Find &
 //! Replace, the episodes' probing, enable, disable and delete.
 
+use crate::media::tmdb::manual::Kind;
+use crate::media::tmdb::selection;
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
@@ -25,7 +27,7 @@ use crate::support::lang;
 
 const PROBE: &str = "Probe all episodes of this series with ffprobe to collect stream metadata (codec, resolution, bitrate, HDR). This data enables Trash Guide naming with stream-stat-based detection.";
 
-/// The row's menu (`getTableActions()`'s `ActionGroup`). Manual TMDB Search comes later.
+/// The row's menu (`getTableActions()`'s `ActionGroup`).
 pub(super) fn row_actions() -> Vec<Action> {
     let one = format!("{PATH}/{{key}}");
     vec![
@@ -62,6 +64,7 @@ pub(super) fn row_actions() -> Vec<Action> {
                     .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
                         "Overwrite existing TMDB metadata? If disabled, only series missing metadata are fetched.",
                     )),
+                super::super::tmdb::manual_search_action(format!("{one}/manual-tmdb"), Kind::Tv),
                 Action::post("process", "Fetch Provider Metadata", format!("{one}/process"))
                     .icon(Icon::Download)
                     .confirm(
@@ -604,6 +607,22 @@ pub(super) async fn process_series(
     .dispatch()
     .await?;
     Ok(())
+}
+
+/// "Manual TMDB Search"'s pick on one series (`ApplyTmdbMatch`): its TMDB, TVDB and IMDB IDs
+/// and full metadata.
+pub async fn manual_tmdb(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<super::super::tmdb::Picked>,
+) -> laravel::Result<Redirect> {
+    let series = super::find(&user, id).await?;
+    let result = match super::super::tmdb::client().await? {
+        Some(client) => selection::apply_series(&client, series, input.tmdb_id, fresh_timestamp().await?).await?,
+        None => None,
+    };
+    super::super::tmdb::applied_toast(result, true)?;
+    Ok(Redirect::back())
 }
 
 /// "Fetch Provider Metadata" on the row's series.

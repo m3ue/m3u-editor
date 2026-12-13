@@ -2,6 +2,8 @@
 //! Channels' handlers (`channels::actions`), which tell a VOD selection from a live one; only
 //! the VOD Metadata section and the delete are the VOD list's own.
 
+use crate::media::tmdb::manual::Kind;
+use crate::media::tmdb::selection;
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
@@ -394,8 +396,7 @@ pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     Ok(Redirect::back())
 }
 
-/// The row actions (`getTableActions()`): the actions menu and Edit. Manual TMDB Search, Cache
-/// Now, play and view come later.
+/// The row actions (`getTableActions()`): the actions menu, Edit and View. Play comes later.
 pub(super) fn row_actions() -> Vec<Action> {
     let url = |path: &str| format!("{PATH}/{{key}}/{path}");
     vec![
@@ -413,6 +414,7 @@ pub(super) fn row_actions() -> Vec<Action> {
                 .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
                     "Overwrite existing TMDB metadata? If disabled, only items missing metadata are fetched.",
                 )),
+            super::super::tmdb::manual_search_action(url("manual-tmdb"), Kind::Movie),
             Action::post("process_vod", "Fetch Provider Metadata", url("process-metadata"))
                 .icon(Icon::Download)
                 .confirm(
@@ -471,7 +473,7 @@ pub(super) fn cache_now_action(title: &str) -> Action {
 /// The row actions a VOD offers: Probe Stream only while probing is on, and Cache Now only
 /// while caching is on and the VOD can be cached.
 pub(super) fn offered(channel: &Channel, caching: bool) -> Vec<&'static str> {
-    let mut offered = vec!["fetch_tmdb_ids", "process_vod", "sync"];
+    let mut offered = vec!["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync"];
     if channel.probe_enabled {
         offered.push("probe");
     }
@@ -490,6 +492,30 @@ pub(super) fn offered(channel: &Channel, caching: bool) -> Vec<&'static str> {
 }
 
 /// "Cache Now" on one VOD (`CacheNow`, queued): the user is told how it went.
+/// "Manual TMDB Search"'s pick on one VOD (`ApplyTmdbMatch`): its TMDB and IMDB IDs and full
+/// metadata.
+pub async fn manual_tmdb(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<super::super::tmdb::Picked>,
+) -> laravel::Result<Redirect> {
+    let channel = super::find(&user, id).await?;
+    let result = match super::super::tmdb::client().await? {
+        Some(client) => {
+            selection::apply_vod(
+                &client,
+                channel,
+                input.tmdb_id,
+                crate::http::handlers::ui::resource::list::fresh_timestamp().await?,
+            )
+            .await?
+        }
+        None => None,
+    };
+    super::super::tmdb::applied_toast(result, false)?;
+    Ok(Redirect::back())
+}
+
 pub async fn cache_now(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let channel = super::find(&user, id).await?;
     CacheNow {

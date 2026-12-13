@@ -27,7 +27,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    fn successful(&self) -> bool {
+    pub(super) fn successful(&self) -> bool {
         (200..300).contains(&self.status)
     }
 }
@@ -157,7 +157,7 @@ impl Tmdb {
         }
     }
 
-    fn key(&self) -> (&'static str, String) {
+    pub(super) fn key(&self) -> (&'static str, String) {
         ("api_key", self.config.api_key.clone())
     }
 

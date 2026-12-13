@@ -757,6 +757,7 @@ async fn caching_a_series_its_seasons_and_episodes(app: Application) -> laravel:
             json!([
                 "move",
                 "fetch_tmdb_ids",
+                "manual_tmdb_search",
                 "process",
                 "sync",
                 "probe",
@@ -783,6 +784,7 @@ async fn caching_a_series_its_seasons_and_episodes(app: Application) -> laravel:
             json!([
                 "move",
                 "fetch_tmdb_ids",
+                "manual_tmdb_search",
                 "process",
                 "sync",
                 "probe",

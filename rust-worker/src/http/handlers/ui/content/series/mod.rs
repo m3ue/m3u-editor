@@ -333,7 +333,14 @@ async fn table_in(
     };
     let mut rows = Vec::with_capacity(records.len());
     for series in &records {
-        let mut offered = vec!["move", "fetch_tmdb_ids", "process", "sync", "probe"];
+        let mut offered = vec![
+            "move",
+            "fetch_tmdb_ids",
+            "manual_tmdb_search",
+            "process",
+            "sync",
+            "probe",
+        ];
         if caching && series.playlist_id.is_some() {
             offered.extend(["cache_seasons", "cache_all_episodes"]);
         }
@@ -389,7 +396,23 @@ async fn table_in(
             .cell("playlist", playlist.map(|playlist| playlist.name.clone()))
             .cell("created_at", formatted(series.created_at))
             .cell("updated_at", formatted(series.updated_at))
-            .actions(&offered);
+            .actions(&offered)
+            .value(
+                "tmdb_id",
+                super::tmdb::manual_search_value(
+                    series.name.as_deref().unwrap_or_default(),
+                    series
+                        .release_date
+                        .as_deref()
+                        .and_then(|date| date.get(..4))
+                        .and_then(|year| year.parse().ok()),
+                    &[
+                        ("tmdb", series.tmdb_id.as_deref()),
+                        ("tvdb", series.tvdb_id.as_deref()),
+                        ("imdb", series.imdb_id.as_deref()),
+                    ],
+                ),
+            );
         if caching && series.playlist_id.is_some() {
             let name = series.name.clone().unwrap_or_default();
             row = row

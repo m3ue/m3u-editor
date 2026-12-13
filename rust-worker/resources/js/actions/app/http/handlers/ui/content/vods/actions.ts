@@ -51,6 +51,14 @@ export const fetchTmdbSelected = $action<void, ['post']>({
     segments: ['vods', 'fetch-tmdb-selected'],
 });
 
+/** `POST /vods/{record}/manual-tmdb`: `app::http::handlers::ui::content::vods::actions::manual_tmdb` */
+export const manualTmdb = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::vods::actions::manual_tmdb',
+    methods: ['post'],
+    uri: '/vods/{record}/manual-tmdb',
+    segments: ['vods', ['', { name: 'record' }], 'manual-tmdb'],
+});
+
 /** `POST /vods/{record}/probe`: `app::http::handlers::ui::content::vods::actions::probe` */
 export const probe = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::content::vods::actions::probe',
@@ -91,4 +99,4 @@ export const syncSelected = $action<void, ['post']>({
     segments: ['vods', 'sync-strm-selected'],
 });
 
-export default { cacheNow, cacheNowSelected, destroy, destroySelected, fetchTmdb, fetchTmdbSelected, probe, process, processSelected, sync, syncSelected };
+export default { cacheNow, cacheNowSelected, destroy, destroySelected, fetchTmdb, fetchTmdbSelected, manualTmdb, probe, process, processSelected, sync, syncSelected };

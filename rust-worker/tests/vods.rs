@@ -351,12 +351,13 @@ async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
         .equals("table.rows.0.key", caper.to_string())
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit", "view"]),
+            json!(["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync", "delete", "edit", "view"]),
         )
         .equals(
             "table.rows.1.actions",
             json!([
                 "fetch_tmdb_ids",
+                "manual_tmdb_search",
                 "process_vod",
                 "sync",
                 "probe",
@@ -522,7 +523,7 @@ async fn caching_a_vod_now(app: Application) -> laravel::Result<()> {
         .assert_inertia()
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit", "view"]),
+            json!(["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync", "delete", "edit", "view"]),
         );
     db::table("settings")
         .insert(
@@ -538,7 +539,7 @@ async fn caching_a_vod_now(app: Application) -> laravel::Result<()> {
         .assert_inertia()
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "process_vod", "sync", "cache_now", "delete", "edit", "view"]),
+            json!(["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync", "cache_now", "delete", "edit", "view"]),
         )
         .equals("table.rows.0.overrides.cache_now.confirm.description", "Dispatch a background job to download \"Caper\" to local storage for offline playback, or add it to Radarr if Radarr is set up for caching.");
 
@@ -560,5 +561,79 @@ async fn caching_a_vod_now(app: Application) -> laravel::Result<()> {
         .acting_as(&bob)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn searching_tmdb_by_hand_and_applying_a_pick(app: Application) -> laravel::Result<()> {
+    use laravel::http::client;
+
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "My Provider").await?;
+    let movie = vod(&alice, source, "The Matrix", Values::new()).await?;
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq("tmdb_api_key"))
+        .delete()
+        .await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "tmdb_api_key")
+                .set("payload", db::raw!("'\"test-key\"'::json")),
+        )
+        .await?;
+    let matrix = json!({
+        "id": 603, "title": "The Matrix", "original_title": "The Matrix", "release_date": "1999-03-30",
+        "overview": "A hacker learns the truth.", "poster_path": "/matrix.jpg", "vote_average": 8.2,
+        "imdb_id": "tt0133093", "external_ids": {"imdb_id": "tt0133093"},
+    });
+    let _http = client::fake()
+        .with("*/movie/603*", matrix.clone())
+        .with(
+            "*/search/movie*",
+            json!({"results": [
+                {"id": 604, "title": "The Matrix Reloaded", "release_date": "2003-05-15"},
+                {"id": 603, "title": "The Matrix", "release_date": "1999-03-30"},
+            ]}),
+        )
+        .with("*", json!({}))
+        .prevent_stray_requests();
+
+    // A bare number is looked up and searched by title, the match first and not repeated
+    let found = app
+        .get("/tmdb/search?kind=movie&query=603")
+        .acting_as(&alice)
+        .await
+        .json();
+    let ids: Vec<i64> = found
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["id"].as_i64())
+        .collect();
+    assert_eq!(ids, vec![603, 604]);
+    assert_eq!(found[0]["year"], "1999");
+    // "tmdb:603" is only looked up, and a series link finds nothing in a movie search
+    let only = app
+        .get("/tmdb/search?kind=movie&query=tmdb%3A603")
+        .acting_as(&alice)
+        .await
+        .json();
+    assert_eq!(only.as_array().map(Vec::len), Some(1));
+    let other = app
+        .get("/tmdb/search?kind=movie&query=https%3A%2F%2Fwww.themoviedb.org%2Ftv%2F1399")
+        .acting_as(&alice)
+        .await
+        .json();
+    assert_eq!(other, json!([]));
+
+    app.post(format!("/vods/{movie}/manual-tmdb"))
+        .acting_as(&alice)
+        .json(json!({"tmdb_id": 603}))
+        .await
+        .assert_redirect();
+    let info: Option<serde_json::Value> = nullable(movie, "info").await?;
+    assert_eq!(info.as_ref().map(|info| info["tmdb_id"].clone()), Some(json!(603)));
     Ok(())
 }

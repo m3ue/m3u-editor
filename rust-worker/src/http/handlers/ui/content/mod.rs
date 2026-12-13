@@ -30,6 +30,7 @@ pub(super) fn routes(route: &mut Router) {
     detail::routes(route);
     dynamic_groups::routes(route);
     easy_editor::routes(route);
+    route.get("/tmdb/search", tmdb::search);
     route.get("/channels", channels::index);
     route.post("/channels/import", import_export::import_live);
     route.get("/channels/export", import_export::export_live);
@@ -104,6 +105,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/series/{record}/sync-strm", series::actions::sync_strm);
     route.post("/series/{record}/probe", series::actions::probe);
     route.post("/series/{record}/cache-all", series::actions::cache_all);
+    route.post("/series/{record}/manual-tmdb", series::actions::manual_tmdb);
     route.post("/series/{record}/cache-seasons", series::actions::cache_seasons);
     route.delete("/series/{record}", series::actions::destroy);
     route.get("/series/{record}/edit", series::form::edit);
@@ -165,6 +167,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vods/{record}/sync-strm", vods::actions::sync);
     route.post("/vods/{record}/probe", vods::actions::probe);
     route.post("/vods/{record}/cache-now", vods::actions::cache_now);
+    route.post("/vods/{record}/manual-tmdb", vods::actions::manual_tmdb);
     route.get("/vods/create", vods::form::create);
     route.post("/vods", vods::form::store);
     route.get("/vods/{record}/edit", vods::form::edit);

@@ -41,6 +41,7 @@ import { RepeaterInput, type RepeaterItem } from './repeater-input';
 import { SearchSelect } from './search-select';
 import { TableSelect } from './table-select';
 import { TagsInput } from './tags-input';
+import { TmdbSearch } from './tmdb-search';
 import { useRemoteOptions } from './use-remote-options';
 
 /** What a form holds for a field. */
@@ -84,6 +85,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'hidden':
             return field.input.default as FieldValue;
         case 'file':
+        case 'tmdb_search':
             return null;
         case 'password':
             return '';
@@ -723,6 +725,7 @@ export function FormField({
             {field.input.type === 'file' && field.input.preview !== null && (
                 <FilePreview value={value} fallback={field.input.preview} onRemove={() => onChange('')} />
             )}
+            {field.input.type === 'tmdb_search' && <TmdbSearch kind={field.input.kind} url={field.input.url} value={value} onChange={onChange} />}
             {field.input.type === 'file' && (
                 <FileUpload id={id} accept={field.input.accept} required={field.required} value={value} onChange={onChange} />
             )}

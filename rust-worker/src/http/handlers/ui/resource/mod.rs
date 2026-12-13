@@ -1401,6 +1401,14 @@ pub enum Input {
         accept: Vec<String>,
         preview: Option<String>,
     },
+    /// A TMDB search (Filament's `TmdbSearchResults`): a query and year, searched through `url`
+    /// (`?kind=&query=&year=`, answered with the results), whose picked result becomes the
+    /// field's value (its TMDB ID) and submits the action. Its starting value may be
+    /// `{query, year}`, the record's title and year.
+    TmdbSearch {
+        kind: String,
+        url: String,
+    },
     /// A checkbox per option, posted as a list of the checked values. `bulk_toggleable` adds
     /// "Select all" and "Deselect all" (Filament's `bulkToggleable()`).
     Checkboxes {
@@ -2204,6 +2212,18 @@ impl Field {
         Self::new(name, label, Input::Buttons { options, default: None })
     }
 
+    /// A TMDB search of `kind` (`movie` or `tv`) through `url`, whose pick is the field's value.
+    pub fn tmdb_search(name: &str, label: &str, kind: &str, url: impl Into<String>) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::TmdbSearch {
+                kind: kind.to_owned(),
+                url: url.into(),
+            },
+        )
+    }
+
     pub fn file(name: &str, label: &str, accept: &[&str]) -> Self {
         let accept = accept.iter().map(|kind| (*kind).to_owned()).collect();
         Self::new(name, label, Input::File { accept, preview: None })
@@ -2255,6 +2275,7 @@ impl Field {
             | Input::Display { .. }
             | Input::Image { .. }
             | Input::File { .. }
+            | Input::TmdbSearch { .. }
             | Input::List { .. }
             | Input::Callout { .. }
             | Input::Actions { .. }

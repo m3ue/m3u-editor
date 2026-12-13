@@ -138,6 +138,33 @@ fn owned(user: &User) -> db::Builder<Channel> {
 }
 
 /// The user's VOD channel.
+/// The Manual TMDB Search's starting values: `title_custom ?: title ?: name`, the year (or the
+/// info's release date's), and the TMDB and IMDB IDs in the info or movie data.
+fn manual_search_value(channel: &Channel) -> Value {
+    let filled = |value: &Option<String>| value.clone().filter(|value| !crate::support::strings::falsy(value));
+    let query = filled(&channel.title_custom)
+        .or_else(|| filled(&channel.title))
+        .or_else(|| filled(&channel.name))
+        .unwrap_or_default();
+    let from = |key: &str| {
+        [&channel.info, &channel.movie_data]
+            .into_iter()
+            .flatten()
+            .find_map(|bag| match bag.get(key) {
+                Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
+                Some(Value::Number(number)) => Some(number.to_string()),
+                _ => None,
+            })
+    };
+    let year = channel
+        .year
+        .as_deref()
+        .and_then(|year| year.trim().parse().ok())
+        .or_else(|| from("releasedate").and_then(|date| date.get(..4).and_then(|year| year.parse().ok())));
+    let (tmdb, imdb) = (from("tmdb_id"), from("imdb_id"));
+    super::tmdb::manual_search_value(&query, year, &[("tmdb", tmdb.as_deref()), ("imdb", imdb.as_deref())])
+}
+
 pub(super) async fn find(user: &User, id: i64) -> laravel::Result<Channel> {
     owned(user).filter(Channel::id.eq(id)).first().await?.or_abort(404)
 }
@@ -431,7 +458,8 @@ async fn table_in(
             .cell("release_date", release_date(channel))
             .cell("created_at", formatted(channel.created_at))
             .cell("updated_at", formatted(channel.updated_at))
-            .actions(&actions::offered(channel, caching));
+            .actions(&actions::offered(channel, caching))
+            .value("tmdb_id", manual_search_value(channel));
         if caching {
             // `display_title`: `??`, so an empty title still wins
             let display = channel
