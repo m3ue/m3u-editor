@@ -98,7 +98,8 @@ async fn recordings_are_listed_viewed_retried_and_deleted(app: Application) -> l
         .equals("table.rows.0.cells.title", "Late Show")
         .equals("table.rows.0.cells.playlist", "Provider")
         .equals("table.rows.0.cells.duration_seconds", "01:02:05")
-        .equals("table.rows.0.actions.0", "view");
+        .equals("table.rows.0.actions.0", "delete")
+        .equals("table.rows.0.actions.1", "view");
     app.get("/dvr-recordings?status=failed")
         .acting_as(&admin)
         .await

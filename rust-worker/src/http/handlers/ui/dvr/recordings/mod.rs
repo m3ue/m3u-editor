@@ -417,8 +417,7 @@ pub async fn index(
                 Some(error) if recording.status == "failed" => row.tooltip("status", error),
                 _ => row,
             };
-            let offered = recording.offered();
-            row.actions(&offered).action(menu(&offered))
+            row.actions(&["delete", "view"])
         })
         .collect();
 
@@ -449,7 +448,19 @@ pub async fn index(
         sort,
         pagination,
         header_actions: Vec::new(),
-        row_actions: vec![menu(&[])],
+        // The rest of a recording's actions are on its page
+        row_actions: vec![
+            Action::delete("delete", "Delete", "/dvr-recordings/{key}")
+                .icon_only()
+                .confirm(
+                    "Delete DVR Recording",
+                    Some("Are you sure you want to delete this recording? The file on disk and any linked VOD entry will also be removed."),
+                    "Delete",
+                ),
+            Action::visit("view", "View", "/dvr-recordings/{key}")
+                .icon(Icon::Eye)
+                .icon_only(),
+        ],
         bulk_actions: vec![Action::group(
             "bulk",
             "Bulk actions",
@@ -476,7 +487,7 @@ pub async fn index(
     Ok(Index { table }.render())
 }
 
-/// A recording's actions: those `offered`, in the row's menu and on its page.
+/// A recording's actions on its page: those `offered`.
 pub(super) fn actions(offered: &[&str]) -> Vec<Action> {
     let mut actions = Vec::new();
     let offers = |name: &str| offered.contains(&name);
@@ -524,10 +535,6 @@ pub(super) fn actions(offered: &[&str]) -> Vec<Action> {
         ),
     );
     actions
-}
-
-fn menu(offered: &[&str]) -> Action {
-    Action::group("menu", "Actions", actions(offered))
 }
 
 /// The recordings the keys name that the user can see.
