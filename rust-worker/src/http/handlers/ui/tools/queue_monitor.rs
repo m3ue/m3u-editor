@@ -12,7 +12,7 @@ use laravel::time::tz::TimeZone;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
-use crate::http::handlers::ui::resource::list::{Selected, since};
+use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Icon, Listing, Row, SortKey, Stat, Table, TableFilter, TableTab, Tone, Variant, toast,
 };
@@ -25,6 +25,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/queue-monitor/queue-monitors", index);
     route.delete("/queue-monitor/queue-monitors/history", clear_history);
     route.post("/queue-monitor/queue-monitors/retry", retry_selected);
+    route.post("/queue-monitor/queue-monitors/reset-queue", reset_queue);
     route.delete("/queue-monitor/queue-monitors", destroy_selected);
     route.post("/queue-monitor/queue-monitors/{record}/retry", retry);
     route.delete("/queue-monitor/queue-monitors/{record}", destroy);
@@ -427,6 +428,7 @@ pub async fn index(
                             Some("This will permanently delete all recorded job history. Running jobs will not be affected."),
                             "Clear history",
                         ),
+                    reset_queue_action(format!("{PATH}/reset-queue")),
                 ],
             )
             .variant(Variant::Outline),
@@ -480,6 +482,29 @@ async fn retry_jobs(job_ids: Vec<String>) -> laravel::Result<usize> {
     command.extend(available.iter().cloned());
     laravel::process::run(command).await?.ensure_successful()?;
     Ok(available.len())
+}
+
+/// Reset Queue: the confirmation the Job Monitor and Settings > Sync Options share.
+pub(in crate::http::handlers::ui) fn reset_queue_action(url: String) -> Action {
+    Action::post("reset_queue", "Reset Queue", url)
+        .icon(Icon::TriangleAlert)
+        .variant(Variant::Destructive)
+        .confirm(
+            "Reset Queue",
+            Some("Resetting the queue will restart the queue workers and flush any pending jobs. Any syncs or background processes will be stopped and removed. Only perform this action if you are having sync issues."),
+            "I understand, reset now",
+        )
+}
+
+pub async fn reset_queue(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    access(&user)?;
+    crate::support::restart_queue::reset(fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "Queue reset",
+        Some("The queue workers have been restarted and any pending jobs flushed."),
+    )?;
+    Ok(Redirect::back())
 }
 
 pub async fn retry(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {

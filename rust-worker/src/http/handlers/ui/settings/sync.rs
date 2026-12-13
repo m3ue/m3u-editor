@@ -9,7 +9,8 @@ use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
 use super::{Changes, ENV_HINT, SettingsPage, admin, hidden_pages, stored};
-use crate::http::handlers::ui::resource::{Field, Form, FormSection, FormTab, Method};
+use crate::http::handlers::ui::resource::list::fresh_timestamp;
+use crate::http::handlers::ui::resource::{Field, Form, FormSection, FormTab, Method, toast};
 use crate::models::{StreamFileSetting, User};
 use crate::support::settings::GeneralSettings;
 
@@ -209,7 +210,9 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         title: "Sync Options".into(),
         page: "sync".into(),
         form,
-        header_actions: Vec::new(),
+        header_actions: vec![crate::http::handlers::ui::tools::queue_monitor::reset_queue_action(
+            "/settings/sync/reset-queue".into(),
+        )],
         hidden_pages: hidden_pages(),
     }
     .render())
@@ -315,5 +318,19 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<SyncForm>) ->
         }
     }
     changes.save().await?;
+    Ok(Redirect::back())
+}
+
+/// Reset Queue, with the Sync Options' longer toast.
+pub async fn reset_queue(user: Authenticated<User>) -> laravel::Result<Redirect> {
+    admin(&user)?;
+    crate::support::restart_queue::reset(fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "Queue reset",
+        Some(
+            "The queue workers have been restarted and any pending jobs flushed. You may need to manually sync any Playlists or EPGs that were in progress.",
+        ),
+    )?;
     Ok(Redirect::back())
 }

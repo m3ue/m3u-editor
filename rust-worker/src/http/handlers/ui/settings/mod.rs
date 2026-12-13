@@ -53,6 +53,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/settings/smtp/test-email", smtp::test_email);
     route.get("/settings/sync", sync::show);
     route.put("/settings/sync", sync::update);
+    route.post("/settings/sync/reset-queue", sync::reset_queue);
     route.get("/settings/ai-copilot", copilot::show);
     route.put("/settings/ai-copilot", copilot::update);
     route.get("/settings/alerts", alerts::show);

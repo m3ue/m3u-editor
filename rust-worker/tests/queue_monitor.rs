@@ -141,3 +141,144 @@ async fn job_monitor_lists_retries_and_clears_job_attempts(app: Application) -> 
     assert_eq!(QueueMonitor::query().count().await?, 1);
     Ok(())
 }
+
+#[laravel::test]
+async fn reset_queue_restarts_the_workers_and_fails_whats_processing(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let bob = user("bob@example.com", false).await?;
+    let processes = laravel::process::fake();
+    let playlist = |name: &str, status: &str| {
+        Values::new()
+            .set("name", name)
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", admin.id)
+            .set("status", status)
+            .set("progress", 40)
+            .set("channels", 12)
+            .set(
+                "processing",
+                serde_json::json!({"live_processing": true, "vod_processing": false, "series_processing": false}),
+            )
+    };
+    let syncing: i64 = db::table("playlists")
+        .insert_get_id(playlist("Syncing", "processing"), "id")
+        .await?;
+    let done: i64 = db::table("playlists")
+        .insert_get_id(playlist("Done", "completed"), "id")
+        .await?;
+    let epg: i64 = db::table("epgs")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Guide")
+                .set("user_id", admin.id)
+                .set("status", "completed")
+                .set("processing", true)
+                .set("progress", 30)
+                .set("errors", "Old"),
+            "id",
+        )
+        .await?;
+    let map: i64 = db::table("epg_maps")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Map")
+                .set("uuid", laravel::str::uuid())
+                .set("user_id", admin.id)
+                .set("epg_id", epg)
+                .set("status", "processing")
+                .set("processing", true)
+                .set("progress", 60),
+            "id",
+        )
+        .await?;
+
+    app.post("/queue-monitor/queue-monitors/reset-queue")
+        .acting_as(&bob)
+        .await
+        .assert_forbidden();
+    processes.assert_nothing_ran();
+
+    app.post("/queue-monitor/queue-monitors/reset-queue")
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/");
+    let commands: Vec<Vec<String>> = processes
+        .ran()
+        .iter()
+        .map(|process| {
+            process
+                .arguments()
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            vec!["horizon:terminate".to_owned()],
+            vec![
+                "horizon:clear".to_owned(),
+                "--queue=rust".to_owned(),
+                "--force".to_owned()
+            ],
+            vec![
+                "horizon:clear".to_owned(),
+                "--queue=rust-dvr".to_owned(),
+                "--force".to_owned()
+            ],
+            vec![
+                "horizon:clear".to_owned(),
+                "--queue=rust-cache".to_owned(),
+                "--force".to_owned()
+            ],
+            vec![
+                "horizon:clear".to_owned(),
+                "--queue=rust-aiostreams".to_owned(),
+                "--force".to_owned()
+            ],
+            vec![
+                "horizon:clear".to_owned(),
+                "--queue=rust-sd".to_owned(),
+                "--force".to_owned()
+            ],
+        ]
+    );
+
+    let (status, progress, channels, processing): (String, f64, i32, serde_json::Value) = db::table("playlists")
+        .filter(col("id").eq(syncing))
+        .select(["status", "progress", "channels", "processing"])
+        .first()
+        .await?
+        .expect("the playlist");
+    assert_eq!((status.as_str(), progress, channels), ("failed", 0.0, 0));
+    assert_eq!(processing["live_processing"], serde_json::json!(false));
+    let untouched: String = db::table("playlists")
+        .filter(col("id").eq(done))
+        .value("status")
+        .await?
+        .expect("status");
+    assert_eq!(untouched, "completed");
+    let (status, processing, errors): (String, bool, Option<String>) = db::table("epgs")
+        .filter(col("id").eq(epg))
+        .select(["status", "processing", "errors"])
+        .first()
+        .await?
+        .expect("the EPG");
+    assert_eq!((status.as_str(), processing, errors), ("failed", false, None));
+    let (status, progress, errors): (String, f64, Option<String>) = db::table("epg_maps")
+        .filter(col("id").eq(map))
+        .select(["status", "progress", "errors"])
+        .first()
+        .await?
+        .expect("the map");
+    assert_eq!(
+        (status.as_str(), progress, errors.as_deref()),
+        (
+            "failed",
+            0.0,
+            Some("The EPG mapping process was interrupted and has been marked as failed.")
+        )
+    );
+    Ok(())
+}

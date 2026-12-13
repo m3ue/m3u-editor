@@ -29,6 +29,7 @@ pub mod php_url;
 pub mod php_version;
 pub mod plugin_hooks;
 pub mod prune;
+pub mod restart_queue;
 pub mod settings;
 pub mod storage;
 pub mod strings;
