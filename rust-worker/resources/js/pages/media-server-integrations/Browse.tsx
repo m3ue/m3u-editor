@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { TitleCard, TitleDetailSheet, TitleGrid, TitleSection } from '@/components/media/title-browser';
+import { HeaderIconButton } from '@/components/resource/action-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -665,10 +666,9 @@ export default function Browse({
             <PageHeader
                 title={server.name}
                 actions={
-                    <Button variant="outline" size="sm" onClick={() => router.visit(server.edit_url)}>
+                    <HeaderIconButton label={__('Back to Media Server')} href={server.edit_url}>
                         <ArrowLeft />
-                        {__('Back to Media Server')}
-                    </Button>
+                    </HeaderIconButton>
                 }
             />
             <div className="space-y-6 p-4 pb-24">

@@ -1,7 +1,7 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { ArrowLeft, Download } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
+import { HeaderIconButton } from '@/components/resource/action-button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -18,20 +18,14 @@ export default function Logs({ title, uploads, selected, content, download_url }
             <PageHeader
                 title={title}
                 actions={
-                    <div className="flex gap-2">
-                        <Button variant="outline" asChild>
-                            <Link href="/devices/registered">
-                                <ArrowLeft />
-                                {__('Back to Registered Devices')}
-                            </Link>
-                        </Button>
+                    <div className="flex items-center gap-1">
+                        <HeaderIconButton label={__('Back to Registered Devices')} href="/devices/registered">
+                            <ArrowLeft />
+                        </HeaderIconButton>
                         {download_url && (
-                            <Button asChild>
-                                <a href={download_url}>
-                                    <Download />
-                                    {__('Download')}
-                                </a>
-                            </Button>
+                            <HeaderIconButton label={__('Download')} href={download_url} download variant="default">
+                                <Download />
+                            </HeaderIconButton>
                         )}
                     </div>
                 }

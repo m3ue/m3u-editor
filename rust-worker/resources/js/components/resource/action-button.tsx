@@ -1,4 +1,4 @@
-import { router, useForm } from '@inertiajs/react';
+import { Link, router, useForm } from '@inertiajs/react';
 import { EllipsisVertical } from 'lucide-react';
 import { type ComponentProps, type FormEvent, useState } from 'react';
 
@@ -219,6 +219,22 @@ export function ActionDialog({
 }
 
 /** A page's header actions, for `PageHeader`'s `actions`: buttons, or a menu on small screens. */
+/** The header's standard actions, drawn as icon buttons in this order (with their usual icon). */
+const STANDARD_ACTIONS: Record<string, { order: number; icon: NonNullable<Action['icon']> }> = {
+    back: { order: 0, icon: 'arrow-left' },
+    view: { order: 1, icon: 'eye' },
+    edit: { order: 2, icon: 'pencil' },
+    delete: { order: 3, icon: 'trash2' },
+    detach: { order: 3, icon: 'trash2' },
+    remove: { order: 3, icon: 'trash2' },
+    create: { order: 4, icon: 'plus' },
+};
+
+/**
+ * A page header's actions, kept compact: its menus, then one "More actions" menu of every other
+ * action, then the standard ones as icon buttons: Back first, then View, Edit and Delete, then
+ * Create.
+ */
 export function HeaderActions({
     actions,
     values,
@@ -227,44 +243,44 @@ export function HeaderActions({
     /** The actions' forms' starting values (a record's). */
     values?: Record<string, unknown>;
 }) {
-    // A `modal()` group keeps its own button on small screens; the rest fold into one menu
-    const modals = actions.filter((action) => action.modal && action.children.length > 0);
-    const rest = actions.filter((action) => !modals.includes(action));
+    const standard = actions
+        .filter((action) => action.children.length === 0 && STANDARD_ACTIONS[action.name])
+        .sort((a, b) => STANDARD_ACTIONS[a.name].order - STANDARD_ACTIONS[b.name].order)
+        .map((action) => ({ ...action, icon: action.icon ?? STANDARD_ACTIONS[action.name].icon, icon_only: true }));
+    const back = standard.filter((action) => action.name === 'back');
+    const groups = actions.filter((action) => action.children.length > 0);
+    const others = actions.filter((action) => action.children.length === 0 && !STANDARD_ACTIONS[action.name]);
+    const button = (action: Action) => (
+        <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />
+    );
 
     return (
-        <>
-            <div className="hidden items-center gap-2 md:flex">
-                {actions.map((action) =>
-                    action.modal && action.children.length > 0 ? (
-                        <GroupModal key={action.name} group={action} values={values} labeled />
-                    ) : action.children.length > 0 ? (
-                        <ActionMenu
-                            key={action.name}
-                            actions={action.children}
-                            label={action.label}
-                            icon={action.icon}
-                            values={values}
-                        />
-                    ) : (
-                        <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />
-                    ),
-                )}
-            </div>
-            {rest.length > 0 && (
+        <div className="flex items-center gap-1">
+            {back.map(button)}
+            {groups.map((action) =>
+                action.modal ? (
+                    <GroupModal key={action.name} group={action} values={values} />
+                ) : (
+                    <ActionMenu
+                        key={action.name}
+                        actions={action.children}
+                        label={action.label}
+                        icon={action.icon}
+                        values={values}
+                        disabled={action.children.filter((child) => child.disabled).map((child) => child.name)}
+                    />
+                ),
+            )}
+            {others.length > 0 && (
                 <ActionMenu
-                    actions={rest.flatMap((action) => (action.children.length > 0 ? action.children : [action]))}
-                    label={__('Actions')}
-                    icon={null}
+                    actions={others}
+                    label={__('More actions')}
                     values={values}
-                    triggerClassName="md:hidden"
+                    disabled={others.filter((action) => action.disabled).map((action) => action.name)}
                 />
             )}
-            {modals.map((action) => (
-                <div key={action.name} className="md:hidden">
-                    <GroupModal group={action} values={values} />
-                </div>
-            ))}
-        </>
+            {standard.filter((action) => action.name !== 'back').map(button)}
+        </div>
     );
 }
 
@@ -373,5 +389,35 @@ export function ActionMenu({
                 />
             )}
         </>
+    );
+}
+
+/**
+ * A page header's icon button for a page that draws its own (a back link, a refresh), with its
+ * label as the tooltip, as the header's actions are drawn.
+ */
+export function HeaderIconButton({
+    label,
+    href,
+    download,
+    variant = 'outline',
+    children,
+    ...props
+}: { label: string; href?: string; download?: boolean } & ComponentProps<typeof Button>) {
+    const button = href ? (
+        <Button variant={variant} size="icon-sm" aria-label={label} asChild {...props}>
+            {download ? <a href={href}>{children}</a> : <Link href={href}>{children}</Link>}
+        </Button>
+    ) : (
+        <Button variant={variant} size="icon-sm" aria-label={label} {...props}>
+            {children}
+        </Button>
+    );
+
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>{button}</TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
     );
 }

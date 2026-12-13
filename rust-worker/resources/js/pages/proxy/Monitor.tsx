@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
+import { HeaderIconButton } from '@/components/resource/action-button';
 import { tones } from '@/components/resource/data-table';
 import {
     AlertDialog,
@@ -514,10 +515,9 @@ export default function Monitor({ monitor, privacy_mode }: Props) {
             <PageHeader
                 title={__('M3U Proxy Stream Monitor')}
                 actions={
-                    <Button variant="outline" size="sm" onClick={refresh} disabled={refreshing}>
+                    <HeaderIconButton label={__('Refresh')} onClick={refresh} disabled={refreshing}>
                         <RefreshCw className={cn(refreshing && 'animate-spin')} />
-                        {__('Refresh')}
-                    </Button>
+                    </HeaderIconButton>
                 }
             />
             <div className="space-y-4 p-4">

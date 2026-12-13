@@ -1,11 +1,10 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect } from 'react';
 
-import { HeaderActions } from '@/components/resource/action-button';
+import { HeaderActions, HeaderIconButton } from '@/components/resource/action-button';
 import { DataTable } from '@/components/resource/data-table';
 import { DetailList } from '@/components/resource/details';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
@@ -32,12 +31,9 @@ export default function Run({ title, back, actions, details, payload, result, ac
                 title={title}
                 actions={
                     <>
-                        <Button variant="outline" size="sm" asChild>
-                            <Link href={back}>
-                                <ArrowLeft />
-                                {__('Back to plugin')}
-                            </Link>
-                        </Button>
+                        <HeaderIconButton label={__('Back to plugin')} href={back}>
+                            <ArrowLeft />
+                        </HeaderIconButton>
                         <HeaderActions actions={actions} />
                     </>
                 }

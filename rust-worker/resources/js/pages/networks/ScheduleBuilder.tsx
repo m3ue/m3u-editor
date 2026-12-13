@@ -31,6 +31,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { HeaderIconButton } from '@/components/resource/action-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -848,12 +849,9 @@ export default function ScheduleBuilder({ title, network }: PageProps<'networks/
 
 function BackToNetwork({ url }: { url: string }) {
     return (
-        <Button asChild variant="outline" size="sm">
-            <Link href={url}>
-                <ArrowLeft />
-                {__('Edit network')}
-            </Link>
-        </Button>
+        <HeaderIconButton label={__('Edit network')} href={url}>
+            <ArrowLeft />
+        </HeaderIconButton>
     );
 }
 
