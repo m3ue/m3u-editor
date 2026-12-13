@@ -40,6 +40,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 {children}
             </SidebarInset>
             <ForcePasswordChange />
+            <QueueIndicator />
         </SidebarProvider>
     );
 }
@@ -71,10 +72,7 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
             <PageTabs />
             <PageTitle title={title} />
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-                <QueueIndicator />
-                {actions}
-            </div>
+            <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>
         </header>
     );
 }

@@ -90,7 +90,7 @@ function Heading({ children }: { children: string }) {
     return <p className="mb-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{children}</p>;
 }
 
-/** The header's live queue badge (admins, while "Show queue indicator" is on): what's running and waiting. */
+/** The live queue button floating in the corner (admins, while "Show queue indicator" is on): what's running and waiting. */
 export function QueueIndicator() {
     const { queue_indicator } = usePage().props;
 
@@ -110,16 +110,17 @@ function Indicator() {
         <Popover>
             <PopoverTrigger asChild>
                 <Button
-                    variant="ghost"
-                    size="sm"
-                    className={cn('gap-1.5 px-2', active ? 'text-primary' : 'text-muted-foreground')}
+                    variant={active ? 'default' : 'outline'}
+                    size={active ? 'default' : 'icon'}
+                    className={cn('fixed right-4 bottom-4 z-40 rounded-full shadow-lg', active ? 'gap-1.5' : 'bg-background text-muted-foreground')}
                     title={active ? __(':running running, :queued queued', { running: snapshot.running, queued: snapshot.queued }) : __('Queue idle')}
+                    aria-label={__('Queue')}
                 >
                     {snapshot.running > 0 && !loading ? <Spinner className="size-4" /> : <ListOrdered className="size-4" />}
-                    {active && <Badge className="h-4 min-w-4 rounded-full px-1 text-[10px] tabular-nums">{total}</Badge>}
+                    {active && <span className="text-xs font-semibold tabular-nums">{total}</span>}
                 </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 p-0">
+            <PopoverContent side="top" align="end" className="w-80 p-0">
                 <div className="flex items-center justify-between border-b px-4 py-2.5 text-xs">
                     <span className="font-semibold">{__('Queue')}</span>
                     <span className="text-muted-foreground">
