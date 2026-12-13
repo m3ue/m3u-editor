@@ -3,6 +3,14 @@
 
 import { action as $action } from '../../../../../../wayfinder';
 
+/** `POST /media-server-integrations/request-content/automatic-search`: `app::http::handlers::ui::media::request_content::automatic_search` */
+export const automaticSearch = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::media::request_content::automatic_search',
+    methods: ['post'],
+    uri: '/media-server-integrations/request-content/automatic-search',
+    segments: ['media-server-integrations', 'request-content', 'automatic-search'],
+});
+
 /** `GET|HEAD /media-server-integrations/request-content/discover`: `app::http::handlers::ui::media::request_content::discover` */
 export const discover = $action<void, ['get', 'head']>({
     handler: 'app::http::handlers::ui::media::request_content::discover',
@@ -11,12 +19,44 @@ export const discover = $action<void, ['get', 'head']>({
     segments: ['media-server-integrations', 'request-content', 'discover'],
 });
 
+/** `POST /media-server-integrations/request-content/download`: `app::http::handlers::ui::media::request_content::download` */
+export const download = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::media::request_content::download',
+    methods: ['post'],
+    uri: '/media-server-integrations/request-content/download',
+    segments: ['media-server-integrations', 'request-content', 'download'],
+});
+
+/** `POST /media-server-integrations/request-content/episodes`: `app::http::handlers::ui::media::request_content::episodes` */
+export const episodes = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::media::request_content::episodes',
+    methods: ['post'],
+    uri: '/media-server-integrations/request-content/episodes',
+    segments: ['media-server-integrations', 'request-content', 'episodes'],
+});
+
+/** `POST /media-server-integrations/request-content/releases`: `app::http::handlers::ui::media::request_content::releases` */
+export const releases = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::media::request_content::releases',
+    methods: ['post'],
+    uri: '/media-server-integrations/request-content/releases',
+    segments: ['media-server-integrations', 'request-content', 'releases'],
+});
+
 /** `POST /media-server-integrations/request-content/request`: `app::http::handlers::ui::media::request_content::request` */
 export const request = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::media::request_content::request',
     methods: ['post'],
     uri: '/media-server-integrations/request-content/request',
     segments: ['media-server-integrations', 'request-content', 'request'],
+});
+
+/** `POST /media-server-integrations/request-content/episode`: `app::http::handlers::ui::media::request_content::request_episode` */
+export const requestEpisode = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::media::request_content::request_episode',
+    methods: ['post'],
+    uri: '/media-server-integrations/request-content/episode',
+    segments: ['media-server-integrations', 'request-content', 'episode'],
 });
 
 /** `GET|HEAD /media-server-integrations/request-content/resolve`: `app::http::handlers::ui::media::request_content::resolve` */
@@ -43,4 +83,4 @@ export const show = $action<void, ['get', 'head']>({
     segments: ['media-server-integrations', 'request-content'],
 });
 
-export default { discover, request, resolve, search, show };
+export default { automaticSearch, discover, download, episodes, releases, request, requestEpisode, resolve, search, show };

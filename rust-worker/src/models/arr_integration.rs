@@ -35,4 +35,8 @@ impl ArrIntegration {
     pub fn is_radarr(&self) -> bool {
         self.r#type.as_deref() == Some("radarr")
     }
+
+    pub fn is_sonarr(&self) -> bool {
+        self.r#type.as_deref() == Some("sonarr")
+    }
 }

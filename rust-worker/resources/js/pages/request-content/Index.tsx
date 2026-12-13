@@ -3,6 +3,7 @@ import { Film, Search, Send, TrendingUp, Tv, X } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { ArrServerActions } from '@/components/media/arr-server-actions';
 import { type TitleDetail, TitleCard, TitleCardBadge, TitleDetailSheet, TitleGrid, TitleSection } from '@/components/media/title-browser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -215,6 +216,13 @@ export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb
         });
     }
 
+    /** A title the sheet's server actions just added: its library id kept, and in the library now. */
+    function inLibraryNow(key: string, libraryId: number) {
+        const mark = (result: Result) => (resultKey(result) === key ? { ...result, libraryId, existsInLibrary: true } : result);
+        setOpened((current) => (current?.candidates ? { ...current, candidates: current.candidates.map(mark) } : current));
+        setResults((current) => current?.map(mark) ?? current);
+    }
+
     const candidates = opened?.candidates;
 
     return (
@@ -333,6 +341,7 @@ export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb
                                         {__('Request')}
                                     </Button>
                                 </div>
+                                <ArrServerActions base={base} item={candidate} onLibrary={(libraryId) => inLibraryNow(key, libraryId)} />
                                 {sonarr && !inLibrary && (candidate.seasons ?? []).length > 0 ? (
                                     <div className="space-y-2">
                                         <p className="text-xs text-muted-foreground">{__('Pick the seasons to request.')}</p>

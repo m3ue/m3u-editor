@@ -30,6 +30,11 @@ pub(super) fn routes(route: &mut Router) {
     route.post(&format!("{PATH}/request"), request);
     route.get(&format!("{PATH}/discover"), discover);
     route.get(&format!("{PATH}/resolve"), resolve);
+    route.post(&format!("{PATH}/episodes"), episodes);
+    route.post(&format!("{PATH}/releases"), releases);
+    route.post(&format!("{PATH}/download"), download);
+    route.post(&format!("{PATH}/automatic-search"), automatic_search);
+    route.post(&format!("{PATH}/episode"), request_episode);
 }
 
 /// `canAccess()`.
@@ -509,4 +514,412 @@ pub(in crate::http::handlers::ui) async fn resolve_in(
         }
     }
     Ok(candidates)
+}
+
+// The detail sheet's server actions (`ArrSearch`'s detail panel): a series' episodes and the
+// picked one requested, an interactive search's releases and the picked one downloaded, and
+// an automatic search.
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct DetailInput {
+    #[validate(required)]
+    integration_id: i64,
+    /// The result as the search answered it.
+    item: Map<String, Value>,
+    /// An episode, for its releases or its request.
+    #[serde(default)]
+    season: Option<i64>,
+    #[serde(default)]
+    episode: Option<i64>,
+    /// A movie not in Radarr yet is added unsearched first (`addForInteractiveSearch()`).
+    #[serde(default)]
+    add: bool,
+}
+
+/// A detail action's answer: whether it worked, and the toast to show.
+#[derive(Serialize)]
+pub struct DetailOutcome {
+    success: bool,
+    title: String,
+    message: Option<String>,
+}
+
+impl DetailOutcome {
+    fn ok(title: &str, message: Option<String>) -> Json<Self> {
+        Json(Self {
+            success: true,
+            title: lang::get(title),
+            message,
+        })
+    }
+
+    fn failed(title: &str, message: impl Into<String>) -> Json<Self> {
+        Json(Self {
+            success: false,
+            title: lang::get(title),
+            message: Some(message.into()),
+        })
+    }
+}
+
+/// The user's server the action names (404 when it isn't theirs).
+async fn detail_server(user: &User, input: &DetailInput) -> laravel::Result<ArrIntegration> {
+    access(user)?;
+    integrations(user)
+        .await?
+        .into_iter()
+        .find(|integration| integration.id == input.integration_id)
+        .or_abort(404)
+}
+
+fn item_int(item: &Map<String, Value>, key: &str) -> i64 {
+    item.get(key).map_or(0, crate::support::json::int)
+}
+
+fn item_title(item: &Map<String, Value>, default: &str) -> String {
+    item.get("title").and_then(Value::as_str).unwrap_or(default).to_owned()
+}
+
+/// `resolveLibraryId()`: the result's library id, else the server's own lookup by its TVDB or
+/// TMDB id.
+async fn library_id(arr: &Arr<'_>, integration: &ArrIntegration, item: &Map<String, Value>) -> Option<i64> {
+    let cached = item_int(item, "libraryId");
+    if cached != 0 {
+        return Some(cached);
+    }
+    let external = item_int(item, if integration.is_sonarr() { "tvdbId" } else { "tmdbId" });
+    if external == 0 {
+        return None;
+    }
+    arr.check_exists(external).await.ok().flatten().map(|exists| exists.id)
+}
+
+#[derive(Serialize)]
+pub struct EpisodeList {
+    episodes: Vec<crate::media::tvmaze::Episode>,
+    /// Which of a library series' episodes have their file, `"season:episode"` keyed.
+    downloaded: Vec<String>,
+}
+
+/// `loadDetailEpisodes()`: a series' episodes from TVMaze, with those Sonarr has.
+pub async fn episodes(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<DetailInput>,
+) -> laravel::Result<Json<EpisodeList>> {
+    let integration = detail_server(&user, &input).await?;
+    let tvdb_id = item_int(&input.item, "tvdbId");
+    if !integration.is_sonarr() || tvdb_id == 0 {
+        return Ok(Json(EpisodeList {
+            episodes: Vec::new(),
+            downloaded: Vec::new(),
+        }));
+    }
+    let episodes = crate::media::tvmaze::episodes_by_tvdb_id(tvdb_id)
+        .await
+        .unwrap_or_default();
+    let mut downloaded = Vec::new();
+    let library = item_int(&input.item, "libraryId");
+    if library != 0
+        && let Ok(status) = Arr::make(&integration)?.episode_status(library).await
+    {
+        for (season, numbers) in status {
+            downloaded.extend(
+                numbers
+                    .into_iter()
+                    .filter(|(_, has)| *has)
+                    .map(|(number, _)| format!("{season}:{number}")),
+            );
+        }
+    }
+    Ok(Json(EpisodeList { episodes, downloaded }))
+}
+
+#[derive(Serialize)]
+pub struct ReleaseList {
+    success: bool,
+    title: Option<String>,
+    message: Option<String>,
+    releases: Vec<Value>,
+    /// The title's library id (a movie or series just added has one now).
+    library_id: Option<i64>,
+    /// The episode the releases are for, and its label (`S01E05`).
+    episode_id: Option<i64>,
+    label: Option<String>,
+}
+
+impl ReleaseList {
+    fn failed(title: &str, message: &str, library_id: Option<i64>) -> Json<Self> {
+        Json(Self {
+            success: false,
+            title: Some(lang::get(title)),
+            message: Some(lang::get(message)),
+            releases: Vec::new(),
+            library_id,
+            episode_id: None,
+            label: None,
+        })
+    }
+}
+
+/// `loadDetailReleases()` (with `addForInteractiveSearch()` first when asked) and
+/// `loadEpisodeReleases()`: an interactive search's releases for the title or one episode.
+pub async fn releases(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<DetailInput>,
+) -> laravel::Result<Json<ReleaseList>> {
+    let integration = detail_server(&user, &input).await?;
+    let arr = Arr::make(&integration)?;
+    let item = &input.item;
+    if let (Some(season), Some(episode)) = (input.season, input.episode) {
+        return episode_releases(&arr, &integration, item, season, episode).await;
+    }
+    if input.add && integration.is_radarr() && item_int(item, "libraryId") == 0 {
+        let mut payload = Map::new();
+        for key in ["tmdbId", "title", "titleSlug", "images"] {
+            payload.insert(key.into(), item.get(key).cloned().unwrap_or(Value::Null));
+        }
+        payload.insert("minimumAvailability".into(), json!("released"));
+        payload.insert("searchForMovie".into(), json!(false));
+        if arr.add(&payload).await.is_none() {
+            return Ok(ReleaseList::failed("Failed to Add Movie", "Unknown error", None));
+        }
+    }
+    let Some(library_id) = library_id(&arr, &integration, item).await else {
+        return Ok(ReleaseList::failed(
+            "Not in Library",
+            "Add this title to the library first to perform an interactive search.",
+            None,
+        ));
+    };
+    Ok(match arr.fetch_releases(library_id).await {
+        Ok(releases) => Json(ReleaseList {
+            success: true,
+            title: None,
+            message: None,
+            releases,
+            library_id: Some(library_id),
+            episode_id: None,
+            label: None,
+        }),
+        Err(_) => ReleaseList::failed(
+            "Search Failed",
+            "Could not fetch releases from the indexer.",
+            Some(library_id),
+        ),
+    })
+}
+
+/// `loadEpisodeReleases()`: the series added unmonitored and unsearched when Sonarr hasn't it,
+/// then the episode's releases.
+async fn episode_releases(
+    arr: &Arr<'_>,
+    integration: &ArrIntegration,
+    item: &Map<String, Value>,
+    season: i64,
+    episode: i64,
+) -> laravel::Result<Json<ReleaseList>> {
+    let tvdb_id = item_int(item, "tvdbId");
+    if !integration.is_sonarr() || tvdb_id == 0 {
+        return Ok(ReleaseList::failed("Search Failed", "Unknown error", None));
+    }
+    let mut just_added = false;
+    let mut library = library_id(arr, integration, item).await;
+    if library.is_none() {
+        let seasons: Vec<Value> = item
+            .get("seasons")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|season| json!({"seasonNumber": item_int_of(season, "seasonNumber"), "monitored": false}))
+            .collect();
+        let mut payload = Map::new();
+        payload.insert("tvdbId".into(), json!(tvdb_id));
+        payload.insert("title".into(), item.get("title").cloned().unwrap_or(Value::Null));
+        payload.insert(
+            "titleSlug".into(),
+            item.get("titleSlug").cloned().unwrap_or(Value::Null),
+        );
+        payload.insert("seasons".into(), Value::Array(seasons));
+        payload.insert("searchForMissingEpisodes".into(), json!(false));
+        let Some(added) = arr.add(&payload).await else {
+            return Ok(ReleaseList::failed("Failed to Add Series", "Unknown error", None));
+        };
+        library = Some(item_int_of(&added, "id")).filter(|id| *id != 0);
+        just_added = true;
+    }
+    let Some(series_id) = library else {
+        return Ok(ReleaseList::failed(
+            "Could Not Add Series",
+            "Unable to resolve the series in Sonarr.",
+            None,
+        ));
+    };
+    let found = async {
+        let Some(episode_id) = arr
+            .resolve_episode_id_retrying(series_id, season, episode, just_added)
+            .await?
+        else {
+            return laravel::Result::Ok(ReleaseList::failed(
+                "Episode Not Ready",
+                "Sonarr is still indexing the series. Please try again in a moment.",
+                Some(series_id),
+            ));
+        };
+        let releases = arr.fetch_episode_releases(series_id, episode_id).await?;
+        laravel::Result::Ok(Json(ReleaseList {
+            success: true,
+            title: None,
+            message: None,
+            releases,
+            library_id: Some(series_id),
+            episode_id: Some(episode_id),
+            label: Some(format!("S{season:02}E{episode:02}")),
+        }))
+    };
+    Ok(found.await.unwrap_or_else(|_: laravel::Error| {
+        ReleaseList::failed(
+            "Search Failed",
+            "Could not fetch episode releases from the indexer.",
+            Some(series_id),
+        )
+    }))
+}
+
+fn item_int_of(value: &Value, key: &str) -> i64 {
+    value.get(key).map_or(0, crate::support::json::int)
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct DownloadInput {
+    #[validate(required)]
+    integration_id: i64,
+    #[validate(required)]
+    library_id: i64,
+    #[validate(required)]
+    guid: String,
+    #[validate(required)]
+    indexer_id: i64,
+    #[serde(default)]
+    episode_id: Option<i64>,
+}
+
+/// `downloadDetailRelease()`: the picked release sent to the download client.
+pub async fn download(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<DownloadInput>,
+) -> laravel::Result<Json<DetailOutcome>> {
+    access(&user)?;
+    let integration = integrations(&user)
+        .await?
+        .into_iter()
+        .find(|integration| integration.id == input.integration_id)
+        .or_abort(404)?;
+    let sent = Arr::make(&integration)?
+        .download_release(&input.guid, input.indexer_id, input.library_id, input.episode_id)
+        .await;
+    Ok(match sent {
+        Ok(()) => DetailOutcome::ok(
+            "Download Started",
+            Some(lang::get("The release has been sent to your download client.")),
+        ),
+        Err(error) => DetailOutcome::failed("Download Failed", error),
+    })
+}
+
+/// `triggerAutomaticSearch()`: the server searches for the library title itself, and a movie's
+/// releases are checked half a minute on.
+pub async fn automatic_search(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<DetailInput>,
+) -> laravel::Result<Json<DetailOutcome>> {
+    let integration = detail_server(&user, &input).await?;
+    let arr = Arr::make(&integration)?;
+    let Some(library_id) = library_id(&arr, &integration, &input.item).await else {
+        return Ok(DetailOutcome::failed(
+            "Not in Library",
+            lang::get("This title must be added to the library before triggering a search."),
+        ));
+    };
+    if let Err(error) = arr.trigger_automatic_search(library_id).await {
+        return Ok(DetailOutcome::failed("Search Failed", error));
+    }
+    if integration.is_radarr() {
+        MonitorArrSearch {
+            integration_id: integration.id,
+            content_id: library_id,
+            content_title: item_title(&input.item, "Unknown"),
+            user_id: user.id,
+        }
+        .dispatch()
+        .delay(30.seconds())
+        .await?;
+    }
+    Ok(DetailOutcome::ok(
+        "Search Triggered",
+        Some(lang::trans(
+            "Sonarr/Radarr is now searching for releases of :title.",
+            &[("title", &item_title(&input.item, "this title"))],
+        )),
+    ))
+}
+
+/// `requestEpisode()`: one episode monitored and searched, the series added first (all its
+/// seasons unmonitored) when Sonarr hasn't it, which `RequestArrEpisode` finishes once indexed.
+pub async fn request_episode(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<DetailInput>,
+) -> laravel::Result<Json<DetailOutcome>> {
+    let integration = detail_server(&user, &input).await?;
+    let tvdb_id = item_int(&input.item, "tvdbId");
+    let (Some(season), Some(episode)) = (input.season, input.episode) else {
+        return Ok(DetailOutcome::failed("Request Failed", lang::get("Unknown error")));
+    };
+    if !integration.is_sonarr() || tvdb_id == 0 {
+        return Ok(DetailOutcome::failed("Request Failed", lang::get("Unknown error")));
+    }
+    let title = item_title(&input.item, "the show");
+    let (s, e) = (format!("{season:02}"), format!("{episode:02}"));
+    let requested = Arr::make(&integration)?
+        .request_episode(
+            tvdb_id,
+            season,
+            episode,
+            integration.quality_profile_id.map(i64::from),
+            integration.root_folder_path.clone(),
+        )
+        .await;
+    Ok(match requested {
+        Ok(crate::media::arr::EpisodeRequested::SeriesAdded {
+            series_id,
+            title: show_title,
+        }) => {
+            crate::jobs::RequestArrEpisode {
+                integration_id: integration.id,
+                sonarr_series_id: series_id,
+                season_number: season,
+                episode_number: episode,
+                user_id: user.id,
+                show_title,
+            }
+            .dispatch()
+            .await?;
+            DetailOutcome::ok(
+                "Series Added - Episode Queued",
+                Some(lang::trans(
+                    "\":title\" was added to Sonarr. S:s E:e will be queued for download once indexing completes.",
+                    &[("title", &title), ("s", &s), ("e", &e)],
+                )),
+            )
+        }
+        Ok(crate::media::arr::EpisodeRequested::Searched(_)) => DetailOutcome::ok(
+            "Episode Requested",
+            Some(lang::trans(
+                "S:s E:e of \":title\" has been queued for download.",
+                &[("s", &s), ("e", &e), ("title", &title)],
+            )),
+        ),
+        Err(error) => DetailOutcome::failed("Request Failed", error),
+    })
 }

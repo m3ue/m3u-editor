@@ -476,3 +476,102 @@ async fn a_movie_whose_releases_are_all_rejected_warns_its_requester(_app: Appli
     assert!(data["body"].as_str().unwrap_or_default().contains("\"Heat\""));
     Ok(())
 }
+
+#[laravel::test]
+async fn the_detail_sheet_searches_downloads_and_requests_episodes(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let radarr = arr(&alice, "radarr").await?;
+    let sonarr = arr(&alice, "sonarr").await?;
+    let queue = queue::fake().only::<MonitorArrSearch>();
+    let http = client::fake()
+        .with(
+            "radarr.test/api/v3/release?movieId=3",
+            json!([
+                {"guid": "bad", "title": "Heat.CAM", "indexerId": 1, "size": 700, "quality": {"quality": {"name": "CAM"}}, "rejections": ["Not wanted"]},
+                {"guid": "good", "title": "Heat.1080p", "indexerId": 2, "size": 8_000_000_000_i64, "quality": {"quality": {"name": "Bluray-1080p"}}, "rejections": []},
+            ]),
+        )
+        .with("radarr.test/api/v3/release", json!({}))
+        .with("radarr.test/api/v3/command", json!({}))
+        .with("sonarr.test/api/v3/episode?seriesId=5&seasonNumber=1", json!([{"id": 51, "episodeNumber": 2}]))
+        .with("sonarr.test/api/v3/release?seriesId=5&episodeId=51", json!([]))
+        .with("*api.tvmaze.com/lookup/shows*", json!({"id": 77}))
+        .with(
+            "*api.tvmaze.com/shows/77/episodes*",
+            json!([{"season": 1, "number": 2, "name": "Pilot Two", "airdate": "2020-01-08", "summary": "<p>More.</p>"}]),
+        )
+        .with("sonarr.test/api/v3/episode?seriesId=5", json!([{"seasonNumber": 1, "episodeNumber": 2, "hasFile": true}]));
+    let movie =
+        json!({"title": "Heat", "tmdbId": 949, "libraryId": 3, "existsInLibrary": true, "integrationId": radarr});
+    let series = json!({"title": "Heat Wave", "tvdbId": 81189, "libraryId": 5, "existsInLibrary": true, "integrationId": sonarr});
+    const BASE: &str = "/media-server-integrations/request-content";
+
+    // The approved release first
+    let found = app
+        .post(format!("{BASE}/releases"))
+        .acting_as(&alice)
+        .json(json!({"integration_id": radarr, "item": movie}))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(found["success"], json!(true));
+    assert_eq!(found["library_id"], json!(3));
+    assert_eq!(found["releases"][0]["guid"], json!("good"));
+    assert_eq!(found["releases"][0]["quality"], json!("Bluray-1080p"));
+    assert_eq!(found["releases"][1]["approved"], json!(false));
+
+    app.post(format!("{BASE}/download"))
+        .acting_as(&alice)
+        .json(json!({"integration_id": radarr, "library_id": 3, "guid": "bad", "indexer_id": 1}))
+        .await
+        .assert_json_path("success", true);
+    http.assert_sent(|request| {
+        let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        request.method() == "POST"
+            && request.url() == "http://radarr.test/api/v3/release"
+            && body == json!({"guid": "bad", "indexerId": 1, "movieId": 3})
+    });
+
+    app.post(format!("{BASE}/automatic-search"))
+        .acting_as(&alice)
+        .json(json!({"integration_id": radarr, "item": movie}))
+        .await
+        .assert_json_path("success", true);
+    http.assert_sent(|request| {
+        let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        request.url() == "http://radarr.test/api/v3/command" && body == json!({"name": "MoviesSearch", "movieIds": [3]})
+    });
+    queue.assert_pushed_where::<MonitorArrSearch>(|job| job.content_id == 3 && job.delay() == 30.seconds());
+
+    // A series' episodes from TVMaze, with those Sonarr has
+    let listed = app
+        .post(format!("{BASE}/episodes"))
+        .acting_as(&alice)
+        .json(json!({"integration_id": sonarr, "item": series}))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(listed["episodes"][0]["title"], json!("Pilot Two"));
+    assert_eq!(listed["episodes"][0]["overview"], json!("More."));
+    assert_eq!(listed["downloaded"], json!(["1:2"]));
+
+    let episode = app
+        .post(format!("{BASE}/releases"))
+        .acting_as(&alice)
+        .json(json!({"integration_id": sonarr, "item": series, "season": 1, "episode": 2}))
+        .await
+        .json();
+    assert_eq!(
+        (episode["episode_id"].clone(), episode["label"].clone()),
+        (json!(51), json!("S01E02"))
+    );
+
+    // Someone else's server isn't used
+    let bob = user("bob@example.com", json!(["use_integrations"])).await?;
+    app.post(format!("{BASE}/releases"))
+        .acting_as(&bob)
+        .json(json!({"integration_id": radarr, "item": movie}))
+        .await
+        .assert_not_found();
+    Ok(())
+}

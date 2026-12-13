@@ -449,35 +449,42 @@ impl<'a> Arr<'a> {
         }
     }
 
-    /// Radarr's `fetchReleases()`: the releases its indexers offer for a library movie, the
-    /// approved (unrejected) first; none when Radarr answers with an error.
-    pub async fn fetch_releases(&self, movie_id: i64) -> laravel::Result<Vec<Value>> {
-        let response = match self
-            .client()?
-            .get("/release")
-            .query([("movieId", movie_id)])
-            .send()
+    /// `fetchReleases()`: the releases the indexers offer for a library movie (Radarr) or series
+    /// (Sonarr), the approved (unrejected) first; none when the Arr answers with an error.
+    pub async fn fetch_releases(&self, content_id: i64) -> laravel::Result<Vec<Value>> {
+        let key = if self.kind == Kind::Sonarr {
+            "seriesId"
+        } else {
+            "movieId"
+        };
+        self.releases(vec![(key, content_id)]).await
+    }
+
+    /// Sonarr's `fetchEpisodeReleases()`: the releases for one episode of a library series.
+    pub async fn fetch_episode_releases(&self, series_id: i64, episode_id: i64) -> laravel::Result<Vec<Value>> {
+        self.releases(vec![("seriesId", series_id), ("episodeId", episode_id)])
             .await
-        {
+    }
+
+    async fn releases(&self, query: Vec<(&str, i64)>) -> laravel::Result<Vec<Value>> {
+        let response = match self.client()?.get("/release").query(query).send().await {
             Ok(response) => response,
             Err(client::Error::Status(_)) => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
         };
         let releases: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
-        let mut releases: Vec<Value> = releases
-            .as_array()
-            .into_iter()
-            .flatten()
+        let mut releases: Vec<Value> = items(&releases)
+            .iter()
             .map(|release| {
-                let field = |key: &str, default: Value| release.get(key).filter(|value| !value.is_null()).cloned().unwrap_or(default);
-                let rejections = field("rejections", json!([]));
+                let or = |key: &str, default: Value| get(release, key).cloned().unwrap_or(default);
+                let rejections = or("rejections", json!([]));
                 json!({
-                    "guid": field("guid", Value::Null),
-                    "title": field("title", json!("Unknown")),
-                    "indexerId": field("indexerId", Value::Null),
-                    "size": field("size", json!(0)),
+                    "guid": field(release, "guid"),
+                    "title": or("title", json!("Unknown")),
+                    "indexerId": field(release, "indexerId"),
+                    "size": or("size", json!(0)),
                     "quality": release.pointer("/quality/quality/name").filter(|name| !name.is_null()).cloned().unwrap_or(json!("Unknown")),
-                    "protocol": field("protocol", json!("unknown")),
+                    "protocol": or("protocol", json!("unknown")),
                     "approved": empty(Some(&rejections)),
                     "rejections": rejections,
                 })
@@ -486,6 +493,52 @@ impl<'a> Arr<'a> {
         // `sortByDesc('approved')`, stable
         releases.sort_by_key(|release| release["approved"] != json!(true));
         Ok(releases)
+    }
+
+    /// `triggerAutomaticSearch()` (through `safeCall()`): a `MoviesSearch` or `SeriesSearch` for a
+    /// library title. Why not, when it fails.
+    pub async fn trigger_automatic_search(&self, content_id: i64) -> Result<(), String> {
+        let command = match self.kind {
+            Kind::Radarr => json!({"name": "MoviesSearch", "movieIds": [content_id]}),
+            Kind::Sonarr => json!({"name": "SeriesSearch", "seriesId": content_id}),
+        };
+        self.posted("/command", command, "trigger automatic search").await
+    }
+
+    /// `downloadRelease()` (through `safeCall()`): an interactive search's release sent to the
+    /// download client, for a library movie or series (and one of its episodes).
+    pub async fn download_release(
+        &self,
+        guid: &str,
+        indexer_id: i64,
+        content_id: i64,
+        episode_id: Option<i64>,
+    ) -> Result<(), String> {
+        let mut body = json!({"guid": guid, "indexerId": indexer_id});
+        match self.kind {
+            Kind::Radarr => body["movieId"] = json!(content_id),
+            Kind::Sonarr => {
+                body["seriesId"] = json!(content_id);
+                if let Some(episode_id) = episode_id {
+                    body["episodeId"] = json!(episode_id);
+                }
+            }
+        }
+        self.posted("/release", body, "download release").await
+    }
+
+    async fn posted(&self, path: &str, body: Value, operation: &str) -> Result<(), String> {
+        let sent = async {
+            self.client()?.post(path).json(body).send().await?;
+            laravel::Result::Ok(())
+        };
+        sent.await.map_err(|error: laravel::Error| {
+            tracing::warn!(
+                integration_id = self.integration.id,
+                "ArrService: {operation} failed: {error}"
+            );
+            error.to_string()
+        })
     }
 
     /// Radarr's `deleteMovie()` (through `safeCall()`): the movie and its files removed, without
@@ -641,6 +694,27 @@ impl<'a> Arr<'a> {
             );
             error.to_string()
         })
+    }
+
+    /// `resolveEpisodeId()`: the episode's Sonarr id, `None` when it isn't indexed. A series just
+    /// added is asked five times, half a second apart, while Sonarr indexes it.
+    pub async fn resolve_episode_id_retrying(
+        &self,
+        series_id: i64,
+        season: i64,
+        episode: i64,
+        retry_if_empty: bool,
+    ) -> laravel::Result<Option<i64>> {
+        let attempts = if retry_if_empty { 5 } else { 1 };
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                laravel::task::sleep(500.milliseconds()).await;
+            }
+            if let Some(id) = self.resolve_episode_id(series_id, season, episode).await? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 
     /// `resolveEpisodeId()`, one attempt: the episode's Sonarr id, `None` when it isn't indexed.
