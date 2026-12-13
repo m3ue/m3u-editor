@@ -11,7 +11,7 @@ export default function Pairing({ form }: PageProps<'devices/Pairing'>) {
         <>
             <Head title={__('Device Pairing')} />
             <PageHeader title={__('Device Pairing')} />
-            <div className="grid max-w-3xl gap-4 p-4">
+            <div className="grid gap-4 p-4">
                 <ResourceForm form={form} />
             </div>
         </>

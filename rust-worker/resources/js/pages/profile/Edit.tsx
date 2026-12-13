@@ -33,7 +33,7 @@ export default function Edit({ name, email, manages_password, two_factor }: Page
         <>
             <Head title={__('Profile')} />
             <PageHeader title={__('Profile')} />
-            <div className="grid max-w-3xl gap-6 p-4">
+            <div className="grid gap-6 p-4">
                 <ProfileInformation name={name} email={email} />
                 {manages_password && <UpdatePassword />}
                 {two_factor && <TwoFactorAuthentication enabled={two_factor.enabled} pending={two_factor.pending} />}
