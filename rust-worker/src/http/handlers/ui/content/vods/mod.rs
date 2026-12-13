@@ -369,6 +369,7 @@ async fn table_in(
         None => HashMap::new(),
     };
 
+    let caching = crate::proxy::cached::is_enabled(&GeneralSettings::load().await?);
     let mut rows = Vec::with_capacity(records.len());
     for channel in &records {
         let playlist = channel.playlist.as_ref();
@@ -429,7 +430,18 @@ async fn table_in(
             .cell("release_date", release_date(channel))
             .cell("created_at", formatted(channel.created_at))
             .cell("updated_at", formatted(channel.updated_at))
-            .actions(actions::offered(channel));
+            .actions(&actions::offered(channel, caching));
+        if caching {
+            // `display_title`: `??`, so an empty title still wins
+            let display = channel
+                .title_custom
+                .clone()
+                .or_else(|| channel.title.clone())
+                .or_else(|| channel.name_custom.clone())
+                .or_else(|| channel.name.clone())
+                .unwrap_or_default();
+            row = row.action(actions::cache_now_action(&display));
+        }
         if let Some(description) = info_description(channel) {
             row = row.description("info", description);
         }
@@ -781,7 +793,11 @@ fn filtered(mut records: db::Builder<Channel>, query: &VodQuery) -> db::Builder<
 
 /// The columns' `sortable(query: ...)`, and the playlist's name. Raw where the order is an
 /// expression (or another table's column).
-pub(in crate::http::handlers::ui) fn sorted(records: db::Builder<Channel>, column: &str, direction: resource::Direction) -> db::Builder<Channel> {
+pub(in crate::http::handlers::ui) fn sorted(
+    records: db::Builder<Channel>,
+    column: &str,
+    direction: resource::Direction,
+) -> db::Builder<Channel> {
     let asc = direction == resource::Direction::Asc;
     let by = |records: db::Builder<Channel>, first: &str, then: &str| {
         if asc {

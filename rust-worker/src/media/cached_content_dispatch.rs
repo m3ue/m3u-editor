@@ -7,7 +7,12 @@
 //! group cached before the match appeared is marked dropped so retention releases it. New
 //! titles go to the owner's caching Radarr or Sonarr instead of the provider when the playlist
 //! prefers media server sources. A Never expire rule keeps its files, and its movies out of
-//! Radarr cleanup, like Cache Now. Cache Now and the series actions stay in the editor.
+//! Radarr cleanup, like Cache Now.
+//!
+//! Cache Now (`dispatch()` without `$automatic`, `dispatchMany()` and `dispatchManySeries()`)
+//! queues a user's picks the same way: their rows are manual (kept until deleted), a Failed
+//! one is retried, a title waiting on an Arr goes to the provider now, and a series goes to
+//! Sonarr whole, with only the picked seasons monitored.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -18,7 +23,8 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
 use crate::jobs::DownloadCachedContentFile;
-use crate::media::arr::Arr;
+use crate::media::arr::{Arr, EpisodeStatus};
+use crate::media::arr_failback;
 use crate::media::cached_content_attempt::Attempt;
 use crate::media::dynamic_groups;
 use crate::models::{ArrIntegration, CachedContentFile, Episode, Series};
@@ -41,7 +47,7 @@ pub enum Dispatched {
 }
 
 impl Dispatched {
-    const ALL: [Self; 7] = [
+    pub const ALL: [Self; 7] = [
         Self::Queued,
         Self::AlreadyCached,
         Self::AlreadyQueued,
@@ -163,6 +169,16 @@ fn source_cacheable(playlist_id: Option<i64>, url: &str) -> bool {
         return false;
     }
     !php_url::path(url).unwrap_or_default().to_lowercase().ends_with(".m3u8")
+}
+
+/// `canCache()` for a channel's columns: a VOD, on a playlist, whose source (the custom URL
+/// first) isn't an HLS manifest. Cache Now shows only where it holds.
+pub fn can_cache_channel(is_vod: bool, playlist_id: Option<i64>, url_custom: Option<&str>, url: Option<&str>) -> bool {
+    let source = url_custom
+        .filter(|url| !url.is_empty() && *url != "0")
+        .or(url)
+        .unwrap_or_default();
+    is_vod && source_cacheable(playlist_id, source)
 }
 
 /// `requeue()` for the Cached Downloads' Retry: while caching is on and the row's movie or
@@ -373,8 +389,13 @@ struct Attributes {
 #[derive(Clone)]
 struct SeriesState {
     integration: Arc<ArrIntegration>,
+    tvdb_id: i64,
+    /// The series' id in Sonarr's library, when it's there.
+    library_id: Option<i64>,
     /// Added this run (rather than already in the library).
     added: bool,
+    /// Whether each library episode has a file, read once (`episodeFiles()`).
+    files: Option<Arc<EpisodeStatus>>,
 }
 
 /// One group's auto-cache run, with what it learned about the owner's Arrs along the way.
@@ -384,6 +405,8 @@ struct Run<'a> {
     timezone: &'a TimeZone,
     /// `CachedContentManagedBy`: who owns the rows this run creates.
     owner: &'static str,
+    /// An automatic cache (a dynamic group or playback prefetch), or a user's Cache Now.
+    automatic: bool,
     /// Whether new titles may go to a caching Radarr or Sonarr (`$viaArr`).
     via_arr: bool,
     counts: Counts,
@@ -421,6 +444,7 @@ pub async fn dispatch_for_dynamic_group(group_id: i64, timezone: &TimeZone) -> l
         group_id,
         timezone,
         owner: MANAGED_BY_GROUP,
+        automatic: true,
         via_arr: true,
         counts: Counts::default(),
         integrations: HashMap::new(),
@@ -484,6 +508,7 @@ pub async fn prefetch_upcoming_episodes(episode_id: i64, timezone: &TimeZone) ->
         group_id: 0,
         timezone,
         owner: MANAGED_BY_PREFETCH,
+        automatic: true,
         via_arr: false,
         counts: Counts::default(),
         integrations: HashMap::new(),
@@ -497,6 +522,222 @@ pub async fn prefetch_upcoming_episodes(episode_id: i64, timezone: &TimeZone) ->
         }
         let result = run.dispatch(&Member::Episode(&next, &series)).await?;
         counts.add(result);
+    }
+    Ok(counts)
+}
+
+/// What a Cache Now queues: VOD channels, episodes, or series (every episode, or only some
+/// seasons').
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Vod,
+    Episodes,
+    Series,
+}
+
+impl Pick {
+    /// The panel's `type`: `vod`, `episode`/`episodes` or `series`.
+    pub fn parse(kind: &str) -> Option<Self> {
+        match kind {
+            "vod" => Some(Self::Vod),
+            "episode" | "episodes" => Some(Self::Episodes),
+            "series" => Some(Self::Series),
+            _ => None,
+        }
+    }
+}
+
+/// A Cache Now's runs, one per playlist its items are on.
+struct Manual<'a> {
+    enabled: bool,
+    playlists: &'a HashMap<i64, GroupPlaylist>,
+    runs: HashMap<i64, Run<'a>>,
+    timezone: &'a TimeZone,
+}
+
+impl<'a> Manual<'a> {
+    /// The run of the playlist an item is on, or `None` when it isn't on one.
+    fn run(&mut self, playlist_id: Option<i64>) -> Option<&mut Run<'a>> {
+        let playlist = self.playlists.get(&playlist_id?)?;
+        let timezone = self.timezone;
+        Some(self.runs.entry(playlist.id).or_insert_with(|| Run {
+            playlist,
+            group_id: 0,
+            timezone,
+            owner: MANAGED_BY_GROUP,
+            automatic: false,
+            via_arr: true,
+            counts: Counts::default(),
+            integrations: HashMap::new(),
+            unreachable: HashSet::new(),
+            series: HashMap::new(),
+        }))
+    }
+
+    /// `dispatch($item)`.
+    async fn dispatch(&mut self, member: &Member<'_>) -> laravel::Result<Dispatched> {
+        if !self.enabled {
+            return Ok(Dispatched::Disabled);
+        }
+        match self.run(member.playlist_id()) {
+            Some(run) => run.dispatch(member).await,
+            // `canCache()`: not on a playlist
+            None => Ok(Dispatched::Unavailable),
+        }
+    }
+
+    /// `dispatchSeries()`: every episode of the series (or of `only_seasons`), or the whole
+    /// series to Sonarr with those seasons monitored when it handles caching.
+    async fn dispatch_series(
+        &mut self,
+        series: &Series,
+        only_seasons: Option<&[i64]>,
+        counts: &mut Counts,
+    ) -> laravel::Result<()> {
+        if !self.enabled {
+            counts.add(Dispatched::Disabled);
+            return Ok(());
+        }
+        let mut query =
+            Episode::query().filter(Episode::series_id.eq(series.id) & Episode::is_aio_failover_clone.eq(false));
+        if let Some(seasons) = only_seasons {
+            let seasons: Vec<i32> = seasons
+                .iter()
+                .filter_map(|season| i32::try_from(*season).ok())
+                .collect();
+            query = query.filter(Episode::season.is_in(seasons));
+        }
+        let episodes = query
+            .order_by(Episode::season)
+            .order_by(Episode::episode_num)
+            .get()
+            .await?;
+        let mut seasons: Vec<i64> = episodes
+            .iter()
+            .filter_map(|episode| episode.season.map(i64::from))
+            .collect();
+        seasons.dedup();
+        if only_seasons.is_some() && seasons.is_empty() {
+            return Ok(());
+        }
+        // `requestSeries()`
+        let added = match self.run(series.playlist_id) {
+            Some(run) => run
+                .series_state(series, Some(&seasons))
+                .await?
+                .is_some_and(|state| state.added),
+            None => false,
+        };
+        if added {
+            counts.0[Dispatched::SentToArr as usize] += i64::try_from(episodes.len()).unwrap_or_default();
+            return Ok(());
+        }
+        for row in episodes {
+            let episode = StreamEpisode { row };
+            counts.add(self.dispatch(&Member::Episode(&episode, series)).await?);
+        }
+        Ok(())
+    }
+}
+
+/// The playlists of these ids, by id.
+async fn playlists_of(ids: impl IntoIterator<Item = i64>) -> laravel::Result<HashMap<i64, GroupPlaylist>> {
+    let mut ids: Vec<i64> = ids.into_iter().filter(|id| *id != 0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(GroupPlaylist::query()
+        .filter(GroupPlaylist::id.is_in(ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|playlist| (playlist.id, playlist))
+        .collect())
+}
+
+/// `CacheNow` and `QueueCachedContentDownloads`: the user's picks queued (`dispatchMany()`,
+/// or `dispatchManySeries()` with `only_seasons`), each only when it's theirs (any of them
+/// with no user, for a Cache Now already checked).
+pub async fn cache_now(
+    pick: Pick,
+    ids: &[i64],
+    user_id: Option<i64>,
+    only_seasons: Option<&[i64]>,
+    timezone: &TimeZone,
+) -> laravel::Result<Counts> {
+    let enabled = cached::is_enabled(&GeneralSettings::load().await?);
+    let mut counts = Counts::default();
+    match pick {
+        Pick::Vod => {
+            let channels: Vec<StreamChannel> = db::table("channels")
+                .filter(col("id").is_in(ids.to_vec()) & col("is_aio_failover_clone").eq(false))
+                .when(user_id.is_some(), |query| query.filter(col("user_id").eq(user_id)))
+                .order_by(col("id").asc())
+                .get()
+                .await?;
+            let playlists = playlists_of(channels.iter().filter_map(|channel| channel.row.playlist_id)).await?;
+            let mut manual = Manual {
+                enabled,
+                playlists: &playlists,
+                runs: HashMap::new(),
+                timezone,
+            };
+            for channel in &channels {
+                counts.add(manual.dispatch(&Member::Channel(channel)).await?);
+            }
+        }
+        Pick::Episodes => {
+            let mut query =
+                Episode::query().filter(Episode::id.is_in(ids.to_vec()) & Episode::is_aio_failover_clone.eq(false));
+            if let Some(user_id) = user_id {
+                query = query.filter(Episode::user_id.eq(user_id));
+            }
+            let episodes = query.order_by(Episode::id).get().await?;
+            let mut series_ids: Vec<i64> = episodes.iter().filter_map(|episode| episode.series_id).collect();
+            series_ids.sort_unstable();
+            series_ids.dedup();
+            let series: HashMap<i64, Series> = Series::query()
+                .filter(Series::id.is_in(series_ids))
+                .get()
+                .await?
+                .into_iter()
+                .map(|series| (series.id, series))
+                .collect();
+            let playlists = playlists_of(episodes.iter().map(|episode| episode.playlist_id)).await?;
+            let mut manual = Manual {
+                enabled,
+                playlists: &playlists,
+                runs: HashMap::new(),
+                timezone,
+            };
+            for row in episodes {
+                let Some(owner) = row.series_id.and_then(|id| series.get(&id)) else {
+                    counts.add(Dispatched::Unavailable);
+                    continue;
+                };
+                let episode = StreamEpisode { row };
+                counts.add(manual.dispatch(&Member::Episode(&episode, owner)).await?);
+            }
+        }
+        Pick::Series => {
+            let mut query = Series::query().filter(Series::id.is_in(ids.to_vec()));
+            if let Some(user_id) = user_id {
+                query = query.filter(Series::user_id.eq(user_id));
+            }
+            let series = query.order_by(Series::id).get().await?;
+            let playlists = playlists_of(series.iter().filter_map(|series| series.playlist_id)).await?;
+            let mut manual = Manual {
+                enabled,
+                playlists: &playlists,
+                runs: HashMap::new(),
+                timezone,
+            };
+            for series in &series {
+                manual.dispatch_series(series, only_seasons, &mut counts).await?;
+            }
+        }
     }
     Ok(counts)
 }
@@ -661,21 +902,46 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// `dispatch($item, automatic: true)`: a new row owned by the run's owner and its download
-    /// queued, unless the item is queued or cached already, or an Arr takes it. A Failed row
-    /// is left alone (its download already retried for a day).
+    /// `dispatch()`: a new row and its download queued, unless the item is queued or cached
+    /// already, or an Arr takes it. An automatic run's rows are owned by the run's owner, and
+    /// it leaves a Failed row alone (its download already retried for a day). A Cache Now
+    /// keeps an automatic row as manual, retries a Failed one, and sends a title still waiting
+    /// on an Arr to the provider now.
     async fn dispatch(&mut self, member: &Member<'_>) -> laravel::Result<Dispatched> {
         if !member.can_cache() {
             return Ok(Dispatched::Unavailable);
         }
         if let Some(existing) = member.own_file().await? {
+            if !self.automatic {
+                // `keep()`
+                if existing.managed_by.is_some() {
+                    update!(CachedContentFile::query().filter(CachedContentFile::id.eq(existing.id)) {
+                        managed_by: None,
+                        updated_at: self.now(),
+                    })
+                    .await?;
+                }
+                if existing.source == "arr" {
+                    // The Arr's own cleanup tracking is apart from the row, so keep it too
+                    let tmdb_id = existing.tmdb_id.as_deref().map_or(0, crate::support::numbers::int);
+                    if existing.content_type == "movie" && tmdb_id > 0 {
+                        keep_arr_movie(existing.user_id.unwrap_or_default(), tmdb_id).await?;
+                    }
+                    let now = app_time::to_second(app_time::now(self.timezone));
+                    return Ok(if arr_failback::fall_back(&existing, now).await? {
+                        Dispatched::Queued
+                    } else {
+                        Dispatched::AlreadyQueued
+                    });
+                }
+            }
             return Ok(match existing.status.as_str() {
                 "pending" | "downloading" => Dispatched::AlreadyQueued,
                 "completed" if cached::on_disk(existing.disk.as_deref(), existing.file_path.as_deref()) => {
                     Dispatched::AlreadyCached
                 }
-                "failed" => Dispatched::Unavailable,
-                // Completed with the file missing on disk
+                "failed" if self.automatic => Dispatched::Unavailable,
+                // Failed, or Completed with the file missing on disk
                 _ => {
                     self.requeue(&existing).await?;
                     Dispatched::Queued
@@ -708,7 +974,7 @@ impl Run<'_> {
             episode_number: attributes.episode_number,
             content_fingerprint: attributes.content_fingerprint,
             title: attributes.title,
-            managed_by: Some(self.owner.to_owned()),
+            managed_by: self.automatic.then(|| self.owner.to_owned()),
             source: "provider".to_owned(),
             status: "pending".to_owned(),
             failure_count: 0,
@@ -731,8 +997,7 @@ impl Run<'_> {
         reset_and_queue(file, self.now()).await
     }
 
-    /// `CachedContentArrService::request($item, automatic: true)`: `None` when the provider
-    /// should be used.
+    /// `CachedContentArrService::request()`: `None` when the provider should be used.
     async fn request_arr(&mut self, member: &Member<'_>) -> laravel::Result<Option<Dispatched>> {
         match member {
             Member::Channel(channel) => self.request_movie(member, channel).await,
@@ -740,8 +1005,9 @@ impl Run<'_> {
         }
     }
 
-    /// `requestMovie()`: a movie Radarr doesn't have is added (and tracked for cleanup when
-    /// that's on); one it has is left to it.
+    /// `requestMovie()`: a movie Radarr doesn't have is added (an automatic run's tracked for
+    /// cleanup when that's on); one it has is left to it, unless a Cache Now finds it without a
+    /// file. A Cache Now keeps the movie from cleanup.
     async fn request_movie(
         &mut self,
         member: &Member<'_>,
@@ -754,11 +1020,15 @@ impl Run<'_> {
         if tmdb_id <= 0 {
             return Ok(None);
         }
+        if !self.automatic {
+            keep_arr_movie(radarr.user_id.unwrap_or_default(), tmdb_id).await?;
+        }
         let Some(movie) = self.lookup(&radarr, tmdb_id).await else {
             return Ok(None);
         };
         if movie.get("existsInLibrary") == Some(&Value::Bool(true)) {
-            return Ok(Some(Dispatched::InArrLibrary));
+            let has_file = movie.get("hasFile") == Some(&Value::Bool(true));
+            return Ok((has_file || self.automatic).then_some(Dispatched::InArrLibrary));
         }
         let field = |key: &str| movie.get(key).cloned().unwrap_or(Value::Null);
         let mut payload = Map::new();
@@ -769,7 +1039,8 @@ impl Run<'_> {
         let Some(added) = self.add(&radarr, tmdb_id, &payload).await else {
             return Ok(None);
         };
-        if radarr.cache_cleanup
+        if self.automatic
+            && radarr.cache_cleanup
             && let Some(movie_id) = added.get("id").filter(|id| !id.is_null())
         {
             self.track_arr_movie(&radarr, tmdb_id, php::int(movie_id)).await?;
@@ -811,8 +1082,9 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// `requestEpisode()`: the series added to Sonarr with only the episode's season
-    /// monitored; one Sonarr has is left to it.
+    /// `requestEpisode()`: an automatic run adds the series to Sonarr with only the episode's
+    /// season monitored, and leaves one Sonarr has to it. A Cache Now requests the episode
+    /// when the library hasn't the series, and leaves it to Sonarr only when it has its file.
     async fn request_episode(
         &mut self,
         member: &Member<'_>,
@@ -820,19 +1092,60 @@ impl Run<'_> {
         series: &Series,
     ) -> laravel::Result<Option<Dispatched>> {
         let season = i64::from(episode.row.season.unwrap_or(0));
-        let Some(state) = self.series_state(series, season).await? else {
+        let add_seasons = self.automatic.then(|| vec![season]);
+        let Some(state) = self.series_state(series, add_seasons.as_deref()).await? else {
             return Ok(None);
         };
         if state.added {
             self.track_for_failback(member, &state.integration).await?;
             return Ok(Some(Dispatched::SentToArr));
         }
-        Ok(Some(Dispatched::InArrLibrary))
+        let number = i64::from(episode.row.episode_num.unwrap_or(0));
+        let Some(library_id) = state.library_id else {
+            let requested = match Arr::make(&state.integration) {
+                Ok(sonarr) => sonarr
+                    .request_episode(state.tvdb_id, season, number, None, None)
+                    .await
+                    .is_ok(),
+                Err(_) => false,
+            };
+            if !requested {
+                return Ok(None);
+            }
+            self.track_for_failback(member, &state.integration).await?;
+            return Ok(Some(Dispatched::SentToArr));
+        };
+        if self.automatic {
+            return Ok(Some(Dispatched::InArrLibrary));
+        }
+        let files = match state.files {
+            Some(files) => files,
+            None => {
+                let files = Arc::new(match Arr::make(&state.integration) {
+                    Ok(sonarr) => sonarr.episode_status(library_id).await.unwrap_or_default(),
+                    Err(_) => EpisodeStatus::new(),
+                });
+                if let Some(Some(cached)) = self.series.get_mut(&series.id) {
+                    cached.files = Some(files.clone());
+                }
+                files
+            }
+        };
+        let has_file = files
+            .get(&season)
+            .and_then(|episodes| episodes.get(&number))
+            .copied()
+            .unwrap_or(false);
+        Ok(has_file.then_some(Dispatched::InArrLibrary))
     }
 
-    /// `seriesState()`: the series looked up in Sonarr once, and added with `season`
-    /// monitored when it's missing. `None` when Sonarr can't be used for it.
-    async fn series_state(&mut self, series: &Series, season: i64) -> laravel::Result<Option<SeriesState>> {
+    /// `seriesState()`: the series looked up in Sonarr once, and added with `add_seasons`
+    /// monitored when it's missing and they're given. `None` when Sonarr can't be used for it.
+    async fn series_state(
+        &mut self,
+        series: &Series,
+        add_seasons: Option<&[i64]>,
+    ) -> laravel::Result<Option<SeriesState>> {
         if let Some(state) = self.series.get(&series.id) {
             return Ok(state.clone());
         }
@@ -849,9 +1162,14 @@ impl Run<'_> {
         let library_id = lookup.get("libraryId").filter(|id| !id.is_null()).map(php::int);
         let mut state = Some(SeriesState {
             integration: sonarr.clone(),
+            tvdb_id,
+            library_id,
             added: false,
+            files: None,
         });
-        if library_id.is_none() {
+        if library_id.is_none()
+            && let Some(add_seasons) = add_seasons
+        {
             let seasons: Vec<Value> = lookup
                 .get("seasons")
                 .and_then(Value::as_array)
@@ -860,7 +1178,7 @@ impl Run<'_> {
                 .filter(|season| season.is_object())
                 .map(|entry| {
                     let number = entry.get("seasonNumber").map_or(0, php::int);
-                    json!({"seasonNumber": number, "monitored": number == season})
+                    json!({"seasonNumber": number, "monitored": add_seasons.contains(&number)})
                 })
                 .collect();
             let monitored = seasons.iter().any(|entry| entry["monitored"] == Value::Bool(true));
@@ -873,7 +1191,10 @@ impl Run<'_> {
             let added = monitored && self.add(&sonarr, tvdb_id, &payload).await.is_some();
             state = added.then_some(SeriesState {
                 integration: sonarr,
+                tvdb_id,
+                library_id,
                 added: true,
+                files: None,
             });
         }
         self.series.insert(series.id, state.clone());
@@ -985,7 +1306,7 @@ impl Run<'_> {
             episode_number: attributes.episode_number,
             content_fingerprint: attributes.content_fingerprint,
             title: attributes.title,
-            managed_by: Some(MANAGED_BY_GROUP.to_owned()),
+            managed_by: self.automatic.then(|| MANAGED_BY_GROUP.to_owned()),
             source: "arr".to_owned(),
             status: "pending".to_owned(),
             failure_count: 0,

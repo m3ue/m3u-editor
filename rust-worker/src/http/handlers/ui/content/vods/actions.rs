@@ -11,14 +11,17 @@ use crate::http::handlers::ui::content::channels::actions::ids;
 use crate::http::handlers::ui::content::find_replace;
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected};
 use crate::http::handlers::ui::resource::{Action, Field, Icon, Variant, toast};
-use crate::jobs::{ProcessVodMetadata, RunFollowUps};
+use crate::jobs::{CacheNow, ProcessVodMetadata, QueueCachedContentDownloads, RunFollowUps};
+use crate::media::cached_content_dispatch;
 use crate::models::{Channel, Playlist, User};
 use crate::playlist::follow_ups::{FollowUp, StrmScope, TmdbLookup};
 use crate::proxy::stream_profile::StreamProfile;
 use crate::support::lang;
+use crate::support::settings::GeneralSettings;
 
 /// The bulk actions, a menu per section (`BulkModalActionGroup::section()`).
 pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
+    let caching = crate::proxy::cached::is_enabled(&GeneralSettings::load().await?);
     let playlists: Vec<(String, String)> = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
         .get()
@@ -260,15 +263,32 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             "Yes, delete VODs",
         ),
     ];
-    Ok(vec![
+    Ok([
         Action::group("playlist_groups", "Playlist & Groups", playlist_and_groups),
         Action::group("logo", "Logo", logo),
         Action::group("metadata", "VOD Metadata", metadata),
         Action::group("find_replace", "Find & Replace", find_replace),
         Action::group("streaming", "Streaming", streaming),
         Action::group("probing", "Probing", probing),
-        Action::group("enable_disable", "Enable / Disable", enabling),
-    ])
+    ]
+    .into_iter()
+    .chain(caching.then(|| {
+        Action::group(
+            "caching",
+            "Caching",
+            vec![
+                Action::post("cache_now", "Cache Now", url("cache-now"))
+                    .icon(Icon::Download)
+                    .confirm(
+                        "Cache selected VODs?",
+                        Some("Queue background downloads of every selected VOD to local storage, or add them to Radarr if Radarr is set up for caching. VODs that are already cached, queued, or have no cacheable source URL are skipped."),
+                        "Cache now",
+                    ),
+            ],
+        )
+    }))
+    .chain([Action::group("enable_disable", "Enable / Disable", enabling)])
+    .collect())
 }
 
 #[laravel::input]
@@ -417,6 +437,7 @@ pub(super) fn row_actions() -> Vec<Action> {
                     Some("Probe this VOD with ffprobe to collect stream metadata (codec, resolution, bitrate, HDR). This data enables Trash Guide naming with stream-stat-based detection."),
                     "Start probing",
                 ),
+            cache_now_action(""),
             Action::delete("delete", "Delete", format!("{PATH}/{{key}}")).confirm(
                 "Delete",
                 Some("Are you sure you want to delete this VOD channel? This action cannot be undone."),
@@ -433,13 +454,79 @@ pub(super) fn row_actions() -> Vec<Action> {
     ]
 }
 
-/// The row actions a VOD offers: Probe Stream only while probing is on.
-pub(super) fn offered(channel: &Channel) -> &'static [&'static str] {
+/// Cache Now on one VOD (`getCacheNowAction()`), its confirmation naming `title`.
+pub(super) fn cache_now_action(title: &str) -> Action {
+    Action::post("cache_now", "Cache Now", format!("{PATH}/{{key}}/cache-now"))
+        .icon(Icon::Download)
+        .confirm(
+            "Cache this VOD?",
+            Some(&lang::trans(
+                "Dispatch a background job to download \":title\" to local storage for offline playback, or add it to Radarr if Radarr is set up for caching.",
+                &[("title", &title)],
+            )),
+            "Cache now",
+        )
+}
+
+/// The row actions a VOD offers: Probe Stream only while probing is on, and Cache Now only
+/// while caching is on and the VOD can be cached.
+pub(super) fn offered(channel: &Channel, caching: bool) -> Vec<&'static str> {
+    let mut offered = vec!["fetch_tmdb_ids", "process_vod", "sync"];
     if channel.probe_enabled {
-        &["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete", "edit", "view"]
-    } else {
-        &["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit", "view"]
+        offered.push("probe");
     }
+    if caching
+        && cached_content_dispatch::can_cache_channel(
+            channel.is_vod.unwrap_or(false),
+            channel.playlist_id,
+            channel.url_custom.as_deref(),
+            channel.url.as_deref(),
+        )
+    {
+        offered.push("cache_now");
+    }
+    offered.extend(["delete", "edit", "view"]);
+    offered
+}
+
+/// "Cache Now" on one VOD (`CacheNow`, queued): the user is told how it went.
+pub async fn cache_now(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let channel = super::find(&user, id).await?;
+    CacheNow {
+        kind: "vod".to_owned(),
+        id: channel.id,
+        user_id: user.id,
+    }
+    .dispatch()
+    .await?;
+    caching_started()
+}
+
+/// "Cache Now" on the selection (`QueueCacheDownloads`): queued in the background, which
+/// sends one summary.
+pub async fn cache_now_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    QueueCachedContentDownloads {
+        kind: "vod".to_owned(),
+        ids,
+        user_id: user.id,
+        seasons: None,
+    }
+    .dispatch()
+    .await?;
+    caching_started()
+}
+
+/// The toast a Cache Now leaves (`->after()`).
+fn caching_started() -> laravel::Result<Redirect> {
+    toast(
+        "success",
+        "Caching started",
+        Some(&lang::get(
+            "Cache downloads are being queued in the background. You will be notified once the process is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
 }
 
 #[laravel::input]

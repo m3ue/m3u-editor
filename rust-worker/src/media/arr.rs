@@ -829,10 +829,14 @@ fn radarr_item(item: &Value) -> Value {
         "fanart": fanart(item),
         "runtime": field(item, "runtime"),
         "genres": get(item, "genres").cloned().unwrap_or(json!([])),
+        "status": field(item, "status"),
         "certification": field(item, "certification"),
         "rating": rating,
         "existsInLibrary": get(item, "id").is_some(),
         "libraryId": library_id(item),
+        "hasFile": item.get("hasFile") == Some(&Value::Bool(true)) || get(item, "movieFile").is_some(),
+        "fileQuality": item.pointer("/movieFile/quality/quality/name").cloned().unwrap_or(Value::Null),
+        "fileSize": field(&field(item, "movieFile"), "size"),
         "images": get(item, "images").cloned().unwrap_or(json!([])),
     })
 }

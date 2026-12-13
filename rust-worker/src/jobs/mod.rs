@@ -1,6 +1,7 @@
 mod aiostreams;
 mod alerts;
 mod backups;
+mod cache_now;
 mod cached_content_download;
 mod channel_scrubber;
 mod copy_attributes;
@@ -58,6 +59,7 @@ pub use aiostreams::{
 };
 pub use alerts::{SendAlertEmail, SendChatAlert, send_chat, send_email};
 pub use backups::{BackupBeforePlaylistImport, CreateBackup, Prune as BackupPrune, RestoreBackup};
+pub use cache_now::{CacheNow, QueueCachedContentDownloads};
 pub use cached_content_download::{DownloadCachedContent, DownloadCachedContentFile};
 pub use channel_scrubber::{ProcessChannelScrubber, ScrubChannels};
 pub use copy_attributes::CopyAttributesToPlaylist;

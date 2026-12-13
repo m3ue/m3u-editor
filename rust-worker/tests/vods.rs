@@ -1,7 +1,7 @@
 //! VOD: the playlist tabs, the filters and search, the inline cells and switches, and the
 //! header's metadata, .strm sync and release date sort actions, and the bulk actions.
 
-use app::jobs::{ProbeVodStreams, ProcessVodMetadata, RunFollowUps};
+use app::jobs::{CacheNow, ProbeVodStreams, ProcessVodMetadata, QueueCachedContentDownloads, RunFollowUps};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -502,6 +502,62 @@ async fn creating_and_editing_a_vod(app: Application) -> laravel::Result<()> {
     .await?;
     app.get(format!("/vods/{channel}/edit"))
         .acting_as(&alice)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn caching_a_vod_now(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<CacheNow>().only::<QueueCachedContentDownloads>();
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let heist = vod(&alice, provider, "Heist", Values::new().set("probe_enabled", false)).await?;
+    let caper = vod(&alice, provider, "Caper", Values::new().set("probe_enabled", false)).await?;
+
+    // Offered only while caching is on
+    app.get("/vods?sort=title&direction=asc")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "table.rows.0.actions",
+            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit", "view"]),
+        );
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "enable_cache")
+                .set("payload", db::raw!("'true'::json")),
+        )
+        .await?;
+    app.get("/vods?sort=title&direction=asc")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "table.rows.0.actions",
+            json!(["fetch_tmdb_ids", "process_vod", "sync", "cache_now", "delete", "edit", "view"]),
+        )
+        .equals("table.rows.0.overrides.cache_now.confirm.description", "Dispatch a background job to download \"Caper\" to local storage for offline playback, or add it to Radarr if Radarr is set up for caching.");
+
+    app.post(format!("/vods/{heist}/cache-now"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<CacheNow>(|job| job.kind == "vod" && job.id == heist && job.user_id == alice.id);
+    app.post("/vods/cache-now")
+        .acting_as(&alice)
+        .json(json!({"keys": [heist.to_string(), caper.to_string()]}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<QueueCachedContentDownloads>(|job| job.kind == "vod" && job.ids == vec![heist, caper]);
+
+    // Not another user's
+    let bob = user("bob@example.com").await?;
+    app.post(format!("/vods/{heist}/cache-now"))
+        .acting_as(&bob)
         .await
         .assert_not_found();
     Ok(())

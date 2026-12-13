@@ -3,10 +3,13 @@
 //! queued top-ranked first and linked to the group, the latest season of each series, copies
 //! already cached or queued left alone, members on the media server skipped, Never expire rules
 //! keeping their files, and new titles sent to a caching Radarr or Sonarr instead. Playback
-//! prefetch (`prefetchUpcomingEpisodes()`) queues the episodes after a played one the same way.
+//! prefetch (`prefetchUpcomingEpisodes()`) queues the episodes after a played one the same way,
+//! and Cache Now a user's picks, as manual rows.
 
-use app::jobs::{DownloadCachedContentFile, QueueDynamicGroupCacheDownloads};
-use app::media::cached_content_dispatch::{Counts, Dispatched, dispatch_for_dynamic_group, prefetch_upcoming_episodes};
+use app::jobs::{CacheNow, DownloadCachedContentFile, QueueCachedContentDownloads, QueueDynamicGroupCacheDownloads};
+use app::media::cached_content_dispatch::{
+    self, Counts, Dispatched, Pick, dispatch_for_dynamic_group, prefetch_upcoming_episodes,
+};
 use app::support::{app_time, storage};
 use laravel::crypt;
 use laravel::db::{self, Json, Values, col};
@@ -1104,5 +1107,238 @@ async fn prefetch_leaves_an_existing_manual_copy_manual(_app: Application) -> la
         .pluck("managed_by")
         .await?;
     assert_eq!(managed_by, vec![None]);
+    Ok(())
+}
+
+// --- Cache Now (dispatch() without $automatic, dispatchMany() and dispatchManySeries()) ---
+
+async fn cache_now(pick: Pick, ids: &[i64], seasons: Option<&[i64]>) -> laravel::Result<Counts> {
+    cached_content_dispatch::cache_now(pick, ids, None, seasons, &app_time::timezone(None)).await
+}
+
+#[laravel::test]
+async fn cache_now_queues_manual_rows_keeps_automatic_ones_and_retries_failed_ones(
+    _app: Application,
+) -> laravel::Result<()> {
+    let queue = queue::fake().only::<DownloadCachedContentFile>();
+    let group = Group::new("vod", json!({})).await?;
+    let fresh = group.channel(1, |values| values).await?;
+    let grouped = group.channel(2, |values| values).await?;
+    let grouped_file = group
+        .file(grouped, |values| values.set("managed_by", "dynamic_group"))
+        .await?;
+    let failed = group.channel(3, |values| values).await?;
+    let failed_file = group
+        .file(failed, |values| values.set("status", "failed").set("failure_count", 5))
+        .await?;
+    let manifest = group
+        .channel(4, |values| {
+            values.set("url", "https://provider.example.com/live/4.m3u8")
+        })
+        .await?;
+
+    let counts = cache_now(Pick::Vod, &[fresh, grouped, failed, manifest], None).await?;
+
+    assert_eq!(counts.get(Dispatched::Queued), 2);
+    assert_eq!(counts.get(Dispatched::AlreadyQueued), 1);
+    assert_eq!(counts.get(Dispatched::Unavailable), 1);
+    assert_eq!(queue.pushed::<DownloadCachedContentFile>().len(), 2);
+    // Kept: manual from now on
+    assert_eq!(managed_by(grouped_file).await?, None);
+    let rows = files().await?;
+    assert!(rows.contains(&(failed, "pending".to_owned(), None, "provider".to_owned())));
+    assert!(rows.contains(&(fresh, "pending".to_owned(), None, "provider".to_owned())));
+    let _ = failed_file;
+
+    // Off in the settings
+    enable_cache(false).await?;
+    assert_eq!(cache_now(Pick::Vod, &[fresh], None).await?.get(Dispatched::Disabled), 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn cache_now_sends_a_title_still_waiting_on_an_arr_to_the_provider(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<DownloadCachedContentFile>();
+    let _http = client::fake().with("radarr.test/*", json!({}));
+    let group = Group::new("vod", json!({})).await?;
+    let radarr = arr(&group, "radarr", |values| values).await?;
+    let channel = group.channel(1, |values| values.set("tmdb_id", "550")).await?;
+    group
+        .file(channel, |values| {
+            values
+                .set("source", "arr")
+                .set("tmdb_id", "550")
+                .set("arr_integration_id", radarr)
+                .set("managed_by", "dynamic_group")
+        })
+        .await?;
+    db::table("arr_cache_movies")
+        .insert(
+            Values::new()
+                .set("arr_integration_id", radarr)
+                .set("tmdb_id", 550)
+                .set("arr_movie_id", 7),
+        )
+        .await?;
+
+    let counts = cache_now(Pick::Vod, &[channel], None).await?;
+
+    assert_eq!(counts.get(Dispatched::Queued), 1);
+    assert_eq!(
+        files().await?,
+        vec![(channel, "pending".to_owned(), None, "provider".to_owned())]
+    );
+    assert_eq!(queue.pushed::<DownloadCachedContentFile>().len(), 1);
+    // Out of Radarr's cleanup
+    assert!(tracked_movies().await?.is_empty());
+    Ok(())
+}
+
+#[laravel::test]
+async fn cache_now_takes_a_movie_radarr_has_without_a_file_from_the_provider(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<DownloadCachedContentFile>();
+    let mut in_library = movie_lookup(550, Some(7));
+    in_library[0]["existsInLibrary"] = json!(true);
+    in_library[0]["hasFile"] = json!(false);
+    let mut downloaded = movie_lookup(551, Some(8));
+    downloaded[0]["existsInLibrary"] = json!(true);
+    downloaded[0]["hasFile"] = json!(true);
+    let _http = client::fake()
+        .with("radarr.test/api/v3/movie/lookup*tmdb%3A550", in_library)
+        .with("radarr.test/api/v3/movie/lookup*tmdb%3A551", downloaded);
+    let group = Group::new("vod", json!({})).await?;
+    arr(&group, "radarr", |values| values.set("cache_cleanup", true)).await?;
+    let missing_file = group.channel(1, |values| values.set("tmdb_id", "550")).await?;
+    let has_file = group.channel(2, |values| values.set("tmdb_id", "551")).await?;
+
+    let counts = cache_now(Pick::Vod, &[missing_file, has_file], None).await?;
+
+    assert_eq!(counts.get(Dispatched::Queued), 1);
+    assert_eq!(counts.get(Dispatched::InArrLibrary), 1);
+    assert_eq!(queue.pushed::<DownloadCachedContentFile>().len(), 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn cache_now_adds_a_movie_to_radarr_without_tracking_it_for_cleanup(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake().only::<DownloadCachedContentFile>();
+    let _http = client::fake()
+        .with("radarr.test/api/v3/movie/lookup*", movie_lookup(550, None))
+        .with("radarr.test/api/v3/movie", json!({"id": 7}));
+    let group = Group::new("vod", json!({})).await?;
+    arr(&group, "radarr", |values| {
+        values.set("cache_cleanup", true).set("cache_failback", true)
+    })
+    .await?;
+    let channel = group.channel(1, |values| values.set("tmdb_id", "550")).await?;
+
+    assert_eq!(
+        cache_now(Pick::Vod, &[channel], None).await?.get(Dispatched::SentToArr),
+        1
+    );
+    assert!(tracked_movies().await?.is_empty());
+    // Failback tracking, manual
+    assert_eq!(
+        files().await?,
+        vec![(channel, "pending".to_owned(), None, "arr".to_owned())]
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn cache_now_sends_a_whole_series_to_sonarr_with_the_picked_seasons_monitored(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _queue = queue::fake().only::<DownloadCachedContentFile>();
+    let http = client::fake()
+        .with("sonarr.test/api/v3/series/lookup*", series_lookup(None))
+        .with("sonarr.test/api/v3/series", json!({"id": 9}));
+    let group = Group::new("series", json!({})).await?;
+    arr(&group, "sonarr", |values| values).await?;
+    let series = group.series(Some("81189")).await?;
+    group.episode(series, 1, 1).await?;
+    group.episode(series, 1, 2).await?;
+    group.episode(series, 2, 1).await?;
+
+    let counts = cache_now(Pick::Series, &[series], Some(&[1])).await?;
+
+    assert_eq!(counts.get(Dispatched::SentToArr), 2);
+    http.assert_sent(|request| {
+        let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        request.method() == "POST"
+            && body["seasons"]
+                == json!([
+                    {"seasonNumber": 0, "monitored": false},
+                    {"seasonNumber": 1, "monitored": true},
+                    {"seasonNumber": 2, "monitored": false},
+                ])
+    });
+    // A season the series hasn't queues nothing
+    assert_eq!(cache_now(Pick::Series, &[series], Some(&[5])).await?, Counts::default());
+    Ok(())
+}
+
+#[laravel::test]
+async fn cache_now_queues_every_episode_of_a_series_from_the_provider(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<DownloadCachedContentFile>();
+    let group = Group::new("series", json!({})).await?;
+    let series = group.series(None).await?;
+    let first = group.episode(series, 1, 1).await?;
+    group.episode(series, 1, 2).await?;
+
+    assert_eq!(
+        cache_now(Pick::Series, &[series], None).await?.get(Dispatched::Queued),
+        2
+    );
+    assert_eq!(queue.pushed::<DownloadCachedContentFile>().len(), 2);
+    // An episode already queued
+    assert_eq!(
+        cache_now(Pick::Episodes, &[first], None)
+            .await?
+            .get(Dispatched::AlreadyQueued),
+        1
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_cache_now_jobs_tell_the_user_how_it_went(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake().only::<DownloadCachedContentFile>();
+    let group = Group::new("vod", json!({})).await?;
+    let one = group.channel(1, |values| values).await?;
+    let two = group.channel(2, |values| values).await?;
+
+    CacheNow {
+        kind: "vod".to_owned(),
+        id: one,
+        user_id: group.user_id,
+    }
+    .dispatch_sync()
+    .await?;
+    QueueCachedContentDownloads {
+        kind: "vod".to_owned(),
+        ids: vec![one, two],
+        user_id: group.user_id,
+        seasons: None,
+    }
+    .dispatch_sync()
+    .await?;
+
+    let titles: Vec<Value> = db::table("notifications")
+        .filter(col("notifiable_id").eq(group.user_id))
+        .order_by(col("created_at").asc())
+        .pluck::<Value>("data")
+        .await?;
+    let titles: Vec<String> = titles
+        .iter()
+        .map(|data| {
+            let data: Value = data
+                .as_str()
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_else(|| data.clone());
+            data["title"].as_str().unwrap_or_default().to_owned()
+        })
+        .collect();
+    assert_eq!(titles, vec!["Cache download queued", "Queued 1 VOD for caching"]);
     Ok(())
 }

@@ -121,6 +121,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vods/fetch-tmdb", vods::fetch_tmdb);
     route.post("/vods/sync-strm", vods::sync_strm);
     route.post("/vods/sort-release-date", vods::sort_release_date);
+    route.post("/vods/cache-now", vods::actions::cache_now_selected);
     route.post("/vods/custom-playlist", channels::actions::custom_playlist);
     route.get(
         "/vods/custom-playlist-categories",
@@ -153,6 +154,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vods/{record}/process-metadata", vods::actions::process);
     route.post("/vods/{record}/sync-strm", vods::actions::sync);
     route.post("/vods/{record}/probe", vods::actions::probe);
+    route.post("/vods/{record}/cache-now", vods::actions::cache_now);
     route.get("/vods/create", vods::form::create);
     route.post("/vods", vods::form::store);
     route.get("/vods/{record}/edit", vods::form::edit);
@@ -285,14 +287,20 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/categories/merged", categories::store_merged);
     route.get("/categories/move-targets", categories::actions::move_targets);
     route.post("/categories/move", categories::actions::move_selected);
-    route.post("/categories/merged-category", categories::actions::add_to_merged_category);
+    route.post(
+        "/categories/merged-category",
+        categories::actions::add_to_merged_category,
+    );
     route.post("/categories/sort-date", categories::actions::sort_date_selected);
     route.post("/categories/reclassify", categories::actions::reclassify_selected);
     route.post("/categories/process", categories::actions::process_selected);
     route.post("/categories/fetch-tmdb", categories::actions::fetch_tmdb_selected);
     route.post("/categories/sync-strm", categories::actions::sync_strm_selected);
     route.post("/categories/enable-series", categories::actions::enable_series_selected);
-    route.post("/categories/disable-series", categories::actions::disable_series_selected);
+    route.post(
+        "/categories/disable-series",
+        categories::actions::disable_series_selected,
+    );
     route.post("/categories/enable", categories::enable_selected);
     route.post("/categories/disable", categories::disable_selected);
     route.post("/categories/find-replace", categories::find_replace);
@@ -301,7 +309,10 @@ pub(super) fn routes(route: &mut Router) {
         "/categories/custom-playlist-categories",
         categories::actions::custom_playlist_categories,
     );
-    route.post("/categories/custom-playlist", categories::actions::custom_playlist_selected);
+    route.post(
+        "/categories/custom-playlist",
+        categories::actions::custom_playlist_selected,
+    );
     route.post("/categories/bouquet", categories::actions::bouquet_selected);
     route.post("/categories/detach", categories::form::detach_selected);
     route.get("/categories/{record}/edit", categories::form::edit);
@@ -319,11 +330,23 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/categories/{record}/process", categories::actions::process_one);
     route.post("/categories/{record}/fetch-tmdb", categories::actions::fetch_tmdb_one);
     route.post("/categories/{record}/sync-strm", categories::actions::sync_strm_one);
-    route.post("/categories/{record}/enable-series", categories::actions::enable_series_one);
-    route.post("/categories/{record}/disable-series", categories::actions::disable_series_one);
-    route.post("/categories/{record}/custom-playlist", categories::actions::custom_playlist_one);
+    route.post(
+        "/categories/{record}/enable-series",
+        categories::actions::enable_series_one,
+    );
+    route.post(
+        "/categories/{record}/disable-series",
+        categories::actions::disable_series_one,
+    );
+    route.post(
+        "/categories/{record}/custom-playlist",
+        categories::actions::custom_playlist_one,
+    );
     route.post("/categories/{record}/bouquet", categories::actions::bouquet_one);
     route.post("/categories/{record}/children", categories::actions::manage_children);
-    route.post("/categories/{record}/children-table", categories::actions::children_table);
+    route.post(
+        "/categories/{record}/children-table",
+        categories::actions::children_table,
+    );
     // make:resource adds routes above this line
 }
