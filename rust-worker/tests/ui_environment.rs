@@ -1,9 +1,10 @@
 //! The UI's sign-in settings (`AUTO_LOGIN`, `LOGIN_PATH`, `REDIRECT_GUEST_TO_LOGIN`,
-//! `OIDC_ENABLED`), in their own test binary: they're process environment variables, which would
+//! the `OIDC_*` options), in their own test binary: they're process environment variables, which would
 //! change the other UI tests. One test sets them all, in turn, so none of them race.
 
 use app::models::User;
 use app::support::php_cache;
+use laravel::auth::social;
 use laravel::db::{self, Values, col};
 use laravel::testing::prelude::*;
 
@@ -27,7 +28,8 @@ async fn user(email: &str, two_factor: bool) -> laravel::Result<User> {
 async fn sign_in_settings(app: Application) -> laravel::Result<()> {
     auto_login(&app).await?;
     hidden_sign_in().await?;
-    oidc_signs_in_through_the_panel(&app).await?;
+    panel_handoff(&app).await?;
+    oidc_sign_in(&app).await?;
     Ok(())
 }
 
@@ -84,20 +86,163 @@ async fn hidden_sign_in() -> laravel::Result<()> {
     Ok(())
 }
 
-/// With OIDC on, the panel's sign-in page (and its SSO button) signs users in, and the panel
-/// hands them back.
-async fn oidc_signs_in_through_the_panel(app: &Application) -> laravel::Result<()> {
-    let user = user("sso@example.com", false).await?;
-    unsafe { std::env::set_var("OIDC_ENABLED", "true") };
-    let page = app.get("/login").await;
-    unsafe { std::env::remove_var("OIDC_ENABLED") };
-    page.assert_redirect_to("/prev/to-ui");
-
+/// The panel hands a signed-in user over to the UI.
+async fn panel_handoff(app: &Application) -> laravel::Result<()> {
+    let user = user("handoff@example.com", false).await?;
     php_cache::put("ui-handoff-in:sso-token", &serde_json::json!(user.id), 60).await;
     app.get("/handoff/sso-token")
         .await
         .assert_redirect_to("/")
         .assert_authenticated_as(&user);
     assert_eq!(php_cache::get("ui-handoff-in:sso-token").await, None);
+    Ok(())
+}
+
+fn set(name: &str, value: &str) {
+    // SAFETY: this test binary's one test sets the variables in turn
+    unsafe { std::env::set_var(name, value) };
+}
+
+fn unset(name: &str) {
+    unsafe { std::env::remove_var(name) };
+}
+
+async fn oidc_user(id: &str) -> laravel::Result<Option<User>> {
+    User::query().filter(col("oidc_id").eq(id)).first().await
+}
+
+/// `OidcController` and the sign-in page's SSO button: off, the routes are a 404; on, the
+/// callback finds a user by their identity, email or name (linking it), or creates one, unless
+/// the account is linked to another identity or auto-create is off.
+async fn oidc_sign_in(app: &Application) -> laravel::Result<()> {
+    app.get("/auth/oidc/redirect").await.assert_not_found();
+    app.get("/login")
+        .await
+        .assert_inertia()
+        .equals("oidc", serde_json::Value::Null);
+
+    set("OIDC_ENABLED", "true");
+    set("OIDC_CLIENT_ID", "client");
+    set("OIDC_CLIENT_SECRET", "secret");
+    // Unreachable, so discovery fails at once
+    set("OIDC_ISSUER_URL", "http://127.0.0.1:1");
+
+    app.get("/login")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("auth/Login")
+        .equals("oidc.label", "Login with SSO")
+        .equals("oidc.hide_form", false);
+    set("OIDC_HIDE_LOGIN_FORM", "true");
+    set("OIDC_BUTTON_LABEL", "Company SSO");
+    app.get("/login")
+        .await
+        .assert_inertia()
+        .equals("oidc.label", "Company SSO")
+        .equals("oidc.hide_form", true);
+    app.get("/login?local")
+        .await
+        .assert_inertia()
+        .equals("oidc.hide_form", false);
+    set("OIDC_AUTO_REDIRECT", "true");
+    app.get("/login").await.assert_redirect_to("/auth/oidc/redirect");
+    app.get("/login?local").await.assert_ok();
+    unset("OIDC_AUTO_REDIRECT");
+    unset("OIDC_HIDE_LOGIN_FORM");
+    unset("OIDC_BUTTON_LABEL");
+
+    // Linked by email, keeping the name
+    let existing = user("linked@example.com", false).await?;
+    let social = social::fake().with(
+        "oidc",
+        social::User::fake("subject-1")
+            .name("Someone Else")
+            .verified_email("linked@example.com"),
+    );
+    app.get("/auth/oidc/callback")
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated_as(&existing);
+    let linked = oidc_user("subject-1").await?.or_abort(404)?;
+    assert_eq!((linked.id, linked.name.as_str()), (existing.id, "Taylor Otwell"));
+    drop(social);
+
+    // Another identity with that email is turned away
+    let social = social::fake().with(
+        "oidc",
+        social::User::fake("subject-2").verified_email("linked@example.com"),
+    );
+    app.get("/auth/oidc/callback")
+        .await
+        .assert_redirect_to("/login")
+        .assert_session_has(
+            "oidc_error",
+            "This account is already linked to a different SSO identity. Contact your administrator.",
+        )
+        .assert_guest();
+    drop(social);
+
+    // A new identity is created, named from the email without a name
+    let social = social::fake().with(
+        "oidc",
+        social::User::fake("subject-3").verified_email("new.person@example.com"),
+    );
+    app.get("/auth/oidc/callback").await.assert_redirect_to("/");
+    let created = oidc_user("subject-3").await?.or_abort(404)?;
+    assert_eq!(
+        (created.name.as_str(), created.email.as_str(), created.is_admin),
+        ("new.person", "new.person@example.com", false)
+    );
+    drop(social);
+
+    // Unless auto-create is off
+    set("OIDC_AUTO_CREATE_USERS", "false");
+    let social = social::fake().with(
+        "oidc",
+        social::User::fake("subject-4").verified_email("stranger@example.com"),
+    );
+    app.get("/auth/oidc/callback")
+        .await
+        .assert_redirect_to("/login")
+        .assert_session_has(
+            "oidc_error",
+            "No account found for this email. Contact your administrator.",
+        );
+    unset("OIDC_AUTO_CREATE_USERS");
+    assert!(oidc_user("subject-4").await?.is_none());
+    drop(social);
+
+    // No email, or a failed sign-in
+    let social = social::fake().with("oidc", social::User::fake("subject-5"));
+    app.get("/auth/oidc/callback")
+        .await
+        .assert_session_has("oidc_error", "Your SSO account does not have an email address.");
+    drop(social);
+    let social = social::fake().denied("oidc");
+    let failed = app.get("/auth/oidc/callback").await;
+    failed
+        .assert_redirect_to("/login")
+        .assert_session_has("oidc_error", "Authentication failed. Please try again.");
+    drop(social);
+
+    // The error shows on the page, which then doesn't redirect
+    set("OIDC_AUTO_REDIRECT", "true");
+    app.get("/login")
+        .with_cookies_from(&failed)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("oidc.error", "Authentication failed. Please try again.");
+
+    for name in [
+        "OIDC_AUTO_REDIRECT",
+        "OIDC_ENABLED",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_ISSUER_URL",
+    ] {
+        unset(name);
+    }
     Ok(())
 }

@@ -104,6 +104,38 @@ pub(crate) fn oidc_enabled() -> bool {
     env_flag("OIDC_ENABLED", false)
 }
 
+/// `config('services.oidc')`: the OIDC sign-in's options beyond its client (`OIDC_CLIENT_ID` and
+/// `OIDC_CLIENT_SECRET`, which social login reads itself).
+pub(crate) struct Oidc {
+    /// `base_url` (`OIDC_ISSUER_URL`), whose `/.well-known/openid-configuration` names the
+    /// endpoints.
+    pub issuer_url: String,
+    /// `OIDC_SCOPES`, a comma list (`openid,profile,email`).
+    pub scopes: Vec<String>,
+    pub auto_redirect: bool,
+    pub auto_create_users: bool,
+    pub button_label: String,
+    pub hide_login_form: bool,
+}
+
+/// The `services.oidc` section.
+pub(crate) fn oidc() -> Oidc {
+    let scopes = std::env::var("OIDC_SCOPES").unwrap_or_else(|_| "openid,profile,email".to_owned());
+    Oidc {
+        issuer_url: std::env::var("OIDC_ISSUER_URL").unwrap_or_default(),
+        scopes: scopes
+            .split(',')
+            .map(str::trim)
+            .filter(|scope| !scope.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        auto_redirect: env_flag("OIDC_AUTO_REDIRECT", false),
+        auto_create_users: env_flag("OIDC_AUTO_CREATE_USERS", true),
+        button_label: std::env::var("OIDC_BUTTON_LABEL").unwrap_or_else(|_| "Login with SSO".to_owned()),
+        hide_login_form: env_flag("OIDC_HIDE_LOGIN_FORM", false),
+    }
+}
+
 /// `auth.auto_login_email` (`AUTO_LOGIN_EMAIL`, else the default install's `admin@test.com`).
 pub(crate) fn auto_login_email() -> String {
     std::env::var("AUTO_LOGIN_EMAIL").unwrap_or_else(|_| "admin@test.com".into())
@@ -112,7 +144,9 @@ pub(crate) fn auto_login_email() -> String {
 /// A whole-number setting from the environment, or `default` when unset or invalid.
 /// `API_VERSION` (`config('scramble.info.version')`): the API docs' version, when set.
 pub(crate) fn api_version() -> Option<String> {
-    std::env::var("API_VERSION").ok().filter(|version| !version.trim().is_empty())
+    std::env::var("API_VERSION")
+        .ok()
+        .filter(|version| !version.trim().is_empty())
 }
 
 pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {

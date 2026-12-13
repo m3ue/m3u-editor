@@ -29,6 +29,20 @@ use crate::models::User;
 pub struct Login {
     /// Where the form posts: its own path (`LOGIN_PATH`).
     action: String,
+    /// The SSO button, with OIDC on.
+    oidc: Option<OidcLogin>,
+}
+
+/// The OIDC sign-in's part of the page (`Login` and `oidc-login-button`).
+#[laravel_rust_wayfinder::typescript]
+#[derive(serde::Serialize)]
+pub struct OidcLogin {
+    /// `OIDC_BUTTON_LABEL`.
+    label: String,
+    /// `OIDC_HIDE_LOGIN_FORM`, unless the URL has `?local`.
+    hide_form: bool,
+    /// Why the last SSO sign-in failed.
+    error: Option<String>,
 }
 
 /// The two-factor challenge, after a password for a user with two-factor authentication.
@@ -61,7 +75,7 @@ pub fn configure(fortify: &mut FortifyConfig) {
 pub fn fortify() -> FortifyServiceProvider<User> {
     FortifyServiceProvider::<User>::new()
         .ignore_migrations()
-        .login_view_using(|_| login_page())
+        .login_view_using(login_page)
         .two_factor_challenge_view_using(|_| Ok(TwoFactorChallenge {}.render().into_response()))
         .confirm_password_view_using(|_| Ok(ConfirmPassword {}.render().into_response()))
         .authenticate_using(|request| {
@@ -96,14 +110,31 @@ fn back_with_toast(message: &str) -> laravel::Result<Response> {
     Ok(Redirect::back().into_response())
 }
 
-/// The sign-in page, at `LOGIN_PATH`. With OIDC on, the panel's page signs users in (with its
-/// SSO button, auto-redirect and hidden form), then hands them back here.
-fn login_page() -> laravel::Result<Response> {
-    if crate::config::oidc_enabled() {
-        return Ok(Redirect::to("/prev/to-ui").into_response());
-    }
+/// The sign-in page, at `LOGIN_PATH`. With OIDC on it adds the SSO button, may hide the form
+/// (`OIDC_HIDE_LOGIN_FORM`) and goes straight to the issuer (`OIDC_AUTO_REDIRECT`), unless the URL
+/// has `?local` or the last SSO sign-in failed.
+fn login_page(request: &Request) -> laravel::Result<Response> {
+    let oidc = if crate::config::oidc_enabled() {
+        let config = crate::config::oidc();
+        let local = request
+            .uri()
+            .query()
+            .is_some_and(|query| query.split('&').any(|pair| pair.split('=').next() == Some("local")));
+        let error: Option<String> = request.session()?.get("oidc_error");
+        if config.auto_redirect && !local && error.is_none() {
+            return Ok(Redirect::to("/auth/oidc/redirect").into_response());
+        }
+        Some(OidcLogin {
+            label: config.button_label,
+            hide_form: config.hide_login_form && !local,
+            error,
+        })
+    } else {
+        None
+    };
     Ok(Login {
         action: format!("/{}", crate::config::login_path()),
+        oidc,
     }
     .render()
     .into_response())

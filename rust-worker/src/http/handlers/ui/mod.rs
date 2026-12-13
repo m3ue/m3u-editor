@@ -3,7 +3,7 @@
 //! available yet.
 
 pub(crate) mod account;
-mod admin;
+pub(crate) mod admin;
 mod build;
 mod content;
 pub(crate) mod dashboard;
@@ -34,6 +34,8 @@ use crate::models::User;
 /// own pages' routes.
 pub fn routes(route: &mut Router) {
     route.get("/handoff/{token}", account::auth::from_panel);
+    route.get("/auth/oidc/redirect", account::oidc::redirect);
+    route.get("/auth/oidc/callback", account::oidc::callback);
     // The EPG viewer's playlist guide, for the session that may make it playable
     route.get(
         "/api/epg/playlist/{uuid}/data",

@@ -3,6 +3,7 @@
 
 mod api_tokens;
 pub(crate) mod auth;
+pub(crate) mod oidc;
 mod profile;
 pub(super) mod table_preferences;
 

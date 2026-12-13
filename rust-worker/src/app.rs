@@ -38,6 +38,8 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_services(|app| {
             app.mail().extend("smtp", async |_, _| Ok(crate::mail::SmtpTransport));
+            app.social()
+                .extend("oidc", |_| crate::http::handlers::ui::account::oidc::Oidc::new());
         })
         .with_views(|views, _| {
             // Embedded, since the worker runs from a directory without the source tree.

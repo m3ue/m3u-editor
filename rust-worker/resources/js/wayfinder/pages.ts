@@ -554,6 +554,23 @@ start: string, stop: string,
 progress: number, next_title: string | null, next_start: string | null, };
 
 /**
+ * The OIDC sign-in's part of the page (`Login` and `oidc-login-button`).
+ */
+export type OidcLogin = { 
+/**
+ * `OIDC_BUTTON_LABEL`.
+ */
+label: string, 
+/**
+ * `OIDC_HIDE_LOGIN_FORM`, unless the URL has `?local`.
+ */
+hide_form: boolean, 
+/**
+ * Why the last SSO sign-in failed.
+ */
+error: string | null, };
+
+/**
  * A route that answers a select's options (a list of `Choice`s), sent the values of the fields
  * it follows as query parameters.
  */
@@ -912,6 +929,8 @@ export type AuthConfirmPassword = {
 export type AuthLogin = {
     /** Where the form posts: its own path (`LOGIN_PATH`). */
     action: string;
+    /** The SSO button, with OIDC on. */
+    oidc: OidcLogin | null;
 };
 
 /** The two-factor challenge, after a password for a user with two-factor authentication. */

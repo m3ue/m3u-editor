@@ -170,7 +170,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 - The database migrations and settings.
 - The scheduler (`schedule:run`) for the tasks not yet in the Rust app's schedule, and Horizon for the jobs not yet ported.
 - The callbacks the Rust app still hands back: resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
-- Routes only PHP serves: OIDC sign-in (`/auth/oidc/*`), the guest playlist pages (`/playlist/v/{uuid}`), the PHP plugins' routes (`/api/plugins/*`, `/extension-plugins/*`), and the old panel's own endpoints (`/api/watch-progress`, `/player/popout`, `/admin/*`).
+- Routes only PHP serves: the guest playlist pages (`/playlist/v/{uuid}`), the PHP plugins' routes (`/api/plugins/*`, `/extension-plugins/*`), and the old panel's own endpoints (`/api/watch-progress`, `/player/popout`, `/admin/*`).
 
 **Next:**
 

@@ -1,7 +1,7 @@
 //! The admins' pages: Users (with impersonation) and Backup & Restore.
 
 mod backups;
-pub(super) mod users;
+pub(crate) mod users;
 
 use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
