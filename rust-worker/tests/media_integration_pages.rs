@@ -575,3 +575,69 @@ async fn the_detail_sheet_searches_downloads_and_requests_episodes(app: Applicat
         .assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn request_content_browses_tmdb_by_genre_with_filters(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    arr(&alice, "radarr").await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "tmdb_api_key")
+                .set("payload", db::raw!("'\"key\"'::json")),
+        )
+        .await?;
+    let http = client::fake()
+        .with("*/genre/movie/list*", json!({"genres": [{"id": 28, "name": "Action"}, {"id": 80, "name": "Crime"}]}))
+        .with("*/genre/tv/list*", json!({"genres": [{"id": 18, "name": "Drama"}]}))
+        .with(
+            "*/discover/movie*",
+            json!({"total_pages": 3, "results": [
+                {"id": 949, "title": "Heat", "release_date": "1995-12-15", "poster_path": "/heat.jpg", "vote_average": 7.9},
+            ]}),
+        )
+        .with("*/watch/providers/movie*", json!({"results": [{"provider_id": 8, "provider_name": "Netflix", "display_priority": 1}]}))
+        .with("radarr.test/api/v3/movie", json!([{"tmdbId": 949, "hasFile": false}]));
+    const BASE: &str = "/media-server-integrations/request-content";
+
+    let genres = app
+        .get(format!("{BASE}/genres"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(genres["movie"][1], json!({"id": 80, "name": "Crime"}));
+    assert_eq!(genres["tv"][0]["name"], json!("Drama"));
+
+    let page = app
+        .get(format!("{BASE}/browse?type=movie&genres=28,80&page=2&sort=rating&year_from=1990&min_rating=7&providers=8,9&region=GB"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(page["total_pages"], json!(3));
+    assert_eq!(page["results"][0]["title"], json!("Heat"));
+    assert_eq!(page["results"][0]["existsInLibrary"], json!(true));
+    assert_eq!(page["providers"][0], json!({"id": 8, "name": "Netflix"}));
+    http.assert_sent(|request| {
+        let url = request.url();
+        url.contains("/discover/movie?")
+            && url.contains("with_genres=28%2C80")
+            && url.contains("page=2")
+            && url.contains("sort_by=vote_average.desc")
+            && url.contains("primary_release_date.gte=1990-01-01")
+            && url.contains("vote_average.gte=7")
+            // A rating floor brings a vote floor with it
+            && url.contains("vote_count.gte=50")
+            && url.contains("with_watch_providers=8%7C9")
+            && url.contains("watch_region=GB")
+    });
+
+    // No genre picked browses nothing
+    app.get(format!("{BASE}/browse?type=movie&genres="))
+        .acting_as(&alice)
+        .await
+        .assert_json_path("total_pages", 0);
+    Ok(())
+}

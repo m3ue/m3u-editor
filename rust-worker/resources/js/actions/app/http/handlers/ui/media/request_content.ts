@@ -11,6 +11,14 @@ export const automaticSearch = $action<void, ['post']>({
     segments: ['media-server-integrations', 'request-content', 'automatic-search'],
 });
 
+/** `GET|HEAD /media-server-integrations/request-content/browse`: `app::http::handlers::ui::media::request_content::browse` */
+export const browse = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::request_content::browse',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/request-content/browse',
+    segments: ['media-server-integrations', 'request-content', 'browse'],
+});
+
 /** `GET|HEAD /media-server-integrations/request-content/discover`: `app::http::handlers::ui::media::request_content::discover` */
 export const discover = $action<void, ['get', 'head']>({
     handler: 'app::http::handlers::ui::media::request_content::discover',
@@ -33,6 +41,14 @@ export const episodes = $action<void, ['post']>({
     methods: ['post'],
     uri: '/media-server-integrations/request-content/episodes',
     segments: ['media-server-integrations', 'request-content', 'episodes'],
+});
+
+/** `GET|HEAD /media-server-integrations/request-content/genres`: `app::http::handlers::ui::media::request_content::genres` */
+export const genres = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::request_content::genres',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/request-content/genres',
+    segments: ['media-server-integrations', 'request-content', 'genres'],
 });
 
 /** `POST /media-server-integrations/request-content/releases`: `app::http::handlers::ui::media::request_content::releases` */
@@ -83,4 +99,4 @@ export const show = $action<void, ['get', 'head']>({
     segments: ['media-server-integrations', 'request-content'],
 });
 
-export default { automaticSearch, discover, download, episodes, releases, request, requestEpisode, resolve, search, show };
+export default { automaticSearch, browse, discover, download, episodes, genres, releases, request, requestEpisode, resolve, search, show };

@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { ArrServerActions } from '@/components/media/arr-server-actions';
+import { GenreBrowser } from '@/components/media/genre-browser';
 import { type TitleDetail, TitleCard, TitleCardBadge, TitleDetailSheet, TitleGrid, TitleSection } from '@/components/media/title-browser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -247,42 +248,48 @@ export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb
                     ) : null}
                 </form>
                 {results === null && tmdb ? (
-                    discover === null ? (
-                        <div className="flex justify-center py-8">
-                            <Spinner className="size-5" />
-                        </div>
-                    ) : (
-                        discover.map((row) => (
-                            <TitleSection
-                                key={row.key}
-                                title={row.label}
-                                icon={row.key === 'popular_tv' ? <Tv /> : row.key === 'trending' ? <TrendingUp /> : <Film />}
-                                count={row.items.length}
-                            >
-                                <TitleGrid>
-                                    {row.items.map((item) => (
-                                        <TitleCard
-                                            key={`${row.key}-${item.media_type}-${item.tmdb_id}`}
-                                            title={item.title}
-                                            year={item.year}
-                                            poster={item.poster_url}
-                                            series={item.media_type === 'tv'}
-                                            rating={item.vote_average}
-                                            description={item.overview}
-                                            badges={
-                                                item.isDownloaded ? (
-                                                    <TitleCardBadge>{__('Downloaded')}</TitleCardBadge>
-                                                ) : item.existsInLibrary ? (
-                                                    <TitleCardBadge>{__('In library')}</TitleCardBadge>
-                                                ) : null
-                                            }
-                                            onOpen={() => pick(item)}
-                                        />
-                                    ))}
-                                </TitleGrid>
-                            </TitleSection>
-                        ))
-                    )
+                    <GenreBrowser
+                        base={base}
+                        onPick={pick}
+                        fallback={
+                            discover === null ? (
+                                <div className="flex justify-center py-8">
+                                    <Spinner className="size-5" />
+                                </div>
+                            ) : (
+                                discover.map((row) => (
+                                    <TitleSection
+                                        key={row.key}
+                                        title={row.label}
+                                        icon={row.key === 'popular_tv' ? <Tv /> : row.key === 'trending' ? <TrendingUp /> : <Film />}
+                                        count={row.items.length}
+                                    >
+                                        <TitleGrid>
+                                            {row.items.map((item) => (
+                                                <TitleCard
+                                                    key={`${row.key}-${item.media_type}-${item.tmdb_id}`}
+                                                    title={item.title}
+                                                    year={item.year}
+                                                    poster={item.poster_url}
+                                                    series={item.media_type === 'tv'}
+                                                    rating={item.vote_average}
+                                                    description={item.overview}
+                                                    badges={
+                                                        item.isDownloaded ? (
+                                                            <TitleCardBadge>{__('Downloaded')}</TitleCardBadge>
+                                                        ) : item.existsInLibrary ? (
+                                                            <TitleCardBadge>{__('In library')}</TitleCardBadge>
+                                                        ) : null
+                                                    }
+                                                    onOpen={() => pick(item)}
+                                                />
+                                            ))}
+                                        </TitleGrid>
+                                    </TitleSection>
+                                ))
+                            )
+                        }
+                    />
                 ) : null}
                 {results !== null && results.length === 0 && !searching && <p className="text-sm text-muted-foreground">{__('No results found')}</p>}
                 {results !== null && results.length > 0 ? (

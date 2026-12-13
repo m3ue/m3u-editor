@@ -219,6 +219,41 @@ impl Client {
         items
     }
 
+    /// `TmdbService::discoverMovies()` / `discoverTv()` (`kind` is `movie` or `tv`): a page of
+    /// titles matching TMDB's discover filters (most popular first unless `sort_by` says
+    /// otherwise), each as `normalizeDiscoverResult()` shapes it, with how many pages there
+    /// are. Kept 30 minutes; a failed lookup is empty and never kept.
+    pub async fn discover_page(&self, kind: &str, params: &[(&str, String)]) -> (Vec<Value>, i64) {
+        let mut query = vec![("sort_by", "popularity.desc".to_owned())];
+        for (name, value) in params {
+            query.retain(|(existing, _)| existing != name);
+            query.push((name, value.clone()));
+        }
+        let signature: Vec<String> = query.iter().map(|(name, value)| format!("{name}={value}")).collect();
+        let key = format!(
+            "rust.tmdb_discover_{kind}_{}_{}",
+            crate::support::hash::md5(&signature.join("&")),
+            self.config.language
+        );
+        if let Some(cached) = laravel::cache::get::<(Vec<Value>, i64)>(&key).await.ok().flatten() {
+            return cached;
+        }
+        let Some(body) = self.get(&format!("/discover/{kind}"), &query).await else {
+            return (Vec::new(), 0);
+        };
+        let results: Vec<Value> = body
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|item| discover_result(item, kind))
+            .filter(|item| item["tmdb_id"].as_i64().unwrap_or(0) > 0)
+            .collect();
+        let found = (results, body.get("total_pages").map_or(1, int_cast));
+        let _ = laravel::cache::put(&key, &found, 30.minutes()).await;
+        found
+    }
+
     /// `TmdbService::getTvExternalIds()`: the show's TVDB id, when TMDB knows it.
     pub async fn tv_tvdb_id(&self, tmdb_id: i64) -> Option<i64> {
         self.get(&format!("/tv/{tmdb_id}/external_ids"), &[])
@@ -504,7 +539,6 @@ fn discover_result(item: &Value, media_type: &str) -> Value {
         "genre_ids": item.get("genre_ids").cloned().unwrap_or(serde_json::json!([])),
     })
 }
-
 
 #[cfg(test)]
 mod tests {

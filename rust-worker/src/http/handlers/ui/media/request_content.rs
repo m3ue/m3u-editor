@@ -30,6 +30,8 @@ pub(super) fn routes(route: &mut Router) {
     route.post(&format!("{PATH}/request"), request);
     route.get(&format!("{PATH}/discover"), discover);
     route.get(&format!("{PATH}/resolve"), resolve);
+    route.get(&format!("{PATH}/genres"), genres);
+    route.get(&format!("{PATH}/browse"), browse);
     route.post(&format!("{PATH}/episodes"), episodes);
     route.post(&format!("{PATH}/releases"), releases);
     route.post(&format!("{PATH}/download"), download);
@@ -922,4 +924,204 @@ pub async fn request_episode(
         ),
         Err(error) => DetailOutcome::failed("Request Failed", error),
     })
+}
+
+// Browse by Genre (`ArrDiscover`'s genre chips and filters): TMDB's discover over the picked
+// genres of one kind, a page at a time, each title marked against the servers' libraries.
+
+#[derive(Serialize)]
+pub struct Choice {
+    id: i64,
+    name: String,
+}
+
+fn choices(list: Vec<(i64, String)>) -> Vec<Choice> {
+    list.into_iter().map(|(id, name)| Choice { id, name }).collect()
+}
+
+#[derive(Serialize)]
+pub struct Genres {
+    movie: Vec<Choice>,
+    tv: Vec<Choice>,
+}
+
+/// `getMovieGenres()` and `getTvGenres()`: the chips to browse by; none without TMDB.
+pub async fn genres(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Genres>> {
+    access(&user)?;
+    let Some(client) = tmdb().await? else {
+        return Ok(Json(Genres {
+            movie: Vec::new(),
+            tv: Vec::new(),
+        }));
+    };
+    Ok(Json(Genres {
+        movie: choices(client.genres("movie").await),
+        tv: choices(client.genres("tv").await),
+    }))
+}
+
+#[laravel::query]
+#[derive(Debug, Default)]
+pub struct BrowseQuery {
+    /// `movie` or `tv`.
+    #[serde(default)]
+    r#type: String,
+    /// The picked genre ids, comma separated.
+    #[serde(default)]
+    genres: String,
+    #[serde(default)]
+    page: Option<i64>,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    year_from: Option<i64>,
+    #[serde(default)]
+    year_to: Option<i64>,
+    #[serde(default)]
+    min_rating: Option<f64>,
+    #[serde(default)]
+    min_votes: Option<i64>,
+    #[serde(default)]
+    min_runtime: Option<i64>,
+    #[serde(default)]
+    max_runtime: Option<i64>,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    region: Option<String>,
+    /// Streaming service ids, comma separated.
+    #[serde(default)]
+    providers: Option<String>,
+    /// TMDB's series statuses, comma separated.
+    #[serde(default)]
+    statuses: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct BrowsePage {
+    results: Vec<Value>,
+    total_pages: i64,
+    /// The region's streaming services, to filter by.
+    providers: Vec<Choice>,
+}
+
+/// Comma separated ids, as TMDB's OR list (`a|b`).
+fn any_of(list: Option<&str>) -> Option<String> {
+    let ids: Vec<&str> = list?.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
+    (!ids.is_empty()).then(|| ids.join("|"))
+}
+
+/// `buildFilterParams()`: the discover filters the browse form set.
+fn filter_params(query: &BrowseQuery, tv: bool) -> Vec<(&'static str, String)> {
+    let mut params = Vec::new();
+    let sort = match query.sort.as_deref().unwrap_or("popularity") {
+        "rating" => "vote_average.desc",
+        "votes" => "vote_count.desc",
+        "newest" if tv => "first_air_date.desc",
+        "newest" => "primary_release_date.desc",
+        "oldest" if tv => "first_air_date.asc",
+        "oldest" => "primary_release_date.asc",
+        "revenue" => "revenue.desc",
+        _ => "popularity.desc",
+    };
+    params.push(("sort_by", sort.to_owned()));
+    let (from, to) = if tv {
+        ("first_air_date.gte", "first_air_date.lte")
+    } else {
+        ("primary_release_date.gte", "primary_release_date.lte")
+    };
+    if let Some(year) = query.year_from.filter(|year| *year > 0) {
+        params.push((from, format!("{year}-01-01")));
+    }
+    if let Some(year) = query.year_to.filter(|year| *year > 0) {
+        params.push((to, format!("{year}-12-31")));
+    }
+    let min_rating = query.min_rating.unwrap_or(0.0);
+    if min_rating > 0.0 {
+        params.push(("vote_average.gte", min_rating.to_string()));
+    }
+    // A rating floor needs a few votes behind it, or obscure titles rated 10 by one voter lead
+    let votes = query
+        .min_votes
+        .filter(|votes| *votes > 0)
+        .unwrap_or(if min_rating > 0.0 { 50 } else { 0 });
+    if votes > 0 {
+        params.push(("vote_count.gte", votes.to_string()));
+    }
+    if let Some(runtime) = query.min_runtime.filter(|runtime| *runtime > 0) {
+        params.push(("with_runtime.gte", runtime.to_string()));
+    }
+    if let Some(runtime) = query.max_runtime.filter(|runtime| *runtime > 0) {
+        params.push(("with_runtime.lte", runtime.to_string()));
+    }
+    if let Some(language) = query.language.as_deref().filter(|language| !language.is_empty()) {
+        params.push(("with_original_language", language.to_owned()));
+    }
+    if let Some(providers) = any_of(query.providers.as_deref()) {
+        params.push(("with_watch_providers", providers));
+        params.push(("watch_region", region(query)));
+    }
+    if tv && let Some(statuses) = any_of(query.statuses.as_deref()) {
+        params.push(("with_status", statuses));
+    }
+    params
+}
+
+fn region(query: &BrowseQuery) -> String {
+    query
+        .region
+        .clone()
+        .filter(|region| !region.is_empty())
+        .unwrap_or_else(|| "US".to_owned())
+}
+
+/// `fetchBrowseResults()`: a page of the picked genres' titles (any of them), marked against
+/// the servers' libraries, with the region's streaming services.
+pub async fn browse(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<BrowseQuery>,
+) -> laravel::Result<Json<BrowsePage>> {
+    access(&user)?;
+    let empty = || {
+        Json(BrowsePage {
+            results: Vec::new(),
+            total_pages: 0,
+            providers: Vec::new(),
+        })
+    };
+    let Some(client) = tmdb().await? else {
+        return Ok(empty());
+    };
+    let tv = query.r#type == "tv";
+    let kind = if tv { "tv" } else { "movie" };
+    let genres: Vec<&str> = query
+        .genres
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+    if genres.is_empty() {
+        return Ok(empty());
+    }
+    let mut params = vec![
+        ("with_genres", genres.join(",")),
+        ("page", query.page.unwrap_or(1).max(1).to_string()),
+    ];
+    params.extend(filter_params(&query, tv));
+    let (results, total_pages) = client.discover_page(kind, &params).await;
+    let library = library_tmdb_ids(&integrations(&user).await?).await;
+    let results = results
+        .into_iter()
+        .map(|mut item| {
+            let tmdb_id = item["tmdb_id"].as_i64().unwrap_or(0);
+            item["existsInLibrary"] = json!(library.contains_key(&tmdb_id));
+            item["isDownloaded"] = json!(library.get(&tmdb_id).copied().unwrap_or(false));
+            item
+        })
+        .collect();
+    Ok(Json(BrowsePage {
+        results,
+        total_pages,
+        providers: choices(client.watch_providers(kind, &region(&query)).await),
+    }))
 }
