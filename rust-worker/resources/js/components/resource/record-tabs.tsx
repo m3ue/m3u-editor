@@ -1,4 +1,4 @@
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +11,10 @@ export interface RecordTab {
     label: string;
     /** A count beside the label (a related table's total). */
     count?: number | null;
+    /** A tab the server draws (another relation's table): picking it visits this page. Its
+     * `content` is null unless it's the page being shown. */
+    href?: string;
+    icon?: ReactNode;
     content: ReactNode;
 }
 
@@ -37,6 +41,11 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
     }
 
     const select = (value: string) => {
+        const picked = shown.find((tab) => tab.value === value);
+        if (picked?.href && picked.content === null) {
+            router.visit(picked.href);
+            return;
+        }
         setView(value);
         const next = new URL(window.location.href);
         next.searchParams.set('view', value);
@@ -49,6 +58,7 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
                 <TabsList variant="line" className="h-11">
                     {shown.map((tab) => (
                         <TabsTrigger key={tab.value} value={tab.value} className="gap-2">
+                            {tab.icon}
                             {__(tab.label)}
                             {tab.count !== undefined && tab.count !== null && (
                                 <Badge variant="secondary" className="h-5 min-w-5 rounded-full px-1.5 font-normal tabular-nums">
@@ -59,11 +69,13 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
                     ))}
                 </TabsList>
             </div>
-            {shown.map((tab) => (
-                <TabsContent key={tab.value} value={tab.value} forceMount className="grid min-w-0 gap-4 p-4 data-[state=inactive]:hidden">
-                    {tab.content}
-                </TabsContent>
-            ))}
+            {shown
+                .filter((tab) => tab.content !== null)
+                .map((tab) => (
+                    <TabsContent key={tab.value} value={tab.value} forceMount className="grid min-w-0 gap-4 p-4 data-[state=inactive]:hidden">
+                        {tab.content}
+                    </TabsContent>
+                ))}
         </Tabs>
     );
 }

@@ -3,11 +3,11 @@ import { CircleCheck, CircleX, Info, ListChecks, Link2 } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { HeaderActions } from '@/components/resource/action-button';
+import { RecordTabs } from '@/components/resource/record-tabs';
 import { DataTable } from '@/components/resource/data-table';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
@@ -79,92 +79,98 @@ export default function Show({ map, actions, relation, candidate_count, mapped_c
         <>
             <Head title={map.name} />
             <PageHeader title={map.name} actions={<HeaderActions actions={actions} />} />
-            <div className="grid gap-4 p-4">
-                {map.subheading && <p className="text-sm text-muted-foreground">{map.subheading}</p>}
-                {map.building !== null && map.building !== undefined && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>{__('Building Candidates')}</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <ProgressBar label="Progress" value={map.building} />
-                        </CardContent>
-                    </Card>
-                )}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>{__('Last Mapping Run')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="grid gap-4">
-                        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                            <Entry label="Name">{map.name}</Entry>
-                            <Entry label="Status">
-                                <Badge variant="secondary">{__(map.status)}</Badge>
-                            </Entry>
-                            <Entry label="Progress">{map.progress}</Entry>
-                            <Entry label="Last ran">{map.mapped_at ?? __('Never')}</Entry>
-                            <Count
-                                label="Total Channels"
-                                value={map.total_channel_count}
-                                tooltip="Live channels in scope for this mapping (selected groups, or the whole playlist) that have EPG mapping enabled. VOD channels and channels with EPG mapping turned off are not counted. Counted when the latest run started."
-                            />
-                            <Count
-                                label="Currently Mapped"
-                                value={map.current_mapped_count}
-                                tooltip="Channels in scope that already had an EPG entry (manual or from earlier runs) when the latest run started."
-                            />
-                            <Count
-                                label="Search & Map"
-                                value={map.channel_count}
-                                tooltip={
-                                    'Channels the latest run searched for a matching EPG entry. With "Override" on, this includes channels that were already mapped. With "Override" off, only unmapped channels are searched.'
-                                }
-                            />
-                            <Count
-                                label="Newly Mapped"
-                                value={map.mapped_count}
-                                tooltip={
-                                    'Channels the latest run successfully matched to an EPG entry. This is not the total mapped count. With "Override" off, 0 is normal on later runs once everything is mapped.'
-                                }
-                            />
-                            <Entry label="Override existing mappings">
-                                <Flag on={map.override} />
-                            </Entry>
-                            <Entry label="Recurring on EPG sync">
-                                <Flag on={map.recurring} />
-                            </Entry>
-                        </dl>
-                        {map.errors && (
-                            <Alert variant="destructive">
-                                <AlertTitle>{__('Errors')}</AlertTitle>
-                                <AlertDescription className="whitespace-pre-line">{map.errors}</AlertDescription>
-                            </Alert>
-                        )}
-                    </CardContent>
-                </Card>
-                <Tabs value={relation} onValueChange={(name) => router.visit(relations.find((offered) => offered.name === name)!.path)}>
-                    <TabsList className="self-center">
-                        {relations.map(({ name, label, icon: Icon, count }) => (
-                            <TabsTrigger key={name} value={name}>
-                                <Icon />
-                                {__(label)}
-                                <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">
-                                    {count.toLocaleString()}
-                                </Badge>
-                            </TabsTrigger>
-                        ))}
-                    </TabsList>
-                </Tabs>
-                <Card>
-                    <CardHeader>
-                        <CardTitle>{__(heading.title)}</CardTitle>
-                        <CardDescription>{__(heading.description)}</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <DataTable table={table} />
-                    </CardContent>
-                </Card>
-            </div>
+            <RecordTabs
+                defaultValue={relation}
+                tabs={[
+                    ...relations.map(({ name, label, icon: Icon, count, path }) => ({
+                        value: name,
+                        label,
+                        count,
+                        href: path,
+                        icon: <Icon className="size-4" />,
+                        content:
+                            name === relation ? (
+                                <>
+                                    {map.subheading && <p className="text-sm text-muted-foreground">{map.subheading}</p>}
+                                    {map.building !== null && map.building !== undefined && (
+                                        <Card>
+                                            <CardHeader>
+                                                <CardTitle>{__('Building Candidates')}</CardTitle>
+                                            </CardHeader>
+                                            <CardContent>
+                                                <ProgressBar label="Progress" value={map.building} />
+                                            </CardContent>
+                                        </Card>
+                                    )}
+                                    <div className="grid gap-1">
+                                        <h2 className="font-semibold">{__(heading.title)}</h2>
+                                        <p className="text-sm text-muted-foreground">{__(heading.description)}</p>
+                                    </div>
+                                    <DataTable table={table} />
+                                </>
+                            ) : null,
+                    })),
+                    {
+                        value: 'run',
+                        label: 'Last Mapping Run',
+                        content: (
+                            <>
+                                <Card>
+                                    <CardHeader>
+                                        <CardTitle>{__('Last Mapping Run')}</CardTitle>
+                                    </CardHeader>
+                                    <CardContent className="grid gap-4">
+                                        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                                            <Entry label="Name">{map.name}</Entry>
+                                            <Entry label="Status">
+                                                <Badge variant="secondary">{__(map.status)}</Badge>
+                                            </Entry>
+                                            <Entry label="Progress">{map.progress}</Entry>
+                                            <Entry label="Last ran">{map.mapped_at ?? __('Never')}</Entry>
+                                            <Count
+                                                label="Total Channels"
+                                                value={map.total_channel_count}
+                                                tooltip="Live channels in scope for this mapping (selected groups, or the whole playlist) that have EPG mapping enabled. VOD channels and channels with EPG mapping turned off are not counted. Counted when the latest run started."
+                                            />
+                                            <Count
+                                                label="Currently Mapped"
+                                                value={map.current_mapped_count}
+                                                tooltip="Channels in scope that already had an EPG entry (manual or from earlier runs) when the latest run started."
+                                            />
+                                            <Count
+                                                label="Search & Map"
+                                                value={map.channel_count}
+                                                tooltip={
+                                                    'Channels the latest run searched for a matching EPG entry. With "Override" on, this includes channels that were already mapped. With "Override" off, only unmapped channels are searched.'
+                                                }
+                                            />
+                                            <Count
+                                                label="Newly Mapped"
+                                                value={map.mapped_count}
+                                                tooltip={
+                                                    'Channels the latest run successfully matched to an EPG entry. This is not the total mapped count. With "Override" off, 0 is normal on later runs once everything is mapped.'
+                                                }
+                                            />
+                                            <Entry label="Override existing mappings">
+                                                <Flag on={map.override} />
+                                            </Entry>
+                                            <Entry label="Recurring on EPG sync">
+                                                <Flag on={map.recurring} />
+                                            </Entry>
+                                        </dl>
+                                        {map.errors && (
+                                            <Alert variant="destructive">
+                                                <AlertTitle>{__('Errors')}</AlertTitle>
+                                                <AlertDescription className="whitespace-pre-line">{map.errors}</AlertDescription>
+                                            </Alert>
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            </>
+                        ),
+                    },
+                ]}
+            />
         </>
     );
 }
