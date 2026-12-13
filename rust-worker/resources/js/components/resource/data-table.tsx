@@ -267,7 +267,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                     {table.columns.length > 1 && <ColumnManager columns={columnManager} />}
                 </div>
             </div>
-            <div className="overflow-hidden rounded-lg border bg-background">
+            <div className="overflow-hidden rounded-lg border bg-card">
                 {filtered && (
                     <ActiveFilters
                         table={table}
@@ -288,7 +288,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                 {/* The table scrolls in its own box, so its header stays at the top and its
                     actions at the right while the rows scroll */}
                 <TableRoot containerClassName="max-h-[calc(100svh-18rem)] overflow-auto">
-                    <TableHeader className="sticky top-0 z-20 bg-muted shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
+                    <TableHeader className="sticky top-0 z-20 bg-table-header shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
                         <TableRow className="hover:bg-transparent">
                             {handles && <TableHead className="w-8" />}
                             {selectable && (
@@ -305,7 +305,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                                     <ColumnHeader table={table} column={column} />
                                 </TableHead>
                             ))}
-                            {hasRowActions && <TableHead className={cn('w-0', STICKY_ACTIONS, 'bg-muted')} />}
+                            {hasRowActions && <TableHead className={cn('w-0', STICKY_ACTIONS, 'bg-table-header')} />}
                         </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -372,7 +372,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                                         <TableCell
                                             className={cn(
                                                 STICKY_ACTIONS,
-                                                'z-10 bg-background group-hover:bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-data-[state=selected]:bg-muted',
+                                                'z-10 bg-card group-hover:bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))] group-data-[state=selected]:bg-muted',
                                             )}
                                         >
                                             <RowActions table={table} row={row} />
