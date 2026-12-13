@@ -4,6 +4,7 @@
 mod api_tokens;
 pub(crate) mod auth;
 mod profile;
+pub(super) mod table_preferences;
 
 use laravel::prelude::*;
 
@@ -11,6 +12,8 @@ use laravel::prelude::*;
 pub(super) fn routes(route: &mut Router) {
     route.get("/profile", profile::show);
     route.post("/profile/locale", profile::update_locale);
+    route.put("/table-preferences", table_preferences::save);
+    route.post("/table-preferences/reset", table_preferences::reset);
     route.get("/personal-access-tokens", api_tokens::index);
     route.post("/personal-access-tokens", api_tokens::store);
     route.delete("/personal-access-tokens", api_tokens::destroy_selected);

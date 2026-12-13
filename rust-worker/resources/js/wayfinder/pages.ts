@@ -1561,6 +1561,8 @@ export type SharedData = {
     impersonating: boolean;
     /** `AUTO_LOGIN`: everyone is signed in as one user, so there are no accounts to manage. */
     auto_login: boolean;
+    /** The user's table columns (shown and in order), by table key (`account::table_preferences`). */
+    table_preferences: { [key in string]: JsonValue };
     /** The user must choose a new password before going on (`ForcePasswordChange`). */
     must_change_password: boolean;
 };

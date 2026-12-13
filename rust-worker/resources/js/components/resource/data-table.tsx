@@ -6,7 +6,6 @@ import {
     Check,
     ChevronLeft,
     ChevronRight,
-    Columns3,
     GripVertical,
     Info,
     Search,
@@ -17,13 +16,6 @@ import { type DragEvent, type MouseEvent, useEffect, useMemo, useRef, useState }
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-    DropdownMenu,
-    DropdownMenuCheckboxItem,
-    DropdownMenuContent,
-    DropdownMenuLabel,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -37,6 +29,7 @@ import { type Action, type Column, type Row, type Table, type TableFilter, type 
 import { ActionButton, ActionDialog, ActionMenu, runAction } from './action-button';
 import { GroupModal } from './action-modal';
 import { BulkActions } from './bulk-actions';
+import { ColumnManager, useTableColumns } from './column-manager';
 import { icons } from './icons';
 
 type TableState = {
@@ -103,26 +96,6 @@ function offers(row: Row, action: Action): boolean {
         : row.actions.includes(action.name);
 }
 
-/** The columns shown: the user's choice (kept per page), else hidden ones stay hidden. */
-function useVisibleColumns(table: Table) {
-    const storageKey = `table-columns:${window.location.pathname}`;
-    const [shown, setShown] = useState<Record<string, boolean>>(() => {
-        try {
-            return JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Record<string, boolean>;
-        } catch {
-            return {};
-        }
-    });
-    const visible = table.columns.filter((column) => !column.toggleable || (shown[column.name] ?? !column.hidden));
-    const setVisible = (column: Column, value: boolean) => {
-        const next = { ...shown, [column.name]: value };
-        setShown(next);
-        window.localStorage.setItem(storageKey, JSON.stringify(next));
-    };
-
-    return { visible, setVisible };
-}
-
 /** Reloads the rows every `table.poll` seconds while the page is in view (Filament's `poll()`). */
 function usePolling(table: Table) {
     useEffect(() => {
@@ -186,8 +159,8 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
     }, [order, table.rows]);
     const [opened, setOpened] = useState<{ action: Action; row: Row } | null>(null);
     const keys = useMemo(() => table.rows.filter((row) => row.selectable).map((row) => row.key), [table.rows]);
-    const { visible: columns, setVisible } = useVisibleColumns(table);
-    const toggleable = table.columns.filter((column) => column.toggleable);
+    const columnManager = useTableColumns(table, name);
+    const columns = columnManager.visible;
     const selectable = table.bulk_actions.length > 0;
     const hasRowActions = table.row_actions.length > 0;
     const span = columns.length + (selectable ? 1 : 0) + (hasRowActions ? 1 : 0) + (handles ? 1 : 0);
@@ -284,29 +257,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                             />
                         </>
                     )}
-                    {toggleable.length > 0 && (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="outline" size="sm">
-                                    <Columns3 />
-                                    {__('Columns')}
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="min-w-44">
-                                <DropdownMenuLabel>{__('Columns')}</DropdownMenuLabel>
-                                {toggleable.map((column) => (
-                                    <DropdownMenuCheckboxItem
-                                        key={column.name}
-                                        checked={columns.includes(column)}
-                                        onCheckedChange={(checked) => setVisible(column, checked === true)}
-                                        onSelect={(event) => event.preventDefault()}
-                                    >
-                                        {__(column.label)}
-                                    </DropdownMenuCheckboxItem>
-                                ))}
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    )}
+                    {table.columns.length > 1 && <ColumnManager columns={columnManager} />}
                 </div>
             </div>
             <div className="overflow-hidden rounded-lg border">

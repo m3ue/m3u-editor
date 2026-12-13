@@ -93,6 +93,8 @@ pub struct Shared {
     impersonating: bool,
     /// `AUTO_LOGIN`: everyone is signed in as one user, so there are no accounts to manage.
     auto_login: bool,
+    /// The user's table columns (shown and in order), by table key (`account::table_preferences`).
+    table_preferences: std::collections::BTreeMap<String, serde_json::Value>,
     /// The user must choose a new password before going on (`ForcePasswordChange`).
     must_change_password: bool,
 }
@@ -113,6 +115,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             locale,
             impersonating: laravel_impersonate::ImpersonateManager::is_impersonating(request.session()?),
             auto_login: crate::config::auto_login(),
+            table_preferences: match &user {
+                Some(user) => account::table_preferences::for_user(user.id).await?,
+                None => Default::default(),
+            },
             must_change_password: user
                 .as_ref()
                 .is_some_and(|user| user.must_change_password && account::auth::manages_password(user)),
