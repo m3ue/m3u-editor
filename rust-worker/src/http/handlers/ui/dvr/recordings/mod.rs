@@ -38,7 +38,7 @@ pub(super) fn routes(route: &mut Router) {
 }
 
 /// `DvrRecordingStatus`: each status with its label and color.
-pub(super) const STATUSES: [(&str, &str, Tone); 7] = [
+pub(in crate::http::handlers::ui) const STATUSES: [(&str, &str, Tone); 7] = [
     ("scheduled", "Scheduled", Tone::Info),
     ("recording", "Recording", Tone::Warning),
     ("post_processing", "Post Processing", Tone::Warning),
@@ -49,7 +49,7 @@ pub(super) const STATUSES: [(&str, &str, Tone); 7] = [
 ];
 
 /// `DvrRecordingStatus::getLabel()`.
-pub(super) fn status_label(status: &str) -> String {
+pub(in crate::http::handlers::ui) fn status_label(status: &str) -> String {
     STATUSES
         .iter()
         .find(|(value, ..)| *value == status)
@@ -57,7 +57,7 @@ pub(super) fn status_label(status: &str) -> String {
 }
 
 /// The status labels' colors, for a badge column.
-pub(super) fn status_colors() -> Vec<(String, Tone)> {
+pub(in crate::http::handlers::ui) fn status_colors() -> Vec<(String, Tone)> {
     STATUSES
         .iter()
         .map(|(_, label, tone)| (lang::get(label), *tone))
@@ -66,7 +66,7 @@ pub(super) fn status_colors() -> Vec<(String, Tone)> {
 
 /// A recording, with the columns the pages read.
 #[model(table = "dvr_recordings")]
-pub(super) struct Recording {
+pub(in crate::http::handlers::ui) struct Recording {
     pub id: i64,
     pub user_id: i64,
     pub dvr_setting_id: i64,
@@ -93,7 +93,7 @@ pub(super) struct Recording {
 
 impl Recording {
     /// `hasFilePath()`: a completed recording with a file.
-    pub(super) fn has_file(&self) -> bool {
+    pub(in crate::http::handlers::ui) fn has_file(&self) -> bool {
         self.status == "completed"
             && self
                 .file_path
@@ -144,7 +144,7 @@ pub(super) async fn find(user: &User, id: i64) -> laravel::Result<Recording> {
 }
 
 /// `gmdate('H:i:s', $state)`, else a dash.
-pub(super) fn duration(seconds: Option<i32>) -> String {
+pub(in crate::http::handlers::ui) fn duration(seconds: Option<i32>) -> String {
     match seconds.filter(|seconds| *seconds > 0) {
         Some(seconds) => format!(
             "{:02}:{:02}:{:02}",
@@ -206,7 +206,11 @@ pub(super) async fn owner_names(setting_ids: Vec<i64>) -> laravel::Result<HashMa
 }
 
 /// Each id's name in a table.
-pub(super) async fn names(table: &str, column: &str, ids: Vec<i64>) -> laravel::Result<HashMap<i64, String>> {
+pub(in crate::http::handlers::ui) async fn names(
+    table: &str,
+    column: &str,
+    ids: Vec<i64>,
+) -> laravel::Result<HashMap<i64, String>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }

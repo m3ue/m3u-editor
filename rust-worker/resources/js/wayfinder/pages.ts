@@ -363,6 +363,15 @@ export type GuestNav = {
 key: string, label: string, href: string, badge: string | null, };
 
 /**
+ * A rule of the scheduled series widget (`GuestScheduledSeriesWidget`).
+ */
+export type GuestSeriesRule = { title: string, 
+/**
+ * The channel's title, "From original source" or "Any channel".
+ */
+channel: string, priority: number, };
+
+/**
  * The guest layout's header: the playlist and the pages the login reaches.
  */
 export type GuestShell = { uuid: string, name: string, signed_in: boolean, nav: Array<GuestNav>, };
@@ -1239,7 +1248,23 @@ export type GroupsIndex = {
     table: Table;
 };
 
-/** A guest list page (`ListVod`, `ListSeries`). */
+/** A recording's page (`ViewGuestDvrRecording`). */
+export type GuestDetails = {
+    shell: GuestShell;
+    title: string;
+    back: GuestBack;
+    actions: Array<Action>;
+    details: Array<Detail>;
+};
+
+/** DVR (`ListGuestDvrRecordings`): the session's recordings, below its scheduled series. */
+export type GuestDvr = {
+    shell: GuestShell;
+    table: Table;
+    series_rules: Array<GuestSeriesRule>;
+};
+
+/** A guest list page (`ListVod`, `ListSeries`, `ListGuestDvrRules`). */
 export type GuestList = {
     shell: GuestShell;
     title: string;
@@ -1253,6 +1278,15 @@ export type GuestLive = {
     viewer: GuestViewer | null;
     /** The username the session last signed in with, to fill the form. */
     username: string;
+};
+
+/** A rule's create and edit page (the panel's slide-overs). */
+export type GuestRuleForm = {
+    shell: GuestShell;
+    title: string;
+    back: GuestBack;
+    actions: Array<Action>;
+    form: Form;
 };
 
 /** A guest view page (`ViewVod`, `ViewSeries`): the main UI's hero, with Back. */
@@ -1721,8 +1755,11 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'guest/Details': GuestDetails;
+    'guest/Dvr': GuestDvr;
     'guest/List': GuestList;
     'guest/Live': GuestLive;
+    'guest/RuleForm': GuestRuleForm;
     'guest/Show': GuestShow;
     'log-viewer/Index': LogViewerIndex;
     'media-server-integrations/Browse': MediaServerIntegrationsBrowse;

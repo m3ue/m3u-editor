@@ -4,6 +4,7 @@
 //! navigation the login reaches (`GuestShell`).
 
 mod content;
+mod dvr;
 pub(crate) mod session;
 
 use laravel::db::{self, col};
@@ -23,6 +24,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/playlist/v/{uuid}/login", login);
     route.post("/playlist/v/{uuid}/logout", logout);
     content::routes(route);
+    dvr::routes(route);
 }
 
 /// The guest layout's header: the playlist and the pages the login reaches.
@@ -118,17 +120,18 @@ impl Guest {
                 href: self.path("series"),
                 badge: Some(series.to_string()),
             });
-            if can_use_dvr(&self.playlist, login).await? {
-                for (key, label) in [
-                    ("dvr", "DVR"),
-                    ("dvr-rules", "Recording Rules"),
-                    ("browse-shows", "Browse Shows"),
+            if dvr::granted_setting(&self.playlist, login).await?.is_some() {
+                let active = dvr::active_count(&self.playlist, login).await?;
+                for (key, label, badge) in [
+                    ("dvr", "DVR", active),
+                    ("dvr-rules", "Recording Rules", None),
+                    ("browse-shows", "Browse Shows", None),
                 ] {
                     nav.push(GuestNav {
                         key,
                         label: crate::support::lang::get(label),
                         href: self.path(key),
-                        badge: None,
+                        badge,
                     });
                 }
             }
@@ -160,16 +163,6 @@ impl Guest {
 
 fn home_path(uuid: &str) -> String {
     format!("/playlist/v/{uuid}/live")
-}
-
-/// `HasGuestDvr::guestCanAccessDvr()`: the DVR gate for a Playlist Auth's login or the owner's
-/// own (an alias's login reaches no recordings).
-pub(crate) async fn can_use_dvr(playlist: &Playlist, login: &Login) -> laravel::Result<bool> {
-    if !matches!(login.method, AuthMethod::PlaylistAuth | AuthMethod::OwnerAuth) {
-        return Ok(false);
-    }
-    let effective = features::effective_playlist(playlist).await?;
-    features::dvr_granted(effective.as_ref(), login).await
 }
 
 /// `GuestRequestContent::canAccess()`: the request settings of the playlist (an alias's

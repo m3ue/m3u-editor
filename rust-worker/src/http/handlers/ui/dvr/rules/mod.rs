@@ -2,7 +2,7 @@
 //! the Enabled switch (re-enabling one schedules it at once) and the deletes. The create and
 //! edit form, with the series rule's upcoming airings, is in `form`.
 
-pub(super) mod form;
+pub(in crate::http::handlers::ui) mod form;
 
 use std::collections::HashMap;
 
@@ -37,27 +37,27 @@ pub(super) fn routes(route: &mut Router) {
 }
 
 /// `DvrRuleType`: each type with its label and color.
-pub(super) const TYPES: [(&str, &str, Tone); 3] = [
+pub(in crate::http::handlers::ui) const TYPES: [(&str, &str, Tone); 3] = [
     ("once", "Once", Tone::Info),
     ("series", "Series", Tone::Success),
     ("manual", "Manual", Tone::Warning),
 ];
 
 /// `DvrSeriesMode`'s colors.
-const MODE_TONES: [(&str, Tone); 3] = [
+pub(in crate::http::handlers::ui) const MODE_TONES: [(&str, Tone); 3] = [
     ("all", Tone::Info),
     ("new_flag", Tone::Warning),
     ("unique_se", Tone::Success),
 ];
 
-fn label(options: &[(&str, &str, Tone)], value: &str) -> String {
+pub(in crate::http::handlers::ui) fn label(options: &[(&str, &str, Tone)], value: &str) -> String {
     options
         .iter()
         .find(|(option, ..)| *option == value)
         .map_or_else(|| value.to_owned(), |(_, label, _)| lang::get(label))
 }
 
-fn mode_label(mode: &str) -> String {
+pub(in crate::http::handlers::ui) fn mode_label(mode: &str) -> String {
     crate::models::DVR_SERIES_MODES
         .iter()
         .find(|(value, _)| *value == mode)
@@ -329,6 +329,6 @@ pub async fn destroy_selected(
 }
 
 /// `now()` as the editor writes it into a plain `timestamp` column.
-pub(super) fn wall_now(timezone: &TimeZone) -> laravel::time::Timestamp {
+pub(in crate::http::handlers::ui) fn wall_now(timezone: &TimeZone) -> laravel::time::Timestamp {
     app_time::to_second(app_time::now(timezone))
 }

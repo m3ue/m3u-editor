@@ -35,10 +35,10 @@ pub struct Edit {
 
 /// "From Original Source": a rule following its programme's source channel rather than a
 /// channel of the playlist's.
-const ORIGINAL_SOURCE: &str = "0";
+pub(in crate::http::handlers::ui) const ORIGINAL_SOURCE: &str = "0";
 
 /// The largest padding either way (`DvrPaddingFields::MAX_SECONDS`).
-pub(in crate::http::handlers::ui::dvr) const MAX_PADDING: i64 = 86_400;
+pub(in crate::http::handlers::ui) const MAX_PADDING: i64 = 86_400;
 
 /// The fields the airings preview sends.
 const PREVIEWED: [&str; 6] = [
@@ -73,7 +73,7 @@ pub(in crate::http::handlers::ui::dvr) async fn settings_options(
 }
 
 /// `DvrPaddingFields::make()`: the direction, unit and amount a padding is edited as.
-fn padding_fields(field: &str, is_start: bool) -> [Field; 3] {
+pub(in crate::http::handlers::ui) fn padding_fields(field: &str, is_start: bool) -> [Field; 3] {
     let (extend, trim) = if is_start { ("Early", "Late") } else { ("Late", "Early") };
     [
         Field::buttons(
@@ -95,7 +95,7 @@ fn padding_fields(field: &str, is_start: bool) -> [Field; 3] {
 }
 
 /// `DvrPaddingFields::fromSeconds()`: the amount, unit and direction stored seconds edit as.
-fn padding_parts(seconds: Option<i32>) -> (Option<i64>, &'static str, &'static str) {
+pub(in crate::http::handlers::ui) fn padding_parts(seconds: Option<i32>) -> (Option<i64>, &'static str, &'static str) {
     let Some(seconds) = seconds else {
         return (None, "sec", "extend");
     };
@@ -109,7 +109,7 @@ fn padding_parts(seconds: Option<i32>) -> (Option<i64>, &'static str, &'static s
 }
 
 /// `DvrPaddingFields::toSeconds()`: none without an amount.
-pub(in crate::http::handlers::ui::dvr) fn padding_seconds(
+pub(in crate::http::handlers::ui) fn padding_seconds(
     amount: Option<i64>,
     unit: Option<&str>,
     direction: Option<&str>,
@@ -349,12 +349,15 @@ pub struct RuleForm {
     priority: i64,
 }
 
-fn message(rule: &str, attribute: &str) -> String {
+pub(in crate::http::handlers::ui) fn message(rule: &str, attribute: &str) -> String {
     lang::trans(rule, &[("attribute", &lang::get(attribute))])
 }
 
 /// A picked time in the app timezone as an instant.
-fn parse_local(picked: Option<&str>, timezone: &TimeZone) -> Result<Option<Timestamp>, ()> {
+pub(in crate::http::handlers::ui) fn parse_local(
+    picked: Option<&str>,
+    timezone: &TimeZone,
+) -> Result<Option<Timestamp>, ()> {
     let Some(picked) = picked.filter(|picked| !picked.is_empty()) else {
         return Ok(None);
     };
@@ -533,7 +536,7 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
     Ok(values)
 }
 
-fn clock_settings(settings: &GeneralSettings) -> crate::dvr::actions::Clock<'_> {
+pub(in crate::http::handlers::ui) fn clock_settings(settings: &GeneralSettings) -> crate::dvr::actions::Clock<'_> {
     crate::dvr::actions::Clock {
         now: app_time::instant(),
         timezone: settings.timezone(),
@@ -573,7 +576,10 @@ pub async fn update(
 }
 
 /// The `saving` hook's scheduling: a rule switched on is scheduled at once.
-async fn schedule_if_enabled(settings: &GeneralSettings, before: &DvrRecordingRule) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) async fn schedule_if_enabled(
+    settings: &GeneralSettings,
+    before: &DvrRecordingRule,
+) -> laravel::Result<()> {
     if before.enabled {
         return Ok(());
     }
@@ -594,7 +600,7 @@ async fn schedule_if_enabled(settings: &GeneralSettings, before: &DvrRecordingRu
 }
 
 /// The Enabled switch's save.
-pub(super) async fn save_enabled(rule: &DvrRecordingRule, enabled: bool) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) async fn save_enabled(rule: &DvrRecordingRule, enabled: bool) -> laravel::Result<()> {
     let settings = GeneralSettings::load().await?;
     DvrRecordingRule::query()
         .filter(DvrRecordingRule::id.eq(rule.id))
@@ -608,7 +614,7 @@ pub(super) async fn save_enabled(rule: &DvrRecordingRule, enabled: bool) -> lara
 }
 
 /// The setting's owner's channels (`ownerChannelsSubquery()`), when it has an owner.
-async fn owner_channels(setting_id: i64) -> laravel::Result<Option<Vec<i64>>> {
+pub(in crate::http::handlers::ui) async fn owner_channels(setting_id: i64) -> laravel::Result<Option<Vec<i64>>> {
     let Some(setting) = DvrSetting::query().find(setting_id).await? else {
         return Ok(None);
     };
@@ -646,10 +652,22 @@ pub async fn channels(
     else {
         return Ok(Json(Vec::new()));
     };
-    let Some(owner) = crate::dvr::scheduler::Scheduler::owner(&setting).await? else {
-        return Ok(Json(Vec::new()));
+    Ok(Json(
+        channel_choices(&setting, query.search.as_deref().unwrap_or_default(), true).await?,
+    ))
+}
+
+/// The setting's owner's channels whose title or name has the search, one per label, with
+/// "From Original Source" first when `original` (the guest panel offers it only on edit).
+pub(in crate::http::handlers::ui) async fn channel_choices(
+    setting: &DvrSetting,
+    search: &str,
+    original: bool,
+) -> laravel::Result<Vec<Choice>> {
+    let Some(owner) = crate::dvr::scheduler::Scheduler::owner(setting).await? else {
+        return Ok(Vec::new());
     };
-    let search = query.search.as_deref().map(str::trim).unwrap_or_default().to_owned();
+    let search = search.trim().to_owned();
     let owned = crate::playlist::output::channels::related(&owner)
         .await?
         .select(["channels.id"]);
@@ -662,9 +680,9 @@ pub async fn channels(
         .get()
         .await?;
     let mut choices = Vec::new();
-    let original = lang::get("From Original Source");
-    if search.is_empty() || original.to_lowercase().contains(&search.to_lowercase()) {
-        choices.push(Choice::new(ORIGINAL_SOURCE, &original));
+    let original_label = lang::get("From Original Source");
+    if original && (search.is_empty() || original_label.to_lowercase().contains(&search.to_lowercase())) {
+        choices.push(Choice::new(ORIGINAL_SOURCE, &original_label));
     }
     let mut seen = std::collections::HashSet::new();
     for (id, title, name) in found {
@@ -673,17 +691,17 @@ pub async fn channels(
             choices.push(Choice::new(&id.to_string(), &label));
         }
     }
-    Ok(Json(choices))
+    Ok(choices)
 }
 
 #[laravel::query]
 pub struct AiringsQuery {
-    r#type: Option<String>,
-    series_title: Option<String>,
-    series_mode: Option<String>,
+    pub(in crate::http::handlers::ui) r#type: Option<String>,
+    pub(in crate::http::handlers::ui) series_title: Option<String>,
+    pub(in crate::http::handlers::ui) series_mode: Option<String>,
     dvr_setting_id: Option<String>,
-    channel_id: Option<String>,
-    sports_dedup_days: Option<String>,
+    pub(in crate::http::handlers::ui) channel_id: Option<String>,
+    pub(in crate::http::handlers::ui) sports_dedup_days: Option<String>,
 }
 
 /// A guide programme as the airings preview lists it. Its times are the editor's wall clock.
@@ -707,19 +725,6 @@ pub async fn airings(
     Query(query): Query<AiringsQuery>,
 ) -> laravel::Result<Json<PreviewPanel>> {
     access(&user)?;
-    let heading = lang::get("Upcoming Airings");
-    let empty = |notice: &str| {
-        Json(PreviewPanel {
-            heading: heading.clone(),
-            notice: Some(lang::get(notice)),
-            ..PreviewPanel::default()
-        })
-    };
-    let title = query
-        .series_title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty());
     let setting = match query.dvr_setting_id.as_deref().and_then(|id| id.parse::<i64>().ok()) {
         Some(id) => {
             DvrSetting::query()
@@ -729,6 +734,26 @@ pub async fn airings(
         }
         None => None,
     };
+    Ok(Json(airings_preview(&query, setting, Some(user.id)).await?))
+}
+
+/// The airings preview for a rule's form values, over its DVR setting.
+pub(in crate::http::handlers::ui) async fn airings_preview(
+    query: &AiringsQuery,
+    setting: Option<DvrSetting>,
+    user_id: Option<i64>,
+) -> laravel::Result<PreviewPanel> {
+    let heading = lang::get("Upcoming Airings");
+    let empty = |notice: &str| PreviewPanel {
+        heading: heading.clone(),
+        notice: Some(lang::get(notice)),
+        ..PreviewPanel::default()
+    };
+    let title = query
+        .series_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
     let (Some(title), Some(setting), Some("series")) = (title, setting, query.r#type.as_deref()) else {
         return Ok(empty(
             "Enter a series title and pick a DVR setting to see the upcoming airings.",
@@ -745,7 +770,7 @@ pub async fn airings(
     };
     let rule = DvrRecordingRule {
         id: 0,
-        user_id: Some(user.id),
+        user_id,
         dvr_setting_id: setting.id,
         playlist_auth_id: None,
         r#type: "series".into(),
@@ -847,7 +872,7 @@ pub async fn airings(
             )
         })
         .collect();
-    Ok(Json(PreviewPanel {
+    Ok(PreviewPanel {
         heading,
         notice: None,
         badge: None,
@@ -859,5 +884,5 @@ pub async fn airings(
             checked: false,
             more: None,
         }],
-    }))
+    })
 }

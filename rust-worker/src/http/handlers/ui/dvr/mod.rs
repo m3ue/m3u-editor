@@ -2,8 +2,8 @@
 //! (`rules`, with their form).
 
 mod browse;
-mod recordings;
-mod rules;
+pub(super) mod recordings;
+pub(super) mod rules;
 
 use laravel::prelude::*;
 

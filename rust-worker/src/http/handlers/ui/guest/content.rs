@@ -30,13 +30,13 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/playlist/v/{uuid}/series/{record}", series_show);
 }
 
-/// A guest list page (`ListVod`, `ListSeries`).
+/// A guest list page (`ListVod`, `ListSeries`, `ListGuestDvrRules`).
 #[derive(Page)]
 #[page("guest/List")]
 pub struct List {
-    shell: GuestShell,
-    title: String,
-    table: Table,
+    pub(super) shell: GuestShell,
+    pub(super) title: String,
+    pub(super) table: Table,
 }
 
 /// A guest view page (`ViewVod`, `ViewSeries`): the main UI's hero, with Back.
@@ -53,8 +53,8 @@ pub struct Show {
 #[typescript]
 #[derive(Serialize)]
 pub struct GuestBack {
-    label: String,
-    href: String,
+    pub(super) label: String,
+    pub(super) href: String,
 }
 
 /// Matches no row: an alias with no target (PHP's fell through to every user's records).
