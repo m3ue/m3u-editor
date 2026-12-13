@@ -112,7 +112,6 @@ const PANEL_PATHS: &[&str] = &[
     "playlist-viewers",
     "playlists",
     "plugin-install-reviews",
-    "plugins",
     "plugins-dashboard",
     "post-processes",
     "queue-monitor",

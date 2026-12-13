@@ -1,0 +1,15 @@
+//! Plugins (`App\Plugins`): JavaScript extensions an admin drops into the editor's `plugins`
+//! directory, reviews and trusts, then runs from their actions or the hooks they subscribe to.
+//!
+//! - `manifest`: `plugin.json`, its checks and the files' hashes.
+//! - `manager`: discovery, trust and integrity, settings, and running actions and hooks.
+//! - `runtime`: the QuickJS engine a run happens in, and `prelude.js`, the `ctx` API.
+//! - `host`: what a plugin's `ctx` reaches, checked against its permissions.
+
+mod host;
+pub mod manager;
+pub mod manifest;
+mod runtime;
+
+pub use manager::{dispatch_hook, settings_for};
+pub use runtime::Outcome;

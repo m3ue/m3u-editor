@@ -1352,6 +1352,37 @@ export type PlaylistsSyncStatus = {
     table: Table;
 };
 
+/** The props of the page `plugins/Index`. */
+export type PluginsIndex = {
+    actions: Array<Action>;
+    table: Table;
+};
+
+/** The props of the page `plugins/Run`. */
+export type PluginsRun = {
+    title: string;
+    back: string;
+    actions: Array<Action>;
+    details: Array<Detail>;
+    /** The run's payload and result, as JSON. */
+    payload: string | null;
+    result: string | null;
+    /** Whether the run may still change (the page reloads while it does). */
+    active: boolean;
+    table: Table;
+};
+
+/** The props of the page `plugins/Show`. */
+export type PluginsShow = {
+    title: string;
+    description: string | null;
+    actions: Array<Action>;
+    details: Array<Detail>;
+    /** The settings form, when the plugin has settings. */
+    settings: Form | null;
+    table: Table;
+};
+
 /** A post process's form page. */
 export type PostProcessesEdit = {
     title: string;
@@ -1643,6 +1674,9 @@ export type PagePropsByComponent = {
     'playlists/SyncList': PlaylistsSyncList;
     'playlists/SyncRun': PlaylistsSyncRun;
     'playlists/SyncStatus': PlaylistsSyncStatus;
+    'plugins/Index': PluginsIndex;
+    'plugins/Run': PluginsRun;
+    'plugins/Show': PluginsShow;
     'post-processes/Edit': PostProcessesEdit;
     'post-processes/Index': PostProcessesIndex;
     'profile/Edit': ProfileEdit;

@@ -271,12 +271,13 @@ export const navigation: NavSection[] = [
             { title: 'Assets', href: '/assets', ported: true, icon: Image },
             {
                 title: 'Plugins',
-                href: '/plugins-dashboard',
+                href: '/plugins',
+                ported: true,
                 icon: Blocks,
                 adminOnly: true,
                 tabs: [
+                    { title: 'Plugins', href: '/plugins', icon: Blocks, ported: true },
                     { title: 'Overview', href: '/plugins-dashboard', icon: LayoutDashboard },
-                    { title: 'Plugins', href: '/plugins', icon: Blocks },
                     { title: 'Installs', href: '/plugin-install-reviews', icon: Download },
                     { title: 'Create Plugin', href: '/create-plugin', icon: SquarePlus },
                 ],

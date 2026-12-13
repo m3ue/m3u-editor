@@ -22,11 +22,6 @@ pub struct Editor {
     #[env("APP_PORT")]
     pub app_port: Option<String>,
 
-    /// The editor's own address for the internal routes it serves the worker (the plugin
-    /// hooks), on the container's loopback: `http://127.0.0.1:{APP_PORT}` unless set.
-    #[env("EDITOR_HTTP_URL")]
-    pub editor_http_url: Option<String>,
-
     /// `env('M3U_PROXY_INTEGRATION_ENABLED', true)`.
     #[env("M3U_PROXY_INTEGRATION_ENABLED")]
     pub proxy_integration_enabled: Option<String>,
@@ -322,6 +317,19 @@ pub struct Editor {
     #[env("PLUGIN_RUN_RETENTION_DAYS")]
     pub plugin_run_retention_days: Option<String>,
 
+    /// `env('PLUGINS_ENABLED', true)`: only an explicit false turns plugins off.
+    #[env("PLUGINS_ENABLED")]
+    pub plugins_enabled: Option<String>,
+
+    /// `env('PLUGIN_INSTALL_MODE', 'normal')`: `dev` also reads `PLUGIN_DEV_DIRECTORIES`.
+    #[env("PLUGIN_INSTALL_MODE")]
+    pub plugin_install_mode: Option<String>,
+
+    /// `env('PLUGIN_DEV_DIRECTORIES')`: comma separated directories of plugins being written,
+    /// read in the `dev` install mode.
+    #[env("PLUGIN_DEV_DIRECTORIES")]
+    pub plugin_dev_directories: Option<String>,
+
     /// `env('ALLOWED_PLAYLIST_DOMAINS')`: the URLs (wildcards allowed, comma separated) a
     /// source may use, over the `allowed_urls` setting.
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
@@ -535,14 +543,6 @@ impl Editor {
             .unwrap_or_else(|| default.to_owned())
     }
 
-    /// The base URL of the editor's internal routes (see `editor_http_url`).
-    pub fn editor_http_base(&self) -> String {
-        match self.editor_http_url.as_deref().filter(|url| !url.is_empty()) {
-            Some(url) => url.trim_end_matches('/').to_string(),
-            None => format!("http://127.0.0.1:{}", self.app_port.as_deref().unwrap_or("36400")),
-        }
-    }
-
     /// `config('proxy.media_server_url_version')`.
     pub fn media_server_url_version(&self) -> i64 {
         self.media_server_proxy_url_version
@@ -658,6 +658,28 @@ impl Editor {
     /// `config('plugins.run_retention_days')`.
     pub fn plugin_run_retention_days(&self) -> i64 {
         Self::int_or(self.plugin_run_retention_days.as_deref(), 7)
+    }
+
+    /// `config('plugins.enabled')`.
+    pub fn plugins_enabled(&self) -> bool {
+        self.plugins_enabled
+            .as_deref()
+            .is_none_or(|value| !matches!(value.trim().to_lowercase().as_str(), "false" | "(false)" | "0"))
+    }
+
+    /// `config('plugins.dev_directories')`, in the `dev` install mode only.
+    pub fn plugin_dev_directories(&self) -> Vec<String> {
+        if self.plugin_install_mode.as_deref().map(str::trim) != Some("dev") {
+            return Vec::new();
+        }
+        self.plugin_dev_directories
+            .as_deref()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|directory| !directory.is_empty())
+            .map(str::to_owned)
+            .collect()
     }
 
     /// `config('app.logo_cache_expiry_days')`.

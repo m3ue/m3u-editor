@@ -58,6 +58,7 @@ ts-rs = { version = "12", features = ["serde-compat", "serde-json-impl"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "sync", "time"] }
 tracing = "0.1"
 unicode-normalization = "0.1"
+rquickjs = "0.15.0"
 
 [profile.release]
 lto = "thin"

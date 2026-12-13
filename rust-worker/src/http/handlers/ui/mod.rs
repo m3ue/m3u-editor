@@ -15,6 +15,7 @@ mod media;
 mod networks;
 mod not_ported;
 mod playlists;
+mod plugins;
 mod proxy;
 pub mod resource;
 mod settings;
@@ -51,6 +52,7 @@ pub fn routes(route: &mut Router) {
             settings::routes(route);
             networks::routes(route);
             devices::routes(route);
+            plugins::routes(route);
             // make:resource adds domains above this line
         });
     });
