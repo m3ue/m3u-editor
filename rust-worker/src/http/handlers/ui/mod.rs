@@ -94,6 +94,11 @@ impl From<&User> for AuthUser {
 pub struct Shared {
     /// The product's name.
     name: String,
+    /// The editor's version and its GitHub repository, for the footer.
+    version: String,
+    repository: String,
+    /// Where to support the project (`dev.kofi`).
+    support_url: Option<String>,
     /// The signed-in user, `null` for guests.
     user: Option<AuthUser>,
     /// The user's language (`SeedLocaleFromUser`): theirs, else the app's.
@@ -122,6 +127,9 @@ impl inertia::Middleware for HandleInertiaRequests {
             .unwrap_or_else(crate::support::lang::locale);
         Ok(Shared {
             name: "M3U Editor".to_owned(),
+            version: crate::support::version::version(),
+            repository: crate::support::version::dev_config("repo").unwrap_or_else(|| "m3ue/m3u-editor".to_owned()),
+            support_url: crate::support::version::dev_config("kofi"),
             user: user.as_ref().map(AuthUser::from),
             locale,
             impersonating: laravel_impersonate::ImpersonateManager::is_impersonating(request.session()?),

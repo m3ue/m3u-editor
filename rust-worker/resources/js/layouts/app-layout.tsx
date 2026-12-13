@@ -3,6 +3,7 @@ import { VenetianMask } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AppFooter } from '@/components/app-footer';
 import { AppSidebar } from '@/components/app-sidebar';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { NavLink } from '@/components/nav-link';
@@ -42,6 +43,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto">
                 <ImpersonationBanner />
                 {children}
+                <AppFooter />
             </SidebarInset>
             <ForcePasswordChange />
             <QueueIndicator />

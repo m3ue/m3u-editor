@@ -41,6 +41,19 @@ disabled: boolean,
 view_only: boolean, };
 
 /**
+ * Something worth a look, linking to where it's handled.
+ */
+export type AttentionItem = { 
+/**
+ * For its icon: `syncs`, `recordings`, `stale`, `requests` or `plugins`.
+ */
+key: string, label: string, 
+/**
+ * `danger` or `warning`.
+ */
+tone: string, url: string, };
+
+/**
  * The signed-in user, as every page sees them.
  */
 export type AuthUser = { id: number, name: string, email: string, avatar_url: string | null, is_admin: boolean, };
@@ -166,6 +179,15 @@ export type Confirm = { title: string, description: string | null, submit_label:
 export type Credit = { tmdb_id: number, title: string, media_type: string, character: string | null, year: string | null, poster_url: string | null, url: string | null, };
 
 /**
+ * One of the user's counts, linking to its list.
+ */
+export type DashboardStat = { 
+/**
+ * Which count, for its icon: `sources`, `live`, `vod`, `series` or `epgs`.
+ */
+key: string, label: string, value: number, url: string, };
+
+/**
  * An infolist entry on a record's page (Filament's `TextEntry`, a badge with `tone`, or a
  * boolean `IconEntry` when its value is a bool).
  */
@@ -184,6 +206,15 @@ export type DiffBadge = { label: string, tone: Tone, };
 export type DiffItem = { title: string, url: string | null, };
 
 export type Direction = "asc" | "desc";
+
+/**
+ * The editor's version, and the newest published for its branch (admins only).
+ */
+export type EditorVersion = { installed: string, 
+/**
+ * Empty when GitHub couldn't be read.
+ */
+latest: string, update_available: boolean, branch: string | null, releases_url: string, };
 
 /**
  * Values a field sets on others when it changes: to `when`, or to anything without one.
@@ -844,6 +875,19 @@ status: string, duration: string | null, };
 export type Tone = "gray" | "primary" | "info" | "success" | "warning" | "danger";
 
 /**
+ * The M3U TV app's newest version, and where to get it.
+ */
+export type TvVersion = { 
+/**
+ * Empty when GitHub couldn't be read.
+ */
+latest: string, download_url: string, 
+/**
+ * Settings > M3U TV, for admins.
+ */
+settings_url: string | null, };
+
+/**
  * Where the user's two-factor authentication stands.
  */
 export type TwoFactor = { 
@@ -877,11 +921,13 @@ channel_url: string | null, };
  */
 export type XtreamLogin = { url: string, username: string, password: string, };
 
-/** The signed-in user's home: what they have, at a glance. */
+/** The props of the page `Dashboard`. */
 export type Dashboard = {
-    playlists: number;
-    channels: number;
-    epgs: number;
+    stats: Array<DashboardStat>;
+    /** `None` for users who don't see it; empty when all is well. */
+    attention: Array<AttentionItem> | null;
+    editor: EditorVersion | null;
+    tv: TvVersion;
 };
 
 /** A page the UI doesn't have yet. */
@@ -1623,6 +1669,11 @@ export type WatchTrackingIndex = {
 export type SharedData = {
     /** The product's name. */
     name: string;
+    /** The editor's version and its GitHub repository, for the footer. */
+    version: string;
+    repository: string;
+    /** Where to support the project (`dev.kofi`). */
+    support_url: string | null;
     /** The signed-in user, `null` for guests. */
     user: AuthUser | null;
     /** The user's language (`SeedLocaleFromUser`): theirs, else the app's. */

@@ -65,7 +65,7 @@ fn version_key() -> &'static str {
 pub async fn remote_version() -> String {
     let branch = version::branch(&version::base_path()).unwrap_or_else(|| "master".into());
     let url = format!("https://raw.githubusercontent.com/m3ue/m3u-editor/refs/heads/{branch}/config/dev.php");
-    let Ok(response) = client::get(url).send().await else {
+    let Ok(response) = client::get(url).timeout(10.seconds()).send().await else {
         return String::new();
     };
     if response.status().as_u16() != 200 {
@@ -76,6 +76,51 @@ pub async fn remote_version() -> String {
         return String::new();
     };
     php_cache::put(CACHE_KEY, &Value::String(remote.clone()), 5 * 60).await;
+    remote
+}
+
+/// `getRemoteVersion()`: the cached latest version, fetched when it isn't cached.
+pub async fn cached_remote_version() -> String {
+    match php_cache::get(CACHE_KEY).await {
+        Some(Value::String(remote)) => remote,
+        _ => remote_version().await,
+    }
+}
+
+/// `VersionServiceProvider::$tvCacheKey`.
+const TV_CACHE_KEY: &str = "app.tvRemoteVersion";
+
+/// `getRemoteTvVersion()`: the M3U TV app's version, from its `pubspec.yaml` on GitHub, cached
+/// for five minutes. Empty when it can't be read.
+pub async fn remote_tv_version() -> String {
+    if let Some(Value::String(remote)) = php_cache::get(TV_CACHE_KEY).await {
+        return remote;
+    }
+    let repository = version::dev_config("tv_repo").unwrap_or_else(|| "m3ue/m3u-tv".to_owned());
+    let url = format!("https://raw.githubusercontent.com/{repository}/refs/heads/master/flutter_client/pubspec.yaml");
+    let Ok(response) = client::get(url).timeout(10.seconds()).send().await else {
+        return String::new();
+    };
+    if response.status().as_u16() != 200 {
+        return String::new();
+    }
+    let body = String::from_utf8_lossy(response.bytes());
+    // `/^version:\s*([0-9]+\.[0-9]+\.[0-9]+)/m`
+    let remote = body
+        .lines()
+        .find_map(|line| line.strip_prefix("version:"))
+        .map(|rest| {
+            let rest = rest.trim_start();
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(rest.len());
+            rest[..end].to_owned()
+        })
+        .filter(|remote| remote.split('.').filter(|part| !part.is_empty()).count() >= 3);
+    let Some(remote) = remote else {
+        return String::new();
+    };
+    php_cache::put(TV_CACHE_KEY, &Value::String(remote.clone()), 5 * 60).await;
     remote
 }
 

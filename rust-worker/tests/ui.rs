@@ -2,7 +2,9 @@
 //! that aren't ported yet.
 
 use app::models::User;
+use app::support::php_cache;
 use laravel::db::{self, Values, col};
+use laravel::http::client;
 use laravel::testing::prelude::*;
 
 async fn user(email: &str, two_factor: bool) -> laravel::Result<User> {
@@ -142,17 +144,70 @@ async fn the_dashboard_counts_the_user_s_own_records(app: Application) -> larave
             .await?;
     }
 
+    let _http = client::fake()
+        .with(
+            "raw.githubusercontent.com/*/pubspec.yaml",
+            client::response().body("name: m3u_tv\nversion: 1.4.2+55\n".to_owned()),
+        )
+        .with(
+            "raw.githubusercontent.com/*/dev.php",
+            client::response().body("'version' => '9.9.9',".to_owned()),
+        );
+    php_cache::put("app.tvRemoteVersion", &serde_json::Value::Null, 0).await;
+    php_cache::put("app.remoteVersion", &serde_json::Value::Null, 0).await;
+    db::table("users")
+        .filter(col("id").eq(user.id))
+        .update(Values::new().set("is_admin", false))
+        .await?;
+    let user = User::query()
+        .filter(col("id").eq(user.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+
     app.get("/")
         .acting_as(&user)
         .await
         .assert_ok()
         .assert_inertia()
         .component("Dashboard")
-        .equals("playlists", 2)
-        .equals("channels", 0)
+        .equals("stats.0.key", "sources")
+        .equals("stats.0.value", 2)
+        .equals("stats.0.url", "/playlists")
+        .equals("stats.1.value", 0)
+        .equals("tv.latest", "1.4.2")
+        .equals("tv.settings_url", serde_json::Value::Null)
+        // Only admins see the status and the editor's version
+        .equals("attention", serde_json::Value::Null)
+        .equals("editor", serde_json::Value::Null)
         .equals("user.email", "taylor@example.com")
         .equals("locale", "en")
         .missing("user.password");
+
+    // An admin's: an auto-sync source that hasn't synced needs a look
+    db::table("users")
+        .filter(col("id").eq(user.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    db::table("playlists")
+        .filter(col("user_id").eq(user.id))
+        .update(Values::new().set("auto_sync", true))
+        .await?;
+    let admin = User::query()
+        .filter(col("id").eq(user.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    app.get("/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("attention", 1)
+        .equals("attention.0.key", "stale")
+        .equals("attention.0.label", "2 auto-sync playlists have not synced in 48h+")
+        .equals("editor.latest", "9.9.9")
+        .equals("editor.update_available", true)
+        .equals("tv.settings_url", "/settings/tv-app");
     Ok(())
 }
 

@@ -3,6 +3,22 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../../../wayfinder';
 
+/** `POST /vods/{record}/cache-now`: `app::http::handlers::ui::content::vods::actions::cache_now` */
+export const cacheNow = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::vods::actions::cache_now',
+    methods: ['post'],
+    uri: '/vods/{record}/cache-now',
+    segments: ['vods', ['', { name: 'record' }], 'cache-now'],
+});
+
+/** `POST /vods/cache-now`: `app::http::handlers::ui::content::vods::actions::cache_now_selected` */
+export const cacheNowSelected = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::content::vods::actions::cache_now_selected',
+    methods: ['post'],
+    uri: '/vods/cache-now',
+    segments: ['vods', 'cache-now'],
+});
+
 /** `DELETE /vods/{record}`: `app::http::handlers::ui::content::vods::actions::destroy` */
 export const destroy = $action<{ record: $Value } | [record: $Value] | $Value, ['delete']>({
     handler: 'app::http::handlers::ui::content::vods::actions::destroy',
@@ -75,4 +91,4 @@ export const syncSelected = $action<void, ['post']>({
     segments: ['vods', 'sync-strm-selected'],
 });
 
-export default { destroy, destroySelected, fetchTmdb, fetchTmdbSelected, probe, process, processSelected, sync, syncSelected };
+export default { cacheNow, cacheNowSelected, destroy, destroySelected, fetchTmdb, fetchTmdbSelected, probe, process, processSelected, sync, syncSelected };
