@@ -119,6 +119,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/episodes/probe", series::episodes::probe);
     route.post("/episodes/cache-now", series::episodes::cache_selected);
     route.post("/episodes/{record}/cache-now", series::episodes::cache_now);
+    route.post("/episodes/{record}/rescan", series::episodes::rescan);
     route.put("/episodes/{record}/flags", series::episodes::flags);
     route.put("/series/{record}", series::form::update);
     route.get("/series/{record}/failover-series", series::form::failover_series);

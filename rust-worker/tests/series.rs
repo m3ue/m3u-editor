@@ -3,8 +3,9 @@
 //! bulk and row actions, and the edit page with its episodes.
 
 use app::jobs::{
-    CacheNow, FindAndReplace, MergePlaylistSeries, ProbeVodStreams, ProcessSeriesMetadata, QueueCachedContentDownloads,
-    RunFollowUps, SyncXtreamSeries, Unmerge,
+    CacheNow, FindAndReplace, MergePlaylistSeries, NotifyAioStreamsResolutionComplete, ProbeVodStreams,
+    ProcessSeriesMetadata, QueueCachedContentDownloads, ResolveAioStreamsEpisode, RunFollowUps, SyncXtreamSeries,
+    Unmerge,
 };
 use app::models::User;
 use laravel::db::{self, Values, col};
@@ -619,7 +620,10 @@ async fn editing_a_series(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
-    let queue = queue::fake().only::<ProbeVodStreams>();
+    let queue = queue::fake()
+        .only::<ProbeVodStreams>()
+        .only::<ResolveAioStreamsEpisode>()
+        .only::<NotifyAioStreamsResolutionComplete>();
     let alice = user("alice@example.com").await?;
     let bob = user("bob@example.com").await?;
     let provider = playlist(&alice, "Provider").await?;
@@ -646,6 +650,11 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
             .set("season", 1)
             .set("episode_num", 1)
             .set("aio_item_id", "aio-1")
+            .set("is_custom", true)
+            .set(
+                "info",
+                json!({"aiostreams": {"manual_keys": ["a"]}, "tmdb_id": 55, "bitrate": 4000}),
+            )
             .set("probe_enabled", false),
     )
     .await?;
@@ -665,6 +674,10 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
         .equals("table.pagination.total", 3)
         .equals("table.rows.0.key", first.to_string())
         .equals("table.rows.0.disabled", json!(["probe_enabled"]))
+        .equals("table.rows.0.actions", json!(["details", "rescan"]))
+        .equals("table.rows.0.overrides.details.fields.10.input.content", "55")
+        .equals("table.rows.0.overrides.details.fields.8.input.content", "4000 kbps")
+        .equals("table.rows.2.actions", json!(["details"]))
         .equals("table.rows.1.key", second.to_string())
         .equals("table.rows.1.cells.plot", "Then more.")
         .equals("table.rows.1.cells.release_date", "Released: May 3, 2019")
@@ -703,6 +716,30 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect();
     queue.assert_pushed::<ProbeVodStreams>();
+
+    // Rescan drops the manual pick and resolves the AIOStreams episode again
+    app.post(format!("/episodes/{first}/rescan"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<ResolveAioStreamsEpisode>();
+    queue.assert_pushed::<NotifyAioStreamsResolutionComplete>();
+    assert_eq!(
+        column::<String>("episodes", first, "aio_resolution_status")
+            .await?
+            .as_deref(),
+        Some("pending")
+    );
+    let info: serde_json::Value = db::table("episodes")
+        .filter(col("id").eq(first))
+        .value("info")
+        .await?
+        .or_abort(404)?;
+    assert_eq!(info["aiostreams"], json!({}));
+    app.post(format!("/episodes/{second}/rescan"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
 
     // Not someone else's
     app.put(format!("/episodes/{second}/flags"))
@@ -827,8 +864,8 @@ async fn caching_a_series_its_seasons_and_episodes(app: Application) -> laravel:
         .acting_as(&alice)
         .await
         .assert_inertia()
-        .equals("table.rows.0.actions", json!(["cache_now"]))
-        .equals("table.rows.1.actions", json!([]))
+        .equals("table.rows.0.actions", json!(["details", "cache_now"]))
+        .equals("table.rows.1.actions", json!(["details"]))
         .equals("actions.1.name", "cache_seasons");
     app.post(format!("/episodes/{pilot}/cache-now"))
         .acting_as(&alice)

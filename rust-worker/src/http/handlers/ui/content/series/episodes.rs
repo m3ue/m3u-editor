@@ -1,6 +1,6 @@
 //! A series' episodes, below its edit page (`EpisodesRelationManager`): the table, its enabled
-//! and probing switches, and the bulk enable, disable, probing and Probe Streams actions. Play,
-//! the details slide-over, AIOStreams rescan and the cache actions come later.
+//! and probing switches, the details dialog, an AIOStreams episode's Rescan, Cache Now, and the
+//! bulk enable, disable, probing, Probe Streams and cache actions. Play comes with the player.
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
@@ -13,11 +13,14 @@ use crate::http::handlers::ui::content::channels::limit;
 use crate::http::handlers::ui::content::channels::stats_empty;
 
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
-use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
+use crate::http::handlers::ui::resource::{
+    self, Action, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast,
+};
+use crate::jobs::ResolveAioStreamsEpisode;
 use crate::jobs::{CacheNow, QueueCachedContentDownloads};
 use crate::media::cached_content_dispatch;
 use crate::media::logos::Logos;
-use crate::models::{Category, Episode, Series, User};
+use crate::models::{Category, Episode, Season, Series, User};
 use crate::playlist::output::m3u::Environment;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, lang};
@@ -98,6 +101,15 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
         None => None,
     };
 
+    let season_ids: Vec<i64> = records.iter().map(|episode| episode.season_id).collect();
+    let seasons: std::collections::HashMap<i64, String> = Season::query()
+        .filter(Season::id.is_in(season_ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|season| (season.id, season.name))
+        .collect();
+
     let caching = crate::proxy::cached::is_enabled(&settings);
     let mut rows = Vec::with_capacity(records.len());
     for episode in &records {
@@ -122,11 +134,23 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
             .cell("rating", info(episode, "rating"))
             .cell("release_date", released(info(episode, "release_date")))
             .cell("probe_enabled", episode.probe_enabled);
-        if caching && cached_content_dispatch::can_cache_episode(episode.playlist_id, episode.url.as_deref()) {
-            row = row
-                .actions(&["cache_now"])
-                .action(cache_now_action(&episode_title(episode)));
+        let mut offered = vec!["details"];
+        row = row.action(details_action(
+            episode,
+            series.name.as_deref().unwrap_or_default(),
+            seasons.get(&episode.season_id).map(String::as_str),
+        ));
+        if episode.is_custom
+            && episode.aio_item_id.is_some()
+            && episode.aio_resolution_status.as_deref() != Some("scheduled")
+        {
+            offered.push("rescan");
         }
+        if caching && cached_content_dispatch::can_cache_episode(episode.playlist_id, episode.url.as_deref()) {
+            offered.push("cache_now");
+            row = row.action(cache_now_action(&episode_title(episode)));
+        }
+        row = row.actions(&offered);
         if let Some(plot) = plot {
             row = row.tooltip("plot", plot);
         }
@@ -177,7 +201,7 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
         sort,
         pagination,
         header_actions: Vec::new(),
-        row_actions: vec![cache_now_action("")],
+        row_actions: vec![details_action_base(), rescan_action(), cache_now_action("")],
         bulk_actions: bulk_actions(caching),
         empty: "No episodes".to_owned(),
         record_action: None,
@@ -216,6 +240,115 @@ fn columns() -> Vec<Column> {
         .sortable()
         .toggleable(),
     ]
+}
+
+/// The row's "Episode Details" button; each row draws its own (`details_action`).
+fn details_action_base() -> Action {
+    Action::post("details", "Episode Details", "")
+        .icon(Icon::Eye)
+        .icon_only()
+        .view_only()
+}
+
+/// The episode's details (`infolist()`): its series, season, numbers, metadata and stream URL.
+fn details_action(episode: &Episode, series: &str, season: Option<&str>) -> Action {
+    let shown = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
+    let image = info(episode, "movie_image").or_else(|| info(episode, "cover_big"));
+    let tmdb_id = info(episode, "tmdb_id");
+    let mut tmdb = Field::display("tmdb_id", "TMDB ID", shown(tmdb_id.clone()));
+    if let Some(id) = tmdb_id {
+        tmdb = tmdb.link("View on TMDB", &format!("https://www.themoviedb.org/tv/episode/{id}"));
+    }
+    details_action_base()
+        .confirm("Episode Details", None, "Close")
+        .field(Field::display("series", "Series", series.to_owned()))
+        .field(Field::display("season", "Season", shown(season.map(str::to_owned))))
+        .field(Field::display("title", "Title", shown(episode.title.clone())))
+        .field(Field::display(
+            "episode_num",
+            "Episode Number",
+            shown(episode.episode_num.map(|number| number.to_string())),
+        ))
+        .field(Field::display(
+            "release_date",
+            "Release Date",
+            shown(released(info(episode, "release_date")).map(|text| text.replacen("Released: ", "", 1))),
+        ))
+        .field(Field::image("image", "Episode Image", image, "No image"))
+        .field(Field::display("duration", "Duration", shown(info(episode, "duration"))))
+        .field(Field::display("rating", "Rating", shown(info(episode, "rating"))))
+        .field(Field::display(
+            "bitrate",
+            "Bitrate",
+            shown(info(episode, "bitrate").map(|bitrate| format!("{bitrate} kbps"))),
+        ))
+        .field(Field::display(
+            "info_season",
+            "Season (Metadata)",
+            shown(info(episode, "season")),
+        ))
+        .field(tmdb)
+        .field(Field::display(
+            "plot",
+            "Plot",
+            info(episode, "plot").unwrap_or_else(|| lang::get("No plot information available.")),
+        ))
+        .field(
+            Field::text("url", "Stream URL")
+                .default(&episode.url.clone().unwrap_or_default())
+                .copyable()
+                .disabled(true),
+        )
+}
+
+/// "Rescan for stream candidates" on an AIOStreams episode (`AioStreamsRescanAction`, its
+/// Automatic mode; an episode follows its series' match profile).
+fn rescan_action() -> Action {
+    Action::post(
+        "rescan",
+        "Rescan for stream candidates",
+        format!("{PATH}/{{key}}/rescan"),
+    )
+    .icon(Icon::RefreshCw)
+    .icon_only()
+    .confirm(
+        "Rescan for stream candidates",
+        Some("Let the auto-matcher pick the best streams. Replaces any manually chosen streams."),
+        "Rescan",
+    )
+}
+
+/// "Rescan" (`rescanAutomatically()`): the manual pick dropped, then the episode resolved again.
+pub async fn rescan(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let episode = owned(&user)
+        .filter(Episode::id.eq(id))
+        .filter(Episode::aio_item_id.is_not_null())
+        .first()
+        .await?
+        .or_abort(404)?;
+    let mut values = Values::new()
+        .set("aio_resolution_status", "pending")
+        .set("updated_at", fresh_timestamp().await?);
+    if let Some(info) = episode.info.clone().and_then(|mut info| {
+        info.get_mut("aiostreams")?.as_object_mut()?.remove("manual_keys")?;
+        Some(info)
+    }) {
+        values = values.set("info", info);
+    }
+    Episode::query()
+        .filter(Episode::id.eq(episode.id))
+        .update_values(values)
+        .await?;
+    ResolveAioStreamsEpisode::queue(episode.id).await?;
+    crate::http::handlers::ui::media::servers::aio::notify(
+        Vec::new(),
+        vec![episode.id],
+        user.id,
+        episode.title.clone().unwrap_or_default(),
+    )
+    .await?;
+    toast("success", "Rescanning stream, check back shortly", None)?;
+    Ok(Redirect::back())
 }
 
 /// "Cache Now" on one episode, its confirmation naming it (its title, else its number).

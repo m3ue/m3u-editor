@@ -3,7 +3,7 @@
 //! counts, the Enabled switch, and the actions that sync, reset, flush, clean up and delete them.
 //! The create and edit form is in `form`, its Plex Management and Networks tabs in `plex`.
 
-pub(super) mod aio;
+pub(crate) mod aio;
 pub(in crate::http::handlers::ui) mod browse;
 pub(super) mod emby;
 pub(super) mod form;

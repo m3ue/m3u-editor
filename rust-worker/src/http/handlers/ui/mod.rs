@@ -11,7 +11,7 @@ mod devices;
 mod dvr;
 mod epg;
 mod lang;
-mod media;
+pub(crate) mod media;
 mod networks;
 mod not_ported;
 mod playlists;

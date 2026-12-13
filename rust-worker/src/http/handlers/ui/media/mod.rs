@@ -4,7 +4,7 @@ mod aio_profiles;
 mod arr;
 mod download_queue;
 pub(super) mod request_content;
-pub(super) mod servers;
+pub(crate) mod servers;
 
 use laravel::prelude::*;
 
