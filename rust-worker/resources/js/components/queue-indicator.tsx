@@ -110,14 +110,21 @@ function Indicator() {
         <Popover>
             <PopoverTrigger asChild>
                 <Button
-                    variant={active ? 'default' : 'outline'}
-                    size={active ? 'default' : 'icon'}
-                    className={cn('fixed right-4 bottom-4 z-40 rounded-full shadow-lg', active ? 'gap-1.5' : 'bg-background text-muted-foreground')}
+                    variant="outline"
+                    size="icon"
+                    className={cn(
+                        'fixed right-4 bottom-4 z-40 size-10 rounded-full bg-background/80 shadow-md backdrop-blur',
+                        active ? 'text-foreground' : 'text-muted-foreground',
+                    )}
                     title={active ? __(':running running, :queued queued', { running: snapshot.running, queued: snapshot.queued }) : __('Queue idle')}
                     aria-label={__('Queue')}
                 >
                     {snapshot.running > 0 && !loading ? <Spinner className="size-4" /> : <ListOrdered className="size-4" />}
-                    {active && <span className="text-xs font-semibold tabular-nums">{total}</span>}
+                    {active && (
+                        <Badge className="absolute -top-1 -right-1 h-5 min-w-5 rounded-full px-1 text-[10px] tabular-nums">
+                            {total > 99 ? '99+' : total}
+                        </Badge>
+                    )}
                 </Button>
             </PopoverTrigger>
             <PopoverContent side="top" align="end" className="w-80 p-0">
