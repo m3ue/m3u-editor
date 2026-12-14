@@ -116,8 +116,14 @@
     --artwork-left: #d6d4e1;
     --artwork-right: #e6e4ee;
     --artwork-edge: #ffffff;
-    --artwork-tint: rgba(179, 80, 159, 0.12);
-    --artwork-glow: 0.85;
+    --artwork-tint: rgba(179, 80, 159, 0.22);
+    --artwork-glow: 1;
+    /* How lit even the valleys are: on pale faces a faint glow reads as washed out */
+    --artwork-glow-floor: 0.55;
+
+    /* The spotlight cards' hover: a lighter touch on white, where the primary glow reads heavy */
+    --spotlight-fill: 6%;
+    --spotlight-edge: 45%;
 }
 
 .dark {
@@ -161,6 +167,10 @@
     --artwork-edge: #3d3d49;
     --artwork-tint: rgba(179, 80, 159, 0.16);
     --artwork-glow: 1;
+    --artwork-glow-floor: 0;
+
+    --spotlight-fill: 14%;
+    --spotlight-edge: 85%;
 }
 
 @layer base {
@@ -223,7 +233,7 @@
         z-index: -1;
         background: radial-gradient(
             420px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
-            color-mix(in oklab, var(--primary) 14%, transparent),
+            color-mix(in oklab, var(--primary) var(--spotlight-fill), transparent),
             transparent 65%
         );
     }
@@ -234,7 +244,7 @@
         padding: 1px;
         background: radial-gradient(
             220px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
-            color-mix(in oklab, var(--primary) 85%, transparent),
+            color-mix(in oklab, var(--primary) var(--spotlight-edge), transparent),
             transparent 70%
         );
         mask:

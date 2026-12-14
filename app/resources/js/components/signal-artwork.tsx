@@ -117,7 +117,12 @@ export function SignalArtwork({ className }: { className?: string }) {
                             <polygon
                                 points={block.top}
                                 fill={`url(#${id}-signal)`}
-                                style={{ ...delay, opacity: lit ? `calc(${block.glow} * var(--artwork-glow))` : 0 }}
+                                style={{
+                                    ...delay,
+                                    opacity: lit
+                                        ? `calc((var(--artwork-glow-floor) + (1 - var(--artwork-glow-floor)) * ${block.glow}) * var(--artwork-glow))`
+                                        : 0,
+                                }}
                                 className="transition-opacity duration-700 ease-out motion-reduce:transition-none"
                             />
                             <polyline

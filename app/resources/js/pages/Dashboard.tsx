@@ -30,12 +30,13 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type AttentionItem, type EditorVersion, type PageProps, type ProxyStatus, type TvVersion } from '@/wayfinder/pages';
 
-const statStyles: Record<string, { icon: LucideIcon; tint: string }> = {
-    sources: { icon: ListVideo, tint: 'bg-sky-500/10 text-sky-500' },
-    live: { icon: Radio, tint: 'bg-rose-500/10 text-rose-500' },
-    vod: { icon: Film, tint: 'bg-violet-500/10 text-violet-500' },
-    series: { icon: Clapperboard, tint: 'bg-amber-500/10 text-amber-500' },
-    epgs: { icon: Tv, tint: 'bg-emerald-500/10 text-emerald-500' },
+/** Each stat's icon, its tinted chip, and (light mode) a wash of its color across the card. */
+const statStyles: Record<string, { icon: LucideIcon; tint: string; wash: string }> = {
+    sources: { icon: ListVideo, tint: 'bg-sky-500 text-white dark:bg-sky-500/10 dark:text-sky-500', wash: 'from-sky-500/10' },
+    live: { icon: Radio, tint: 'bg-rose-500 text-white dark:bg-rose-500/10 dark:text-rose-500', wash: 'from-rose-500/10' },
+    vod: { icon: Film, tint: 'bg-violet-500 text-white dark:bg-violet-500/10 dark:text-violet-500', wash: 'from-violet-500/10' },
+    series: { icon: Clapperboard, tint: 'bg-amber-500 text-white dark:bg-amber-500/10 dark:text-amber-500', wash: 'from-amber-500/12' },
+    epgs: { icon: Tv, tint: 'bg-emerald-500 text-white dark:bg-emerald-500/10 dark:text-emerald-500', wash: 'from-emerald-500/10' },
 };
 
 const attentionIcons: Record<string, LucideIcon> = {
@@ -68,9 +69,16 @@ export default function Dashboard({ stats, charts, attention, editor, proxy, tv 
                         const style = statStyles[stat.key] ?? statStyles.sources;
                         const Icon = style.icon;
                         return (
-                            <Link key={stat.key} href={stat.url} className="group spotlight flex flex-col gap-4 rounded-2xl border bg-card p-4">
+                            <Link
+                                key={stat.key}
+                                href={stat.url}
+                                className={cn(
+                                    'group spotlight flex flex-col gap-4 rounded-2xl border bg-card bg-gradient-to-br to-transparent to-60% p-4 shadow-sm dark:bg-none dark:shadow-none',
+                                    style.wash,
+                                )}
+                            >
                                 <div className="flex items-center justify-between">
-                                    <span className={cn('flex size-9 items-center justify-center rounded-xl', style.tint)}>
+                                    <span className={cn('flex size-9 items-center justify-center rounded-xl shadow-sm dark:shadow-none', style.tint)}>
                                         <Icon className="size-4.5" />
                                     </span>
                                     <ArrowUpRight className="size-4 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
@@ -282,12 +290,14 @@ function AppTile({
     children: React.ReactNode;
 }) {
     return (
-        <div className="spotlight rounded-2xl border bg-card p-5">
+        <div className="spotlight rounded-2xl border bg-card p-5 shadow-sm dark:shadow-none">
             <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]">
-                <div className="absolute -top-24 -right-16 size-64 rounded-full opacity-20 blur-3xl" style={{ background: glow }} />
+                <div className="absolute -top-24 -right-16 size-64 rounded-full opacity-35 blur-3xl dark:opacity-20" style={{ background: glow }} />
+                {/* Light mode: the app's colors as a band along the top, so the card reads as its own */}
+                <div className="absolute inset-x-0 top-0 h-1 dark:hidden" style={{ background: glow }} />
             </div>
             <div className="relative flex items-start gap-4">
-                <img src={logo} alt="" className="size-12 shrink-0 rounded-xl" />
+                <img src={logo} alt="" className="size-12 shrink-0 rounded-xl shadow-md dark:shadow-none" />
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold">{name}</span>

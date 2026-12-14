@@ -17,19 +17,20 @@ const RANGES = [
     { days: 7, label: 'Last 7 days' },
 ] as const;
 
+// Light mode takes the stat cards' colors (grays wash out on white); dark mode keeps the theme's grays
 const watchConfig = {
-    live: { label: 'Live TV', color: 'var(--chart-1)' },
-    vod: { label: 'Movies', color: 'var(--chart-2)' },
-    episode: { label: 'Series', color: 'var(--chart-3)' },
+    live: { label: 'Live TV', theme: { light: '#f43f5e', dark: 'var(--chart-1)' } },
+    vod: { label: 'Movies', theme: { light: '#8b5cf6', dark: 'var(--chart-2)' } },
+    episode: { label: 'Series', theme: { light: '#f59e0b', dark: 'var(--chart-3)' } },
 } satisfies ChartConfig;
 
 const syncConfig = {
-    completed: { label: 'Completed', color: 'var(--chart-2)' },
+    completed: { label: 'Completed', theme: { light: '#10b981', dark: 'var(--chart-2)' } },
     failed: { label: 'Failed', color: 'var(--destructive)' },
 } satisfies ChartConfig;
 
 const titlesConfig = {
-    minutes: { label: 'Watched', color: 'var(--chart-2)' },
+    minutes: { label: 'Watched', theme: { light: '#8b5cf6', dark: 'var(--chart-2)' } },
 } satisfies ChartConfig;
 
 /** A chart's series with their labels in the user's language. */
