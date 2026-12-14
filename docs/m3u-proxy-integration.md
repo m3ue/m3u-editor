@@ -90,7 +90,6 @@ services:
       - APP_PORT=${APP_PORT:-36400}
 
       # Web Server Configuration
-      # - NGINX_ENABLED=true # Set to false to disable embedded NGINX and use your own service
       # - FPMPORT=9000 # Default FPM port
 
       # Postgres Configuration

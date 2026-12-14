@@ -1,8 +1,8 @@
 # M3U Editor (Laravel for Rust)
 
-This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the schedule (`src/console/schedule.rs`, as tasks move from PHP's `routes/console.php`), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The schema and its migrations are this app's (`m3ue-worker migrate`); the PHP app's old Filament panel (under `/prev`) is only a reference for porting, and the UI shows a "not available yet" page for the pages it doesn't have yet. Both apps share one database, one Redis, and the `storage/app/private` disk.
+This is M3U Editor, a Laravel for Rust app: the queued jobs (under its own Horizon supervisors), the schedule (`src/console/schedule.rs`), the Reverb server, the public HTTP surface (playlists, EPGs, the Xtream API, HDHomeRun) and the UI (Inertia, React and shadcn/ui). The schema and its migrations are this app's (`m3ue-worker migrate`). It reads the editor's folder one level up for its `.env`, `lang/*.json`, `public/` images, `storage/` and `config/dev.php` (the version). In the container, Caddy serves static files and proxies the rest to it (`../docker/8.4/Caddyfile`).
 
-This app is becoming the main application, and PHP is going away. Until then, ports are faithful: a Rust port matches the PHP code's output byte for byte, and the parity suite proves it.
+The app was ported from a Laravel (PHP) app with a Filament panel, which has been removed. Its code is in the git history (and, for parity runs, a worktree of the commit before its removal). The UI shows a "not available yet" page for the pages it doesn't have yet. Ports kept PHP's output byte for byte, and the parity suite proves it for the jobs it covers; the UI is free to improve on the old panel rather than copy it.
 
 ## Project Layout
 
@@ -32,17 +32,17 @@ This app is becoming the main application, and PHP is going away. Until then, po
 - Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`
 - Build: `cargo build --release`
-- Parity: `PARITY_MODE=compare parity/parity.sh <suite>` (or `all`). Use `PARITY_MODE=check` for a suite whose PHP side has been removed; never `record` it, or its goldens are lost.
-- Run both apps locally: `docs/local-development.md` (one directory up), with `tools/dev-rust.sh` and `tools/Caddyfile.dev`.
+- Parity: `PARITY_MODE=check parity/parity.sh <suite>` (or `all`), Rust against the recorded PHP goldens; never `record` a check-only suite, or its goldens are lost. `compare` and `record` need a checkout with the PHP app, named by `PARITY_PHP_EDITOR`.
+- Run the app locally: `docs/local-development.md` (one directory up), with `tools/dev-rust.sh` and `tools/dev-caddy.sh`.
 
 ## Keeping the local development docs current
 
-`docs/local-development.md` is how contributors run and test both apps. Update it in the same change when:
+`docs/local-development.md` is how contributors run and test the app. Update it in the same change when:
 
-- work moves from PHP to Rust (its "Port status" section);
+- a page or feature of the old panel is ported (its "Port status" section);
 - a process is added or removed (a supervisor in `docker/8.4/supervisord.conf` or `start-container`);
 - the Rust app reads a new environment variable (add it to `tools/dev-rust.sh` too);
-- nginx's routing changes (`docker/8.4/nginx/laravel.conf`; make the same change in `tools/Caddyfile.dev`).
+- the web server's routing changes (`docker/8.4/Caddyfile`, which `tools/dev-caddy.sh` runs too).
 
 ## Conventions
 
@@ -53,7 +53,7 @@ This app is becoming the main application, and PHP is going away. Until then, po
   - `laravel::task` (`spawn`, `spawn_blocking`, `background`, `timeout`, `sleep`, `map`, `try_join!`) rather than Tokio directly, so tasks keep the application context.
   - `laravel::now()` for the current time, `laravel::storage` for disk files, models and the query builder for SQL.
   - Raw SQL only where the builder can't express the query (for example `uuid::text` comparisons), with a comment saying why.
-- Port faithfully. Keep PHP's quirks unless the user asks for a fix, and fix bugs on both sides together.
+- Keep the behavior jobs and public routes ported from PHP had (their parity goldens) unless the user asks for a change.
 - Check sibling files before adding new code and match the existing patterns. Keep a model's enums and helpers in the model's file.
 - Write expressive, direct, idiomatic Rust. Use comments sparingly, for a non-obvious why, often naming the PHP method a function ports.
 - No em or en dashes anywhere. Use American English, and call the product "M3U Editor".

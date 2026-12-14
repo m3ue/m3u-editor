@@ -150,7 +150,7 @@ pub async fn make_resource(
     console.line("");
     console.line("Next:");
     console.line("  - Fill in the module's doc comment, columns, actions and policy.");
-    console.line("  - Add its new strings to every lang/*.json, then run `php artisan lang:merge-conflicts`.");
+    console.line("  - Add its new strings to every lang/*.json, then run `m3ue-worker lang:merge-conflicts`.");
     console.line("  - Run `m3ue-worker wayfinder:generate` and `npm run build`.");
     Ok(())
 }

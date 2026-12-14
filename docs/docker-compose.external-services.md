@@ -13,8 +13,8 @@ This is a comprehensive production setup with **ALL services externalized** into
                │                    │
       ┌────────▼──────────┐   ┌─────▼──────────┐
       │   M3U Editor      │   │   M3U Proxy    │
-      │   (PHP-FPM)       │   │   (Streaming)  │
-      │   Port: 9000      │   │   Port: 38085  │
+      │   (App + Caddy)   │   │   (Streaming)  │
+      │   Port: 8080      │   │   Port: 38085  │
       └────────┬──────────┘   └─────┬──────────┘
                │                    │
       ┌────────▼────────────────────▼──────────┐
@@ -46,7 +46,7 @@ This is a comprehensive production setup with **ALL services externalized** into
 
 4. **M3U Editor** (`m3u-editor`) - Main application
    - **ALL internal services DISABLED**
-   - PHP-FPM only (no embedded nginx)
+   - Serves the app on `APP_PORT` (its own Caddy in front of the app server)
    - Connects to external postgres, redis, and m3u-proxy
 
 5. **Nginx** (`nginx`) - External reverse proxy
@@ -58,7 +58,6 @@ This is a comprehensive production setup with **ALL services externalized** into
 
 This configuration explicitly disables all internal services in m3u-editor:
 
-- ✅ `NGINX_ENABLED=false` - Using external Nginx container
 - ✅ `ENABLE_POSTGRES=false` - Using external PostgreSQL container
 - ✅ `REDIS_ENABLED=false` - Using external Redis container
 - ✅ `M3U_PROXY_ENABLED=false` - Using external m3u-proxy container
@@ -102,7 +101,6 @@ docker-compose -f docker-compose.external-all.yml ps
 **Note**: Initial startup may take 90-120 seconds for:
 - Database migrations to complete
 - Services to become healthy
-- PHP-FPM to initialize
 
 ### 4. Access Application
 
@@ -163,9 +161,7 @@ M3U_PROXY_TOKEN=<generate-secure-token>
 
 The `nginx.conf` file includes:
 
-- **PHP-FPM routing** - Proxies PHP requests to m3u-editor:9000
-- **M3U Proxy routing** - Routes `/m3u-proxy/*` to m3u-proxy:38085
-- **Static file serving** - Optimized caching for assets
+- **App routing** - Forwards every request, websockets included, to m3u-editor's `APP_PORT` (8080), whose own Caddy serves static files and routes `/m3u-proxy/*` to m3u-proxy
 - **Streaming optimization** - Disabled buffering for live streams
 - **Security headers** - Basic security hardening
 
@@ -278,10 +274,9 @@ Persistent data is stored in Docker volumes:
 
 - `postgres-data` - PostgreSQL database
 - `redis-data` - Redis cache
-- `app-public` - Shared volume between m3u-editor and nginx for static files (CSS, JS, images, fonts)
 - `./data` - M3U Editor configuration (bind mount)
 
-**Note**: The `app-public` volume is automatically populated by the m3u-editor container at startup. This contains the compiled frontend assets (from the build process) and is shared with nginx for efficient static file serving. This design allows the setup to work in production without requiring local source files.
+Nginx forwards every request to the m3u-editor container, which serves its own static files, so no files are shared between them.
 
 ### Backup Volumes
 
@@ -309,21 +304,15 @@ docker run --rm -v m3u-editor_redis-data:/data -v $(pwd):/backup alpine tar czf 
    docker-compose -f docker-compose.external-all.yml logs -f m3u-editor
    ```
 
-2. **PHP-FPM not responding**: Check if PHP-FPM is listening on port 9000
+2. **App not responding**: Check the health endpoint inside the container
    ```bash
-   # Test from nginx container
-   docker exec m3u-nginx nc -zv m3u-editor 9000
+   docker exec m3u-editor curl -fs http://127.0.0.1:8080/up
    ```
 
 3. **Database connection failed**: Verify postgres is healthy and credentials are correct
    ```bash
    docker-compose -f docker-compose.external-all.yml ps postgres
    docker exec m3u-editor env | grep DB_
-   ```
-
-4. **Missing required files**: Ensure `public` directory exists
-   ```bash
-   ls -la public/
    ```
 
 **Solution**: Increase the health check `start_period` if startup is slow, or check logs for specific errors.
@@ -348,7 +337,7 @@ docker-compose -f docker-compose.external-all.yml config
 4. Ensure required files exist:
 ```bash
 # Check for required files
-ls -la nginx.conf public/ .env
+ls -la nginx.conf .env
 ```
 
 ### Database Connection Issues
@@ -380,44 +369,14 @@ docker-compose -f docker-compose.external-all.yml logs postgres
 docker-compose -f docker-compose.external-all.yml ps m3u-editor
 ```
 
-2. Test PHP-FPM connectivity from nginx:
+2. Test connectivity from nginx (use your `APP_PORT`):
 ```bash
-docker exec m3u-nginx nc -zv m3u-editor 9000
+docker exec m3u-nginx nc -zv m3u-editor 8080
 ```
 
 3. Check m3u-editor logs:
 ```bash
 docker-compose -f docker-compose.external-all.yml logs m3u-editor
-```
-
-4. Verify shared volume is properly mounted:
-```bash
-docker exec m3u-nginx ls -la /var/www/html/public
-docker exec m3u-editor ls -la /var/www/html/public
-```
-
-### Static Files Not Loading (CSS/JS/Images)
-
-**Symptoms**: Application loads but looks broken, no styling
-
-**Cause**: The shared `app-public` volume is not properly populated or mounted
-
-**Solution**:
-1. Verify the shared volume exists and is populated:
-```bash
-docker volume inspect m3u-editor_app-public
-docker exec m3u-editor ls -la /var/www/html/public/build
-```
-
-2. Check nginx volume mounts:
-```bash
-docker inspect m3u-nginx | grep -A 10 Mounts
-```
-
-3. If the volume is empty, restart m3u-editor first, then nginx:
-```bash
-docker-compose -f docker-compose.external-all.yml restart m3u-editor
-docker-compose -f docker-compose.external-all.yml restart nginx
 ```
 
 ### Port Configuration Issues
