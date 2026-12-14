@@ -10,7 +10,6 @@ import { NavLink } from '@/components/nav-link';
 import { NotificationsBell, NotificationsProvider } from '@/components/notifications';
 import { FloatingPlayers } from '@/components/player/floating-players';
 import { QueueIndicator } from '@/components/queue-indicator';
-import { WanAddress } from '@/components/wan-address';
 import { isActive, isCurrent, navigation, type NavPage } from '@/components/navigation';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { CopilotButton, CopilotProvider } from '@/components/copilot';
@@ -142,7 +141,6 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
             <div className="ml-auto flex shrink-0 items-center gap-2">
                 {actions}
                 {actions && <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-center" />}
-                <WanAddress />
                 <CopilotButton />
                 <NotificationsBell />
             </div>

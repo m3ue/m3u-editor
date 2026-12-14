@@ -198,3 +198,52 @@
         display: none;
     }
 }
+
+/*
+ * A card that lights up under the cursor: a soft primary glow behind its content, and the part of
+ * its border nearest the cursor, both following it (`--spotlight-x` and `--spotlight-y`, set by
+ * `resources/js/lib/spotlight.ts`). Fades out when the cursor leaves.
+ */
+@utility spotlight {
+    position: relative;
+    isolation: isolate;
+
+    &::before,
+    &::after {
+        content: '';
+        position: absolute;
+        pointer-events: none;
+        border-radius: inherit;
+        opacity: 0;
+        transition: opacity 300ms ease;
+    }
+
+    &::before {
+        inset: 0;
+        z-index: -1;
+        background: radial-gradient(
+            420px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
+            color-mix(in oklab, var(--primary) 14%, transparent),
+            transparent 65%
+        );
+    }
+
+    &::after {
+        inset: -1px;
+        z-index: 1;
+        padding: 1px;
+        background: radial-gradient(
+            220px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
+            color-mix(in oklab, var(--primary) 85%, transparent),
+            transparent 70%
+        );
+        mask:
+            linear-gradient(#000 0 0) content-box exclude,
+            linear-gradient(#000 0 0);
+    }
+
+    &[data-spotlight]::before,
+    &[data-spotlight]::after {
+        opacity: 1;
+    }
+}

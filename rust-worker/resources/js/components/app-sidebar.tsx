@@ -6,6 +6,7 @@ import { CommandMenu } from '@/components/command-menu';
 import { NavLink } from '@/components/nav-link';
 import { isActive, isCurrent, type NavItem, type NavPage, type NavSection, visibleNavigation } from '@/components/navigation';
 import { UserMenu } from '@/components/user-menu';
+import { WanAddress } from '@/components/wan-address';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
     DropdownMenu,
@@ -73,6 +74,7 @@ export function AppSidebar() {
                 ))}
             </SidebarContent>
             <SidebarFooter>
+                <WanAddress />
                 <UserMenu />
             </SidebarFooter>
             <SidebarRail />

@@ -66,11 +66,7 @@ export default function Dashboard({ stats, charts, attention, editor, tv }: Page
                         const style = statStyles[stat.key] ?? statStyles.sources;
                         const Icon = style.icon;
                         return (
-                            <Link
-                                key={stat.key}
-                                href={stat.url}
-                                className="group flex flex-col gap-4 rounded-2xl border bg-card p-4 transition-all hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-lg"
-                            >
+                            <Link key={stat.key} href={stat.url} className="group spotlight flex flex-col gap-4 rounded-2xl border bg-card p-4">
                                 <div className="flex items-center justify-between">
                                     <span className={cn('flex size-9 items-center justify-center rounded-xl', style.tint)}>
                                         <Icon className="size-4.5" />
@@ -217,12 +213,10 @@ function AppTile({
     children: React.ReactNode;
 }) {
     return (
-        <div className="relative overflow-hidden rounded-2xl border bg-card p-5">
-            <div
-                aria-hidden
-                className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full opacity-20 blur-3xl"
-                style={{ background: glow }}
-            />
+        <div className="spotlight rounded-2xl border bg-card p-5">
+            <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]">
+                <div className="absolute -top-24 -right-16 size-64 rounded-full opacity-20 blur-3xl" style={{ background: glow }} />
+            </div>
             <div className="relative flex items-start gap-4">
                 <img src={logo} alt="" className="size-12 shrink-0 rounded-xl" />
                 <div className="min-w-0 flex-1">
