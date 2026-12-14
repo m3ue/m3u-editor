@@ -83,3 +83,27 @@ async fn listing_reading_and_clearing_notifications(app: Application) -> laravel
     assert_eq!(feed["unread"], json!(1));
     Ok(())
 }
+
+/// The test app's `discard` broadcaster grants nothing, so this only shows the route is there and
+/// refuses another user's channel and channels that aren't registered.
+#[laravel::test]
+async fn refusing_channels_that_arent_the_users(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    for channel in [
+        format!("private-App.Models.User.{}", alice.id),
+        "private-unknown.1".to_owned(),
+    ] {
+        app.post("/broadcasting/auth")
+            .acting_as(&bob)
+            .json(json!({"socket_id": "1234.5678", "channel_name": channel}))
+            .await
+            .assert_forbidden();
+    }
+    // Guests aren't authorized
+    app.post("/broadcasting/auth")
+        .json(json!({"socket_id": "1234.5678", "channel_name": format!("private-App.Models.User.{}", alice.id)}))
+        .await
+        .assert_forbidden();
+    Ok(())
+}

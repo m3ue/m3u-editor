@@ -3,6 +3,7 @@
 //! request still goes to PHP-FPM.
 
 mod base_url;
+pub mod channels;
 pub(crate) mod exceptions;
 pub mod handlers;
 pub mod input;

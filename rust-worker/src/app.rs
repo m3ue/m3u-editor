@@ -91,7 +91,10 @@ pub fn configure() -> ApplicationBuilder {
             });
         })
         .with_routing(|routing, _| {
-            routing.routes(crate::http::routes).web(crate::http::handlers::ui::routes);
+            routing
+                .routes(crate::http::routes)
+                .web(crate::http::handlers::ui::routes)
+                .channels(crate::http::channels::routes);
         })
 }
 

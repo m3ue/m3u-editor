@@ -1,4 +1,5 @@
-import { router } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
+import { useConnectionStatus, useEchoNotification } from '@laravel/echo-react';
 import { Bell, BellOff, CheckCheck, CircleAlert, CircleCheck, CircleX, Info, Trash2, X } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -48,64 +49,82 @@ const statuses = {
     info: { icon: Info, tone: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' },
 };
 
-/** Every 30 seconds while the tab is shown, as the panel's `databaseNotificationsPolling('30s')`. */
-const POLL_MS = 30_000;
+/** A notification as `crate::notifications` broadcasts it (Filament's `toArray()`). */
+interface Broadcast {
+    title: string | null;
+    body: string | null;
+    status: Item['status'];
+}
+
+/** The toast a notification shows as it arrives (the panel's broadcast toast). */
+function show({ title, body, status }: Broadcast) {
+    const description = body ? body.replace(/<[^>]*>/g, '') : undefined;
+    const send = status === 'danger' ? toast.error : status ? toast[status] : toast;
+    send(title ?? '', { description });
+}
 
 /**
- * The user's notifications for the whole app: polled, refreshed after every visit, and each new
- * one shown as a toast (the panel's broadcast toast) before it waits in the bell.
+ * The user's notifications for the whole app. Each one arrives over Reverb on the user's private
+ * channel (`App.Models.User.{id}`): it's shown as a toast and the bell's list reloads. The list
+ * also reloads when the socket reconnects and when the tab is shown again, for any sent while
+ * it was away.
  */
 export function NotificationsProvider({ children }: { children: ReactNode }) {
+    const { user } = usePage().props;
     const [feed, setFeed] = useState<Feed>({ unread: 0, items: [] });
-    // What's been seen, so only notifications that arrive later toast; null until the first load
-    const seen = useRef<Set<string> | null>(null);
-
-    const apply = useCallback((next: Feed) => {
-        if (seen.current) {
-            for (const item of next.items) {
-                if (!item.read && !seen.current.has(item.id)) {
-                    const show = item.status === 'danger' ? toast.error : item.status ? toast[item.status] : toast;
-                    show(item.title, { description: item.body ?? undefined });
-                }
-            }
-        }
-        seen.current = new Set(next.items.map((item) => item.id));
-        setFeed(next);
-    }, []);
 
     const refresh = useCallback(async () => {
         try {
             const response = await fetchJson('/notifications');
             if (response.ok) {
-                apply(await response.json());
+                setFeed(await response.json());
             }
         } catch {
-            // Offline or signed out: the next poll tries again
+            // Offline or signed out: the next event or reconnect tries again
         }
-    }, [apply]);
+    }, []);
 
-    const send = useCallback(
-        (url: string, method: 'POST' | 'DELETE') => {
-            void fetchJson(url, { method }).then(async (response) => response.ok && apply(await response.json()));
-        },
-        [apply],
-    );
+    const send = useCallback((url: string, method: 'POST' | 'DELETE') => {
+        void fetchJson(url, { method }).then(async (response) => response.ok && setFeed(await response.json()));
+    }, []);
 
     useEffect(() => {
         void refresh();
-        const timer = setInterval(() => document.hidden || void refresh(), POLL_MS);
         const onVisibilityChange = () => document.hidden || void refresh();
         document.addEventListener('visibilitychange', onVisibilityChange);
-        // An action that queued work often notifies straight away
-        const stop = router.on('finish', () => void refresh());
-        return () => {
-            clearInterval(timer);
-            document.removeEventListener('visibilitychange', onVisibilityChange);
-            stop();
-        };
+        return () => document.removeEventListener('visibilitychange', onVisibilityChange);
     }, [refresh]);
 
-    return <Context.Provider value={{ ...feed, send }}>{children}</Context.Provider>;
+    return (
+        <Context.Provider value={{ ...feed, send }}>
+            {user && <Listener userId={user.id} onChange={refresh} />}
+            {children}
+        </Context.Provider>
+    );
+}
+
+/** The user's private channel: a toast and a reload per notification, and a reload on reconnect. */
+function Listener({ userId, onChange }: { userId: number; onChange: () => void }) {
+    useEchoNotification<Broadcast>(
+        `App.Models.User.${userId}`,
+        (notification) => {
+            show(notification);
+            onChange();
+        },
+        undefined,
+        [onChange],
+    );
+    const status = useConnectionStatus();
+    const wasConnected = useRef(false);
+    useEffect(() => {
+        if (status === 'connected') {
+            if (wasConnected.current) {
+                onChange();
+            }
+            wasConnected.current = true;
+        }
+    }, [status, onChange]);
+    return null;
 }
 
 /** The header's bell: its unread count, and the notifications in a panel from the right. */
