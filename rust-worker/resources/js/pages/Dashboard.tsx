@@ -44,7 +44,7 @@ const attentionIcons: Record<string, LucideIcon> = {
     plugins: ShieldAlert,
 };
 
-/** The dashboard: a greeting with what needs a look, the user's content at a glance, their activity, and the apps' versions. */
+/** The dashboard: a greeting with what needs a look, the user's content at a glance, the apps' versions, and their activity. */
 export default function Dashboard({ stats, charts, attention, editor, tv }: PageProps<'Dashboard'>) {
     const { user } = usePage().props;
 
@@ -85,11 +85,11 @@ export default function Dashboard({ stats, charts, attention, editor, tv }: Page
                         );
                     })}
                 </div>
-                <DashboardCharts charts={charts} />
                 <div className={cn('grid gap-3', editor && 'md:grid-cols-2')}>
                     {editor && <EditorTile editor={editor} />}
                     <TvTile tv={tv} />
                 </div>
+                <DashboardCharts charts={charts} />
             </div>
         </>
     );
