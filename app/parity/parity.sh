@@ -7,15 +7,21 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# This checkout, whose built worker and .env the suites use
+REPO=$(cd "$HERE/../.." && pwd)
 # The PHP app was removed from this checkout: compare and record need one that still has it
-# (a worktree of the commit before its removal), named by PARITY_PHP_EDITOR.
-EDITOR=${PARITY_PHP_EDITOR:-$(cd "$HERE/../.." && pwd)}
+# (a worktree of the commit before its removal), named by PARITY_PHP_EDITOR, in the environment
+# or in this checkout's .env.
+if [ -z "${PARITY_PHP_EDITOR:-}" ] && [ -f "$REPO/.env" ]; then
+    PARITY_PHP_EDITOR=$(grep '^PARITY_PHP_EDITOR=' "$REPO/.env" | head -1 | cut -d= -f2- | tr -d '"')
+fi
+EDITOR=${PARITY_PHP_EDITOR:-$REPO}
 LIB=$HERE/lib
 API_TESTER=${API_TESTER:-$(cd "$EDITOR/.." && pwd)/m3u-api-tester}
 PORT=${PARITY_PORT:-18780}
 PROVIDER=http://127.0.0.1:$PORT
 PREFIX=${PARITY_DB_PREFIX:-m3ue_parity}
-WORKER=${WORKER:-$EDITOR/app/target/release/m3ue-worker}
+WORKER=${WORKER:-$REPO/app/target/release/m3ue-worker}
 PHP=${PHP:-php}
 OUT=${PARITY_OUT:-$(mktemp -d)}
 export PARITY_DB_PREFIX=$PREFIX
@@ -1082,7 +1088,7 @@ http_disk() {
 
 [ $# -gt 0 ] || set -- all
 [ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline phase-dispatch sync-listener
-[ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or cargo build --profile fastdev and WORKER=$EDITOR/app/target/fastdev/m3ue-worker)"; exit 1; }
+[ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or cargo build --profile fastdev and WORKER=$REPO/app/target/fastdev/m3ue-worker)"; exit 1; }
 
 FAILED=0
 start_provider

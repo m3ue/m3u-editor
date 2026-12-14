@@ -21,6 +21,7 @@ channel checks by index. See its README.
 - PostgreSQL client tools (`createdb`, `dropdb`) on the `PATH` or in `PG_BIN`. The connection
   comes from the editor's `.env`; the suites create and drop `m3ue_parity_*` databases there.
 - `php` on the `PATH` (or `PHP`), and `python3` and `curl`.
+- For `compare` and `record`: a checkout that still has the PHP app (a worktree of `a99bc8020~1`, with its `composer install` run), named by `PARITY_PHP_EDITOR`, in the environment or this checkout's `.env`. `check` needs neither.
 
 ## Running
 
