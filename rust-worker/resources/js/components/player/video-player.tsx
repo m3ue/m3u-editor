@@ -197,7 +197,11 @@ export function VideoPlayer({
         setError(null);
         const url = `${item.url}${item.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`;
         const attached: Attached = attachStream(video, url, item.format, live, {
-            onReady: () => setLoading(false),
+            onReady: () => {
+                setLoading(false);
+                // An engine that attaches its source late (an MKV) starts once it's there
+                if (autoPlay && video.paused) video.play().catch(() => {});
+            },
             onError: (message) => {
                 setLoading(false);
                 setError(message);

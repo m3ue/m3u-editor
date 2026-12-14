@@ -1,6 +1,8 @@
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 
+import { __ } from '@/lib/i18n';
+
 /** What the player learned about the stream, for its details panel. */
 export type StreamDetails = {
     engine: string;
@@ -23,8 +25,10 @@ export type Attached = { destroy: () => void };
 
 /**
  * Attaches a stream to a video element (`stream-viewer.js`'s `initPlayer()`): HLS through
- * hls.js (or Safari's own), MPEG-TS through mpegts.js, anything else natively. The format the
- * server gave is authoritative; the URL is only sniffed when there's none.
+ * hls.js (or Safari's own), MPEG-TS through mpegts.js (converting AC-3 audio to AAC when the
+ * browser can't play it), a recorded MKV through Mediabunny (as the M3U TV web build plays it),
+ * anything else natively. The format the server gave is authoritative; the URL is only sniffed
+ * when there's none.
  */
 export function attachStream(video: HTMLVideoElement, url: string, format: string, live: boolean, callbacks: Callbacks): Attached {
     const effective = format || (url.includes('.m3u8') ? 'm3u8' : '');
@@ -34,7 +38,79 @@ export function attachStream(video: HTMLVideoElement, url: string, format: strin
     if (effective === 'ts' || effective === 'mpegts') {
         return attachMpegTs(video, url, live, callbacks);
     }
+    if (!live && (effective === 'mkv' || (!format && /\.mkv(?:\?|$)/i.test(url)))) {
+        return attachMkv(video, url, callbacks);
+    }
     return attachNative(video, url, callbacks);
+}
+
+const CODEC_NAMES: Record<string, string> = {
+    avc: 'H.264',
+    hevc: 'HEVC',
+    vp8: 'VP8',
+    vp9: 'VP9',
+    av1: 'AV1',
+    aac: 'AAC',
+    opus: 'Opus',
+    flac: 'FLAC',
+    mp3: 'MP3',
+    vorbis: 'Vorbis',
+    ac3: 'AC-3',
+    eac3: 'E-AC-3',
+    dts: 'DTS',
+    truehd: 'TrueHD',
+};
+
+const codecName = (codec: string | null) => (codec ? (CODEC_NAMES[codec] ?? codec.toUpperCase()) : undefined);
+
+/**
+ * An MKV's packets copied into fragmented MP4 in the browser (`mediabunny/mkv.ts`), so it plays
+ * and seeks like any file without a transcode. Mediabunny loads with the first MKV.
+ */
+function attachMkv(video: HTMLVideoElement, url: string, callbacks: Callbacks): Attached {
+    callbacks.onDetails({ engine: 'MKV (Mediabunny)' });
+    let destroyed = false;
+    let playback: { destroy: () => void } | null = null;
+    void import('@/components/player/mediabunny/mkv').then(
+        async ({ openMkv }) => {
+            if (destroyed) return;
+            const opened = await openMkv(video, url, 0, (message) => callbacks.onError(message));
+            if ('error' in opened) {
+                if (destroyed) return;
+                const detail = opened.error.message;
+                callbacks.onError(
+                    opened.error.code === 'unsupported_audio'
+                        ? __("This video's audio (:codec) can't play in this browser.", { codec: codecName(detail) ?? detail })
+                        : opened.error.code === 'unsupported_video'
+                          ? __("This video's format (:codec) can't play in this browser.", { codec: codecName(detail) ?? detail })
+                          : opened.error.code === 'no_video'
+                            ? __('This MKV file has no video track.')
+                            : opened.error.code === 'unreadable'
+                              ? __("The server didn't return a playable video file. The provider may be down, or this title's link may be broken.")
+                              : detail,
+                );
+                return;
+            }
+            if (destroyed) {
+                opened.destroy();
+                return;
+            }
+            playback = opened;
+            const audio = codecName(opened.audioCodec);
+            callbacks.onDetails({
+                videoCodec: codecName(opened.videoCodec),
+                audioCodec: audio && opened.audioConverted ? __(':codec to AAC', { codec: audio }) : audio,
+            });
+            callbacks.onReady();
+        },
+        (error: unknown) => callbacks.onError(error instanceof Error ? error.message : String(error)),
+    );
+    return {
+        destroy: () => {
+            destroyed = true;
+            playback?.destroy();
+        },
+    };
 }
 
 function attachNative(video: HTMLVideoElement, url: string, callbacks: Callbacks): Attached {
@@ -144,15 +220,61 @@ function attachHls(video: HTMLVideoElement, url: string, live: boolean, callback
     };
 }
 
+type CustomLoader = NonNullable<NonNullable<Parameters<typeof mpegts.createPlayer>[1]>['customLoader']>;
+
+// DOMException's legacy code for NotSupportedError
+const NOT_SUPPORTED_ERROR_CODE = 9;
+
+/**
+ * MPEG-TS through mpegts.js. When the browser turns a track's codec down (AC-3 audio, usually),
+ * it starts again through the loader that converts the audio to AAC (`mediabunny/live-audio.ts`).
+ */
 function attachMpegTs(video: HTMLVideoElement, url: string, live: boolean, callbacks: Callbacks): Attached {
     if (!mpegts.getFeatureList().mseLivePlayback) {
         return attachNative(video, url, callbacks);
     }
-    callbacks.onDetails({ engine: 'MPEG-TS' });
+    let current: Attached = { destroy: () => {} };
+    let destroyed = false;
+    const start = (customLoader?: CustomLoader) => {
+        current = startMpegTs(video, url, live, callbacks, customLoader, () => {
+            // mpegts.js is still inside the error event it reported this from
+            setTimeout(() => {
+                if (destroyed) return;
+                current.destroy();
+                void import('@/components/player/mediabunny/live-audio').then(
+                    ({ LiveAudioLoader }) => {
+                        if (!destroyed) start(LiveAudioLoader as unknown as CustomLoader);
+                    },
+                    (error: unknown) => callbacks.onError(error instanceof Error ? error.message : String(error)),
+                );
+            });
+        });
+    };
+    start();
+    return {
+        destroy: () => {
+            destroyed = true;
+            current.destroy();
+        },
+    };
+}
+
+function startMpegTs(
+    video: HTMLVideoElement,
+    url: string,
+    live: boolean,
+    callbacks: Callbacks,
+    customLoader: CustomLoader | undefined,
+    convertAudio: () => void,
+): Attached {
+    callbacks.onDetails({ engine: customLoader ? __('MPEG-TS (AC-3 to AAC)') : 'MPEG-TS' });
     const player = mpegts.createPlayer(
         { type: 'mpegts', url, isLive: live, cors: true },
         {
-            enableWorker: true,
+            // The converting loader runs on the page, so the demuxer does too
+            enableWorker: !customLoader,
+            lazyLoad: customLoader ? false : undefined,
+            customLoader,
             enableStashBuffer: live,
             // Latency chasing seeks while mpegts.js still has SourceBuffer work queued, which
             // throws; a floating player doesn't need sub-second latency
@@ -177,7 +299,19 @@ function attachMpegTs(video: HTMLVideoElement, url: string, live: boolean, callb
         });
         callbacks.onReady();
     });
-    player.on(mpegts.Events.ERROR, (_type: string, details: string) => callbacks.onError(`MPEG-TS: ${details || 'Unknown error'}`));
+    player.on(mpegts.Events.ERROR, (_type: string, details: string, info?: { code?: number }) => {
+        // The browser turned a track's codec down. That doesn't say which (Firefox leaves it
+        // out), but AC-3 audio is the usual reason
+        if (details === 'MediaMSEError' && info?.code === NOT_SUPPORTED_ERROR_CODE) {
+            if (!customLoader) {
+                convertAudio();
+                return;
+            }
+            callbacks.onError(__("This browser can't play this channel's format."));
+            return;
+        }
+        callbacks.onError(`MPEG-TS: ${details || 'Unknown error'}`);
+    });
     return {
         destroy: () => {
             try {

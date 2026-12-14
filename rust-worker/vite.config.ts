@@ -2,7 +2,19 @@ import inertia from '@inertiajs/vite';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, lazyPlugins } from 'vite-plus';
+
+// The in-app player's live AC-3 conversion drives the coders the @mediabunny/* extensions register,
+// so they register through a shim that records them (it imports the real Mediabunny itself)
+const mediabunnyCoders = fileURLToPath(new URL('./resources/js/components/player/mediabunny/coders.ts', import.meta.url));
+const mediabunnyCoderShim = {
+    name: 'm3u-mediabunny-coders',
+    enforce: 'pre' as const,
+    resolveId(source: string, importer: string | undefined) {
+        return source === 'mediabunny' && importer?.includes('/node_modules/@mediabunny/') ? mediabunnyCoders : null;
+    },
+};
 
 export default defineConfig(({ isSsrBuild }) => ({
     lint: {
@@ -25,7 +37,10 @@ export default defineConfig(({ isSsrBuild }) => ({
         inertia({ ssr: false }),
         react(),
         tailwindcss(),
+        mediabunnyCoderShim,
     ]),
+    // Pre-bundling skips plugins, so the extensions would miss the coder shim in development
+    optimizeDeps: { exclude: ['@mediabunny/ac3', '@mediabunny/aac-encoder', '@mediabunny/dts', '@mediabunny/truehd'] },
     ssr: isSsrBuild ? { noExternal: true } : undefined,
     server: {
         host: 'localhost',
