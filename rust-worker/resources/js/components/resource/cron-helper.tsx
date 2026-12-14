@@ -81,7 +81,7 @@ export function CronHelper({
                 {__('Helper')}
             </Button>
             <Sheet open={open} onOpenChange={setOpen}>
-                <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+                <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
                     <SheetHeader>
                         <SheetTitle>{__('Cron Schedule Helper')}</SheetTitle>
                         <SheetDescription>

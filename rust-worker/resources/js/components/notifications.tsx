@@ -147,7 +147,7 @@ export function NotificationsBell() {
                 </TooltipTrigger>
                 <TooltipContent>{__('Notifications')}</TooltipContent>
             </Tooltip>
-            <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
+            <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
                 <SheetHeader className="border-b p-4">
                     <SheetTitle>{__('Notifications')}</SheetTitle>
                     <SheetDescription>{unread > 0 ? __(':count unread', { count: unread }) : __("You're all caught up.")}</SheetDescription>

@@ -465,7 +465,7 @@ function ShowSheet({
 
     return (
         <Sheet open={title !== null} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-lg">
+            <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
                 <SheetHeader>
                     <SheetTitle>{title}</SheetTitle>
                     <SheetDescription className="sr-only">{__('Upcoming Airings')}</SheetDescription>

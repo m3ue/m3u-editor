@@ -147,7 +147,7 @@ export function TitleDetailSheet({
 }) {
     return (
         <Sheet open={open} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent className="w-full gap-0 overflow-hidden p-0 sm:max-w-lg">
+            <SheetContent className="w-full gap-0 overflow-hidden p-0 sm:max-w-2xl">
                 <SheetTitle className="sr-only">{detail?.title ?? __('Details')}</SheetTitle>
                 <SheetDescription className="sr-only">{detail?.description ?? ''}</SheetDescription>
                 {loading || !detail ? (

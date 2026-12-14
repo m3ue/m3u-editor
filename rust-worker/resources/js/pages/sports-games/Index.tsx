@@ -281,7 +281,7 @@ function GameSheet({
 
     return (
         <Sheet open={listed !== null} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
+            <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-3xl">
                 <SheetHeader>
                     <SheetTitle>{__('Game')}</SheetTitle>
                     <SheetDescription className="sr-only">{leagueName}</SheetDescription>

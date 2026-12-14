@@ -101,7 +101,7 @@ export function RegexTesterPanel({
         <>
             {trigger}
             <Sheet open={open} onOpenChange={setOpen}>
-                <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+                <SheetContent className="w-full overflow-y-auto sm:max-w-3xl">
                     <SheetHeader>
                         <SheetTitle>{__('Regex Tester')}</SheetTitle>
                         <SheetDescription>
