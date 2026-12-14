@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod aed;
+pub mod aed_ai;
 pub mod artwork;
 pub mod cache;
 pub mod import;

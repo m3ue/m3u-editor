@@ -13,67 +13,7 @@ use crate::http::handlers::ui::resource::{Field, Form, FormSection, FormTab, Met
 use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
-/// `CopilotProvider::options()`.
-const PROVIDERS: [(&str, &str); 13] = [
-    ("openai", "OpenAI"),
-    ("opencode_zen", "OpenCode Zen"),
-    ("opencode_go", "OpenCode Go"),
-    ("anthropic", "Anthropic"),
-    ("gemini", "Google Gemini"),
-    ("mistral", "Mistral"),
-    ("groq", "Groq"),
-    ("deepseek", "DeepSeek"),
-    ("xai", "xAI (Grok)"),
-    ("minimax", "MiniMax"),
-    ("openrouter", "OpenRouter"),
-    ("ollama", "Ollama (Local)"),
-    ("unsloth_studio", "Unsloth Studio (Local)"),
-];
-
-/// `CopilotProvider::defaultModel()`.
-fn default_model(provider: Option<&str>) -> &'static str {
-    match provider {
-        Some("anthropic") => "claude-sonnet-4-6",
-        Some("gemini") => "gemini-2.5-flash",
-        Some("mistral") => "mistral-large-latest",
-        Some("groq") => "llama-3.3-70b-versatile",
-        Some("deepseek") => "deepseek-v4-flash",
-        Some("opencode_go") => "deepseek-v4.1-flash",
-        Some("xai") => "grok-3",
-        Some("minimax") => "MiniMax-M2.7",
-        Some("openrouter") => "openai/gpt-5.4",
-        Some("ollama") => "llama3",
-        Some("unsloth_studio") => "default",
-        _ => "gpt-5.4-mini",
-    }
-}
-
-/// `CopilotProvider::defaultUrl()`.
-fn default_url(provider: Option<&str>) -> &'static str {
-    match provider {
-        Some("ollama") => "http://localhost:11434",
-        Some("unsloth_studio") => "http://localhost:8888/v1",
-        Some("minimax") => "https://api.minimax.io/v1",
-        Some("opencode_zen") => "https://opencode.ai/zen/v1",
-        Some("opencode_go") => "https://opencode.ai/inference/go/openai/v1",
-        _ => "https://api.openai.com/v1",
-    }
-}
-
-/// `CopilotProvider::supportsCustomUrl()`.
-const CUSTOM_URL_PROVIDERS: [&str; 6] = [
-    "openai",
-    "opencode_zen",
-    "opencode_go",
-    "ollama",
-    "minimax",
-    "unsloth_studio",
-];
-
-/// `CopilotProvider::requiresApiKey()`.
-fn requires_api_key(provider: Option<&str>) -> bool {
-    !matches!(provider, Some("ollama" | "unsloth_studio"))
-}
+use crate::ai::{CUSTOM_URL_PROVIDERS, PROVIDERS, default_model, default_url, requires_api_key};
 
 /// The global tools a user may turn on, by their PHP class (as they're saved).
 const GLOBAL_TOOLS: [(&str, &str); 11] = [

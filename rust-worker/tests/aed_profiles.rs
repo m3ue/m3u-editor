@@ -3,6 +3,7 @@
 
 use app::models::User;
 use laravel::db::{self, Values, col};
+use laravel::http::client;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -145,5 +146,102 @@ async fn an_aed_profile_is_created_tested_copied_and_deleted(app: Application) -
         .await
         .assert_redirect_to("/aed-profiles");
     assert!(!db::table("aed_profiles").exists().await?);
+    Ok(())
+}
+
+async fn setting(name: &str, payload: serde_json::Value) -> laravel::Result<()> {
+    db::table("settings")
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", name)
+                    .set("payload", payload),
+            ],
+            ["group", "name"],
+            ["payload"],
+        )
+        .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn ai_suggests_a_profile_from_sample_titles(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", true).await?;
+
+    // Off until the Copilot is on
+    app.get("/aed-profiles/create")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .missing("form.values.ai_language");
+    app.post("/aed-profiles/suggest")
+        .acting_as(&alice)
+        .json(json!({"samples": "PPV 1: A vs B"}))
+        .await
+        .assert_forbidden();
+
+    setting("copilot_enabled", json!(true)).await?;
+    setting("copilot_provider", json!("anthropic")).await?;
+    setting("copilot_api_key", json!("sk-test")).await?;
+    app.get("/aed-profiles/create")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("form.values.ai_language", "English");
+
+    let http = client::fake().with(
+        "https://api.anthropic.com/v1/messages",
+        json!({"content": [{"type": "text", "text": "```json\n{\"title_regex\":\"^PPV \\\\d+:\\\\s*(.+)$\",\"team_delimiter\":\" vs \",\"category\":\"Sport\",\"event_duration_minutes\":\"150\"}\n```"}]}),
+    );
+    let response = app
+        .post("/aed-profiles/suggest")
+        .acting_as(&alice)
+        .from("/aed-profiles/create")
+        .json(json!({"samples": "ESPN\nPPV 1: A vs B\n", "ai_language": "Custom", "ai_custom_language": "Danish"}))
+        .await;
+    response.assert_redirect();
+    let page = app
+        .get("/aed-profiles/create")
+        .acting_as(&alice)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia();
+    page.flash("toast.message", "Suggestions applied")
+        .flash("form_state.title_regex", "^PPV \\d+:\\s*(.+)$")
+        .flash("form_state.team_delimiter", " vs ")
+        .flash("form_state.event_duration_minutes", 150)
+        .flash("form_state.no_event_format", "{channel}");
+    http.assert_sent(|request| {
+        let body: serde_json::Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        request.header("x-api-key") == Some("sk-test")
+            && body["model"] == json!("claude-sonnet-4-6")
+            && body["system"]
+                .as_str()
+                .is_some_and(|system| system.contains("human-facing text in Danish"))
+            && body["messages"][0]["content"]
+                == json!("Target output language: Danish\n\nAnalyse these channel titles:\n\nPPV 1: A vs B")
+    });
+
+    // A provider error is shown, and nothing is filled
+    let _failing = client::fake().with(
+        "https://api.anthropic.com/v1/messages",
+        client::response()
+            .json(json!({"error": {"message": "invalid x-api-key"}}))
+            .status(401),
+    );
+    let response = app
+        .post("/aed-profiles/suggest")
+        .acting_as(&alice)
+        .from("/aed-profiles/create")
+        .json(json!({"samples": "PPV 1: A vs B", "ai_language": "English"}))
+        .await;
+    app.get("/aed-profiles/create")
+        .acting_as(&alice)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "AI generation failed")
+        .flash("toast.description", "The AI provider answered 401: invalid x-api-key");
     Ok(())
 }

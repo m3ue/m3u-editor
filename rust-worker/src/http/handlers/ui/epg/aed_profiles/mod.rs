@@ -31,6 +31,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/aed-profiles/create", form::create);
     route.get("/aed-profiles/test", form::test);
     route.post("/aed-profiles/samples", form::samples);
+    route.post("/aed-profiles/suggest", form::suggest);
     route.get("/aed-profiles/channels", form::channels);
     route.get("/aed-profiles/{record}/edit", form::edit);
     route.put("/aed-profiles/{record}", form::update);
