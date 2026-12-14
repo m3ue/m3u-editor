@@ -237,7 +237,14 @@ export default function Navigation({ title, page, layout, header_actions, hidden
             <PageHeader title={__(title)} actions={<HeaderActions actions={header_actions} />} />
             <div className="grid gap-4 p-4 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6 xl:grid-cols-[12rem_minmax(0,1fr)_16rem]">
                 <SettingsNav current={page} hidden={hidden_pages} />
-                <div className="grid min-w-0 content-start gap-4">
+                <form
+                    data-save-shortcut
+                    className="grid min-w-0 content-start gap-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        save();
+                    }}
+                >
                     <p className="text-sm text-muted-foreground">
                         {__(
                             "Drag the sidebar's sections and pages into the order you want, and switch off those nobody here uses. This applies to everyone. Hidden pages stay reachable from search.",
@@ -340,11 +347,11 @@ export default function Navigation({ title, page, layout, header_actions, hidden
                         <Button type="button" variant="outline" disabled={!dirty || saving} onClick={() => setGroups(saved)}>
                             {__('Discard')}
                         </Button>
-                        <Button type="button" disabled={!dirty || saving} onClick={save}>
+                        <Button type="submit" disabled={!dirty || saving}>
                             {__('Save changes')}
                         </Button>
                     </div>
-                </div>
+                </form>
                 <div className="hidden xl:block">
                     <Preview groups={groups} />
                 </div>

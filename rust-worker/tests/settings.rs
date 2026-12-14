@@ -891,7 +891,8 @@ async fn admins_arrange_the_sidebar_for_everyone(app: Application) -> laravel::R
         .assert_inertia()
         .component("settings/Navigation")
         .equals("layout", Value::Null)
-        .equals("nav_layout", Value::Null);
+        .equals("nav_layout", Value::Null)
+        .equals("content_width", "screen-2xl");
 
     let layout = json!({
         "groups": {"order": ["library", "providers"], "hidden": ["streaming"]},
@@ -910,13 +911,15 @@ async fn admins_arrange_the_sidebar_for_everyone(app: Application) -> laravel::R
     assert_eq!(stored("admin_nav_layout").await?, Some(layout.clone()));
     assert_eq!(stored("admin_nav_active_preset").await?, Some(json!("custom")));
 
-    // Every page shares it, members' too
+    // Every page shares it, members' too, and General's content width
+    setting("content_width", json!("wide"), false).await?;
     app.get("/")
         .acting_as(&member)
         .await
         .assert_inertia()
         .equals("nav_layout.groups.hidden", json!(["streaming"]))
-        .equals("nav_layout.items.library.order", json!(["/series", "/channels"]));
+        .equals("nav_layout.items.library.order", json!(["/series", "/channels"]))
+        .equals("content_width", "wide");
 
     app.post("/settings/navigation/reset")
         .acting_as(&member)

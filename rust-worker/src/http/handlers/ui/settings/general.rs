@@ -30,10 +30,10 @@ const CUSTOM: &str = "__custom__";
 
 /// The page content widths (Filament's `Width` values) and their labels.
 const CONTENT_WIDTHS: &[(&str, &str)] = &[
-    ("screen-md", "Medium"),
-    ("screen-lg", "Large"),
-    ("screen-xl", "XL"),
-    ("screen-2xl", "2XL"),
+    ("screen-lg", "Large (1024px)"),
+    ("screen-xl", "XL (1280px)"),
+    ("screen-2xl", "2XL (1536px)"),
+    ("wide", "Wide (1920px)"),
     ("full", "Full"),
 ];
 
@@ -64,7 +64,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
     let mut values = BTreeMap::new();
     for (name, default) in [
         ("navigation_position", json!("left")),
-        ("content_width", json!("screen-xl")),
+        ("content_width", json!(crate::http::handlers::ui::DEFAULT_CONTENT_WIDTH)),
         ("show_breadcrumbs", json!(true)),
         ("show_queue_indicator", json!(true)),
         ("output_wan_address", json!(false)),
@@ -136,7 +136,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                     vec![
                         Field::select("navigation_position", "Navigation position", options(&[("left", "Left"), ("top", "Top")]))
                             .help("Choose the position of primary navigation"),
-                        Field::select("content_width", "Max width of the page content", options(CONTENT_WIDTHS)),
+                        Field::select("content_width", "Max width of the page content", options(CONTENT_WIDTHS))
+                            .help("How wide every page's content may grow on large screens"),
                         Field::toggle("show_breadcrumbs", "Show breadcrumbs").help("Show breadcrumbs under the page titles"),
                     ],
                 )

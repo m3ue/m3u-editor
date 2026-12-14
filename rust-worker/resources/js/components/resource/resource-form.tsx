@@ -77,17 +77,12 @@ export function ResourceForm({ form }: { form: Form }) {
     const [tab, setTab] = useState(() => tabFromUrl(url, form.tabs));
     const fields = form.tabs.flatMap(tabFields);
     const state = useForm<Record<string, FieldValue>>(
-        Object.fromEntries(
-            fields
-                .filter((field) => !showsOnly.has(field.input.type))
-                .map((field) => [field.name, initialValue(field, form.values)]),
-        ),
+        Object.fromEntries(fields.filter((field) => !showsOnly.has(field.input.type)).map((field) => [field.name, initialValue(field, form.values)])),
     );
     const errors = state.errors as Record<string, string | undefined>;
     const [running, setRunning] = useState<string | null>(null);
     /** A field's error, or the first of its items' (`urls.2`). */
-    const errorFor = (name: string) =>
-        errors[name] ?? Object.entries(errors).find(([key, message]) => key.startsWith(`${name}.`) && message)?.[1];
+    const errorFor = (name: string) => errors[name] ?? Object.entries(errors).find(([key, message]) => key.startsWith(`${name}.`) && message)?.[1];
     const hasErrors = (candidate: FormTab) => tabFields(candidate).some((field) => errorFor(field.name));
 
     const selectTab = (name: string) => {
@@ -103,9 +98,7 @@ export function ResourceForm({ form }: { form: Form }) {
      */
     const runAction = (action: FieldAction, value?: unknown, index?: number) => {
         const sent = payload(fields, state.data);
-        const data: Record<string, unknown> = Object.fromEntries(
-            action.sends.map((name) => [name, sent[name] ?? null]),
-        );
+        const data: Record<string, unknown> = Object.fromEntries(action.sends.map((name) => [name, sent[name] ?? null]));
         if (value !== undefined) {
             data.value = value;
         }
@@ -129,9 +122,7 @@ export function ResourceForm({ form }: { form: Form }) {
     };
 
     /** An action that asks first (`FieldAction::confirm`), while its dialog is open. */
-    const [confirming, setConfirming] = useState<{ action: FieldAction; value?: unknown; index?: number } | null>(
-        null,
-    );
+    const [confirming, setConfirming] = useState<{ action: FieldAction; value?: unknown; index?: number } | null>(null);
     const requestAction = (action: FieldAction, value?: unknown, index?: number) => {
         if (action.confirm) {
             setConfirming({ action, value, index });
@@ -152,9 +143,7 @@ export function ResourceForm({ form }: { form: Form }) {
             preserveScroll: true,
             onError: (failed) => {
                 const errored = form.tabs.filter((candidate) =>
-                    tabFields(candidate).some((field) =>
-                        Object.keys(failed).some((key) => key === field.name || key.startsWith(`${field.name}.`)),
-                    ),
+                    tabFields(candidate).some((field) => Object.keys(failed).some((key) => key === field.name || key.startsWith(`${field.name}.`))),
                 );
                 if (errored.length > 0 && !errored.some((candidate) => candidate.name === tab)) {
                     selectTab(errored[0].name);
@@ -164,7 +153,7 @@ export function ResourceForm({ form }: { form: Form }) {
     };
 
     return (
-        <form onSubmit={submit} className="grid gap-4">
+        <form onSubmit={submit} className="grid gap-4" data-save-shortcut>
             <Tabs value={tab} onValueChange={selectTab}>
                 <TabsList className={cn('h-auto max-w-full flex-wrap self-center', form.tabs.length < 2 && 'hidden')}>
                     {form.tabs.map((candidate) => {
@@ -173,12 +162,7 @@ export function ResourceForm({ form }: { form: Form }) {
                             <TabsTrigger key={candidate.name} value={candidate.name}>
                                 {Icon && <Icon />}
                                 {__(candidate.label)}
-                                {hasErrors(candidate) && (
-                                    <span
-                                        className="size-1.5 rounded-full bg-destructive"
-                                        aria-label={__('Has errors')}
-                                    />
-                                )}
+                                {hasErrors(candidate) && <span className="size-1.5 rounded-full bg-destructive" aria-label={__('Has errors')} />}
                             </TabsTrigger>
                         );
                     })}
@@ -189,17 +173,13 @@ export function ResourceForm({ form }: { form: Form }) {
                             if (!isVisible(section, state.data)) {
                                 return null;
                             }
-                            const visible = section.fields.filter(
-                                (field) => isVisible(field, state.data) && field.input.type !== 'hidden',
-                            );
+                            const visible = section.fields.filter((field) => isVisible(field, state.data) && field.input.type !== 'hidden');
                             return (
                                 <Card key={section.label ?? index}>
                                     {(section.label || section.description) && (
                                         <CardHeader>
                                             {section.label && <CardTitle>{__(section.label)}</CardTitle>}
-                                            {section.description && (
-                                                <CardDescription>{__(section.description)}</CardDescription>
-                                            )}
+                                            {section.description && <CardDescription>{__(section.description)}</CardDescription>}
                                         </CardHeader>
                                     )}
                                     <CardContent>

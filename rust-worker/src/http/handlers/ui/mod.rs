@@ -113,9 +113,14 @@ pub struct Shared {
     must_change_password: bool,
     /// The header shows the queue indicator: to admins, while General's "Show queue indicator" is on.
     queue_indicator: bool,
+    /// How wide pages' content may grow (Settings > General's `content_width`), app-wide.
+    content_width: String,
     /// The sidebar's order and visibility (Settings > Navigation), `null` for the default.
     nav_layout: Option<settings::navigation::NavLayout>,
 }
+
+/// Settings > General's content width when none is saved: wide enough for the tables.
+pub(crate) const DEFAULT_CONTENT_WIDTH: &str = "screen-2xl";
 
 pub struct HandleInertiaRequests;
 
@@ -151,6 +156,10 @@ impl inertia::Middleware for HandleInertiaRequests {
                 (Some(user), Some(settings)) if user.is_admin => settings.bool("show_queue_indicator", true),
                 _ => false,
             },
+            content_width: settings
+                .as_ref()
+                .and_then(|settings| settings.string("content_width"))
+                .unwrap_or_else(|| DEFAULT_CONTENT_WIDTH.to_owned()),
             nav_layout: settings.as_ref().and_then(settings::navigation::NavLayout::stored),
         }
         .into_props())

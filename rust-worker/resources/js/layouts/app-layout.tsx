@@ -1,6 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
 import { VenetianMask } from 'lucide-react';
-import { Fragment, type ReactNode, useEffect, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AppFooter } from '@/components/app-footer';
@@ -20,8 +20,21 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 /** The app shell: the sidebar, a header with the page's title and actions, and its content. */
+/** Settings > General's content width, as a CSS length (`none` for Full). */
+const CONTENT_WIDTHS: Record<string, string> = {
+    'screen-md': '48rem',
+    'screen-lg': '64rem',
+    'screen-xl': '80rem',
+    'screen-2xl': '96rem',
+    wide: '120rem',
+    full: 'none',
+};
+
 export default function AppLayout({ children }: { children: ReactNode }) {
-    const { flash } = usePage();
+    const { flash, props } = usePage();
+    const contentWidth = CONTENT_WIDTHS[props.content_width] ?? CONTENT_WIDTHS['screen-2xl'];
+
+    useSaveShortcut();
 
     useEffect(() => {
         if (flash.toast) {
@@ -42,7 +55,11 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                  * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
                  * pins beside an input near its edge can't widen the page.
                  */}
-                <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto">
+                {/* Every page's content stays within the content width, centered; its header spans the inset */}
+                <SidebarInset
+                    style={{ '--content-width': contentWidth } as CSSProperties}
+                    className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto [&>:not(header)]:mx-auto [&>:not(header)]:w-full [&>:not(header)]:max-w-(--content-width)"
+                >
                     <ImpersonationBanner />
                     {children}
                     <AppFooter />
@@ -52,6 +69,41 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             </SidebarProvider>
         </NotificationsProvider>
     );
+}
+
+/**
+ * Cmd/Ctrl+S saves: the form being typed in, else an open dialog's form, else the page's form
+ * (`data-save-shortcut`, as `ResourceForm` marks its own), the way its submit button would.
+ */
+function useSaveShortcut() {
+    useEffect(() => {
+        const save = (event: KeyboardEvent) => {
+            if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') {
+                return;
+            }
+            event.preventDefault();
+            const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest('form') : null;
+            const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')];
+            const target =
+                focused ??
+                dialogs
+                    .reverse()
+                    .map((dialog) => dialog.querySelector('form'))
+                    .find((form) => form !== null) ??
+                (dialogs.length === 0 ? document.querySelector<HTMLFormElement>('form[data-save-shortcut]') : null);
+            if (!target) {
+                return;
+            }
+            const submitter = target.querySelector<HTMLButtonElement>('button[type="submit"]:not([disabled])');
+            // A form whose submit button is off (saving, or nothing changed) isn't saved again
+            if (target.querySelector('button[type="submit"]') && !submitter) {
+                return;
+            }
+            target.requestSubmit(submitter ?? undefined);
+        };
+        window.addEventListener('keydown', save);
+        return () => window.removeEventListener('keydown', save);
+    }, []);
 }
 
 /** While an admin is signed in as another user: who, and the way back. */

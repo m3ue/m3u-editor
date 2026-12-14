@@ -51,7 +51,7 @@ export default function Dashboard({ stats, attention, editor, tv }: PageProps<'D
         <>
             <Head title={__('Dashboard')} />
             <PageHeader title={__('Dashboard')} />
-            <div className="mx-auto grid w-full max-w-7xl gap-6 p-4 md:p-6">
+            <div className="grid gap-6 p-4 md:p-6">
                 <div className="group/artwork relative isolate overflow-hidden rounded-2xl border bg-[#0c0c11]">
                     <SignalArtwork className="left-1/4" />
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0c0c11] via-[#0c0c11]/50 to-transparent" />
