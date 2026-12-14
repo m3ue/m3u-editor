@@ -74,7 +74,7 @@ EOSQL
 
     # Create extensions
     #
-    # TRGM_THRESHOLD tunes pg_trgm's `%` operator, which SimilaritySearchService
+    # TRGM_THRESHOLD tunes pg_trgm's `%` operator, which EPG mapping
     # uses to widen the EPG candidate pool to typo/transliteration matches with
     # no shared literal substring. Setting it here via ALTER DATABASE (as the
     # postgres superuser, before PG_USER's ownership even matters) is what
@@ -96,10 +96,6 @@ fi
 # we can now run any necessary application-level initialization tasks.
 # NOTE: If using an external database, we assume it is already configured correctly and ready to accept connections by the time this script runs.
 
-# Note: start-container already removes bootstrap/cache/*.php and runs `php artisan optimize`
-# with the correct runtime env (DB_CONNECTION, APP_KEY, etc.) before supervisord starts.
-# No cache clearing is needed here — by the time db-init runs, the caches are already correct.
-
 # Build or update the schema (the worker's migrations: the squashed editor schema, then the
 # migrations since), then move an old SQLite install's data in if requested
 echo "[db-init] Running migrations..."
@@ -110,7 +106,6 @@ if [ "${SQLITE_MIGRATE:-false}" = "true" ] && [ "${DB_CONNECTION:-sqlite}" = "pg
     /bin/bash /var/www/html/docker/8.4/migrate-sqlite-to-postgres.sh
     echo "[db-init] SQLite import complete."
 fi
-/usr/bin/php /var/www/html/artisan migrate --database=jobs --force
 
 # pg_upgrade (pg-cluster.sh) copies data but not planner statistics; rebuild
 # them now rather than leaving the new cluster to guess query plans until
@@ -125,7 +120,7 @@ fi
 # Build the EPG candidate-recall trigram indexes now that migrations have
 # created epg_channels (can't do this earlier - the table doesn't exist yet
 # on a fresh install). Embedded Postgres only - an external database is the
-# admin's responsibility per the note above, and SimilaritySearchService
+# admin's responsibility per the note above, and EPG mapping
 # detects pg_trgm at runtime, so it degrades to its pre-trigram LIKE-only
 # candidate search if these were never created.
 #
@@ -150,21 +145,13 @@ fi
 
 # Reset any stale sync processes left over from a previous run
 echo "[db-init] Resetting sync process..."
-/usr/bin/php /var/www/html/artisan app:reset-sync-process
+/bin/sh /var/www/html/docker/8.4/rust-worker.sh app:reset-sync-process
 echo "[db-init] Sync process reset."
 
 # Cleanup any stale files (Playlist imports, EPG uploads and cache, etc.)
 echo "[db-init] Cleaning up any stale files..."
-php artisan app:cleanup-stale-files --force
+/bin/sh /var/www/html/docker/8.4/rust-worker.sh app:cleanup-stale-files --force
 echo "[db-init] Stale file cleanup complete."
 
-# Discover and auto-trust official plugins bundled in this image
-echo "[db-init] Syncing official plugins..."
-/usr/bin/php /var/www/html/artisan plugins:sync-official
-echo "[db-init] Official plugins synced."
-
-# Rebuild application caches with runtime env vars (DB_CONNECTION, APP_KEY, etc.).
-# Must run AFTER all migrations so route:cache can boot the fully-migrated app.
-echo "[db-init] Rebuilding application caches..."
-/usr/bin/php /var/www/html/artisan optimize --quiet 2>/dev/null || true
-echo "[db-init] Application caches rebuilt."
+# Check for a newer release (the dashboard and Release Logs show it)
+/bin/sh /var/www/html/docker/8.4/rust-worker.sh app:update-check || true

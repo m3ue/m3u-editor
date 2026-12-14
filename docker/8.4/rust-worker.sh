@@ -1,19 +1,18 @@
 #!/bin/sh
-# Runs the Rust worker's binary (rust-worker/) with only the variables it reads: `horizon` (the
-# Rust queue's master and its workers), `reverb:start` (the websocket server), `serve` (the
-# public routes that have moved from PHP) and `network:broadcast` (the network broadcast daemon). Laravel for Rust also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more,
-# but expects different values than the PHP app does (postgres vs pgsql, memory vs array), so the
-# container's environment must not leak into it. Its config (rust-worker/src/config/) maps the
-# editor's DB_* and REDIS_* variables itself.
+# Runs the app's binary (rust-worker/) with only the variables it reads: `serve` (the HTTP
+# server), `horizon` (the queue's master and its workers), `reverb:start` (the websocket
+# server), `schedule:work`, `network:broadcast` (the network broadcast daemon) and the app's
+# commands. The container's environment holds more than the app's settings (supervisord's,
+# m3u-proxy's, Postgres'), so it doesn't leak in. Its config (rust-worker/src/config/) maps the
+# DB_* and REDIS_* variables itself.
 #
-# A switch set to an empty string is false to PHP's env(), but unset to Laravel for Rust, so the
-# empty ones are passed as false.
+# A switch set to an empty string is passed as false, rather than as unset.
 #
 # RUST_WORKER_BIN and RUST_WORKER_DIR are only for running this script outside the image.
 
 worker_dir="${RUST_WORKER_DIR:-/opt/m3ue-worker}"
 
-# Laravel for Rust reads .env from its working directory; this one has none
+# The app reads .env from its working directory; this one has none
 mkdir -p "${worker_dir}"
 cd "${worker_dir}" || exit 1
 

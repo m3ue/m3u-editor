@@ -93,7 +93,9 @@ pub fn configure() -> ApplicationBuilder {
             });
         })
         .with_routing(|routing, _| {
+            // The container's health check (Docker's HEALTHCHECK, compose healthchecks)
             routing
+                .health("/up")
                 .routes(crate::http::routes)
                 .web(crate::http::handlers::ui::routes)
                 .channels(crate::http::channels::routes);

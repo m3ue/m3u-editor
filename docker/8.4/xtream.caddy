@@ -1,0 +1,13 @@
+# The Xtream API alone on XTREAM_PORT (XTREAM_ONLY_ENABLED=true): the Xtream routes, the
+# playlists, EPGs and streams they link to, and their artwork, passed to the app's port.
+# Anything else is 404. start-container copies this into /etc/caddy when it's enabled.
+:{$XTREAM_PORT:36401} {
+	@xtream path_regexp `^/(?:player_api\.php|xmltv\.php|get\.php|placeholder\.png|episode-placeholder\.png|vod-series-poster-placeholder\.png|logo-proxy/[A-Za-z0-9_=-]+(?:/[^/]+)?|logo-repository(?:/.*)?|s/[A-Za-z0-9-]+.*|[^/]+/epg\.xml(?:\.gz)?|epgs/[^/]+/epg\.xml|networks?/[^/]+/(?:epg\.xml(?:\.gz)?|playlist\.m3u)|media-integration/[^/]+/networks/(?:epg\.xml|playlist\.m3u)|[^/]+/[A-Za-z0-9_-]+\.m3u8?|[^/]+/hdhr.*|network/[^/]+/(?:stream\.(?:ts|mp4|mkv|avi|webm|mov)|now-playing|live\.m3u8|live[0-9]+\.ts)|(?:live|movie|series)/[^/]+/[^/]+/[A-Za-z0-9_.-]+|timeshift/[^/]+/[^/]+/[^/]+/[^/]+/[A-Za-z0-9_.-]+|schedules-direct/[A-Za-z0-9_-]+/image/[A-Za-z0-9_-]+|media-server/[^/]+/image/[^/]+(?:/[^/]+)?|media-server/[^/]+/stream/[^/]+\.[a-z0-9]+|(?:local|webdav)-media/[^/]+/stream/[^/]+|shared/stream/.*|m3u-proxy/stream/[A-Za-z0-9 -]+|m3u-proxy/hls/[A-Za-z0-9 -]+/(?:playlist\.m3u8|segment)|[^/]+/[^/]+/[A-Za-z0-9_.-]+)$`
+	route {
+		reverse_proxy @xtream 127.0.0.1:{$APP_PORT:36400} {
+			flush_interval -1
+			header_up X-Xtream-Request true
+		}
+		respond 404
+	}
+}

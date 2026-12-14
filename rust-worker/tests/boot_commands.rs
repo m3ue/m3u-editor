@@ -1,5 +1,6 @@
-//! The commands the container runs at boot: `app:reset-sync-process` (the syncs a restart
-//! left stuck) and `app:cleanup-stale-files` (the files of deleted playlists and EPGs).
+//! What the container relies on at boot: `app:reset-sync-process` (the syncs a restart left
+//! stuck), `app:cleanup-stale-files` (the files of deleted playlists and EPGs), and the health
+//! check its HEALTHCHECK probes.
 
 use app::jobs::ProcessEpgImport;
 use app::support::storage;
@@ -125,4 +126,9 @@ async fn finds_the_files_of_deleted_playlists_and_epgs(app: Application) -> lara
     std::fs::remove_dir_all(base.join(&stale))?;
     std::fs::remove_file(base.join("upload-kept.xml"))?;
     Ok(())
+}
+
+#[laravel::test]
+async fn answers_the_health_check(app: Application) {
+    app.get("/up").await.assert_ok();
 }

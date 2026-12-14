@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Runs the Rust app (rust-worker/) for local development, as docker/8.4/rust-worker.sh runs it in
-# the container: with only the variables it reads, taken from the editor's .env. Laravel for Rust
-# also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more, but expects different values
-# than PHP does, so the editor's .env must not leak into it.
+# Runs the app (rust-worker/) for local development, as docker/8.4/rust-worker.sh runs it in the
+# container: with only the variables it reads, taken from the editor's .env, so anything else
+# in that file (or your shell) can't change its settings.
 #
 #   tools/dev-rust.sh serve --host 127.0.0.1 --port 36402
 #   tools/dev-rust.sh horizon
+#   tools/dev-rust.sh schedule:work
 #   tools/dev-rust.sh reverb:start --host=127.0.0.1 --port=6005
 #
 # RUST_WORKER_BIN picks the binary (default: the fastdev build).

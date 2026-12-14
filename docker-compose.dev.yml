@@ -14,7 +14,6 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        INSTALL_DEV_DEPENDENCIES: "false"
         INSTALL_CLAMAV: ${INSTALL_CLAMAV:-false}
     container_name: m3u-editor-dev
     environment:
@@ -81,43 +80,6 @@ services:
       retries: 5
       start_period: 120s  # Longer start period for first-run setup
 
-  m3u-editor-dev-test:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        INSTALL_DEV_DEPENDENCIES: "true"
-    container_name: m3u-editor-dev-test
-    entrypoint: ["/usr/local/bin/run-tests"]
-    environment:
-      - APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-      - APP_ENV=testing
-      - BROADCAST_CONNECTION=log
-      - DB_CONNECTION=sqlite_testing
-      - DB_DATABASE=":memory:"
-      - CACHE_STORE=array
-      - CACHE_DRIVER=array
-      - MAIL_MAILER=array
-      - PULSE_ENABLED=false
-      - QUEUE_CONNECTION=sync
-      - PLUGIN_SCAN_DRIVER=fake
-      - REDIS_ENABLED=false
-      - REDIS_HOST=127.0.0.1
-      - REDIS_PASSWORD=
-      - REDIS_SERVER_PORT=36790
-      - REVERB_APP_ID=test
-      - REVERB_APP_KEY=test
-      - REVERB_APP_SECRET=test
-      - SESSION_DRIVER=array
-      - SESSION_CONNECTION=
-      - TELESCOPE_ENABLED=false
-    volumes:
-      - ./tests:/var/www/html/tests:ro
-      - ./stubs:/var/www/html/stubs:ro
-      - ./Pest.php:/var/www/html/Pest.php:ro
-      - ./phpunit.xml:/var/www/html/phpunit.xml:ro
-    profiles:
-      - test
 volumes:
   pgdata_dev:
     driver: local
