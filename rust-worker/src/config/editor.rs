@@ -161,11 +161,6 @@ pub struct Editor {
     #[env("PG_CLIENT_VERSION")]
     pub pg_client_version: Option<String>,
 
-    /// The PHP binary the editor's `artisan` runs with (maintenance mode and migrations around a
-    /// backup restore). `php` on the `PATH` unless set.
-    #[env("PHP_BINARY")]
-    pub php_binary: Option<String>,
-
     /// `env('PUSH_RELAY_URL', 'https://push-relay.sparkison.dev')`: the relay TV notifications
     /// are pushed to devices through.
     #[env("PUSH_RELAY_URL")]
@@ -334,10 +329,6 @@ pub struct Editor {
     /// source may use, over the `allowed_urls` setting.
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
     pub allowed_playlist_domains: Option<String>,
-
-    /// `env('NGINX_ENABLED', true)`: whether the container runs its own nginx.
-    #[env("NGINX_ENABLED")]
-    pub nginx_enabled: Option<String>,
 
     /// `env('NETWORK_BROADCAST_ENABLED', false)`: whether the network broadcast worker runs.
     #[env("NETWORK_BROADCAST_ENABLED")]
@@ -705,11 +696,6 @@ impl Editor {
             || crate::support::version::base_path().join("storage/logs"),
             std::path::PathBuf::from,
         )
-    }
-
-    /// `config('app.nginx_enabled')`: on unless set false.
-    pub fn nginx_enabled(&self) -> bool {
-        Self::env_value(self.nginx_enabled.as_deref()).is_none_or(crate::xtream::features::php_env_truthy)
     }
 
     /// `config('app.network_broadcast_enabled')`: off unless set true.

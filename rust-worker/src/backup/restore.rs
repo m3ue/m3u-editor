@@ -1,7 +1,6 @@
 //! `RestoreBackup`, over wnx/laravel-backup-restore's `backup:restore --reset`: the archive's
 //! database dumps checked, the database emptied, and the dumps imported with `psql` (or
-//! `pg_restore` for a custom-format dump), with the editor in maintenance mode and migrated
-//! after. The uploaded playlist and EPG files in an archive are never restored.
+//! `pg_restore` for a custom-format dump), migrated after. The uploaded playlist and EPG files in an archive are never restored.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,12 +16,11 @@ use crate::notifications::Notification;
 const BYTES_TO_INSPECT: usize = 1_048_576;
 
 /// `RestoreBackup::handle()`: restore the archive at `path` on the `local` disk. The admin hears
-/// how it went; a failure is reported, never returned, and the editor always comes back up.
+/// how it went; a failure is reported, never returned.
 pub async fn restore(path: &str) -> laravel::Result<()> {
     let outcome = async {
         // Flush the jobs table
         laravel::db::table("jobs").delete().await?;
-        artisan(&["down", "--refresh=15"]).await?;
         restore_archive(path).await?;
         // If restoring from an older version of the app, make sure we run migrations
         migrate().await?;
@@ -32,10 +30,7 @@ pub async fn restore(path: &str) -> laravel::Result<()> {
     }
     .await;
 
-    let notified = notify(path, outcome).await;
-    // Bring the app back up
-    let up = artisan(&["up"]).await;
-    notified.and(up)
+    notify(path, outcome).await
 }
 
 async fn notify(path: &str, outcome: laravel::Result<()>) -> laravel::Result<()> {
@@ -56,32 +51,6 @@ async fn notify(path: &str, outcome: laravel::Result<()>) -> laravel::Result<()>
     };
     if let Some(admin) = super::admin().await? {
         notification.title(title).body(message).send_to(admin).await?;
-    }
-    Ok(())
-}
-
-/// `php artisan ...` in the editor: maintenance mode and migrations are still the PHP app's.
-async fn artisan(arguments: &[&str]) -> laravel::Result<()> {
-    let editor = super::storage_path()
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let php = crate::config::editor()
-        .php_binary
-        .filter(|binary| !binary.is_empty())
-        .unwrap_or_else(|| "php".into());
-    let mut command = vec![php, "artisan".to_owned()];
-    command.extend(arguments.iter().map(|argument| (*argument).to_owned()));
-    command.push("--no-interaction".into());
-    let result = Process::new(command).path(editor).forever().run().await?;
-    if result.failed() {
-        let output = format!("{}{}", result.output(), result.error_output());
-        return Err(laravel::Error::msg(format!(
-            "artisan {} exited with code {}: {}",
-            arguments[0],
-            result.exit_code().unwrap_or(-1),
-            super::create::limit(output.trim(), 500),
-        )));
     }
     Ok(())
 }

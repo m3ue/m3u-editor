@@ -1238,7 +1238,6 @@ async fn an_invalidated_import_fails_its_run_and_skips_the_resyncs(_app: Applica
 async fn the_provider_epg_is_created_once_per_playlist(_app: Application) -> laravel::Result<()> {
     let _queue = queue::fake();
     let _broadcast = broadcast::fake();
-    let _callbacks = app::support::callbacks::fake();
     let fixture = fixture().await?;
     let provider = |url: &str| {
         fixture.playlist(Values::new().set("xtream", true).set(

@@ -19,7 +19,6 @@ use laravel_fortify::{
 };
 use laravel_rust_wayfinder::Page;
 
-use crate::http::handlers::ui::dashboard;
 use crate::http::handlers::ui::resource::toast;
 use crate::models::User;
 
@@ -278,20 +277,6 @@ impl UpdatesUserPasswords<User> for UpdatePassword {
 /// Whether the user's password is the editor's to change.
 pub fn manages_password(user: &User) -> bool {
     user.oidc_id.is_none() && !crate::config::auto_login()
-}
-
-/// Signs in the user the panel handed over (`UiHandoffController::toUi()`), then goes on to the
-/// page they wanted.
-pub async fn from_panel(auth: Auth<User>, Params(token): Params<String>) -> laravel::Result<Redirect> {
-    let user_id = crate::support::php_cache::pull(&format!("ui-handoff-in:{token}"))
-        .await
-        .map(|value| crate::support::json::int(&value));
-    if let Some(user_id) = user_id
-        && let Some(user) = User::query().find(user_id).await?
-    {
-        auth.login(&user).await?;
-    }
-    Ok(Redirect::intended(dashboard::show, ()))
 }
 
 /// `DashboardMiddleware`: with `REDIRECT_GUEST_TO_LOGIN` off, a guest is sent to `/not-found`

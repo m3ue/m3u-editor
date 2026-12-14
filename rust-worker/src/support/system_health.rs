@@ -27,16 +27,14 @@ const LOW_DISK_THRESHOLD_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 const EMBEDDED_POSTGRES_STATUS_PATH: &str = "/var/lib/postgresql/data/.m3ue-postgres-status.json";
 
 /// `PROCESS_PATTERNS`: the container's supervisord processes, matched against each
-/// `/proc/<pid>/cmdline` (nginx, php-fpm and postgres rewrite their titles).
+/// `/proc/<pid>/cmdline` (postgres rewrites its title).
 const PROCESS_PATTERNS: &[(&str, &str)] = &[
     ("supervisord", r"(^|/)supervisord(\s|$)"),
-    ("nginx", r"^nginx: master|(^|/)nginx\s"),
-    ("php_fpm", r"^php-fpm"),
-    ("queue", r"artisan horizon"),
-    ("rust_queue", r"m3ue-worker horizon(\s|$)"),
-    ("rust_http", r"m3ue-worker serve(\s|$)"),
-    ("websocket", r"(artisan|m3ue-worker) reverb:start"),
-    ("scheduler", r"(^|/)crond(\s|$)"),
+    ("web_server", r"(^|/)caddy run(\s|$)"),
+    ("queue", r"m3ue-worker horizon(\s|$)"),
+    ("http", r"m3ue-worker serve(\s|$)"),
+    ("websocket", r"m3ue-worker reverb:start"),
+    ("scheduler", r"m3ue-worker schedule:work(\s|$)"),
     ("postgresql", r"^(\S*/)?postgres(\s|:|$)"),
     ("redis", r"(^|/)redis-server(\s|$)"),
     ("m3u_proxy", r"m3u-proxy/main\.py"),
@@ -284,7 +282,7 @@ fn is_executable(path: &str) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
-/// `binaryVersion()`: some binaries (nginx -v) print their version to stderr.
+/// `binaryVersion()`: a binary's version, from its output (stdout, then stderr).
 async fn binary_version(path: &str, pattern: &str, flag: &str) -> Option<String> {
     if !is_executable(path) {
         return None;
@@ -349,11 +347,7 @@ async fn os_info() -> Value {
         })
     });
     let editor = crate::config::editor();
-    let nginx = if editor.nginx_enabled() {
-        binary_version("/usr/sbin/nginx", r"nginx version: nginx/(\S+)", "-v").await
-    } else {
-        None
-    };
+    let caddy = binary_version("/usr/sbin/caddy", r"v?(\d+\.\d+\.\d+\S*)", "version").await;
     json!({
         "name": pretty.or_else(|| match (&system, &kernel) {
             (Some(system), Some(kernel)) => Some(format!("{system} {kernel}")),
@@ -373,7 +367,7 @@ async fn os_info() -> Value {
         "uptime_seconds": uptime,
         "disk_free": disk_free(&version::base_path()).await,
         "ffmpeg_version": binary_version(&editor.dvr_ffmpeg_path(), r"ffmpeg version (\S+)", "-version").await,
-        "nginx_version": nginx,
+        "caddy_version": caddy,
         "comskip": is_executable(&editor.comskip_path()),
     })
 }
@@ -830,11 +824,9 @@ fn services() -> Value {
         "embedded"
     };
     let placements = [
-        ("nginx", if editor.nginx_enabled() { "embedded" } else { "external" }),
-        ("php_fpm", "embedded"),
+        ("web_server", "embedded"),
         ("queue", "embedded"),
-        ("rust_queue", "embedded"),
-        ("rust_http", "embedded"),
+        ("http", "embedded"),
         ("websocket", "embedded"),
         ("scheduler", "embedded"),
         ("postgresql", placement(&database_host)),

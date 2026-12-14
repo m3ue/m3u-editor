@@ -35,7 +35,6 @@ use crate::models::User;
 /// The UI's routes, in the `web` group (session, CSRF, Inertia). Each domain module registers its
 /// own pages' routes.
 pub fn routes(route: &mut Router) {
-    route.get("/handoff/{token}", account::auth::from_panel);
     route.get("/auth/oidc/redirect", account::oidc::redirect);
     route.get("/auth/oidc/callback", account::oidc::callback);
     // The EPG viewer's playlist guide, for the session that may make it playable
@@ -174,7 +173,9 @@ impl inertia::Middleware for HandleInertiaRequests {
                 .filter(|value| crate::support::json::truthy(value))
                 .map_or(0, crate::support::json::int)
                 .max(0),
-            wan_address: settings.as_ref().is_some_and(|settings| settings.bool("output_wan_address", false)),
+            wan_address: settings
+                .as_ref()
+                .is_some_and(|settings| settings.bool("output_wan_address", false)),
             content_width: settings
                 .as_ref()
                 .and_then(|settings| settings.string("content_width"))

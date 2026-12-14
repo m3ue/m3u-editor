@@ -3,11 +3,10 @@
 //! attribute copy's finish (`PlaylistAttributesCopied`), and an ad-hoc media source rebuild's
 //! STRM refresh (`MediaSourcesMatched`).
 
-use app::jobs::{CopyAttributesToPlaylist, FindAndReplace, SyncSeriesStrm, SyncVodStrm};
+use app::jobs::{CopyAttributesToPlaylist, FindAndReplace, MatchPlaylistMediaSources, SyncSeriesStrm, SyncVodStrm};
 use app::playlist::copy_attributes::{Migration, Options as CopyOptions, Pair};
 use app::playlist::find_replace::{Options, Scope};
 use app::playlist::follow_ups;
-use app::support::callbacks;
 use laravel::db::{self, Values, col};
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -89,14 +88,15 @@ fn group_find_replace(user_id: i64, find: &str, use_regex: bool, context: Value)
     }
 }
 
-// The editor callbacks fake is process wide, so only this test records with it
 #[laravel::test]
 async fn notifies_and_resumes_a_find_and_replace_chain(_app: Application) -> laravel::Result<()> {
-    let editor = callbacks::fake();
     let user_id = user().await?;
-    let context = |notify: bool, chain: Value| json!({"job": "App\\Jobs\\GroupFindAndReplace", "user_id": user_id, "notify": notify, "chain": chain});
+    let playlist_id = playlist(user_id, "Chained", Values::new()).await?;
+    let context = |notify: bool, then: Value| json!({"job": "App\\Jobs\\GroupFindAndReplace", "user_id": user_id, "notify": notify, "then": then});
+    let steps = json!([{"step": "match_sources", "playlist_id": playlist_id}]);
 
-    group_find_replace(user_id, "x", false, context(true, json!("chain-state")))
+    let queue = queue::fake().except::<FindAndReplace>();
+    group_find_replace(user_id, "x", false, context(true, steps.clone()))
         .dispatch_sync()
         .await?;
     let sent = notifications(user_id).await?;
@@ -108,30 +108,24 @@ async fn notifies_and_resumes_a_find_and_replace_chain(_app: Application) -> lar
             && body.ends_with(" seconds and updated 0 groups."),
         "{body}"
     );
-    assert_eq!(
-        editor.take(),
-        [(
-            "App\\Jobs\\RustWorker\\PanelJobRequested@handle".to_owned(),
-            json!({"job": "resume_chain", "data": {"chain": "chain-state"}}),
-        )]
-    );
+    // The step it was handed starts once it ends
+    assert_eq!(queue.pushed::<MatchPlaylistMediaSources>().len(), 1);
 
-    // A silent run outside a chain: nothing to send or resume
+    // A silent run handed nothing: nothing to send or start
+    let queue = queue::fake().except::<FindAndReplace>();
     group_find_replace(user_id, "x", false, context(false, Value::Null))
         .dispatch_sync()
         .await?;
     assert_eq!(notifications(user_id).await?.len(), 1);
-    assert!(editor.take().is_empty());
+    assert!(queue.pushed::<MatchPlaylistMediaSources>().is_empty());
 
-    // A failed run runs the chain's catch callbacks and notifies nothing
-    group_find_replace(user_id, "(", true, context(true, json!("chain-state")))
+    // A failed run drops the steps after it and notifies nothing
+    let queue = queue::fake().except::<FindAndReplace>();
+    group_find_replace(user_id, "(", true, context(true, steps))
         .dispatch_sync()
         .await?;
     assert_eq!(notifications(user_id).await?.len(), 1);
-    let pushed = editor.take();
-    assert_eq!(pushed.len(), 1);
-    assert_eq!(pushed[0].1["job"], json!("fail_chain"));
-    assert_eq!(pushed[0].1["data"]["chain"], json!("chain-state"));
+    assert!(queue.pushed::<MatchPlaylistMediaSources>().is_empty());
     Ok(())
 }
 

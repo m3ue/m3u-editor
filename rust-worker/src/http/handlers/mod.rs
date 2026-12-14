@@ -17,7 +17,6 @@ mod media_proxy;
 mod network;
 mod network_hls;
 mod network_playlist;
-pub(crate) mod panel;
 mod playlist;
 mod proxy_callback;
 mod sanctum_api;
@@ -48,7 +47,6 @@ pub fn routes(router: &mut Router) {
     network_hls::routes(router);
     network_playlist::routes(router);
     shortcuts::routes(router);
-    panel::routes(router);
     playlist::routes(router);
     proxy_callback::routes(router);
     sanctum_api::routes(router);

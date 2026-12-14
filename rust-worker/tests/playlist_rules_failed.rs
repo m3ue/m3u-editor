@@ -1,11 +1,9 @@
 //! A playlist's saved rules failing: a pipeline run is failed as its phase chain's `->catch()`
-//! fails it, and a run queued outside the pipeline has the editor run its PHP chain's catch
-//! callbacks (`fail_chain`), or nothing when the job wasn't part of a chain. The pipeline run
-//! never reaches the editor, so only the chain test records its callbacks.
+//! fails it, and a run queued outside the pipeline drops the steps it was handed.
 
+use app::jobs::MatchPlaylistMediaSources;
 use app::jobs::RunFindReplaceRules;
 use app::playlist::rules::SortRule;
-use app::support::callbacks;
 use laravel::db::{self, Values};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -93,31 +91,18 @@ async fn fails_the_pipeline_run(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-// The editor callbacks fake is process wide, so only this test records with it
 #[laravel::test]
-async fn hands_the_chain_back_to_fail_outside_the_pipeline(_app: Application) -> laravel::Result<()> {
-    let editor = callbacks::fake();
+async fn drops_the_steps_after_it_outside_the_pipeline(_app: Application) -> laravel::Result<()> {
     let (user_id, playlist_id) = playlist().await?;
+    let queue = laravel::queue::fake().except::<RunFindReplaceRules>();
 
     failing_rules(
         playlist_id,
         user_id,
-        json!({"sync_run_id": null, "chain": "chain-state"}),
+        json!({"sync_run_id": null, "then": [{"step": "match_sources", "playlist_id": playlist_id}]}),
     )
     .dispatch_sync()
     .await?;
-    assert_eq!(
-        editor.take(),
-        [(
-            "App\\Jobs\\RustWorker\\PanelJobRequested@handle".to_owned(),
-            json!({"job": "fail_chain", "data": {"chain": "chain-state", "message": UNSUPPORTED}}),
-        )]
-    );
-
-    // A job queued on its own: nothing for the editor to run
-    failing_rules(playlist_id, user_id, json!({"sync_run_id": null, "chain": null}))
-        .dispatch_sync()
-        .await?;
-    assert!(editor.take().is_empty());
+    assert!(queue.pushed::<MatchPlaylistMediaSources>().is_empty());
     Ok(())
 }

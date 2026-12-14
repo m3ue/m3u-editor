@@ -192,13 +192,11 @@ fn sections(report: &Value) -> Vec<HealthSection> {
         ));
     } else {
         for (key, label) in [
-            ("nginx", "NGINX"),
-            ("php_fpm", "PHP-FPM"),
+            ("web_server", "Web server (Caddy)"),
             ("queue", "Queue worker (Horizon)"),
-            ("rust_queue", "Rust queue worker"),
-            ("rust_http", "Rust HTTP server"),
+            ("http", "HTTP server"),
             ("websocket", "Websockets (Reverb)"),
-            ("scheduler", "Scheduler (cron)"),
+            ("scheduler", "Scheduler"),
             ("postgresql", "PostgreSQL"),
             ("redis", "Redis"),
             ("m3u_proxy", "M3U Proxy"),
@@ -344,7 +342,7 @@ fn sections(report: &Value) -> Vec<HealthSection> {
                         .map_or_else(|| lang::get("Unknown"), uptime),
                 ),
                 entry(report, "os.ffmpeg_version", "FFmpeg"),
-                entry(report, "os.nginx_version", "NGINX"),
+                entry(report, "os.caddy_version", "Caddy"),
                 toggle(
                     report,
                     "os.comskip",

@@ -45,23 +45,6 @@ pub(crate) fn php_text(status: u16, body: &str) -> Response {
     response
 }
 
-/// Hands the request back to the editor: the container's nginx answers an `X-Accel-Redirect`
-/// to its internal `/@php` location by running PHP for the same request (same URI, headers
-/// and query), so the client gets the editor's own response.
-pub(crate) fn editor(request: &Request) -> Response {
-    let target = match request.uri().query() {
-        Some(query) if !query.is_empty() => format!("/@php?{query}"),
-        _ => "/@php".to_owned(),
-    };
-    let mut response = Response::new("");
-    if let Ok(value) = HeaderValue::from_str(&target) {
-        response
-            .headers_mut()
-            .insert(header::HeaderName::from_static("x-accel-redirect"), value);
-    }
-    response
-}
-
 /// `redirect($url)` / `Redirect::to($url)`: Symfony's `RedirectResponse` (a 302 with its HTML
 /// body), optionally cacheable by the client (`setPrivate()->setMaxAge()`).
 pub(crate) fn redirect(url: &str, private_max_age: Option<u32>) -> Response {

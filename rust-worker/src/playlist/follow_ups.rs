@@ -3,7 +3,7 @@
 //! `RunPlaylistFindReplaceRules`, `SyncVodStrmFiles`, `SyncSeriesStrmFiles` and
 //! `MatchMediaServerSources` did. A step whose run ends later (the TMDB lookup, the find &
 //! replace rules) carries the steps after it in its context (`then`), and its run starts them
-//! once it ends ([`crate::support::callbacks::resume_chain`]); a failed run drops them, as a
+//! once it ends ([`resume`]); a failed run drops them, as a
 //! failed chain does.
 
 use laravel::db::{self, col};
@@ -86,6 +86,16 @@ pub struct StrmScope {
     pub user_id: Option<i64>,
     #[serde(default = "yes")]
     pub notify: bool,
+}
+
+/// The steps a run was handed (its context's `then`), started once it ends. Nothing to do
+/// when it was handed none.
+pub async fn resume(context: &Value) -> laravel::Result<()> {
+    let steps = from_context(context);
+    if steps.is_empty() {
+        return Ok(());
+    }
+    Box::pin(run(steps)).await
 }
 
 /// Runs the steps in order, up to one whose run ends later, which is handed the rest.

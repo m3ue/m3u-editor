@@ -3,12 +3,12 @@ use serde_json::Value;
 
 use crate::notifications::{Notification, existing_user};
 use crate::playlist::find_replace::{self, Counts, Options};
+use crate::support::app_time;
 use crate::support::numbers::float_to_string;
-use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's Find & Replace jobs (and their resets) in place of their work: runs
-/// it, sends the job's notification, then resumes the chain the job was part of. A failed run
-/// runs the chain's catch callbacks instead, as the failed PHP job would.
+/// it, sends the job's notification, then starts the steps it was handed. A failed run drops
+/// them, as a failed chain does.
 #[derive(Queueable)]
 pub struct FindAndReplace {
     pub options: Options,
@@ -52,14 +52,14 @@ async fn completed(counts: &Counts, context: &Value) -> laravel::Result<()> {
             notice.send(user_id, counts).await?;
         }
     }
-    callbacks::resume_chain(context).await
+    crate::playlist::follow_ups::resume(context).await
 }
 
 /// `FindReplaceRun::failed()`.
 async fn failed(message: &str, context: &Value) -> laravel::Result<()> {
     let job = context.get("job").and_then(Value::as_str).unwrap_or_default();
     tracing::error!("Rust worker {job} run failed: {message}");
-    callbacks::fail_chain(context, message).await
+    Ok(())
 }
 
 /// A Find & Replace job's `notifyCompleted()`: a toast and a database notification, each with

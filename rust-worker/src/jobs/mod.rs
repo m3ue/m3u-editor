@@ -110,7 +110,7 @@ pub use run_playlist_rules::{
 };
 pub use series_metadata::FetchSeriesMetadata;
 pub use sports_refresh::RefreshSportsAedProfile;
-pub use sync_pipeline::{CompleteSyncPhase, RequestEditorJob, StartSyncRun, SyncCompleted};
+pub use sync_pipeline::{CompleteSyncPhase, StartSyncRun, SyncCompleted};
 pub use sync_strm::{SyncSeriesStrm, SyncVodStrm};
 pub use tv_web_app::InstallM3uTvWebApp;
 pub use unmerge::Unmerge;

@@ -1,9 +1,12 @@
+mod boot;
 mod dvr_nfos;
 mod epg_cache;
 mod epg_import;
 mod import_sqlite;
+mod lang;
 mod make_resource;
 mod network_broadcast;
+mod pg_trgm;
 mod playlist_import;
 mod playlist_rules;
 mod schedule;

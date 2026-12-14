@@ -12,7 +12,7 @@ use crate::playlist::rules::{
 };
 use crate::playlist::sync_pipeline;
 use crate::support::numbers::float_to_string;
-use crate::support::{app_time, callbacks, lang, lock::RedisLock};
+use crate::support::{app_time, lang, lock::RedisLock};
 
 /// Queued by the editor's sync pipeline for its Find & Replace / Sort phase, in place of
 /// `RunPlaylistFindReplaceRules` then `RunPlaylistSortAlpha`, or by either job queued on its
@@ -112,13 +112,13 @@ impl RunChannelEnableRules {
 }
 
 /// Stands in for the pipeline phase chain's `->catch()`: fails the sync run, or (outside the
-/// pipeline) has the editor run the catch callbacks of the chain the run was part of.
+/// pipeline) logs the failure and drops the steps after it.
 pub async fn failed(playlist_id: i64, kind: &str, message: &str, context: Value) -> laravel::Result<()> {
     if let Some(run_id) = sync_run_id(&context) {
         return sync_pipeline::fail_running(run_id, &format!("Chain job failed: {message}")).await;
     }
     tracing::error!("Rust worker {kind} run failed for playlist {playlist_id}: {message}");
-    callbacks::fail_chain(&context, message).await
+    Ok(())
 }
 
 /// Queued by the editor's sync pipeline for its Channel Merge phase, in place of the
@@ -202,7 +202,7 @@ impl SyncCustomPlaylist {
                 }
                 let rule = serde_json::from_value(self.context["rule"].clone())?;
                 match crate::custom_playlist::auto_sync::finish(&rule, &self.options.active_group_ids).await? {
-                    Ok(()) => callbacks::resume_chain(&self.context).await,
+                    Ok(()) => crate::playlist::follow_ups::resume(&self.context).await,
                     Err(message) => failed(self.playlist_id, "custom_playlist_sync", &message, self.context).await,
                 }
             }
@@ -353,7 +353,7 @@ async fn finish(context: &Value, phase: SyncRunPhase) -> laravel::Result<()> {
             .await?;
             Ok(())
         }
-        None => callbacks::resume_chain(context).await,
+        None => crate::playlist::follow_ups::resume(context).await,
     }
 }
 

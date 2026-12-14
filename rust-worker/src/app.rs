@@ -72,7 +72,6 @@ pub fn configure() -> ApplicationBuilder {
                 "app::http::handlers::images",
                 "app::http::handlers::media_proxy",
                 "app::http::handlers::network",
-                "app::http::handlers::panel",
                 "app::http::handlers::playlist",
                 "app::http::handlers::proxy_callback",
                 "app::http::handlers::sanctum_api",

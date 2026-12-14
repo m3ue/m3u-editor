@@ -1,5 +1,4 @@
 use laravel::queue::{Queueable, job};
-use serde_json::Value;
 
 use crate::models::SyncRunPhase;
 use crate::playlist::sync_listener::{self, Synced};
@@ -48,21 +47,5 @@ pub struct SyncCompleted {
 impl SyncCompleted {
     async fn handle(self) -> laravel::Result<()> {
         sync_listener::completed(self.model, self.id, self.sync_run_id).await
-    }
-}
-
-/// Work the editor's jobs still do (`http::panel::request_job()`), as a step of a chain: the
-/// steps after it start once the editor has it queued, as they did after the PHP job's
-/// `handle()` handed its work on.
-#[derive(Queueable)]
-pub struct RequestEditorJob {
-    pub job: String,
-    pub data: Value,
-}
-
-#[job(name = "editor.request-job", tries = 3)]
-impl RequestEditorJob {
-    async fn handle(self) -> laravel::Result<()> {
-        crate::http::handlers::panel::request_job(&self.job, self.data).await
     }
 }

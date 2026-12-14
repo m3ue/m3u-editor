@@ -17,8 +17,8 @@ use crate::media::tmdb::ids::{Counts, Options};
 use crate::media::tmdb::scope::Scope;
 use crate::models::{Channel, Playlist, Series, SyncRunPhase};
 use crate::notifications::{self, Notification};
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, callbacks};
 
 /// `FetchTmdbIds::BATCH_CHUNK_SIZE`.
 const BATCH_CHUNK_SIZE: i64 = 100;
@@ -325,7 +325,7 @@ pub async fn finished(
             let continues = context.chain.is_some_and(|chain| !chain.is_empty())
                 || context.then.is_some_and(|steps| !steps.is_empty());
             if continues && (!failed || context.batched) {
-                callbacks::resume_chain(raw_context).await?;
+                crate::playlist::follow_ups::resume(raw_context).await?;
             }
         }
     }

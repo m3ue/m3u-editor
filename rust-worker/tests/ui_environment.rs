@@ -3,7 +3,6 @@
 //! change the other UI tests. One test sets them all, in turn, so none of them race.
 
 use app::models::User;
-use app::support::php_cache;
 use laravel::auth::social;
 use laravel::db::{self, Values, col};
 use laravel::testing::prelude::*;
@@ -28,7 +27,6 @@ async fn user(email: &str, two_factor: bool) -> laravel::Result<User> {
 async fn sign_in_settings(app: Application) -> laravel::Result<()> {
     auto_login(&app).await?;
     hidden_sign_in().await?;
-    panel_handoff(&app).await?;
     oidc_sign_in(&app).await?;
     Ok(())
 }
@@ -83,18 +81,6 @@ async fn hidden_sign_in() -> laravel::Result<()> {
     hidden.assert_redirect_to("/not-found");
     hidden_panel_page.assert_redirect_to("/not-found");
     shown.assert_redirect_to("/secret-door");
-    Ok(())
-}
-
-/// The panel hands a signed-in user over to the UI.
-async fn panel_handoff(app: &Application) -> laravel::Result<()> {
-    let user = user("handoff@example.com", false).await?;
-    php_cache::put("ui-handoff-in:sso-token", &serde_json::json!(user.id), 60).await;
-    app.get("/handoff/sso-token")
-        .await
-        .assert_redirect_to("/")
-        .assert_authenticated_as(&user);
-    assert_eq!(php_cache::get("ui-handoff-in:sso-token").await, None);
     Ok(())
 }
 

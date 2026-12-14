@@ -462,7 +462,7 @@ fn trigram_field(available: bool) -> Field {
     } else {
         field
             .disabled(true)
-            .info("Run \"php artisan app:configure-pg-trgm\" on an external Postgres database to enable this. The embedded database sets this up automatically.")
+            .info("Run \"m3ue configure-pg-trgm\" on an external Postgres database to enable this. The embedded database sets this up automatically.")
             .help("Requires the pg_trgm extension on your Postgres database.")
     }
 }

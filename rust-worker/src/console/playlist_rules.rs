@@ -253,11 +253,7 @@ pub async fn sync_dynamic_groups(playlist_id: i64, ids: PathBuf, console: &mut C
     let output = std::fs::read_to_string(ids)?;
     let ids: std::collections::HashMap<String, Vec<String>> =
         serde_json::from_str(output.get(output.find('{').unwrap_or(0)..).unwrap_or_default())?;
-    let callbacks = crate::support::callbacks::fake();
     crate::media::dynamic_groups::collected(playlist_id, None, Ok(&ids)).await?;
-    for (job, data) in callbacks.take() {
-        console.line(json!({"job": "callback", "callback": job, "data": data}).to_string());
-    }
     console.success("dynamic groups synced");
     Ok(())
 }
@@ -343,7 +339,6 @@ pub async fn find_replace_job(options: PathBuf, console: &mut Console) -> larave
 #[command("channel-scrubber:run")]
 pub async fn run_channel_scrubber(scrubber_id: i64, console: &mut Console) -> laravel::Result<()> {
     let _queue = laravel::queue::fake();
-    let _callbacks = crate::support::callbacks::fake();
     let _broadcasts = laravel::broadcast::fake();
     let timezone = app_time::timezone(None);
     let Some((options, started)) = crate::playlist::channel_scrubber::start(scrubber_id, &timezone).await? else {
@@ -593,7 +588,6 @@ pub async fn media_server_run(file: PathBuf, console: &mut Console) -> laravel::
     }
     let run: Run = serde_json::from_slice(&std::fs::read(file)?)?;
     let _queue = laravel::queue::fake();
-    let _callbacks = crate::support::callbacks::fake();
     let _broadcasts = laravel::broadcast::fake();
     let timezone = app_time::timezone(None);
     let server_sync = crate::media::server_sync::start(run.integration_id, run.batch_no, &timezone).await?;
@@ -877,7 +871,6 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
     }
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
-    let callbacks = crate::support::callbacks::fake();
     // A rerun starts with no refresh, Plex DVR sync or group auto-cache held over from the last one
     for integration in crate::models::MediaServerIntegration::query().get().await? {
         crate::jobs::RefreshMediaServerLibrary::forget_lock(integration.id).await;
@@ -1076,11 +1069,6 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<crate::jobs::QueueDynamicGroupCacheDownloads>() {
             lines.push(json!({"job": "dynamic-cache", "dynamic_group_id": pushed.job().dynamic_group_id}));
         }
-        // The editor callbacks (PanelJobRequested for a PHP job chain),
-        // which the suite runs on this copy as the editor's queue would
-        for (job, data) in callbacks.take() {
-            lines.push(json!({"job": "callback", "callback": job, "data": data}));
-        }
         for line in lines {
             console.line(line.to_string());
         }
@@ -1180,7 +1168,7 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     use laravel::queue::JobList;
 
     use crate::jobs::{
-        MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, ProcessChannelScrubber, RequestEditorJob,
+        MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, ProcessChannelScrubber,
         RunCustomPlaylistProcessing, RunFindReplaceRules, RunPostProcess, StartEpgCache, SyncCustomPlaylist,
     };
     use crate::playlist::sync_listener::{self, Synced};
@@ -1222,8 +1210,6 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
                     find_replace(&job)
                 } else if let Some(job) = list.get::<MergePlaylistChannels>(index) {
                     channel_merge(&job)
-                } else if let Some(job) = list.get::<RequestEditorJob>(index) {
-                    request(&job.job, &job.data)
                 } else if let Some(job) = list.get::<ProcessChannelScrubber>(index) {
                     scrubber(&job)
                 } else if let Some(job) = list.get::<ProbeLiveStreams>(index) {
@@ -1242,7 +1228,6 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     }
 
     let cases: Vec<Case> = serde_json::from_slice(&std::fs::read(cases)?)?;
-    let callbacks = crate::support::callbacks::fake();
     let hooks = crate::support::plugin_hooks::fake();
     for case in cases {
         let queue = laravel::queue::fake();
@@ -1256,12 +1241,6 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
         }
         for pushed in queue.pushed::<MergePlaylistChannels>() {
             lines.push(with_chain(channel_merge(pushed.job()), pushed.chain()));
-        }
-        for pushed in queue.pushed::<RequestEditorJob>() {
-            lines.push(with_chain(
-                request(&pushed.job().job, &pushed.job().data),
-                pushed.chain(),
-            ));
         }
         for pushed in queue.pushed::<ProcessChannelScrubber>() {
             lines.push(with_chain(scrubber(pushed.job()), pushed.chain()));
@@ -1292,9 +1271,6 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
         }
         for pushed in queue.pushed::<crate::jobs::SyncPlexDvr>() {
             lines.push(request("plex_dvr_sync", &json!({"trigger": pushed.job().trigger})));
-        }
-        for (_, data) in callbacks.take() {
-            lines.push(request(data["job"].as_str().unwrap_or_default(), &data["data"]));
         }
         for hook in hooks.take() {
             lines.push(
