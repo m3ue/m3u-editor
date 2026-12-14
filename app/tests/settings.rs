@@ -935,8 +935,8 @@ async fn admins_arrange_the_sidebar_for_everyone(app: Application) -> laravel::R
         .component("settings/Navigation")
         .equals("layout", Value::Null)
         .equals("nav_layout", Value::Null)
-        // The editor's default, which every install was given
-        .equals("content_width", "screen-xl");
+        // The default a new install's settings are seeded with
+        .equals("content_width", "screen-2xl");
 
     let layout = json!({
         "groups": {"order": ["library", "providers"], "hidden": ["streaming"]},

@@ -10231,7 +10231,7 @@ SELECT "group", name, locked, payload::json, now(), now() FROM (VALUES
     ('general', 'auto_backup_database_schedule', false, '"0 3 * * *"'),
     ('general', 'broadcast_max_concurrent', false, '10'),
     ('general', 'cache_retention_mode', false, '"automatic"'),
-    ('general', 'content_width', false, '"screen-xl"'),
+    ('general', 'content_width', false, '"screen-2xl"'),
     ('general', 'copilot_api_key', false, 'null'),
     ('general', 'copilot_enabled', false, 'false'),
     ('general', 'copilot_global_tools', false, 'null'),
