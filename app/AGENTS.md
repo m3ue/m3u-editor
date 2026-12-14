@@ -86,10 +86,10 @@ List pages (Filament's resources) are built on the resource kit, `src/http/handl
 Start a new page with the generator instead of by hand:
 
 ```
-m3ue-worker make:resource Network --domain=networks --columns=name,loop_content,updated_at
+m3ue-worker make:resource Network --domain=networks --columns=name,loop_content,updated_at --form
 ```
 
-It reads the model's fields from `src/models`, writes the handler (policy, search, sort, pages, delete actions) into the domain's folder and the React page from `stubs/`, registers the module and routes in the domain's `mod.rs` (making the domain, and adding it to `src/http/handlers/ui/mod.rs`, when it's new), takes the list page over in `src/http/handlers/ui/not_ported.rs`, and marks the sidebar entry ported. Records are scoped to their `user_id` unless you pass `--admin`; `--path` and `--title` override the defaults. Then fill in the page, add its strings to every `lang/*.json`, and run `wayfinder:generate` and `npm run build`. Record routes use the `{record}` parameter, which the not-ported routes share.
+It reads the model's fields from `src/models`, writes the handler (policy, search, sort, pages, delete actions) into the domain's folder and the React page from `stubs/`, registers the module and routes in the domain's `mod.rs` (making the domain, and adding it to `src/http/handlers/ui/mod.rs`, when it's new), takes the list page over in `src/http/handlers/ui/not_ported.rs`, and marks the sidebar entry ported. Records are scoped to their `user_id` unless you pass `--admin`; `--path` and `--title` override the defaults. `--form` makes the resource a folder (`networks/mod.rs`, the list, and `networks/form.rs`) with create and edit pages (`pages/networks/Edit.tsx`): a `Form` of the model's text, number and toggle fields (or those `--fields` names), saved through a fill struct (`#[laravel::input(fills = Network)]`), with New on the list's header, Edit on its rows and Delete on the edit page. Then fill in the pages (help text, sections, selects for foreign keys, validation), add their strings to every `lang/*.json`, and run `wayfinder:generate` and `npm run build`. Record routes use the `{record}` parameter, which the not-ported routes share. A schema change starts with `m3ue-worker make:migration <name>` (see the migrations note under Project Layout).
 
 ## Skills
 

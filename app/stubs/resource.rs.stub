@@ -4,9 +4,10 @@ use laravel::auth::{Authenticated, policy};
 use laravel::prelude::*;
 use laravel_rust_wayfinder::Page;
 
+use crate::http::handlers::ui::resource::list::AfterDelete;
 use crate::http::handlers::ui::resource::{self, Action, Column, Row, Table, TableQuery, toast};
 use crate::models::{User, {{ model }}};
-
+{{ form_module }}
 /// Who may see and change {{ words }}.
 pub struct {{ model }}Policy;
 
@@ -41,7 +42,7 @@ pub async fn index(
         .map(|record| {
             Row::new(record.id.to_string())
 {{ cells }}
-                .actions(&["delete"])
+                .actions(&[{{ row_action_names }}])
         })
         .collect();
 
@@ -54,9 +55,9 @@ pub async fn index(
         searchable: !SEARCHABLE.is_empty(),
         sort,
         pagination,
-        header_actions: vec![],
+        header_actions: vec![{{ header_actions }}],
         row_actions: vec![
-            Action::delete("delete", "Delete", "{{ path }}/{key}")
+{{ edit_action }}            Action::delete("delete", "Delete", "{{ path }}/{key}")
                 .icon_only()
                 .confirm("Delete", Some("Are you sure you would like to do this?"), "Confirm"),
         ],
@@ -64,21 +65,26 @@ pub async fn index(
             Action::delete("delete", "Delete selected", "{{ path }}")
                 .confirm("Delete selected", Some("Are you sure you would like to do this?"), "Confirm"),
         ],
-        record_action: None,
-        poll: None,
-        filters: Vec::new(),
         empty: "No {{ words }}".to_owned(),
+        ..Table::default()
     };
     Ok(Index { table }.render())
 }
 
-/// Delete one.
-pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+/// Delete one, then go back (or, from its own page, `?to=index`, to the list).
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
     let {{ var }} = {{ model }}::query().find(id).await?.or_abort(404)?;
     user.authorize({{ model }}Policy::delete, &{{ var }}).await?;
     {{ var }}.delete().await?;
     toast("success", "Deleted", None)?;
-    Ok(Redirect::back())
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to("{{ path }}"),
+        _ => Redirect::back(),
+    })
 }
 
 #[laravel::input]

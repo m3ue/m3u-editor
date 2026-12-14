@@ -1,6 +1,7 @@
 //! `make:resource`, in place of `make:filament-resource`: a UI page on the resource kit
 //! (`http::handlers::ui::resource`) listing a model, with its policy, search, sort, pages and delete actions,
-//! from the stubs in `stubs/`, in a domain's module (`http::handlers::ui::<domain>`, made if it's new). It
+//! from the stubs in `stubs/`, in a domain's module (`http::handlers::ui::<domain>`, made if it's new). With
+//! `--form` it adds the create and edit pages, a form of the model's fields saved through a fill struct. It
 //! registers the page's module and routes in the domain, and marks its sidebar entry as ported.
 
 use std::fs;
@@ -10,6 +11,11 @@ use laravel::console::{Console, command};
 
 const HANDLER_STUB: &str = include_str!("../../stubs/resource.rs.stub");
 const PAGE_STUB: &str = include_str!("../../stubs/resource-page.tsx.stub");
+const FORM_STUB: &str = include_str!("../../stubs/resource-form.rs.stub");
+const EDIT_PAGE_STUB: &str = include_str!("../../stubs/resource-edit.tsx.stub");
+
+/// The fields a form leaves out unless `--fields` names them: the keys, owner and timestamps.
+const NOT_FORM_FIELDS: &[&str] = &["id", "user_id", "uuid", "created_at", "updated_at"];
 
 /// Where `make:resource` adds routes in a domain's `mod.rs`.
 pub const ROUTES_MARKER: &str = "// make:resource adds routes above this line";
@@ -40,6 +46,13 @@ pub async fn make_resource(
     /// Admins only, rather than each user seeing their own records (by `user_id`).
     #[arg(long)]
     admin: bool,
+    /// Add create and edit pages, a form of the model's fields.
+    #[arg(long)]
+    form: bool,
+    /// The form's fields, comma separated. Defaults to every text, number and toggle field but
+    /// the keys, owner and timestamps.
+    #[arg(long)]
+    fields: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<()> {
     let root = std::env::current_dir()?;
@@ -47,18 +60,18 @@ pub async fn make_resource(
         console.error("Run make:resource from the app's directory (app/).");
         return Ok(());
     }
-    let Some(fields) = model_fields(&root.join("src/models"), &model) else {
+    let Some(fields_of) = model_fields(&root.join("src/models"), &model) else {
         console.error(format!("No `pub struct {model}` model in src/models."));
         return Ok(());
     };
     let columns: Vec<String> = match columns {
         Some(columns) => columns.split(',').map(|column| column.trim().to_owned()).collect(),
-        None if fields.iter().any(|(name, _)| name == "name") => vec!["name".to_owned()],
+        None if fields_of.iter().any(|(name, _)| name == "name") => vec!["name".to_owned()],
         None => vec!["id".to_owned()],
     };
     let Some(columns) = columns
         .iter()
-        .map(|column| fields.iter().find(|(name, _)| name == column).cloned().ok_or(column))
+        .map(|column| fields_of.iter().find(|(name, _)| name == column).cloned().ok_or(column))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|column| console.error(format!("{model} has no `{column}` field.")))
         .ok()
@@ -74,18 +87,60 @@ pub async fn make_resource(
         return Ok(());
     }
     let owned = !admin;
-    if owned && !fields.iter().any(|(name, _)| name == "user_id") {
+    if owned && !fields_of.iter().any(|(name, _)| name == "user_id") {
         console.error(format!(
             "{model} has no `user_id` field to scope by: pass --admin for an admins-only page."
         ));
         return Ok(());
     }
 
-    let spec = Spec::new(&model, path, title, columns, owned);
+    let form_fields = if form {
+        let named: Vec<(String, String)> = match fields {
+            Some(names) => {
+                let mut named = Vec::new();
+                for name in names.split(',').map(str::trim) {
+                    let Some(field) = fields_of.iter().find(|(field, _)| field == name) else {
+                        console.error(format!("{model} has no `{name}` field."));
+                        return Ok(());
+                    };
+                    if form_field(&field.0, &field.1).is_none() {
+                        console.error(format!(
+                            "`{name}` is a `{}`, which the form can't draw yet: leave it out and add its field by hand.",
+                            field.1
+                        ));
+                        return Ok(());
+                    }
+                    named.push(field.clone());
+                }
+                named
+            }
+            None => fields_of
+                .iter()
+                .filter(|(name, kind)| !NOT_FORM_FIELDS.contains(&name.as_str()) && form_field(name, kind).is_some())
+                .cloned()
+                .collect(),
+        };
+        if named.is_empty() {
+            console.error(format!("{model} has no fields the form can draw: pass --fields."));
+            return Ok(());
+        }
+        named
+    } else {
+        Vec::new()
+    };
+
+    let spec = Spec::new(&model, path, title, columns, owned).with_form(form_fields);
     let domain_dir = root.join(format!("src/http/handlers/ui/{domain}"));
-    let handler = domain_dir.join(format!("{}.rs", spec.module));
+    let (handler, form_handler) = if spec.has_form() {
+        let folder = domain_dir.join(&spec.module);
+        (folder.join("mod.rs"), Some(folder.join("form.rs")))
+    } else {
+        (domain_dir.join(format!("{}.rs", spec.module)), None)
+    };
     let page = root.join(format!("resources/js/pages/{}/Index.tsx", spec.page_dir));
-    for file in [&handler, &page] {
+    let edit_page = root.join(format!("resources/js/pages/{}/Edit.tsx", spec.page_dir));
+    let module_file = domain_dir.join(format!("{}.rs", spec.module));
+    for file in [&handler, &page, &edit_page, &module_file] {
         if file.exists() {
             console.error(format!("{} already exists.", relative(&root, file)));
             return Ok(());
@@ -110,11 +165,18 @@ pub async fn make_resource(
         ));
     }
 
+    fs::create_dir_all(handler.parent().expect("a handler has a directory"))?;
     fs::write(&handler, spec.render(HANDLER_STUB))?;
     fs::create_dir_all(page.parent().expect("a page has a directory"))?;
     fs::write(&page, spec.render(PAGE_STUB))?;
     console.success(format!("Created {}", relative(&root, &handler)));
     console.success(format!("Created {}", relative(&root, &page)));
+    if let Some(form_handler) = &form_handler {
+        fs::write(form_handler, spec.render(FORM_STUB))?;
+        fs::write(&edit_page, spec.render(EDIT_PAGE_STUB))?;
+        console.success(format!("Created {}", relative(&root, form_handler)));
+        console.success(format!("Created {}", relative(&root, &edit_page)));
+    }
 
     let shown = relative(&root, &domain_module);
     match register(&fs::read_to_string(&domain_module)?, &spec) {
@@ -150,6 +212,9 @@ pub async fn make_resource(
     console.line("");
     console.line("Next:");
     console.line("  - Fill in the module's doc comment, columns, actions and policy.");
+    if spec.has_form() {
+        console.line("  - Fill in the form's doc comment, then its fields' help, sections and validation (see the UI resources section of AGENTS.md).");
+    }
     console.line("  - Add its new strings to every lang/*.json, then run `m3ue-worker lang:merge-conflicts`.");
     console.line("  - Run `m3ue-worker wayfinder:generate` and `npm run build`.");
     Ok(())
@@ -169,6 +234,8 @@ pub struct Spec {
     var: String,
     columns: Vec<(String, String)>,
     owned: bool,
+    /// The form's fields, none without `--form`.
+    form: Vec<(String, String)>,
 }
 
 impl Spec {
@@ -201,7 +268,23 @@ impl Spec {
                 .join("_"),
             columns,
             owned,
+            form: Vec::new(),
         }
+    }
+
+    /// With create and edit pages of these fields.
+    pub fn with_form(mut self, fields: Vec<(String, String)>) -> Self {
+        self.form = fields;
+        self
+    }
+
+    fn has_form(&self) -> bool {
+        !self.form.is_empty()
+    }
+
+    /// The model in words, for one record (`playlist alias`).
+    fn singular(&self) -> String {
+        split_words(&self.model).join(" ").to_lowercase()
     }
 
     fn page(&self) -> String {
@@ -253,7 +336,7 @@ impl Spec {
         let (policy, scope) = if self.owned {
             (
                 format!(
-                    "    pub fn view_any(_user: &User) -> bool {{\n        true\n    }}\n\n    pub fn delete(user: &User, {var}: &{model}) -> bool {{\n        {var}.user_id == user.id\n    }}",
+                    "    pub fn view_any(_user: &User) -> bool {{\n        true\n    }}\n\n    pub fn update(user: &User, {var}: &{model}) -> bool {{\n        {var}.user_id == user.id\n    }}\n\n    pub fn delete(user: &User, {var}: &{model}) -> bool {{\n        {var}.user_id == user.id\n    }}",
                     var = self.var,
                     model = self.model
                 ),
@@ -262,14 +345,70 @@ impl Spec {
         } else {
             (
                 format!(
-                    "    pub fn view_any(user: &User) -> bool {{\n        user.is_admin\n    }}\n\n    pub fn delete(user: &User, _{var}: &{model}) -> bool {{\n        user.is_admin\n    }}",
+                    "    pub fn view_any(user: &User) -> bool {{\n        user.is_admin\n    }}\n\n    pub fn update(user: &User, _{var}: &{model}) -> bool {{\n        user.is_admin\n    }}\n\n    pub fn delete(user: &User, _{var}: &{model}) -> bool {{\n        user.is_admin\n    }}",
                     var = self.var,
                     model = self.model
                 ),
                 String::new(),
             )
         };
+        let (form_module, row_action_names, header_actions, edit_action) = if self.has_form() {
+            (
+                "\npub(super) mod form;\n".to_owned(),
+                "\"delete\", \"edit\"",
+                format!(
+                    "Action::visit(\"create\", \"New {}\", \"{}/create\")",
+                    self.singular(),
+                    self.path
+                ),
+                format!(
+                    "            Action::visit(\"edit\", \"Edit\", \"{}/{{key}}/edit\").icon_only(),\n",
+                    self.path
+                ),
+            )
+        } else {
+            (String::new(), "\"delete\"", String::new(), String::new())
+        };
+        let form_fields: Vec<(String, String)> = self
+            .form
+            .iter()
+            .filter_map(|(name, kind)| form_field(name, kind))
+            .collect();
+        let fields = form_fields
+            .iter()
+            .map(|(field, _)| format!("        {field},"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let inputs = form_fields
+            .iter()
+            .map(|(_, input)| input.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let values = self
+            .form
+            .iter()
+            .filter(|(name, kind)| form_field(name, kind).is_some())
+            .map(|(name, _)| format!("        (\"{name}\".to_owned(), json!({}.{name})),", self.var))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (owner, owner_note) = if self.owned {
+            (".user_id(user.id)", " or `user_id`, which `store` sets")
+        } else {
+            ("", "")
+        };
         stub.replace("{{ model }}", &self.model)
+            .replace("{{ form_module }}", &form_module)
+            .replace("{{ row_action_names }}", row_action_names)
+            .replace("{{ header_actions }}", &header_actions)
+            .replace("{{ edit_action }}", &edit_action)
+            .replace("{{ fields }}", &fields)
+            .replace("{{ inputs }}", &inputs)
+            .replace("{{ values }}", &values)
+            .replace("{{ owner }}", owner)
+            .replace("{{ owner_note }}", owner_note)
+            .replace("{{ singular }}", &self.singular())
+            .replace("{{ singular_title }}", &split_words(&self.model).join(" "))
+            .replace("{{ page_dir }}", &self.page_dir)
             .replace("{{ title }}", &self.title)
             .replace("{{ words }}", &self.title.to_lowercase())
             .replace("{{ page }}", &self.page())
@@ -295,9 +434,14 @@ pub fn register(source: &str, spec: &Spec) -> Option<String> {
         .take_while(|c| c.is_whitespace())
         .collect();
     let (module, path) = (&spec.module, &spec.path);
-    let routes = format!(
+    let mut routes = format!(
         "route.get(\"{path}\", {module}::index);\n{indent}route.delete(\"{path}\", {module}::destroy_selected);\n{indent}route.delete(\"{path}/{{record}}\", {module}::destroy);\n{indent}"
     );
+    if spec.has_form() {
+        routes.push_str(&format!(
+            "route.get(\"{path}/create\", {module}::form::create);\n{indent}route.post(\"{path}\", {module}::form::store);\n{indent}route.get(\"{path}/{{record}}/edit\", {module}::form::edit);\n{indent}route.put(\"{path}/{{record}}\", {module}::form::update);\n{indent}"
+        ));
+    }
     let mut source = format!("{}{routes}{}", &source[..marker], &source[marker..]);
 
     // The module, in order among the others
@@ -442,6 +586,44 @@ fn model_fields(models: &Path, model: &str) -> Option<Vec<(String, String)>> {
     })
 }
 
+/// A form field for a model field: its `Field` and its fill struct line, or `None` for a type
+/// the generator doesn't draw (timestamps, JSON, lists).
+fn form_field(name: &str, kind: &str) -> Option<(String, String)> {
+    let label = split_words(&pascal(name)).join(" ");
+    let (field, input) = match kind {
+        "String" => (
+            format!("Field::text(\"{name}\", \"{label}\").required()"),
+            format!("    #[validate(required, max_length(255), label = \"{label}\")]\n    {name}: String,"),
+        ),
+        "Option<String>" => (
+            format!("Field::text(\"{name}\", \"{label}\")"),
+            format!("    #[validate(max_length(255), label = \"{label}\")]\n    {name}: Option<String>,"),
+        ),
+        "bool" => (
+            format!("Field::toggle(\"{name}\", \"{label}\")"),
+            format!("    #[serde(default)]\n    {name}: bool,"),
+        ),
+        "i16" | "i32" | "i64" => (
+            format!("Field::number(\"{name}\", \"{label}\", None, None).required()"),
+            format!("    #[validate(required, label = \"{label}\")]\n    {name}: {kind},"),
+        ),
+        "Option<i16>" | "Option<i32>" | "Option<i64>" => (
+            format!("Field::number(\"{name}\", \"{label}\", None, None)"),
+            format!("    {name}: {kind},"),
+        ),
+        "f32" | "f64" => (
+            format!("Field::number(\"{name}\", \"{label}\", None, None).step(0.01).required()"),
+            format!("    #[validate(required, label = \"{label}\")]\n    {name}: {kind},"),
+        ),
+        "Option<f32>" | "Option<f64>" => (
+            format!("Field::number(\"{name}\", \"{label}\", None, None).step(0.01)"),
+            format!("    {name}: {kind},"),
+        ),
+        _ => return None,
+    };
+    Some((field, input))
+}
+
 fn is_text(kind: &str) -> bool {
     kind == "String" || kind == "Option<String>"
 }
@@ -544,6 +726,31 @@ mod tests {
         assert!(handler.contains("playlist_alias.user_id == user.id"));
         assert!(handler.contains("\"/playlist-aliases/{key}\""));
         assert!(!spec().render(PAGE_STUB).contains("{{"));
+    }
+
+    #[test]
+    fn renders_a_form() {
+        let spec = spec().with_form(vec![
+            ("name".to_owned(), "String".to_owned()),
+            ("enabled".to_owned(), "bool".to_owned()),
+        ]);
+        let handler = spec.render(HANDLER_STUB);
+        assert!(handler.contains("pub(super) mod form;"));
+        assert!(handler.contains(".actions(&[\"delete\", \"edit\"])"));
+        assert!(handler.contains("Action::visit(\"create\", \"New playlist alias\", \"/playlist-aliases/create\")"));
+        let form = spec.render(FORM_STUB);
+        assert!(!form.contains("{{"));
+        assert!(form.contains("#[page(\"playlist-aliases/Edit\")]"));
+        assert!(form.contains("Field::text(\"name\", \"Name\").required(),"));
+        assert!(form.contains("Field::toggle(\"enabled\", \"Enabled\"),"));
+        assert!(form.contains("#[serde(default)]\n    enabled: bool,"));
+        assert!(form.contains("PlaylistAlias::create().user_id(user.id).fill(input)"));
+        assert!(!spec.render(EDIT_PAGE_STUB).contains("{{"));
+        assert_eq!(form_field("updated_at", "Option<Timestamp>"), None);
+
+        let routes = register(DOMAIN_MODULE, &spec).unwrap();
+        assert!(routes.contains("route.get(\"/playlist-aliases/create\", playlist_aliases::form::create);"));
+        assert!(routes.contains("route.put(\"/playlist-aliases/{record}\", playlist_aliases::form::update);"));
     }
 
     #[test]

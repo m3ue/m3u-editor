@@ -1,0 +1,105 @@
+//! A {{ singular }}'s create and edit form: TODO say what it sets, and name the Filament form it replaces.
+
+use std::collections::BTreeMap;
+
+use laravel::auth::Authenticated;
+use laravel::prelude::*;
+use laravel_rust_wayfinder::Page;
+use serde_json::{Value, json};
+
+use super::{{ model }}Policy;
+use crate::http::handlers::ui::resource::{Action, Field, Form, FormSection, FormTab, Method, toast};
+use crate::models::{User, {{ model }}};
+use crate::support::lang;
+
+/// The create and edit page.
+#[derive(Page)]
+#[page("{{ page_dir }}/Edit")]
+pub struct Edit {
+    title: String,
+    actions: Vec<Action>,
+    form: Form,
+}
+
+fn form({{ var }}: Option<&{{ model }}>) -> Form {
+    let fields = vec![
+{{ fields }}
+    ];
+    let (url, method, submit) = match {{ var }} {
+        Some({{ var }}) => (format!("{{ path }}/{}", {{ var }}.id), Method::Put, "Save changes"),
+        None => ("{{ path }}".to_owned(), Method::Post, "Create"),
+    };
+    Form {
+        url,
+        method,
+        tabs: vec![FormTab::new("{{ var }}", "{{ singular_title }}", vec![FormSection::new(None, fields).columns(2)])],
+        values: values({{ var }}),
+        submit_label: submit.to_owned(),
+    }
+}
+
+/// The form's values: a new record's defaults, else the record's own.
+fn values({{ var }}: Option<&{{ model }}>) -> BTreeMap<String, Value> {
+    let Some({{ var }}) = {{ var }} else {
+        return BTreeMap::new();
+    };
+    BTreeMap::from([
+{{ values }}
+    ])
+}
+
+/// The create page.
+pub async fn create(user: Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
+    user.authorize({{ model }}Policy::view_any, ()).await?;
+    Ok(Edit {
+        title: lang::get("New {{ singular }}"),
+        actions: Vec::new(),
+        form: form(None),
+    }
+    .render())
+}
+
+/// The edit page.
+pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<laravel::inertia::Page> {
+    let {{ var }} = {{ model }}::query().find(id).await?.or_abort(404)?;
+    user.authorize({{ model }}Policy::update, &{{ var }}).await?;
+    Ok(Edit {
+        title: lang::get("Edit {{ singular }}"),
+        actions: vec![
+            Action::delete("delete", "Delete", format!("{{ path }}/{}?to=index", {{ var }}.id))
+                .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),
+        ],
+        form: form(Some(&{{ var }})),
+    }
+    .render())
+}
+
+/// What the form may write: only these columns, never `id`{{ owner_note }}.
+#[laravel::input(fills = {{ model }})]
+#[validate(authorize({{ model }}Policy::view_any))]
+pub struct {{ model }}Form {
+{{ inputs }}
+}
+
+/// Create one.
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<{{ model }}Form>,
+) -> laravel::Result<Redirect> {
+    {{ model }}::create(){{ owner }}.fill(input).await?;
+    toast("success", "Created", None)?;
+    Ok(Redirect::to("{{ path }}"))
+}
+
+/// Save one.
+pub async fn update(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<{{ model }}Form>,
+) -> laravel::Result<Redirect> {
+    let mut {{ var }} = {{ model }}::query().find(id).await?.or_abort(404)?;
+    user.authorize({{ model }}Policy::update, &{{ var }}).await?;
+    {{ var }}.update().fill(input).await?;
+    toast("success", "Saved", None)?;
+    Ok(Redirect::back())
+}
