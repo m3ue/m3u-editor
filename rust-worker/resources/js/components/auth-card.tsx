@@ -13,12 +13,14 @@ export function AuthCard({ title, description, children }: { title: string; desc
         <div className="relative grid min-h-svh lg:grid-cols-[1.15fr_1fr]">
             <div className="absolute inset-0 lg:relative lg:m-3 lg:overflow-hidden lg:rounded-3xl">
                 <SignalArtwork />
-                <div className="absolute bottom-8 left-8 hidden max-w-sm text-white lg:block">
+                <div className="absolute bottom-8 left-8 hidden max-w-sm text-foreground lg:block dark:text-white">
                     <div className="flex items-center gap-3">
                         <img src="/logo.svg" alt="" className="size-10" />
                         <span className="text-2xl font-semibold tracking-tight">{__('M3U Editor')}</span>
                     </div>
-                    <p className="mt-3 text-sm text-white/70">{__('Your playlists, guides and library, all in one place.')}</p>
+                    <p className="mt-3 text-sm text-muted-foreground dark:text-white/70">
+                        {__('Your playlists, guides and library, all in one place.')}
+                    </p>
                 </div>
             </div>
             <div className="relative flex items-center justify-center p-6">

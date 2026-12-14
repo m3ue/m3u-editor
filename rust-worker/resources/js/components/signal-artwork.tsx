@@ -1,11 +1,11 @@
-import { useEffect, useId, useState } from 'react';
+import { type CSSProperties, useEffect, useId, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
 type Point = [number, number];
 
-/** Dark, slightly cool grays for the blocks' faces, darkest first. */
-const FACES = { top: '#2a2a33', left: '#17171d', right: '#1f1f27', edge: '#3d3d49' } as const;
+/** The blocks' faces, from the theme's `--artwork-*` colors: pale lilac grays in light mode, cool dark grays in dark. */
+const FACES = { top: 'var(--artwork-top)', left: 'var(--artwork-left)', right: 'var(--artwork-right)', edge: 'var(--artwork-edge)' } as const;
 
 /** The isometric grid: how many blocks each way, and a block's footprint on screen. */
 const GRID = { columns: 11, rows: 11, width: 36, height: 18 } as const;
@@ -52,7 +52,8 @@ const BLOCKS = Array.from({ length: GRID.columns * GRID.rows }, (_, index) => {
     };
 }).sort((a, b) => a.wave - b.wave || a.key - b.key);
 
-function Grain({ id }: { id: string }) {
+/** Film grain over the blocks' faces: subtle on light faces, stronger on dark ones. */
+function Grain({ id, strength }: { id: string; strength: number }) {
     return (
         <filter id={id} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
             <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" result="turbulence" />
@@ -62,14 +63,15 @@ function Grain({ id }: { id: string }) {
                 values="0.33 0.33 0.33 0 0  0.33 0.33 0.33 0 0  0.33 0.33 0.33 0 0  0 0 0 0 1"
                 result="noise"
             />
-            <feComposite in="SourceGraphic" in2="noise" operator="arithmetic" k1="0" k2="1" k3="0.35" k4="-0.175" result="speckled" />
+            <feComposite in="SourceGraphic" in2="noise" operator="arithmetic" k1="0" k2="1" k3={strength} k4={-strength / 2} result="speckled" />
             <feComposite in="speckled" in2="SourceGraphic" operator="in" />
         </filter>
     );
 }
 
 /**
- * M3U Editor's artwork: an isometric landscape of dark blocks, like a skyline of screens. Moments
+ * M3U Editor's artwork: an isometric landscape of blocks, like a skyline of screens, pale in light
+ * mode and dark in dark mode (its colors are the theme's `--artwork-*`). Moments
  * after it shows, a signal sweeps across from the back corner and each block it reaches lights up in
  * the brand gradient; on hover the blocks lift in a ripple. It's one static SVG animated only by CSS
  * transitions (the grain filter sits on the blocks that never move), and still for reduced motion.
@@ -84,11 +86,15 @@ export function SignalArtwork({ className }: { className?: string }) {
     }, []);
 
     return (
-        <div className={cn('group/artwork absolute inset-0 overflow-hidden bg-[#0c0c11]', className)}>
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_40%,rgba(179,80,159,0.16)_0%,rgba(0,0,0,0)_60%)]" />
+        <div
+            style={{ '--artwork-grain': `url(#${id}-grain)`, '--artwork-grain-dark': `url(#${id}-grain-dark)` } as CSSProperties}
+            className={cn('group/artwork absolute inset-0 overflow-hidden bg-(--artwork-bg)', className)}
+        >
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_40%,var(--artwork-tint)_0%,transparent_60%)]" />
             <svg aria-hidden viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`} preserveAspectRatio="xMidYMid slice" className="absolute inset-0 size-full">
                 <defs>
-                    <Grain id={`${id}-grain`} />
+                    <Grain id={`${id}-grain`} strength={0.12} />
+                    <Grain id={`${id}-grain-dark`} strength={0.35} />
                     <linearGradient id={`${id}-signal`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={VIEW_WIDTH} y2={VIEW_HEIGHT}>
                         <stop offset="0" stopColor="#f43f5e" />
                         <stop offset="0.5" stopColor="#b3509f" />
@@ -103,7 +109,7 @@ export function SignalArtwork({ className }: { className?: string }) {
                             style={delay}
                             className="transition-transform duration-500 ease-out group-hover/artwork:-translate-y-1.5 motion-reduce:transition-none"
                         >
-                            <g filter={`url(#${id}-grain)`}>
+                            <g className="[filter:var(--artwork-grain)] dark:[filter:var(--artwork-grain-dark)]">
                                 <polygon points={block.left} fill={FACES.left} />
                                 <polygon points={block.right} fill={FACES.right} />
                                 <polygon points={block.top} fill={FACES.top} />
@@ -111,7 +117,7 @@ export function SignalArtwork({ className }: { className?: string }) {
                             <polygon
                                 points={block.top}
                                 fill={`url(#${id}-signal)`}
-                                style={{ ...delay, opacity: lit ? block.glow : 0 }}
+                                style={{ ...delay, opacity: lit ? `calc(${block.glow} * var(--artwork-glow))` : 0 }}
                                 className="transition-opacity duration-700 ease-out motion-reduce:transition-none"
                             />
                             <polyline
@@ -126,7 +132,7 @@ export function SignalArtwork({ className }: { className?: string }) {
                     );
                 })}
             </svg>
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0c0c11] via-transparent to-transparent" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-(--artwork-bg) via-transparent to-transparent" />
         </div>
     );
 }

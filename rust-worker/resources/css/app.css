@@ -109,6 +109,15 @@
     /* The brand gradient (rose, magenta, indigo), as in the docs and M3U TV */
     --m3u-gradient: linear-gradient(90deg, #f43f5e 0%, #b3509f 50%, #6366f1 100%);
     --m3u-gradient-vertical: linear-gradient(180deg, #f43f5e 0%, #b3509f 50%, #6366f1 100%);
+
+    /* The signal artwork (login and dashboard): its backdrop, block faces and how much the signal shows */
+    --artwork-bg: #f4f3f8;
+    --artwork-top: #ffffff;
+    --artwork-left: #d6d4e1;
+    --artwork-right: #e6e4ee;
+    --artwork-edge: #ffffff;
+    --artwork-tint: rgba(179, 80, 159, 0.12);
+    --artwork-glow: 0.85;
 }
 
 .dark {
@@ -144,6 +153,14 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.585 0.233 277.117);
+
+    --artwork-bg: #0c0c11;
+    --artwork-top: #2a2a33;
+    --artwork-left: #17171d;
+    --artwork-right: #1f1f27;
+    --artwork-edge: #3d3d49;
+    --artwork-tint: rgba(179, 80, 159, 0.16);
+    --artwork-glow: 1;
 }
 
 @layer base {

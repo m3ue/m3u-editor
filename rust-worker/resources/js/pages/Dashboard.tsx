@@ -53,10 +53,10 @@ export default function Dashboard({ stats, charts, attention, editor, tv }: Page
             <Head title={__('Dashboard')} />
             <PageHeader title={__('Dashboard')} />
             <div className="grid gap-6 p-4 md:p-6">
-                <div className="group/artwork relative isolate overflow-hidden rounded-2xl border bg-[#0c0c11]">
+                <div className="group/artwork relative isolate overflow-hidden rounded-2xl border bg-(--artwork-bg)">
                     <SignalArtwork className="left-1/4" />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0c0c11] via-[#0c0c11]/50 to-transparent" />
-                    <div className="relative flex min-h-36 flex-col justify-center gap-4 p-6 text-white">
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-(--artwork-bg) via-(--artwork-bg)/50 to-transparent" />
+                    <div className="relative flex min-h-36 flex-col justify-center gap-4 p-6 text-foreground dark:text-white">
                         <h2 className="text-2xl font-semibold tracking-tight">{greeting(user?.name ?? '')}</h2>
                         {attention && <Attention items={attention} />}
                     </div>
@@ -106,7 +106,7 @@ function greeting(name: string) {
 function Attention({ items }: { items: AttentionItem[] }) {
     if (items.length === 0) {
         return (
-            <span className="flex w-fit items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white/70">
+            <span className="flex w-fit items-center gap-2 rounded-full border border-black/10 bg-white/70 px-3 py-1.5 text-xs text-muted-foreground backdrop-blur-sm dark:border-white/10 dark:bg-white/5 dark:text-white/70">
                 <span className="size-2 rounded-full bg-emerald-500 shadow-[0_0_8px] shadow-emerald-500/60" />
                 {__('Everything looks good.')}
             </span>
@@ -124,8 +124,8 @@ function Attention({ items }: { items: AttentionItem[] }) {
                         className={cn(
                             'flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-colors',
                             item.tone === 'danger'
-                                ? 'border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/15'
-                                : 'border-amber-500/30 bg-amber-500/10 text-amber-400 hover:bg-amber-500/15',
+                                ? 'border-red-500/30 bg-red-500/10 text-red-700 hover:bg-red-500/15 dark:text-red-400'
+                                : 'border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-400',
                         )}
                     >
                         <Icon className="size-3.5" />
