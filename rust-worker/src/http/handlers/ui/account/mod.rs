@@ -3,6 +3,7 @@
 
 mod api_tokens;
 pub(crate) mod auth;
+mod external_ip;
 mod notifications;
 pub(crate) mod oidc;
 mod profile;
@@ -12,6 +13,8 @@ use laravel::prelude::*;
 
 /// The account's pages.
 pub(super) fn routes(route: &mut Router) {
+    route.get("/external-ip", external_ip::show);
+    route.post("/external-ip/refresh", external_ip::refresh);
     route.get("/notifications", notifications::index);
     route.post("/notifications/read", notifications::read_all);
     route.delete("/notifications", notifications::clear);

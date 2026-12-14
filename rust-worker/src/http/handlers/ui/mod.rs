@@ -115,6 +115,9 @@ pub struct Shared {
     must_change_password: bool,
     /// The header shows the queue indicator: to admins, while General's "Show queue indicator" is on.
     queue_indicator: bool,
+    /// The header shows the server's WAN address (General's "Output WAN address in menu"), which it
+    /// fetches from `/external-ip`.
+    wan_address: bool,
     /// How wide pages' content may grow (Settings > General's `content_width`), app-wide.
     content_width: String,
     /// The sidebar's order and visibility (Settings > Navigation), `null` for the default.
@@ -160,6 +163,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 (Some(user), Some(settings)) if user.is_admin => settings.bool("show_queue_indicator", true),
                 _ => false,
             },
+            wan_address: settings.as_ref().is_some_and(|settings| settings.bool("output_wan_address", false)),
             content_width: settings
                 .as_ref()
                 .and_then(|settings| settings.string("content_width"))

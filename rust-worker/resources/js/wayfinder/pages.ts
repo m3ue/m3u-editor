@@ -1821,6 +1821,11 @@ export type SharedData = {
     must_change_password: boolean;
     /** The header shows the queue indicator: to admins, while General's "Show queue indicator" is on. */
     queue_indicator: boolean;
+    /**
+     * The header shows the server's WAN address (General's "Output WAN address in menu"), which it
+     * fetches from `/external-ip`.
+     */
+    wan_address: boolean;
     /** How wide pages' content may grow (Settings > General's `content_width`), app-wide. */
     content_width: string;
     /** The sidebar's order and visibility (Settings > Navigation), `null` for the default. */
