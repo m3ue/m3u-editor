@@ -176,9 +176,18 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
     const keys = useMemo(() => table.rows.filter((row) => row.selectable).map((row) => row.key), [table.rows]);
     const columnManager = useTableColumns(table, name);
     const columns = columnManager.visible;
+    // One column takes the table's spare width, so the others sit at their content's width rather
+    // than spreading across the page: the record's name, else its first text column
+    const grow = useMemo(
+        () =>
+            columns.find((column) => ['name', 'title', 'display_name', 'item_name'].includes(column.name)) ??
+            columns.find((column) => (column.kind === 'text' || column.kind === 'link') && column.name !== 'id') ??
+            null,
+        [columns],
+    );
     const selectable = table.bulk_actions.length > 0;
     const hasRowActions = table.row_actions.length > 0;
-    const span = columns.length + (selectable ? 1 : 0) + (hasRowActions ? 1 : 0) + (handles ? 1 : 0);
+    const span = columns.length + (grow ? 0 : 1) + (selectable ? 1 : 0) + (hasRowActions ? 1 : 0) + (handles ? 1 : 0);
 
     const startDrag = (event: DragEvent, row: Row) => {
         if (reorder !== undefined && sorting) {
@@ -304,10 +313,11 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                                 </TableHead>
                             )}
                             {columns.map((column) => (
-                                <TableHead key={column.name}>
+                                <TableHead key={column.name} className={column === grow ? 'w-full' : undefined}>
                                     <ColumnHeader table={table} column={column} />
                                 </TableHead>
                             ))}
+                            {!grow && <TableHead className="w-full p-0" aria-hidden />}
                             {hasRowActions && <TableHead className={cn('w-0', STICKY_ACTIONS, 'bg-table-header')} />}
                         </TableRow>
                     </TableHeader>
@@ -371,6 +381,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                                             )}
                                         </TableCell>
                                     ))}
+                                    {!grow && <TableCell className="p-0" aria-hidden />}
                                     {hasRowActions && (
                                         <TableCell
                                             className={cn(

@@ -7,7 +7,9 @@ use laravel_rust_wayfinder::Page;
 use serde_json::Value;
 
 use super::{PATH, find, label, tone};
-use crate::http::handlers::ui::resource::{self, Action, Column, Detail, Icon, Row, Table, TableQuery, Tone, toast};
+use crate::http::handlers::ui::resource::{
+    self, Action, Column, Crumb, Detail, Icon, Row, Table, TableQuery, Tone, toast,
+};
 use crate::models::{ExtensionPlugin, ExtensionPluginRun, ExtensionPluginRunLog, User};
 use crate::plugins::manager;
 use crate::support::lang;
@@ -16,6 +18,7 @@ use crate::support::lang;
 #[page("plugins/Run")]
 pub struct Run {
     title: String,
+    breadcrumbs: Vec<Crumb>,
     back: String,
     actions: Vec<Action>,
     details: Vec<Detail>,
@@ -144,7 +147,8 @@ pub async fn show(
         details.push(Detail::badge("Cancellation", lang::get("Requested"), Tone::Warning));
     }
     Ok(Run {
-        title: format!("{} - {name}", plugin.name),
+        title: name.to_string(),
+        breadcrumbs: vec![Crumb::new(plugin.name.clone(), format!("{PATH}/{}", plugin.id))],
         back: format!("{PATH}/{}", plugin.id),
         actions,
         details,

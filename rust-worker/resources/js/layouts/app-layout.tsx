@@ -20,6 +20,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { type Crumb } from '@/wayfinder/pages';
 
 /** Settings > General's content width, as a CSS length (`none` for Full). */
 const CONTENT_WIDTHS: Record<string, string> = {
@@ -131,13 +132,13 @@ function ImpersonationBanner() {
 }
 
 /** A page's header: its title, its sibling pages as tabs, and actions on the right. */
-export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
+export function PageHeader({ title, actions, breadcrumbs: crumbs }: { title: string; actions?: ReactNode; breadcrumbs?: Crumb[] }) {
     return (
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
             <PageTabs />
-            <PageTitle title={title} />
+            <PageTitle title={title} crumbs={crumbs} />
             <div className="ml-auto flex shrink-0 items-center gap-2">
                 {actions}
                 {actions && <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-center" />}
@@ -172,9 +173,13 @@ function breadcrumbs(url: string): { trail: NavPage[]; editing: boolean } {
 }
 
 /** The page's title, after the resource's breadcrumbs on a page below a sidebar entry. */
-function PageTitle({ title }: { title: string }) {
+function PageTitle({ title, crumbs = [] }: { title: string; crumbs?: Crumb[] }) {
     const { url } = usePage();
-    const { trail, editing } = breadcrumbs(url);
+    const found = breadcrumbs(url);
+    // A nested page's own records follow the sidebar entry (a sync log's source, its Sync Logs)
+    const fallback = crumbs.length > 0 && found.trail.length === 0 ? breadcrumbs(crumbs[0].href).trail : [];
+    const trail = [...(found.trail.length > 0 ? found.trail : fallback).map((page) => ({ title: __(page.title), href: page.href })), ...crumbs];
+    const editing = found.editing;
 
     if (trail.length === 0) {
         return <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>;
@@ -185,9 +190,11 @@ function PageTitle({ title }: { title: string }) {
             <BreadcrumbList className="flex-nowrap">
                 {trail.map((page) => (
                     <Fragment key={page.href}>
-                        <BreadcrumbItem className="hidden shrink-0 sm:inline-flex">
+                        <BreadcrumbItem className="hidden max-w-48 shrink-0 sm:inline-flex">
                             <BreadcrumbLink asChild>
-                                <NavLink href={page.href}>{__(page.title)}</NavLink>
+                                <NavLink href={page.href} className="truncate">
+                                    {page.title}
+                                </NavLink>
                             </BreadcrumbLink>
                         </BreadcrumbItem>
                         <BreadcrumbSeparator className="hidden sm:inline-flex" />

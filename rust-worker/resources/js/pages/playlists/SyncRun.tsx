@@ -93,7 +93,7 @@ function PhaseItem({ phase, last }: { phase: Phase; last: boolean }) {
 }
 
 /** A sync run's page (`ViewSyncRun`): its summary and phase timeline, reloaded while it runs. */
-export default function SyncRun({ title, actions, details, timeline, running }: PageProps<'playlists/SyncRun'>) {
+export default function SyncRun({ title, breadcrumbs, actions, details, timeline, running }: PageProps<'playlists/SyncRun'>) {
     useEffect(() => {
         if (!running) {
             return;
@@ -108,7 +108,7 @@ export default function SyncRun({ title, actions, details, timeline, running }: 
     return (
         <>
             <Head title={title} />
-            <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
+            <PageHeader title={title} breadcrumbs={breadcrumbs} actions={<HeaderActions actions={actions} />} />
             <div className="grid gap-4 p-4">
                 <Card>
                     <CardHeader>

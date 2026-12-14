@@ -153,6 +153,20 @@ async fn sync_logs_list_what_each_sync_changed(app: Application) -> laravel::Res
         .assert_ok()
         .assert_inertia()
         .component("playlists/SyncStatus")
+        .equals("breadcrumbs.0.href", format!("/playlists/{source}"))
+        .equals("breadcrumbs.1.title", "Sync Logs")
+        .equals(
+            "breadcrumbs.1.href",
+            format!("/playlists/{source}/playlist-sync-statuses"),
+        )
+        // A row opens its details: the fields worth knowing, not the item's whole record
+        .equals("table.record_action", "details")
+        .equals(
+            "table.rows.0.overrides.details.fields.0.input.facts.0.label",
+            "Stream ID",
+        )
+        .equals("table.rows.0.overrides.details.fields.0.input.facts.0.value", "7")
+        .has_count("table.rows.0.overrides.details.fields.0.input.facts", 1)
         .equals("details.1.value", "12.5")
         .equals("table.active_tab", "added_channels")
         .equals("table.tabs.0.badge", 2)

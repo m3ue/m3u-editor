@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{find, method, runtime, status_tone};
 use crate::http::handlers::ui::resource::list::{Selected, since, status_label};
 use crate::http::handlers::ui::resource::{
-    self, Action, Column, Detail, Icon, Row, Table, TableQuery, Tone, Variant, toast,
+    self, Action, Column, Crumb, Detail, Icon, Row, Table, TableQuery, Tone, Variant, toast,
 };
 use crate::models::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel, User};
 use crate::support::settings::GeneralSettings;
@@ -33,6 +33,7 @@ pub struct Show {
 #[page("channel-scrubbers/Log")]
 pub struct Log {
     title: String,
+    breadcrumbs: Vec<Crumb>,
     actions: Vec<Action>,
     details: Vec<Detail>,
     table: Table,
@@ -307,6 +308,7 @@ pub async fn log(
     let base = format!("/channel-scrubbers/{}", scrubber.id);
     Ok(Log {
         title: ran_at.as_str().unwrap_or("-").to_owned(),
+        breadcrumbs: vec![Crumb::new(scrubber.name.clone(), base.clone())],
         actions: vec![
             Action::visit("back", "Back to Scrubber", base.clone())
                 .icon(Icon::ArrowLeft)

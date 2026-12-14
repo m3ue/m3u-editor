@@ -10,11 +10,11 @@ import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
 
 /** A scrubber run's page (`ViewChannelScrubberLog`): its summary and the dead channels it found. */
-export default function Log({ title, actions, details, table }: PageProps<'channel-scrubbers/Log'>) {
+export default function Log({ title, breadcrumbs, actions, details, table }: PageProps<'channel-scrubbers/Log'>) {
     return (
         <>
             <Head title={title} />
-            <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
+            <PageHeader title={title} breadcrumbs={breadcrumbs} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
                     { value: 'dead', label: 'Dead Channels', count: table.pagination.total, content: <DataTable table={table} headerActions /> },

@@ -10,14 +10,14 @@ import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
 
 /** A sync log's page: its summary and the channels, groups, categories and series it added and removed. */
-export default function SyncStatus({ title, actions, details, table }: PageProps<'playlists/SyncStatus'>) {
+export default function SyncStatus({ title, breadcrumbs, actions, details, table }: PageProps<'playlists/SyncStatus'>) {
     return (
         <>
             <Head title={title} />
-            <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
+            <PageHeader title={title} breadcrumbs={breadcrumbs} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
-                    { value: 'logs', label: 'Sync Logs', count: table.pagination.total, content: <DataTable table={table} headerActions /> },
+                    { value: 'logs', label: 'Changes', count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                     {
                         value: 'details',
                         label: 'Sync Information',

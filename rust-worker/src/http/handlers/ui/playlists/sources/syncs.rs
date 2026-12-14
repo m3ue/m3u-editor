@@ -14,7 +14,8 @@ use serde_json::Value;
 use super::find;
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected};
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Detail, Icon, Row, Table, TableFilter, TableQuery, TableTab, Tone, Variant, toast,
+    self, Action, Choice, Column, Crumb, Detail, Field, Icon, Row, SummaryFact, Table, TableFilter, TableQuery,
+    TableTab, Tone, Variant, toast,
 };
 use crate::models::{Playlist, PlaylistSyncStatus, PlaylistSyncStatusLog, SyncRun, SyncRunPhase, User};
 use crate::support::settings::GeneralSettings;
@@ -36,6 +37,7 @@ pub(in crate::http::handlers::ui::playlists) fn routes(route: &mut Router) {
 #[page("playlists/SyncList")]
 pub struct SyncList {
     title: String,
+    breadcrumbs: Vec<Crumb>,
     actions: Vec<Action>,
     table: Table,
 }
@@ -45,6 +47,7 @@ pub struct SyncList {
 #[page("playlists/SyncRun")]
 pub struct RunPage {
     title: String,
+    breadcrumbs: Vec<Crumb>,
     actions: Vec<Action>,
     details: Vec<Detail>,
     timeline: Vec<TimelinePhase>,
@@ -57,6 +60,7 @@ pub struct RunPage {
 #[page("playlists/SyncStatus")]
 pub struct StatusPage {
     title: String,
+    breadcrumbs: Vec<Crumb>,
     actions: Vec<Action>,
     details: Vec<Detail>,
     table: Table,
@@ -182,6 +186,11 @@ fn timeline(run: &SyncRun) -> Vec<TimelinePhase> {
         .collect()
 }
 
+/// The source the sync pages belong to, in their breadcrumbs.
+fn source_crumb(playlist: &Playlist) -> Crumb {
+    Crumb::new(playlist.name.clone(), format!("/playlists/{}", playlist.id))
+}
+
 fn back_to_playlist(playlist: &Playlist) -> Action {
     Action::visit("back", "Back to Source", format!("/playlists/{}", playlist.id))
         .icon(Icon::ArrowLeft)
@@ -273,7 +282,8 @@ pub async fn runs(
         empty: lang::get("No sync runs"),
     };
     Ok(SyncList {
-        title: lang::trans("Sync Runs for :name", &[("name", &playlist.name)]),
+        title: lang::get("Sync Runs"),
+        breadcrumbs: vec![source_crumb(&playlist)],
         actions: vec![back_to_playlist(&playlist)],
         table,
     }
@@ -299,6 +309,10 @@ pub async fn run(
     let base = format!("/playlists/{}/sync-runs", playlist.id);
     Ok(RunPage {
         title: date(run.created_at, &format),
+        breadcrumbs: vec![
+            source_crumb(&playlist),
+            Crumb::new(lang::get("Sync Runs"), base.clone()),
+        ],
         actions: vec![
             Action::visit("back", "Back to Sync Runs", base.clone())
                 .icon(Icon::ArrowLeft)
@@ -470,7 +484,8 @@ pub async fn statuses(
         empty: lang::get("No sync logs"),
     };
     Ok(SyncList {
-        title: lang::trans("Sync Logs for :name", &[("name", &playlist.name)]),
+        title: lang::get("Sync Logs"),
+        breadcrumbs: vec![source_crumb(&playlist)],
         actions: vec![back_to_playlist(&playlist)],
         table,
     }
@@ -500,22 +515,81 @@ async fn find_status(playlist: &Playlist, id: i64) -> laravel::Result<PlaylistSy
 }
 
 /// A log's `meta` as "key: value" lines (the `SyncStats` column), a list or object as JSON.
-fn meta_lines(meta: &Value) -> String {
-    match meta {
-        Value::Object(map) => map
-            .iter()
-            .map(|(key, value)| {
-                let text = match value {
-                    Value::String(text) => text.clone(),
-                    Value::Null => String::new(),
-                    other => other.to_string(),
-                };
-                format!("{key}: {text}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
+/// A meta value as text, or None when it's empty (null, blank, or a rating of 0).
+fn meta_text(meta: &Value, key: &str) -> Option<String> {
+    let text = match meta.get(key)? {
+        Value::String(text) => text.trim().to_owned(),
+        Value::Null | Value::Array(_) | Value::Object(_) => return None,
+        other => other.to_string(),
+    };
+    (!text.is_empty() && !(key.starts_with("rating") && (text == "0" || text == "0.0"))).then_some(text)
+}
+
+/// What a logged item's details show of it, in order (the rest of a channel's columns are
+/// internal bookkeeping).
+const META_FACTS: [(&str, &str); 18] = [
+    ("stream_id", "Stream ID"),
+    ("source_id", "Source ID"),
+    ("series_id", "Series ID"),
+    ("channel", "Channel Number"),
+    ("group", "Group"),
+    ("name", "Name"),
+    ("title", "Title"),
+    ("epg_channel_id", "EPG Channel ID"),
+    ("station_id", "Station ID"),
+    ("container_extension", "Container"),
+    ("year", "Year"),
+    ("rating", "Rating"),
+    ("catchup", "Catchup"),
+    ("tmdb_id", "TMDB ID"),
+    ("imdb_id", "IMDb ID"),
+    ("tvdb_id", "TVDB ID"),
+    ("source_added_at", "Added by Provider"),
+    ("enabled", "Enabled"),
+];
+
+/// A logged item's poster or logo, when it had one.
+fn meta_image(meta: &Value) -> Option<String> {
+    ["logo_internal", "logo", "cover", "cover_big", "stream_icon"]
+        .iter()
+        .find_map(|key| meta_text(meta, key))
+        .filter(|url| url.starts_with("http") || url.starts_with('/'))
+}
+
+/// The item's second line: its group and year.
+fn meta_line(meta: &Value) -> String {
+    [meta_text(meta, "group"), meta_text(meta, "year")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The row's "Details" button; each row draws its own (`details_action`).
+fn details_action_base() -> Action {
+    Action::post("details", "Details", "")
+        .icon(Icon::Eye)
+        .icon_only()
+        .view_only()
+}
+
+/// A logged item's details: its image, the fields worth knowing, and its stream URL to copy.
+fn details_action(name: &str, meta: &Value) -> Action {
+    let facts: Vec<SummaryFact> = META_FACTS
+        .iter()
+        .filter(|(key, _)| !(*key == "name" || *key == "title") || meta_text(meta, key).as_deref() != Some(name))
+        .filter_map(|(key, label)| meta_text(meta, key).map(|value| SummaryFact::new(label, value)))
+        .collect();
+    let url = meta_text(meta, "url_custom").or_else(|| meta_text(meta, "url"));
+    details_action_base().confirm(name, None, "Close").field(Field::summary(
+        "summary",
+        meta_image(meta),
+        meta_text(meta, "group"),
+        Vec::new(),
+        meta_text(meta, "plot"),
+        facts,
+        url.map(|url| SummaryFact::new("Stream URL", url)),
+    ))
 }
 
 /// A sync log's page (`ViewPlaylistSyncStatus`), with its items by tab (`LogsRelationManager`).
@@ -596,10 +670,18 @@ pub async fn status(
     let rows = logs
         .into_iter()
         .map(|log| {
-            Row::new(log.id.to_string())
+            let line = meta_line(&log.meta);
+            let row = Row::new(log.id.to_string())
+                .cell("image", meta_image(&log.meta))
                 .cell("name", log.name.clone())
-                .description("name", meta_lines(&log.meta))
-                .cell("content_type", log.content_type.as_deref().map(content_label))
+                .action(details_action(&log.name, &log.meta))
+                .actions(&["details"]);
+            let row = if line.is_empty() {
+                row
+            } else {
+                row.description("name", line)
+            };
+            row.cell("content_type", log.content_type.as_deref().map(content_label))
                 .cell("type", log.kind)
                 .cell("status", log.status)
                 .unselectable()
@@ -609,6 +691,7 @@ pub async fn status(
         tabs,
         active_tab: Some(active),
         columns: vec![
+            Column::image("image", "Image").toggleable(),
             Column::text("name", "Item Name").sortable().toggleable(),
             Column::badge("content_type", "Content Type")
                 .colors(&[
@@ -637,9 +720,9 @@ pub async fn status(
         sort,
         pagination,
         header_actions: Vec::new(),
-        row_actions: Vec::new(),
+        row_actions: vec![details_action_base()],
         bulk_actions: Vec::new(),
-        record_action: None,
+        record_action: Some("details".to_owned()),
         poll: None,
         filters: vec![filter],
         empty: lang::get("No sync logs"),
@@ -657,6 +740,10 @@ pub async fn status(
     };
     Ok(StatusPage {
         title: date(status.created_at, &format),
+        breadcrumbs: vec![
+            source_crumb(&playlist),
+            Crumb::new(lang::get("Sync Logs"), base.clone()),
+        ],
         actions: vec![
             Action::visit("back", "Back to Sync Statuses", base.clone())
                 .icon(Icon::ArrowLeft)

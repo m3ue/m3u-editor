@@ -6,11 +6,11 @@ import { PageHeader } from '@/layouts/app-layout';
 import { type PageProps } from '@/wayfinder/pages';
 
 /** A source's Sync Runs or Sync Logs. */
-export default function SyncList({ title, actions, table }: PageProps<'playlists/SyncList'>) {
+export default function SyncList({ title, breadcrumbs, actions, table }: PageProps<'playlists/SyncList'>) {
     return (
         <>
             <Head title={title} />
-            <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
+            <PageHeader title={title} breadcrumbs={breadcrumbs} actions={<HeaderActions actions={actions} />} />
             <div className="grid gap-4 p-4">
                 <DataTable table={table} />
             </div>

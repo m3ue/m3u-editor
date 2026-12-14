@@ -1092,6 +1092,24 @@ impl SummaryFact {
     }
 }
 
+/// A record a nested page belongs to, in its header's breadcrumbs after the sidebar entry's (a
+/// sync log's source and its Sync Logs).
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Crumb {
+    pub title: String,
+    pub href: String,
+}
+
+impl Crumb {
+    pub fn new(title: impl Into<String>, href: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            href: href.into(),
+        }
+    }
+}
+
 /// An infolist entry on a record's page (Filament's `TextEntry`, a badge with `tone`, or a
 /// boolean `IconEntry` when its value is a bool).
 #[typescript]

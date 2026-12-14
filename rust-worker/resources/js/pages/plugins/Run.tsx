@@ -12,7 +12,7 @@ import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
 
 /** A plugin run's page: its details, payload and result, and its log, reloading while it runs. */
-export default function Run({ title, back, actions, details, payload, result, active, table }: PageProps<'plugins/Run'>) {
+export default function Run({ title, breadcrumbs, back, actions, details, payload, result, active, table }: PageProps<'plugins/Run'>) {
     useEffect(() => {
         if (!active) {
             return;
@@ -29,6 +29,7 @@ export default function Run({ title, back, actions, details, payload, result, ac
         <>
             <Head title={title} />
             <PageHeader
+                breadcrumbs={breadcrumbs}
                 title={title}
                 actions={
                     <>

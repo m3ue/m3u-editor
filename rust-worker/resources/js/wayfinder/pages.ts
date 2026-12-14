@@ -208,6 +208,12 @@ export type CreateOption = { url: string, title: string, sends: Array<string>, f
 export type Credit = { tmdb_id: number, title: string, media_type: string, character: string | null, year: string | null, poster_url: string | null, url: string | null, };
 
 /**
+ * A record a nested page belongs to, in its header's breadcrumbs after the sidebar entry's (a
+ * sync log's source and its Sync Logs).
+ */
+export type Crumb = { title: string, href: string, };
+
+/**
  * The dashboard's charts: the last 90 days, a row a day, oldest first.
  */
 export type DashboardCharts = { 
@@ -1202,6 +1208,7 @@ export type ChannelScrubbersIndex = {
 /** A run log's page. */
 export type ChannelScrubbersLog = {
     title: string;
+    breadcrumbs: Array<Crumb>;
     actions: Array<Action>;
     details: Array<Detail>;
     table: Table;
@@ -1578,6 +1585,7 @@ export type PlaylistsShow = {
 /** A list of a source's runs or logs. */
 export type PlaylistsSyncList = {
     title: string;
+    breadcrumbs: Array<Crumb>;
     actions: Array<Action>;
     table: Table;
 };
@@ -1585,6 +1593,7 @@ export type PlaylistsSyncList = {
 /** A run's page: its summary and phase timeline. */
 export type PlaylistsSyncRun = {
     title: string;
+    breadcrumbs: Array<Crumb>;
     actions: Array<Action>;
     details: Array<Detail>;
     timeline: Array<TimelinePhase>;
@@ -1595,6 +1604,7 @@ export type PlaylistsSyncRun = {
 /** A sync log's page: its summary and the items it added and removed. */
 export type PlaylistsSyncStatus = {
     title: string;
+    breadcrumbs: Array<Crumb>;
     actions: Array<Action>;
     details: Array<Detail>;
     table: Table;
@@ -1609,6 +1619,7 @@ export type PluginsIndex = {
 /** The props of the page `plugins/Run`. */
 export type PluginsRun = {
     title: string;
+    breadcrumbs: Array<Crumb>;
     back: string;
     actions: Array<Action>;
     details: Array<Detail>;
