@@ -29,231 +29,6 @@ jobs:
   lint:
     name: Code Quality
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv
-          coverage: none
-
-      - name: Get Composer cache directory
-        id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@v5
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
-          restore-keys: ${{ runner.os }}-composer-
-
-      - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install safe-chain (npm supply-chain protection)
-        run: |
-          npm install -g @aikidosec/safe-chain
-          safe-chain setup --ci
-
-      - name: Install npm dependencies (protected by safe-chain)
-        run: npm ci
-
-      - name: Check code style with Pint
-        run: vendor/bin/pint --test
-
-      # Larastan boots the app, which needs a Reverb secret and an app key.
-      - name: Prepare .env for Larastan
-        run: |
-          cp .env.example .env
-          echo "REVERB_APP_SECRET=123" >> .env
-          php artisan key:generate
-
-      - name: Static analysis with Larastan
-        run: vendor/bin/phpstan analyse --no-progress --memory-limit=2G --error-format=github
-
-  security:
-    name: Security Scan
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite
-          coverage: none
-
-      - name: Get Composer cache directory
-        id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@v5
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
-          restore-keys: ${{ runner.os }}-composer-
-
-      - name: Install Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-
-      - name: Composer CVE audit
-        run: composer audit --format=summary
-
-      - name: Dependency trust audit (Laravel Vet)
-        run: vendor/bin/vet
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install safe-chain (npm supply-chain protection)
-        run: |
-          npm install -g @aikidosec/safe-chain
-          safe-chain setup --ci
-
-      - name: Install npm dependencies (protected by safe-chain)
-        run: npm ci
-
-      - name: npm CVE audit
-        run: npm audit --audit-level=high --omit=dev
-
-      - name: Prepare .env for checkpoint
-        run: |
-          cp .env.example .env
-          echo "REVERB_APP_SECRET=123" >> .env
-          php artisan key:generate
-
-      - name: Checkpoint security scan
-        run: php artisan checkpoint:scan
-
-  test:
-    name: Tests
-    runs-on: ubuntu-latest
-    needs: [lint, security]
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: testing
-          POSTGRES_PASSWORD: testing
-          POSTGRES_DB: m3ue_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-      redis:
-        image: redis:alpine
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 6379:6379
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, pdo_pgsql, bcmath, soap, intl, gd, exif, iconv, redis
-          coverage: none
-
-      - name: Get Composer cache directory
-        id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@v5
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
-          restore-keys: ${{ runner.os }}-composer-
-
-      - name: Install Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Build frontend assets
-        run: npm run build
-
-      - name: Prepare Laravel Application
-        env:
-          DB_CONNECTION: pg_test
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          TEST_DB_DATABASE: m3ue_test
-          TEST_DB_USERNAME: testing
-          TEST_DB_PASSWORD: testing
-        run: |
-          cp .env.example .env || echo "APP_KEY=" > .env
-          echo "REVERB_APP_SECRET=123" >> .env
-          php artisan key:generate
-          touch database/jobs.sqlite
-          php artisan migrate --force
-
-      - name: Validate bundled plugins
-        env:
-          DB_CONNECTION: pg_test
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          TEST_DB_DATABASE: m3ue_test
-          TEST_DB_USERNAME: testing
-          TEST_DB_PASSWORD: testing
-        run: |
-          php artisan plugins:discover
-          php artisan plugins:validate
-
-      - name: Run Pest tests
-        env:
-          DB_CONNECTION: pg_test
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          TEST_DB_DATABASE: m3ue_test
-          TEST_DB_USERNAME: testing
-          TEST_DB_PASSWORD: testing
-          REDIS_HOST: 127.0.0.1
-          REDIS_SERVER_PORT: 6379
-        run: php artisan test --parallel --processes=4 --recreate-databases
-
-  rust-worker:
-    name: Rust Worker
-    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rust-worker
@@ -280,14 +55,124 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # Includes tests/parity.rs, which shares tests/Fixtures/epg-import-parity with EpgImportParityTest
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust-worker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: rust-worker/package-lock.json
+
+      - name: Install safe-chain (npm supply-chain protection)
+        run: |
+          npm install -g @aikidosec/safe-chain
+          safe-chain setup --ci
+
+      - name: Install npm dependencies (protected by safe-chain)
+        run: npm ci
+
+      - name: npm CVE audit
+        run: npm audit --audit-level=high --omit=dev
+
+      - name: Cargo CVE audit
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: rust-worker
+
+  ui:
+    name: UI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust-worker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: rust-worker/package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run types:check
+
+      - name: Build
+        run: npm run build
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    needs: [lint]
+    defaults:
+      run:
+        working-directory: rust-worker
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: root
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+          --shm-size 256mb
+        ports:
+          - 5433:5432
+      redis:
+        image: redis:alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100'
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-worker
+
       - name: Tests
         run: cargo test --locked
 
   build-check:
     name: Docker Build Validation
     runs-on: ubuntu-latest
-    needs: [test, security, rust-worker]
+    needs: [lint, security, ui, test]
     if: github.event_name == 'pull_request'
     steps:
       - name: Checkout
