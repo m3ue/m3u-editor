@@ -138,6 +138,7 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
             <PageTitle title={title} />
             <div className="ml-auto flex shrink-0 items-center gap-2">
                 {actions}
+                {actions && <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-center" />}
                 <CopilotButton />
                 <NotificationsBell />
             </div>
