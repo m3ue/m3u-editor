@@ -17,7 +17,7 @@ export default function Edit({ title, actions, form, table }: PageProps<'media-s
             <RecordTabs
                 tabs={[
                     { value: 'details', label: 'Details', content: <ResourceForm form={form} /> },
-                    table && { value: 'library', label: 'Library', content: <DataTable table={table} /> },
+                    table && { value: 'library', label: 'Library', content: <DataTable table={table} headerActions /> },
                 ]}
             />
         </>

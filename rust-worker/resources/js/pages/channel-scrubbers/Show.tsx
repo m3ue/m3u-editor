@@ -17,7 +17,7 @@ export default function Show({ title, actions, details, table }: PageProps<'chan
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
-                    { value: 'logs', label: 'Run Logs', count: table.pagination.total, content: <DataTable table={table} /> },
+                    { value: 'logs', label: 'Run Logs', count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                     {
                         value: 'details',
                         label: 'Details',

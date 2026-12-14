@@ -30,7 +30,7 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
-import { ActionButton, ActionDialog, ActionMenu, runAction } from './action-button';
+import { ActionButton, ActionDialog, ActionMenu, HeaderActions, runAction } from './action-button';
 import { GroupModal } from './action-modal';
 import { BulkActions } from './bulk-actions';
 import { ColumnManager, useTableColumns } from './column-manager';
@@ -145,10 +145,16 @@ type DataTableProps = {
     dragOut?: boolean;
     /** The rows take another table's dragged row: its key posted as `key` to this URL, with `{key}` the row's. */
     drop?: string;
+    /**
+     * Draws the table's own header actions in its toolbar: a record's related table (Filament's
+     * relation manager header actions, such as Attach or Create). A list page puts its table's in
+     * the page header instead.
+     */
+    headerActions?: boolean;
 };
 
 /** A table, as `resource::Table` describes it: search, sortable columns, row and bulk actions, and pages. */
-export function DataTable({ table: given, name, reorder, dragOut = false, drop }: DataTableProps) {
+export function DataTable({ table: given, name, reorder, dragOut = false, drop, headerActions = false }: DataTableProps) {
     const table = useMemo<Table>(() => (name ? ({ ...given, name } as NamedTable) : given), [given, name]);
     const [selected, setSelected] = useState<string[]>([]);
     const [sorting, setSorting] = useState(false);
@@ -261,6 +267,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                         </>
                     )}
                     {table.columns.length > 1 && <ColumnManager columns={columnManager} />}
+                    {headerActions && table.header_actions.length > 0 && <HeaderActions actions={table.header_actions} />}
                 </div>
             </div>
             <div className="overflow-hidden rounded-lg border bg-card">

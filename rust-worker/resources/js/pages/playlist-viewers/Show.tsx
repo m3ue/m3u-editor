@@ -250,7 +250,7 @@ export default function Show({ title, table, add_progress }: PageProps<'playlist
             <Head title={title} />
             <PageHeader title={title} actions={addButton} />
             <div className="grid gap-4 p-4">
-                <DataTable table={table} />
+                <DataTable table={table} headerActions />
             </div>
             {add_progress && <AddProgressDialog add={add_progress} open={adding} onOpenChange={setAdding} />}
         </>

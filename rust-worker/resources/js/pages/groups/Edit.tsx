@@ -16,7 +16,7 @@ export default function Edit({ title, actions, values, form, table_title, table 
             <PageHeader title={title} actions={<HeaderActions actions={actions} values={values} />} />
             <RecordTabs
                 tabs={[
-                    { value: 'content', label: table_title, count: table.pagination.total, content: <DataTable table={table} /> },
+                    { value: 'content', label: table_title, count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                     { value: 'details', label: 'Details', content: <ResourceForm form={form} /> },
                 ]}
             />

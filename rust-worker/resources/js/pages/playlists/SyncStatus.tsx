@@ -17,7 +17,7 @@ export default function SyncStatus({ title, actions, details, table }: PageProps
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
-                    { value: 'logs', label: 'Sync Logs', count: table.pagination.total, content: <DataTable table={table} /> },
+                    { value: 'logs', label: 'Sync Logs', count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                     {
                         value: 'details',
                         label: 'Sync Information',

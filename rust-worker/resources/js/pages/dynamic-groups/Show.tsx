@@ -56,7 +56,7 @@ export default function Show({ group, actions, added, removed, members_label, ta
             <PageHeader title={group.name} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
-                    { value: 'members', label: members_label, count: table.pagination.total, content: <DataTable table={table} /> },
+                    { value: 'members', label: members_label, count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                     {
                         value: 'details',
                         label: 'Details',

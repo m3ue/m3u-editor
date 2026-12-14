@@ -106,7 +106,7 @@ export default function Show({ map, actions, relation, candidate_count, mapped_c
                                         <h2 className="font-semibold">{__(heading.title)}</h2>
                                         <p className="text-sm text-muted-foreground">{__(heading.description)}</p>
                                     </div>
-                                    <DataTable table={table} />
+                                    <DataTable table={table} headerActions />
                                 </>
                             ) : null,
                     })),

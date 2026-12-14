@@ -81,7 +81,7 @@ export default function Run({ title, back, actions, details, payload, result, ac
                             </>
                         ),
                     },
-                    { value: 'log', label: 'Log', count: table.pagination.total, content: <DataTable table={table} /> },
+                    { value: 'log', label: 'Log', count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                 ]}
             />
         </>

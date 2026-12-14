@@ -16,7 +16,12 @@ export default function Edit({ title, actions, form, table }: PageProps<'merged-
             <RecordTabs
                 tabs={[
                     { value: 'details', label: 'Details', content: <ResourceForm form={form} /> },
-                    table && { value: 'playlists', label: 'Playlists', count: table.pagination.total, content: <DataTable table={table} /> },
+                    table && {
+                        value: 'playlists',
+                        label: 'Playlists',
+                        count: table.pagination.total,
+                        content: <DataTable table={table} headerActions />,
+                    },
                 ]}
             />
         </>

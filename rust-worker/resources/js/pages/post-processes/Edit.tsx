@@ -16,7 +16,7 @@ export default function Edit({ title, actions, form, table }: PageProps<'post-pr
             <RecordTabs
                 tabs={[
                     { value: 'details', label: 'Details', content: <ResourceForm form={form} /> },
-                    table && { value: 'activity', label: 'Assignments & Logs', content: <DataTable table={table} /> },
+                    table && { value: 'activity', label: 'Assignments & Logs', content: <DataTable table={table} headerActions /> },
                 ]}
             />
         </>

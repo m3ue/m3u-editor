@@ -45,7 +45,7 @@ export default function Show({ title, description, actions, details, settings, t
                             </>
                         ),
                     },
-                    { value: 'runs', label: 'Runs', count: table.pagination.total, content: <DataTable table={table} /> },
+                    { value: 'runs', label: 'Runs', count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                 ]}
             />
         </>

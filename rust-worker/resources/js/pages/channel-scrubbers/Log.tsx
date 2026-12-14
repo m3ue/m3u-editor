@@ -17,7 +17,7 @@ export default function Log({ title, actions, details, table }: PageProps<'chann
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
-                    { value: 'dead', label: 'Dead Channels', count: table.pagination.total, content: <DataTable table={table} /> },
+                    { value: 'dead', label: 'Dead Channels', count: table.pagination.total, content: <DataTable table={table} headerActions /> },
                     {
                         value: 'summary',
                         label: 'Run Summary',

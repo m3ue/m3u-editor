@@ -15,7 +15,12 @@ export default function Edit({ title, actions, form, table }: PageProps<'network
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
-                    table && { value: 'content', label: 'Content', count: table.pagination.total, content: <DataTable table={table} /> },
+                    table && {
+                        value: 'content',
+                        label: 'Content',
+                        count: table.pagination.total,
+                        content: <DataTable table={table} headerActions />,
+                    },
                     { value: 'details', label: 'Details', content: <ResourceForm form={form} /> },
                 ]}
             />
