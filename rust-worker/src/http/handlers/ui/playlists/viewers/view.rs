@@ -7,11 +7,13 @@ use std::collections::HashMap;
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
-use laravel_rust_wayfinder::Page;
+use laravel_rust_wayfinder::{Page, typescript};
+use serde::Serialize;
 use serde_json::Value;
 
 use super::find;
 use crate::http::base_url::root_url;
+use crate::http::handlers::ui::content::tmdb::client as tmdb_client;
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
     self, Action, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Tone, Variant, toast,
@@ -21,9 +23,13 @@ use crate::models::{Channel, Episode, Series, User, ViewerWatchProgress};
 use crate::playlist::output::m3u::Environment;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php, lang};
+use crate::xtream::manual_progress;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/playlist-viewers/{record}", show);
+    route.post("/playlist-viewers/{record}/progress", add_progress);
+    route.get("/playlist-viewers/{record}/progress/episodes", progress_episodes);
+    route.get("/playlist-viewers/{record}/progress/duration", progress_duration);
     route.put("/watch-progress/{record}", update);
     route.delete("/watch-progress/{record}", destroy);
     route.delete("/watch-progress", destroy_selected);
@@ -36,6 +42,22 @@ pub(super) fn routes(route: &mut Router) {
 pub struct Show {
     title: String,
     table: Table,
+    /// Add Progress, on the VOD and Series tabs.
+    add_progress: Option<AddProgress>,
+}
+
+/// Add Progress (`addProgressAction()`): a movie or episode searched on TMDB, with its position.
+#[typescript]
+#[derive(Serialize)]
+pub struct AddProgress {
+    url: String,
+    search_url: String,
+    episodes_url: String,
+    duration_url: String,
+    /// `movie` on the VOD tab, `tv` on the Series tab.
+    media_type: String,
+    /// Why it can't be used (no TMDB API key), when it can't.
+    unavailable: Option<String>,
 }
 
 #[laravel::query]
@@ -538,6 +560,7 @@ pub async fn show(
         "Delete",
     ));
 
+    let active = tab.clone();
     let table = Table {
         tabs,
         active_tab: Some(tab),
@@ -573,9 +596,24 @@ pub async fn show(
         poll: None,
         filters: if live { Vec::new() } else { vec![completed] },
     };
+    let add_progress = match active.as_str() {
+        "vod" | "episode" => Some(AddProgress {
+            url: format!("/playlist-viewers/{}/progress", viewer.id),
+            search_url: "/tmdb/search".to_owned(),
+            episodes_url: format!("/playlist-viewers/{}/progress/episodes", viewer.id),
+            duration_url: format!("/playlist-viewers/{}/progress/duration", viewer.id),
+            media_type: if active == "episode" { "tv" } else { "movie" }.to_owned(),
+            unavailable: tmdb_client()
+                .await?
+                .is_none()
+                .then(|| lang::get("Add a TMDB API key in Settings to search titles.")),
+        }),
+        _ => None,
+    };
     Ok(Show {
         title: viewer.name,
         table,
+        add_progress,
     }
     .render())
 }
@@ -661,23 +699,7 @@ pub async fn update(
     Valid(input): Valid<ProgressForm>,
 ) -> laravel::Result<Redirect> {
     let entry = owned(&user, &[id]).await?.into_iter().next().or_abort(404)?;
-    let invalid = |field: &str| lang::trans("validation.regex", &[("attribute", &lang::get(field))]);
-    if !is_timestamp(input.position.trim()) {
-        laravel::validation::invalid!(position => invalid("Position"));
-    }
-    let duration = input
-        .duration
-        .as_deref()
-        .map(str::trim)
-        .filter(|duration| !duration.is_empty());
-    if duration.is_some_and(|duration| !is_timestamp(duration)) {
-        laravel::validation::invalid!(duration => invalid("Duration"));
-    }
-    let duration = duration.map(parse_timestamp).filter(|duration| *duration > 0);
-    let mut position = parse_timestamp(&input.position);
-    if let Some(duration) = duration {
-        position = position.min(duration);
-    }
+    let (position, duration) = progress_attributes(&input.position, input.duration.as_deref())?;
     ViewerWatchProgress::query()
         .filter(ViewerWatchProgress::id.eq(entry.id))
         .update_values(
@@ -779,4 +801,141 @@ mod tests {
         assert!(!is_timestamp("1:65"));
         assert!(!is_timestamp("1:2:3:4"));
     }
+}
+
+/// `progressAttributes()`: the position and duration in seconds, the position clamped to a known
+/// duration, or the fields' errors.
+fn progress_attributes(position: &str, duration: Option<&str>) -> laravel::Result<(i64, Option<i64>)> {
+    let invalid = |field: &str| lang::trans("validation.regex", &[("attribute", &lang::get(field))]);
+    if !is_timestamp(position.trim()) {
+        laravel::validation::invalid!(position => invalid("Position"));
+    }
+    let duration = duration.map(str::trim).filter(|duration| !duration.is_empty());
+    if duration.is_some_and(|duration| !is_timestamp(duration)) {
+        laravel::validation::invalid!(duration => invalid("Duration"));
+    }
+    let duration = duration.map(parse_timestamp).filter(|duration| *duration > 0);
+    let mut position = parse_timestamp(position);
+    if let Some(duration) = duration {
+        position = position.min(duration);
+    }
+    Ok((position, duration))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct AddProgressForm {
+    #[validate(required, one_of("movie", "tv"), label = "Type")]
+    media_type: String,
+    tmdb_id: Option<i64>,
+    season_number: Option<i64>,
+    episode_number: Option<i64>,
+    #[validate(required, label = "Position")]
+    position: String,
+    duration: Option<String>,
+    #[serde(default)]
+    completed: bool,
+}
+
+/// Add Progress: the picked movie or episode's progress (`ManualWatchProgressService::record()`).
+pub async fn add_progress(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<AddProgressForm>,
+) -> laravel::Result<Redirect> {
+    let viewer = find(&user, id).await?;
+    let Some(tmdb_id) = input.tmdb_id.filter(|id| *id > 0) else {
+        laravel::validation::invalid!(tmdb_id => lang::get("Select a title from the search results"));
+    };
+    let media_type = manual_progress::MediaType::parse(&input.media_type);
+    let series = media_type == manual_progress::MediaType::Tv;
+    if series && input.season_number.is_none_or(|season| season < 0) {
+        laravel::validation::invalid!(season_number => lang::trans("validation.required", &[("attribute", &lang::get("Season"))]));
+    }
+    if series && input.episode_number.is_none() {
+        laravel::validation::invalid!(episode_number => lang::trans("validation.required", &[("attribute", &lang::get("Episode"))]));
+    }
+    let (position, duration) = progress_attributes(&input.position, input.duration.as_deref())?;
+    let Some(tmdb) = tmdb_client().await? else {
+        toast("danger", "Add a TMDB API key in Settings to search titles.", None)?;
+        return Ok(Redirect::back());
+    };
+    let pick = manual_progress::Pick {
+        media_type,
+        tmdb_id,
+        season: input.season_number.filter(|_| series),
+        episode: input.episode_number.filter(|_| series),
+    };
+    match manual_progress::record(&tmdb, &viewer, user.id, pick, position, duration, input.completed).await? {
+        Some(recorded) => toast(
+            "success",
+            "Watch progress added",
+            recorded
+                .unlinked
+                .then(|| lang::get("Not in this playlist yet - added as unlinked."))
+                .as_deref(),
+        )?,
+        None => toast("danger", "Could not load that title from TMDB", None)?,
+    }
+    Ok(Redirect::back())
+}
+
+#[laravel::query]
+#[derive(Clone, Debug, Default)]
+pub struct PickQuery {
+    media_type: Option<String>,
+    tmdb_id: Option<i64>,
+    season: Option<i64>,
+    episode: Option<i64>,
+}
+
+/// A series' season's episodes as options (`episodeOptions()`).
+pub async fn progress_episodes(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(query): Query<PickQuery>,
+) -> laravel::Result<Json<Vec<resource::Choice>>> {
+    find(&user, id).await?;
+    let (Some(tmdb), Some(series), Some(season)) = (tmdb_client().await?, query.tmdb_id, query.season) else {
+        return Ok(Json(Vec::new()));
+    };
+    Ok(Json(
+        manual_progress::episode_options(&tmdb, series, season)
+            .await
+            .into_iter()
+            .map(|(value, label)| resource::Choice::new(&value, &label))
+            .collect(),
+    ))
+}
+
+#[derive(Serialize)]
+pub struct SuggestedDuration {
+    duration: Option<String>,
+}
+
+/// The pick's runtime as h:mm:ss (`fillSuggestedDuration()`), for the Duration field.
+pub async fn progress_duration(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(query): Query<PickQuery>,
+) -> laravel::Result<Json<SuggestedDuration>> {
+    find(&user, id).await?;
+    let media_type = manual_progress::MediaType::parse(query.media_type.as_deref().unwrap_or_default());
+    let series = media_type == manual_progress::MediaType::Tv;
+    let (Some(tmdb), Some(tmdb_id)) = (tmdb_client().await?, query.tmdb_id) else {
+        return Ok(Json(SuggestedDuration { duration: None }));
+    };
+    if series && (query.season.is_none() || query.episode.is_none()) {
+        return Ok(Json(SuggestedDuration { duration: None }));
+    }
+    let pick = manual_progress::Pick {
+        media_type,
+        tmdb_id,
+        season: query.season.filter(|_| series),
+        episode: query.episode.filter(|_| series),
+    };
+    let seconds = manual_progress::suggest_duration_seconds(&tmdb, user.id, pick).await?;
+    Ok(Json(SuggestedDuration {
+        duration: seconds.filter(|seconds| *seconds > 0).map(format_seconds),
+    }))
 }

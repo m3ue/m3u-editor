@@ -25,7 +25,20 @@ type Start = { query?: string; year?: number | null; current?: Record<string, st
  * year searched through `url`, and the results as cards. Picking one makes its TMDB ID the
  * field's value and submits the action's form, which applies it.
  */
-export function TmdbSearch({ kind, url, value, onChange }: { kind: string; url: string; value: unknown; onChange: (value: string) => void }) {
+export function TmdbSearch({
+    kind,
+    url,
+    value,
+    onChange,
+    submits = true,
+}: {
+    kind: string;
+    url: string;
+    value: unknown;
+    onChange: (value: string) => void;
+    /** Whether a pick submits the form; else it's only marked picked, and another may be picked. */
+    submits?: boolean;
+}) {
     const start: Start = value && typeof value === 'object' ? (value as Start) : {};
     const [query, setQuery] = useState(start.query ?? '');
     const [year, setYear] = useState(start.year ? String(start.year) : '');
@@ -55,8 +68,10 @@ export function TmdbSearch({ kind, url, value, onChange }: { kind: string; url: 
     const pick = (found: Found) => {
         setPicked(found.id);
         onChange(String(found.id));
-        // After the value is in the form's state
-        window.setTimeout(() => root.current?.closest('form')?.requestSubmit());
+        if (submits) {
+            // After the value is in the form's state
+            window.setTimeout(() => root.current?.closest('form')?.requestSubmit());
+        }
     };
 
     // Enter searches rather than submitting the dialog
@@ -107,9 +122,10 @@ export function TmdbSearch({ kind, url, value, onChange }: { kind: string; url: 
                             <li key={found.id}>
                                 <button
                                     type="button"
-                                    disabled={picked !== null}
+                                    disabled={submits && picked !== null}
+                                    aria-pressed={!submits && picked === found.id}
                                     onClick={() => pick(found)}
-                                    className="flex w-full gap-3 rounded-lg border p-2 text-left transition-colors hover:border-foreground/20 hover:bg-muted/50 disabled:opacity-60"
+                                    className="flex w-full gap-3 rounded-lg border p-2 text-left transition-colors hover:border-foreground/20 hover:bg-muted/50 disabled:opacity-60 aria-pressed:border-primary aria-pressed:bg-primary/5 aria-pressed:ring-1 aria-pressed:ring-primary"
                                 >
                                     {found.poster_path ? (
                                         <img
@@ -127,7 +143,7 @@ export function TmdbSearch({ kind, url, value, onChange }: { kind: string; url: 
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className="font-medium">{found.name}</span>
                                             {found.year && <span className="text-sm text-muted-foreground">({found.year})</span>}
-                                            {picked === found.id && <Spinner className="size-4" />}
+                                            {submits && picked === found.id && <Spinner className="size-4" />}
                                         </div>
                                         {found.original_name && found.original_name !== found.name && (
                                             <p className="text-xs text-muted-foreground">{found.original_name}</p>

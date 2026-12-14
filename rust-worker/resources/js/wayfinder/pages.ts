@@ -41,6 +41,19 @@ disabled: boolean,
 view_only: boolean, };
 
 /**
+ * Add Progress (`addProgressAction()`): a movie or episode searched on TMDB, with its position.
+ */
+export type AddProgress = { url: string, search_url: string, episodes_url: string, duration_url: string, 
+/**
+ * `movie` on the VOD tab, `tv` on the Series tab.
+ */
+media_type: string, 
+/**
+ * Why it can't be used (no TMDB API key), when it can't.
+ */
+unavailable: string | null, };
+
+/**
  * Something worth a look, linking to where it's handled.
  */
 export type AttentionItem = { 
@@ -1441,6 +1454,8 @@ export type PlaylistViewersIndex = {
 export type PlaylistViewersShow = {
     title: string;
     table: Table;
+    /** Add Progress, on the VOD and Series tabs. */
+    add_progress: AddProgress | null;
 };
 
 /** The props of the page `playlists/Show`. */

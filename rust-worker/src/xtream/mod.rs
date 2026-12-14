@@ -15,6 +15,7 @@ pub mod features;
 mod info;
 pub mod library;
 pub mod login;
+pub mod manual_progress;
 mod panel;
 pub(crate) mod requests;
 mod series_info;

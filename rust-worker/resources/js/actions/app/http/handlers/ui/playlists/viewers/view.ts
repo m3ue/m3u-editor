@@ -3,6 +3,14 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../../../wayfinder';
 
+/** `POST /playlist-viewers/{record}/progress`: `app::http::handlers::ui::playlists::viewers::view::add_progress` */
+export const addProgress = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::playlists::viewers::view::add_progress',
+    methods: ['post'],
+    uri: '/playlist-viewers/{record}/progress',
+    segments: ['playlist-viewers', ['', { name: 'record' }], 'progress'],
+});
+
 /** `DELETE /watch-progress/{record}`: `app::http::handlers::ui::playlists::viewers::view::destroy` */
 export const destroy = $action<{ record: $Value } | [record: $Value] | $Value, ['delete']>({
     handler: 'app::http::handlers::ui::playlists::viewers::view::destroy',
@@ -35,6 +43,22 @@ export const markWatched = $action<void, ['post']>({
     segments: ['watch-progress', 'mark-watched'],
 });
 
+/** `GET|HEAD /playlist-viewers/{record}/progress/duration`: `app::http::handlers::ui::playlists::viewers::view::progress_duration` */
+export const progressDuration = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::playlists::viewers::view::progress_duration',
+    methods: ['get', 'head'],
+    uri: '/playlist-viewers/{record}/progress/duration',
+    segments: ['playlist-viewers', ['', { name: 'record' }], 'progress', 'duration'],
+});
+
+/** `GET|HEAD /playlist-viewers/{record}/progress/episodes`: `app::http::handlers::ui::playlists::viewers::view::progress_episodes` */
+export const progressEpisodes = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::playlists::viewers::view::progress_episodes',
+    methods: ['get', 'head'],
+    uri: '/playlist-viewers/{record}/progress/episodes',
+    segments: ['playlist-viewers', ['', { name: 'record' }], 'progress', 'episodes'],
+});
+
 /** `GET|HEAD /playlist-viewers/{record}`: `app::http::handlers::ui::playlists::viewers::view::show` */
 export const show = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
     handler: 'app::http::handlers::ui::playlists::viewers::view::show',
@@ -51,4 +75,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['watch-progress', ['', { name: 'record' }]],
 });
 
-export default { destroy, destroySelected, markUnwatched, markWatched, show, update };
+export default { addProgress, destroy, destroySelected, markUnwatched, markWatched, progressDuration, progressEpisodes, show, update };

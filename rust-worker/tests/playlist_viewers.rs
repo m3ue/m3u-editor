@@ -281,3 +281,159 @@ async fn a_viewers_watch_progress_is_listed_edited_and_marked(app: Application) 
     assert_eq!(stream_of(unlinked).await?, None);
     Ok(())
 }
+
+#[laravel::test]
+async fn progress_is_added_for_a_title_picked_on_tmdb(app: Application) -> laravel::Result<()> {
+    let _http = laravel::http::client::fake()
+        .with(
+            "*/movie/603*",
+            json!({"id": 603, "title": "The Matrix", "release_date": "1999-03-31", "overview": "Neo.", "poster_path": "/matrix.jpg", "vote_average": 8.24, "runtime": 136}),
+        )
+        .with(
+            "*/movie/604*",
+            json!({"id": 604, "title": "The Matrix Reloaded", "release_date": "2003-05-15", "runtime": 138}),
+        )
+        .with(
+            "*/tv/1399/season/1*",
+            json!({"id": 3624, "season_number": 1, "episodes": [
+                {"id": 63056, "episode_number": 1, "name": "Winter Is Coming", "runtime": 62},
+                {"id": 63057, "episode_number": 2, "name": "The Kingsroad", "runtime": 56},
+            ]}),
+        )
+        .with("*/tv/1399*", json!({"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}))
+        .prevent_stray_requests();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let source = playlist(&alice, "Provider").await?;
+    let watcher = viewer(source, "Watcher", false).await?;
+
+    // Without a TMDB key, Add Progress says why it can't search
+    app.get(format!("/playlist-viewers/{watcher}?activeTab=vod"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("add_progress.media_type", "movie")
+        .equals(
+            "add_progress.unavailable",
+            "Add a TMDB API key in Settings to search titles.",
+        );
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "tmdb_api_key")
+                .set("payload", db::raw!("'\"key\"'::json")),
+        )
+        .await?;
+    app.get(format!("/playlist-viewers/{watcher}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("add_progress", serde_json::Value::Null);
+    app.get(format!("/playlist-viewers/{watcher}?activeTab=episode"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("add_progress.media_type", "tv")
+        .equals("add_progress.unavailable", serde_json::Value::Null);
+
+    // The library's movie is linked, with the library's runtime
+    let movie: i64 = db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("name", "The Matrix")
+                .set("title", "The Matrix")
+                .set("playlist_id", source)
+                .set("user_id", alice.id)
+                .set("is_vod", true)
+                .set("enabled", true)
+                .set("tmdb_id", "603")
+                .set("info", json!({"duration_secs": 8160})),
+            "id",
+        )
+        .await?;
+    app.get(format!(
+        "/playlist-viewers/{watcher}/progress/duration?media_type=movie&tmdb_id=603"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_ok()
+    .assert_json_path("duration", "2:16:00");
+    app.post(format!("/playlist-viewers/{watcher}/progress"))
+        .acting_as(&alice)
+        .json(json!({"media_type": "movie", "position": "0:00"}))
+        .await
+        .assert_unprocessable();
+    app.post(format!("/playlist-viewers/{watcher}/progress"))
+        .acting_as(&bob)
+        .json(json!({"media_type": "movie", "tmdb_id": 603, "position": "10:00"}))
+        .await
+        .assert_not_found();
+    app.post(format!("/playlist-viewers/{watcher}/progress"))
+        .acting_as(&alice)
+        .json(json!({"media_type": "movie", "tmdb_id": 603, "position": "3:00:00"}))
+        .await
+        .assert_redirect();
+    let linked = || {
+        db::table("viewer_watch_progress").filter(col("playlist_viewer_id").eq(watcher) & col("stream_id").eq(movie))
+    };
+    assert_eq!(linked().count().await?, 1);
+    // Clamped to the library's duration, which it stores
+    assert_eq!(linked().value::<i32>("position_seconds").await?, Some(8160));
+    assert_eq!(linked().value::<i32>("duration_seconds").await?, Some(8160));
+
+    // A movie the library lacks is unlinked, with TMDB's details
+    app.post(format!("/playlist-viewers/{watcher}/progress"))
+        .acting_as(&alice)
+        .json(json!({"media_type": "movie", "tmdb_id": 604, "position": "5", "completed": true}))
+        .await
+        .assert_redirect();
+    let unlinked = || {
+        db::table("viewer_watch_progress")
+            .filter(col("playlist_viewer_id").eq(watcher) & col("stream_id").is_null() & col("tmdb_id").eq(604))
+    };
+    assert_eq!(
+        unlinked().value::<String>("title").await?.as_deref(),
+        Some("The Matrix Reloaded")
+    );
+    assert_eq!(unlinked().value::<String>("year").await?.as_deref(), Some("2003"));
+    assert_eq!(unlinked().value::<i32>("position_seconds").await?, Some(300));
+    assert_eq!(unlinked().value::<i32>("duration_seconds").await?, Some(8280));
+
+    // A series' episodes, and an episode recorded by season and number
+    app.get(format!(
+        "/playlist-viewers/{watcher}/progress/episodes?tmdb_id=1399&season=1"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_ok()
+    .assert_json_path("0.value", "1")
+    .assert_json_path("1.label", "E2 - The Kingsroad");
+    app.post(format!("/playlist-viewers/{watcher}/progress"))
+        .acting_as(&alice)
+        .json(json!({"media_type": "tv", "tmdb_id": 1399, "season_number": 1, "position": "1:00"}))
+        .await
+        .assert_unprocessable();
+    app.post(format!("/playlist-viewers/{watcher}/progress"))
+        .acting_as(&alice)
+        .json(json!({"media_type": "tv", "tmdb_id": 1399, "season_number": 1, "episode_number": 2, "position": "1:00"}))
+        .await
+        .assert_redirect();
+    let episode = || {
+        db::table("viewer_watch_progress")
+            .filter(col("playlist_viewer_id").eq(watcher) & col("content_type").eq("episode"))
+    };
+    assert_eq!(episode().value::<i64>("tmdb_id").await?, Some(63057));
+    assert_eq!(
+        episode().value::<String>("episode_title").await?.as_deref(),
+        Some("The Kingsroad")
+    );
+    assert_eq!(
+        episode().value::<String>("title").await?.as_deref(),
+        Some("Game of Thrones")
+    );
+    assert_eq!(episode().value::<i16>("episode_number").await?, Some(2));
+    assert_eq!(episode().value::<i32>("duration_seconds").await?, Some(3360));
+    Ok(())
+}

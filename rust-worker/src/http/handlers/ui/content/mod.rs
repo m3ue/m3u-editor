@@ -18,7 +18,7 @@ mod groups;
 mod import_export;
 pub(super) mod merge;
 pub(super) mod series;
-mod tmdb;
+pub(crate) mod tmdb;
 pub(super) mod vods;
 
 use laravel::prelude::*;
