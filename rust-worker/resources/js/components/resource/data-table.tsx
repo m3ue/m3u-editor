@@ -385,6 +385,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop }
                 <ActionDialog
                     action={opened.action}
                     url={actionUrl(opened.action, opened.row)}
+                    rowKey={opened.row.key}
                     values={opened.row.values}
                     onClose={() => setOpened(null)}
                     onSuccess={() => setOpened(null)}

@@ -919,3 +919,90 @@ async fn bulk_add_skips_titles_in_the_library_and_foreign_profiles(_app: Applica
     assert_eq!(fixture.bell().await?[1].1, "0 titles added | 1 already in library");
     Ok(())
 }
+
+// --- The manual picker ---
+
+#[laravel::test]
+async fn a_manual_pick_is_listed_then_stored_in_the_users_order(app: Application) -> laravel::Result<()> {
+    let fixture = fixture().await?;
+    let _http = client::fake().with(
+        "https://aiostreams.test/abc/stream/*",
+        json!({"streams": [
+            {"name": "Movie.720p", "url": "https://example.com/720p.mkv", "description": "720p\nsmall"},
+            {"name": "Movie.2160p.HDR10", "url": "https://example.com/2160p.mkv"},
+            {"name": "Movie.1080p", "url": "https://example.com/1080p.mkv"},
+        ]}),
+    );
+    let owner = app::models::User::query()
+        .filter(col("id").eq(fixture.user_id))
+        .first()
+        .await?
+        .expect("owner");
+    let channel_id = fixture
+        .movie("tt7654321", |values| values.set("aio_resolution_status", "resolved"))
+        .await?;
+    let key = |url: &str| stream_key(&json!({"url": url}));
+
+    // The matcher's pick first and checked, in rank order, then the rest
+    let picker = format!("/media-server-integrations/aio-movies/{channel_id}/streams");
+    app.get(picker.as_str())
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_count(3)
+        .assert_json_path("0.key", key("https://example.com/2160p.mkv"))
+        .assert_json_path("0.selected", true)
+        .assert_json_path("0.details", "")
+        .assert_json_path("2.name", "Movie.720p")
+        .assert_json_path("2.details", "720p\nsmall")
+        .assert_json_path("2.tags", "720p · Audio: untagged");
+
+    // Nothing picked asks for one; the pick (720p, then 2160p) is stored as manual
+    let rescan = format!("/media-server-integrations/aio-movies/{channel_id}/rescan");
+    app.post(rescan.as_str())
+        .acting_as(&owner)
+        .json(json!({"mode": "manual", "candidates": []}))
+        .await
+        .assert_unprocessable();
+    app.post(rescan.as_str())
+        .acting_as(&owner)
+        .json(json!({"mode": "manual", "candidates": [key("https://example.com/720p.mkv"), key("https://example.com/2160p.mkv")]}))
+        .await
+        .assert_redirect();
+    let movie_data: Value = column("channels", channel_id, "movie_data").await?;
+    assert_eq!(resolved_url(&movie_data), Some("https://example.com/720p.mkv"));
+    assert_eq!(
+        movie_data.pointer("/aiostreams/manual_keys"),
+        Some(&json!([
+            key("https://example.com/720p.mkv"),
+            key("https://example.com/2160p.mkv")
+        ]))
+    );
+    assert_eq!(channel_failovers(channel_id).await?.len(), 1);
+
+    // The parked list is used up: a second apply asks for a fresh rescan
+    app.post(rescan.as_str())
+        .acting_as(&owner)
+        .json(json!({"mode": "manual", "candidates": [key("https://example.com/1080p.mkv")]}))
+        .await
+        .assert_redirect();
+    let movie_data: Value = column("channels", channel_id, "movie_data").await?;
+    assert_eq!(resolved_url(&movie_data), Some("https://example.com/720p.mkv"));
+
+    // The episodes' picker reads its series' integration
+    let series_id = fixture.series().await?;
+    let episode_id = fixture.episode(series_id, "tt7654321:1:1", |values| values).await?;
+    app.get(format!("/episodes/{episode_id}/streams"))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_count(3);
+    app.post(format!("/episodes/{episode_id}/rescan"))
+        .acting_as(&owner)
+        .json(json!({"mode": "manual", "candidates": [key("https://example.com/1080p.mkv")]}))
+        .await
+        .assert_redirect();
+    let info: Value = column("episodes", episode_id, "info").await?;
+    assert_eq!(resolved_url(&info), Some("https://example.com/1080p.mkv"));
+    Ok(())
+}

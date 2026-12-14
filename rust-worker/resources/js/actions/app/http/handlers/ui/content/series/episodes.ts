@@ -75,4 +75,12 @@ export const rescan = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['episodes', ['', { name: 'record' }], 'rescan'],
 });
 
-export default { cacheNow, cacheSelected, disable, disableProbing, enable, enableProbing, flags, probe, rescan };
+/** `GET|HEAD /episodes/{record}/streams`: `app::http::handlers::ui::content::series::episodes::streams` */
+export const streams = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::content::series::episodes::streams',
+    methods: ['get', 'head'],
+    uri: '/episodes/{record}/streams',
+    segments: ['episodes', ['', { name: 'record' }], 'streams'],
+});
+
+export default { cacheNow, cacheSelected, disable, disableProbing, enable, enableProbing, flags, probe, rescan, streams };

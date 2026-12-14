@@ -745,6 +745,7 @@ pub enum Icon {
     Fingerprint,
     Funnel,
     Globe,
+    Hand,
     IdCard,
     Image,
     HardDrive,
@@ -898,6 +899,11 @@ impl Action {
             submit_label: submit_label.to_owned(),
         });
         self
+    }
+
+    /// Several fields, in order.
+    pub fn with_fields(self, fields: Vec<Field>) -> Self {
+        fields.into_iter().fold(self, Self::field)
     }
 
     pub fn field(mut self, field: Field) -> Self {
@@ -1519,6 +1525,12 @@ pub enum Input {
     Buttons {
         options: Vec<Choice>,
         default: Option<String>,
+    },
+    /// AIOStreams' manual stream picker: the streams `url` answers (`CandidateRow`s, fetched as
+    /// it shows), each picked or not and dragged into order. Its value is the picked streams'
+    /// keys, in order (the first plays, the rest are failovers).
+    StreamPicker {
+        url: String,
     },
     /// A file, of the types `accept` lists (`.zip`, `application/zip`). The form's value is the
     /// stored file's URL, if any. `preview` draws it as an image, else the default image it
@@ -2370,6 +2382,11 @@ impl Field {
         Self::new(name, label, Input::Buttons { options, default: None })
     }
 
+    /// AIOStreams' manual stream picker over the streams `url` answers.
+    pub fn stream_picker(name: &str, label: &str, url: impl Into<String>) -> Self {
+        Self::new(name, label, Input::StreamPicker { url: url.into() })
+    }
+
     /// A TMDB search of `kind` (`movie` or `tv`) through `url`, whose pick is the field's value.
     pub fn tmdb_search(name: &str, label: &str, kind: &str, url: impl Into<String>) -> Self {
         Self::new(
@@ -2435,6 +2452,7 @@ impl Field {
             | Input::Image { .. }
             | Input::File { .. }
             | Input::TmdbSearch { .. }
+            | Input::StreamPicker { .. }
             | Input::List { .. }
             | Input::Callout { .. }
             | Input::Actions { .. }

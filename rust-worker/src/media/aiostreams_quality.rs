@@ -592,36 +592,74 @@ impl Rules {
 
     /// Whether the rules rule a stream out (`exclusionReason() !== null`).
     fn excludes(&self, parsed: &Parsed, stream: &Value) -> bool {
-        (self.avoid_hdr && parsed.hdr)
-            || (self.avoid_dv && parsed.dv)
-            || (self.avoid_lossless_audio && matches!(parsed.audio_format, Some("truehd" | "dts")))
-            || parsed
-                .codec
-                .is_some_and(|codec| self.avoid_codecs.iter().any(|avoided| avoided == codec))
-            || self.max_audio_channels.is_some_and(|max| {
-                max != 0.0
-                    && parsed
-                        .audio_channels
-                        .is_some_and(|channels| leading_float(channels) > max)
-            })
-            || (self.only_listed_resolutions
-                && !self.resolutions.is_empty()
-                && !parsed
-                    .resolution
-                    .is_some_and(|resolution| self.resolutions.contains(&resolution)))
-            || (self.require_language
-                && !self.languages.is_empty()
-                && language_rank(&parsed.languages, &self.languages).is_none())
-            || parsed
-                .source
-                .is_some_and(|source| self.excluded_sources.iter().any(|excluded| excluded == source))
-            || first_matching_keyword(stream, &self.excluded_keywords).is_some()
-            || parsed
-                .size()
-                .is_some_and(|size| size != 0.0 && self.min_size_bytes.is_some_and(|min| min != 0 && size < min as f64))
-            || parsed
-                .size()
-                .is_some_and(|size| size != 0.0 && self.max_size_bytes.is_some_and(|max| max != 0 && size > max as f64))
+        self.exclusion_reason(parsed, stream).is_some()
+    }
+
+    /// `exclusionReason()`: why the rules skip a stream, or `None` when they allow it.
+    fn exclusion_reason(&self, parsed: &Parsed, stream: &Value) -> Option<String> {
+        let reason = |text: &str| Some(crate::support::lang::get(text));
+        if self.avoid_hdr && parsed.hdr {
+            return reason("HDR");
+        }
+        if self.avoid_dv && parsed.dv {
+            return reason("Dolby Vision");
+        }
+        if self.avoid_lossless_audio && matches!(parsed.audio_format, Some("truehd" | "dts")) {
+            return reason("Lossless audio");
+        }
+        if parsed
+            .codec
+            .is_some_and(|codec| self.avoid_codecs.iter().any(|avoided| avoided == codec))
+        {
+            return reason("Codec");
+        }
+        if self.max_audio_channels.is_some_and(|max| {
+            max != 0.0
+                && parsed
+                    .audio_channels
+                    .is_some_and(|channels| leading_float(channels) > max)
+        }) {
+            return reason("Audio channels");
+        }
+        if self.only_listed_resolutions
+            && !self.resolutions.is_empty()
+            && !parsed
+                .resolution
+                .is_some_and(|resolution| self.resolutions.contains(&resolution))
+        {
+            return reason("Resolution");
+        }
+        if self.require_language
+            && !self.languages.is_empty()
+            && language_rank(&parsed.languages, &self.languages).is_none()
+        {
+            return reason("Language");
+        }
+        if parsed
+            .source
+            .is_some_and(|source| self.excluded_sources.iter().any(|excluded| excluded == source))
+        {
+            return reason("Source");
+        }
+        if let Some(keyword) = first_matching_keyword(stream, &self.excluded_keywords) {
+            return Some(crate::support::lang::trans(
+                "Keyword: :keyword",
+                &[("keyword", &keyword)],
+            ));
+        }
+        if parsed
+            .size()
+            .is_some_and(|size| size != 0.0 && self.min_size_bytes.is_some_and(|min| min != 0 && size < min as f64))
+        {
+            return reason("Too small");
+        }
+        if parsed
+            .size()
+            .is_some_and(|size| size != 0.0 && self.max_size_bytes.is_some_and(|max| max != 0 && size > max as f64))
+        {
+            return reason("Too large");
+        }
+        None
     }
 
     /// `comparators()`: most significant first. With no rules set: cached, resolution desc,
@@ -748,6 +786,98 @@ pub fn rank(streams: &[Value], rules: &Rules) -> Vec<Candidate> {
     // `sortBy([...comparators])`: a stable multi-key sort
     candidates.sort_by(|a, b| rules.compare(a, b));
     candidates
+}
+
+/// A stream, its qualities, and why the rules skip it (`None` when they allow it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Explained {
+    pub candidate: Candidate,
+    pub excluded: Option<String>,
+}
+
+/// `explain()`: every stream, ranked: the ones the rules allow first (in `rank()` order), then
+/// the excluded ones with the reason, for the manual picker and the profile tester.
+pub fn explain(streams: &[Value], rules: &Rules) -> Vec<Explained> {
+    let mut explained: Vec<Explained> = streams
+        .iter()
+        .filter(|stream| stream.is_object())
+        .map(|stream| {
+            let parsed = parse(stream);
+            let excluded = rules.exclusion_reason(&parsed, stream);
+            Explained {
+                candidate: Candidate {
+                    parsed,
+                    stream: stream.clone(),
+                },
+                excluded,
+            }
+        })
+        .collect();
+    explained.sort_by(|a, b| rules.compare(&a.candidate, &b.candidate));
+    let (allowed, excluded): (Vec<_>, Vec<_>) = explained.into_iter().partition(|item| item.excluded.is_none());
+    allowed.into_iter().chain(excluded).collect()
+}
+
+/// `describe()`: a stream's tags in a line ("2160p · WEB-DL · HDR · HEVC · Audio: en · 12.3 GB").
+pub fn describe(parsed: &Parsed) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(resolution) = parsed.resolution.filter(|resolution| *resolution != 0) {
+        parts.push(format!("{resolution}p"));
+    }
+    if let Some(source) = parsed.source {
+        parts.push(match source {
+            "web-dl" => "WEB-DL".to_owned(),
+            "webrip" => "WEBRip".to_owned(),
+            "bluray" => "BluRay".to_owned(),
+            "hdtv" | "dvd" | "cam" => source.to_uppercase(),
+            other => {
+                let mut chars = other.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default()
+            }
+        });
+    }
+    if parsed.dv {
+        parts.push("DV".to_owned());
+    }
+    if parsed.hdr {
+        parts.push("HDR".to_owned());
+    }
+    if let Some(codec) = parsed.codec.filter(|codec| !codec.is_empty()) {
+        parts.push(codec.to_uppercase());
+    }
+    if let Some(audio) = parsed.audio_format.filter(|audio| !audio.is_empty()) {
+        parts.push(audio.to_uppercase());
+    }
+    if let Some(channels) = parsed.audio_channels.filter(|channels| !channels.is_empty()) {
+        parts.push(channels.to_owned());
+    }
+    let languages = if parsed.languages.is_empty() {
+        crate::support::lang::get("untagged")
+    } else {
+        parsed.languages.join(", ")
+    };
+    parts.push(crate::support::lang::trans(
+        "Audio: :languages",
+        &[("languages", &languages)],
+    ));
+    if let Some(size) = parsed.size().filter(|size| *size != 0.0) {
+        let gigabytes = (size / 1_073_741_824.0 * 10.0).round() / 10.0;
+        parts.push(format!("{} GB", crate::support::numbers::float_to_string(gigabytes)));
+    }
+    if parsed.cached {
+        parts.push(crate::support::lang::get("Cached"));
+    }
+    if let Some(group) = parsed
+        .release_group
+        .as_deref()
+        .filter(|group| !group.is_empty() && *group != "0")
+    {
+        parts.push(group.to_owned());
+    }
+    parts.join(" · ")
 }
 
 /// The streams in an AIOStreams `/stream` answer (`$result['streams'] ?? []`).

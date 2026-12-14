@@ -3,6 +3,14 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../../../wayfinder';
 
+/** `GET|HEAD /media-server-integrations/aio-movies/{record}/streams`: `app::http::handlers::ui::media::servers::aio::movie_streams` */
+export const movieStreams = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::servers::aio::movie_streams',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/aio-movies/{record}/streams',
+    segments: ['media-server-integrations', 'aio-movies', ['', { name: 'record' }], 'streams'],
+});
+
 /** `POST /media-server-integrations/aio-movies/{record}/rescan`: `app::http::handlers::ui::media::servers::aio::rescan_movie` */
 export const rescanMovie = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::media::servers::aio::rescan_movie',
@@ -35,4 +43,4 @@ export const rescanSeriesSelected = $action<void, ['post']>({
     segments: ['media-server-integrations', 'aio-series', 'rescan'],
 });
 
-export default { rescanMovie, rescanMovies, rescanSeries, rescanSeriesSelected };
+export default { movieStreams, rescanMovie, rescanMovies, rescanSeries, rescanSeriesSelected };

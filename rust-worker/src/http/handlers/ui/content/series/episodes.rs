@@ -321,21 +321,63 @@ fn rescan_action() -> Action {
     )
     .icon(Icon::RefreshCw)
     .icon_only()
-    .confirm(
-        "Rescan for stream candidates",
-        Some("Let the auto-matcher pick the best streams. Replaces any manually chosen streams."),
-        "Rescan",
-    )
+    .confirm("Rescan for stream candidates", None, "Rescan")
+    // An episode follows its series' match profile, set from the series' own Rescan
+    .with_fields(crate::http::handlers::ui::media::servers::aio::rescan_fields(
+        format!("{PATH}/{{key}}/streams"),
+        None,
+    ))
 }
 
-/// "Rescan" (`rescanAutomatically()`): the manual pick dropped, then the episode resolved again.
-pub async fn rescan(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    let episode = owned(&user)
+/// The episode's streams for the manual picker.
+pub async fn streams(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<laravel::http::Json<Vec<crate::media::aiostreams_candidates::CandidateRow>>> {
+    let episode = aio_episode(&user, id).await?;
+    let rows = match crate::http::handlers::ui::media::servers::aio::episode_item(episode).await? {
+        Some((item, integration)) => {
+            crate::http::handlers::ui::media::servers::aio::manual_candidates(&item, integration).await?
+        }
+        None => Vec::new(),
+    };
+    Ok(laravel::http::Json(rows))
+}
+
+async fn aio_episode(user: &User, id: i64) -> laravel::Result<Episode> {
+    owned(user)
         .filter(Episode::id.eq(id))
         .filter(Episode::aio_item_id.is_not_null())
         .first()
         .await?
-        .or_abort(404)?;
+        .or_abort(404)
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct EpisodeRescanForm {
+    #[serde(default)]
+    mode: Option<String>,
+    /// The picked streams' keys, in order (Manual).
+    #[serde(default)]
+    candidates: Vec<String>,
+}
+
+/// "Rescan": the picked streams stored (Manual), or (`rescanAutomatically()`) the manual pick
+/// dropped, then the episode resolved again.
+pub async fn rescan(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<EpisodeRescanForm>,
+) -> laravel::Result<Redirect> {
+    let episode = aio_episode(&user, id).await?;
+    if crate::http::handlers::ui::media::servers::aio::is_manual_rescan(input.mode.as_deref()) {
+        if let Some((item, integration)) = crate::http::handlers::ui::media::servers::aio::episode_item(episode).await?
+        {
+            crate::http::handlers::ui::media::servers::aio::apply_manual(&item, integration, &input.candidates).await?;
+        }
+        return Ok(Redirect::back());
+    }
     let mut values = Values::new()
         .set("aio_resolution_status", "pending")
         .set("updated_at", fresh_timestamp().await?);

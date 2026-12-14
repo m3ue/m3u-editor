@@ -1,7 +1,7 @@
 //! An AIOStreams integration's Movies and Series tables (`AioStreamsMoviesRelationManager`,
 //! `AioStreamsSeriesRelationManager`): the VOD and Series lists over its added titles, with
-//! their resolution status and the automatic "Rescan" (`AioStreamsRescanAction`). The manual
-//! stream picker isn't ported yet.
+//! their resolution status and "Rescan" (`AioStreamsRescanAction`): automatic, or the manual
+//! stream picker, which the episodes' own Rescan shares.
 
 use std::collections::HashMap;
 
@@ -15,10 +15,13 @@ use super::timezone;
 use crate::http::handlers::ui::content::series::{SeriesQuery, aio_table as series_aio_table};
 use crate::http::handlers::ui::content::vods::{VodQuery, aio_table as vod_aio_table};
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
-use crate::http::handlers::ui::resource::{Action, Column, Field, Icon, Table, Tone, toast};
+use crate::http::handlers::ui::resource::{Action, Choice, Column, Field, Icon, Table, Tone, toast};
 use crate::jobs::{NotifyAioStreamsResolutionComplete, ResolveAioStreamsChannel, ResolveAioStreamsEpisode};
+use crate::media::aiostreams_candidates::{CandidateRow, Item, Resolver};
 use crate::models::{AioStreamsMatchProfile, Channel, Episode, Series, User};
 use crate::support::lang;
+use crate::support::settings::GeneralSettings;
+use crate::xtream::features::Integration;
 
 const MOVIES: &str = "/media-server-integrations/aio-movies";
 const SERIES: &str = "/media-server-integrations/aio-series";
@@ -40,6 +43,106 @@ fn profile_select(profiles: Vec<(String, String)>, help: &str) -> Field {
     Field::select("profile_id", "Match profile", profiles)
         .placeholder("Integration default")
         .help(help)
+}
+
+/// The Rescan dialog's fields (`AioStreamsRescanAction`'s steps): Automatic or Manual, a movie's
+/// match profile for Automatic, and the stream picker over `streams_url` for Manual.
+pub(crate) fn rescan_fields(streams_url: String, profile: Option<Field>) -> Vec<Field> {
+    let mut fields = vec![
+        Field::buttons(
+            "mode",
+            "Stream selection",
+            vec![
+                Choice::new("automatic", "Automatic")
+                    .icon(Icon::Sparkles)
+                    .description("Let the auto-matcher pick the best streams. Replaces any manually chosen streams."),
+                Choice::new("manual", "Manual").icon(Icon::Hand).description(
+                    "Choose the streams to use and drag them into order. The first is played, the rest are failovers. Your picks are kept when links are refreshed.",
+                ),
+            ],
+        )
+        .default("automatic")
+        .required(),
+    ];
+    if let Some(profile) = profile {
+        fields.push(profile.visible_when_equals("mode", "automatic"));
+    }
+    fields.push(Field::stream_picker("candidates", "Streams", streams_url).visible_when_equals("mode", "manual"));
+    fields
+}
+
+/// What the picker sends with Rescan: the mode, and in Manual mode the picked keys in order.
+pub(crate) fn is_manual_rescan(mode: Option<&str>) -> bool {
+    mode == Some("manual")
+}
+
+/// The resolver for an item, while its integration exists.
+async fn resolver_for(integration_id: Option<i64>) -> laravel::Result<Option<Resolver>> {
+    let Some(id) = integration_id else {
+        return Ok(None);
+    };
+    let Some(integration) = Integration::query().filter(Integration::id.eq(id)).first().await? else {
+        return Ok(None);
+    };
+    Ok(Some(Resolver::new(integration, GeneralSettings::load().await?)))
+}
+
+/// A movie, or an episode with its series, as the candidate service takes it.
+pub(crate) async fn episode_item(episode: Episode) -> laravel::Result<Option<(Item, Option<i64>)>> {
+    let Some(series) = (match episode.series_id {
+        Some(id) => Series::query().filter(Series::id.eq(id)).first().await?,
+        None => None,
+    }) else {
+        return Ok(None);
+    };
+    let integration = series.aio_integration_id;
+    Ok(Some((Item::Episode { episode, series }, integration)))
+}
+
+/// The picker's streams (`loadManualCandidates()`); empty when none can be fetched.
+pub(crate) async fn manual_candidates(item: &Item, integration_id: Option<i64>) -> laravel::Result<Vec<CandidateRow>> {
+    let Some(resolver) = resolver_for(integration_id).await? else {
+        return Ok(Vec::new());
+    };
+    match resolver.load_manual_candidates(item).await {
+        Ok(rows) => Ok(rows),
+        Err(error) => {
+            tracing::warn!("AioStreamsRescanAction: fetching streams failed: {error}");
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// `applyManual()`: the picked streams stored, in order, with the toast that says how it went.
+pub(crate) async fn apply_manual(item: &Item, integration_id: Option<i64>, keys: &[String]) -> laravel::Result<()> {
+    let keys: Vec<String> = keys.iter().filter(|key| !key.is_empty()).cloned().collect();
+    if keys.is_empty() {
+        laravel::validation::invalid!(candidates => lang::get("Select at least one stream"));
+    }
+    let stored = match resolver_for(integration_id).await? {
+        Some(resolver) => resolver.apply_manual_selection(item, &keys).await?,
+        None => 0,
+    };
+    if stored == 0 {
+        return toast("danger", "The stream list expired, please rescan again", None);
+    }
+    toast(
+        "success",
+        &lang::trans(":count stream(s) saved", &[("count", &stored.to_string())]),
+        None,
+    )
+}
+
+/// The movie's streams for the picker.
+pub async fn movie_streams(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<laravel::http::Json<Vec<CandidateRow>>> {
+    let channel = movie(&user, id).await?;
+    let integration = channel.aio_integration_id;
+    Ok(laravel::http::Json(
+        manual_candidates(&Item::Movie(channel), integration).await?,
+    ))
 }
 
 /// `AioStreamsCandidateService::isManual()`: a manual pick is kept under `aiostreams.manual_keys`.
@@ -109,9 +212,12 @@ pub(super) async fn movies_table(
         .icon(Icon::RefreshCw)
         .icon_only()
         .confirm("Rescan for stream candidates", None, "Rescan")
-        .field(profile_select(
-            profile_options(user).await?,
-            "Rules for which streams the auto-matcher picks for this title. Manage profiles under AIOStreams Profiles.",
+        .with_fields(rescan_fields(
+            format!("{MOVIES}/{{key}}/streams"),
+            Some(profile_select(
+                profile_options(user).await?,
+                "Rules for which streams the auto-matcher picks for this title. Manage profiles under AIOStreams Profiles.",
+            )),
         )),
     );
     table.bulk_actions.insert(
@@ -254,6 +360,11 @@ fn status_columns() -> [Column; 2] {
 pub struct RescanForm {
     #[serde(default)]
     profile_id: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    /// The picked streams' keys, in order (Manual).
+    #[serde(default)]
+    candidates: Vec<String>,
 }
 
 /// The profile picked, if it's one of the user's own.
@@ -313,6 +424,11 @@ pub async fn rescan_movie(
     Valid(input): Valid<RescanForm>,
 ) -> laravel::Result<Redirect> {
     let channel = movie(&user, id).await?;
+    if is_manual_rescan(input.mode.as_deref()) {
+        let integration = channel.aio_integration_id;
+        apply_manual(&Item::Movie(channel), integration, &input.candidates).await?;
+        return Ok(Redirect::back());
+    }
     let mut values = Values::new()
         .set(
             "aio_match_profile_id",
@@ -459,6 +575,7 @@ pub async fn rescan_series_selected(
 pub(in crate::http::handlers::ui::media) fn routes(route: &mut Router) {
     route.post(&format!("{MOVIES}/rescan"), rescan_movies);
     route.post(&format!("{MOVIES}/{{record}}/rescan"), rescan_movie);
+    route.get(&format!("{MOVIES}/{{record}}/streams"), movie_streams);
     route.post(&format!("{SERIES}/rescan"), rescan_series_selected);
     route.post(&format!("{SERIES}/{{record}}/rescan"), rescan_series);
 }

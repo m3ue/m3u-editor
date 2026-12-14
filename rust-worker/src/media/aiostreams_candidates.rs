@@ -2,7 +2,8 @@
 //! movie (a custom VOD Channel) or episode resolved to its best streams, the first stored as
 //! the item's own proxied URL and the rest as hidden failover clones in order. A manual pick
 //! (`aiostreams.manual_keys`) is re-matched first, so a link refresh keeps the user's streams.
-//! The manual picker and the profile tester stay with the panel.
+//! Its manual half is here too: the picker's candidates (`loadManualCandidates()`), the pick
+//! applied (`applyManualSelection()`) and the profile tester's dry run (`previewRules()`).
 
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
@@ -25,6 +26,18 @@ pub enum Item {
 }
 
 impl Item {
+    /// `manualCacheKey()`: where the picker parks the fetched streams until the pick is applied.
+    fn manual_cache_key(&self) -> String {
+        let (kind, id) = match self {
+            Self::Movie(channel) => ("channel", channel.id),
+            Self::Episode { episode, .. } => ("episode", episode.id),
+        };
+        format!(
+            "aiostreams-manual-candidates:{}:{kind}:{id}",
+            self.user_id().map(|id| id.to_string()).unwrap_or_default()
+        )
+    }
+
     fn user_id(&self) -> Option<i64> {
         match self {
             Self::Movie(channel) => channel.user_id,
@@ -342,6 +355,163 @@ impl Resolver {
             }
         }
         Ok(())
+    }
+}
+
+/// The picker keeps the fetched streams this long (`MANUAL_CACHE_MINUTES`).
+const MANUAL_CACHE_MINUTES: i64 = 30;
+
+/// A stream as the manual picker and the profile tester list it (`candidateRow()`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CandidateRow {
+    pub key: String,
+    pub name: String,
+    /// The addon's own description (multi-line).
+    pub details: String,
+    pub tags: String,
+    /// Why the title's profile would skip it.
+    pub excluded: Option<String>,
+    /// Picked (the manual picker), in the list's order.
+    pub selected: bool,
+    /// What the profile would make of it (the profile tester): primary, a failover, a
+    /// lower-ranked match or excluded.
+    pub outcome: Option<String>,
+}
+
+fn candidate_row(explained: &quality::Explained) -> CandidateRow {
+    let stream = &explained.candidate.stream;
+    let name = match stream.get("name").filter(|name| !name.is_null()) {
+        Some(name) => php::to_string(name),
+        None => crate::support::lang::get("Unknown source"),
+    };
+    let name = quality::normalize_text(&name)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let details = stream
+        .get("description")
+        .filter(|value| !value.is_null())
+        .or_else(|| stream.get("title").filter(|value| !value.is_null()))
+        .map(php::to_string)
+        .unwrap_or_default();
+    CandidateRow {
+        key: stream_key(stream),
+        name,
+        details,
+        tags: quality::describe(&explained.candidate.parsed),
+        excluded: explained.excluded.clone(),
+        selected: false,
+        outcome: None,
+    }
+}
+
+impl Resolver {
+    /// `loadManualCandidates()`: the item's current streams for the picker, parked for
+    /// `apply_manual_selection()`. The current pick (manual, else what the matcher would take)
+    /// comes first in its order and picked; every other stream follows, with why the item's
+    /// profile would skip it. Empty when there are no streams.
+    pub async fn load_manual_candidates(&self, item: &Item) -> laravel::Result<Vec<CandidateRow>> {
+        let streams = self.fetch_streams(item).await.unwrap_or_default();
+        let rules = Rules::normalize(&self.rules_for(item).await?);
+        let explained = quality::explain(&streams, &rules);
+        let parked: Vec<Value> = explained.iter().map(|item| item.candidate.stream.clone()).collect();
+        laravel::cache::put(
+            &item.manual_cache_key(),
+            Value::Array(parked),
+            laravel::time::ToSpan::minutes(MANUAL_CACHE_MINUTES),
+        )
+        .await?;
+
+        let mut current = manual_keys(item);
+        if current.is_empty() {
+            current = self
+                .select(item, &streams)
+                .await?
+                .candidates
+                .iter()
+                .map(|candidate| stream_key(&candidate.stream))
+                .collect();
+        }
+        let mut picked: Vec<CandidateRow> = Vec::new();
+        let mut rest: Vec<CandidateRow> = Vec::new();
+        for explained in &explained {
+            let row = candidate_row(explained);
+            if current.contains(&row.key) {
+                if !picked.iter().any(|existing| existing.key == row.key) {
+                    picked.push(CandidateRow { selected: true, ..row });
+                }
+            } else {
+                rest.push(row);
+            }
+        }
+        // The current pick in its own order
+        picked.sort_by_key(|row| current.iter().position(|key| *key == row.key).unwrap_or(usize::MAX));
+        Ok(picked.into_iter().chain(rest).collect())
+    }
+
+    /// `applyManualSelection()`: the picked streams (in the user's order) from the parked list,
+    /// stored as a manual pick. How many were stored: 0 when the list expired or none matched.
+    pub async fn apply_manual_selection(&self, item: &Item, ordered_keys: &[String]) -> laravel::Result<usize> {
+        let key = item.manual_cache_key();
+        let Some(Value::Array(streams)) = laravel::cache::get::<Value>(&key).await? else {
+            return Ok(0);
+        };
+        let parsed: Vec<Candidate> = streams
+            .iter()
+            .filter(|stream| stream.is_object())
+            .map(|stream| Candidate {
+                parsed: quality::parse(stream),
+                stream: stream.clone(),
+            })
+            .collect();
+        let selected = select_by_keys(parsed, ordered_keys);
+        if selected.is_empty() {
+            return Ok(0);
+        }
+        let keys: Vec<String> = selected.iter().map(|candidate| stream_key(&candidate.stream)).collect();
+        let count = selected.len();
+        let rules = self.rules_for(item).await?;
+        self.apply(
+            item,
+            &Selection {
+                candidates: selected,
+                manual_keys: Some(keys),
+                max: self.max_candidates(&rules),
+            },
+        )
+        .await?;
+        laravel::cache::forget(&key).await?;
+        Ok(count)
+    }
+
+    /// `previewRules()`: a profile's rules tried on the item's current streams (the profile
+    /// tester): every stream in rank order, marked as the primary, a failover, a lower-ranked
+    /// match or excluded (with the reason).
+    pub async fn preview_rules(&self, item: &Item, rules: &Value) -> laravel::Result<Vec<CandidateRow>> {
+        let streams = self.fetch_streams(item).await.unwrap_or_default();
+        let explained = quality::explain(&streams, &Rules::normalize(rules));
+        let max = self.max_candidates(rules);
+        let mut allowed = 0usize;
+        Ok(explained
+            .iter()
+            .map(|candidate| {
+                let outcome = match &candidate.excluded {
+                    Some(reason) => crate::support::lang::trans("Excluded: :reason", &[("reason", reason)]),
+                    None if allowed == 0 => crate::support::lang::get("Primary"),
+                    None if allowed < max => {
+                        crate::support::lang::trans("Failover :number", &[("number", &allowed.to_string())])
+                    }
+                    None => crate::support::lang::get("Not selected"),
+                };
+                if candidate.excluded.is_none() {
+                    allowed += 1;
+                }
+                CandidateRow {
+                    outcome: Some(outcome),
+                    ..candidate_row(candidate)
+                }
+            })
+            .collect())
     }
 }
 

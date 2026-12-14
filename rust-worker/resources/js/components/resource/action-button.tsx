@@ -81,6 +81,7 @@ export function ActionButton({ action, rowKey, keys, url: target, values, disabl
                 <ActionDialog
                     action={action}
                     url={url}
+                    rowKey={rowKey}
                     keys={keys}
                     values={values}
                     onClose={() => setOpen(false)}
@@ -108,7 +109,7 @@ function dialogWidth(action: Action): string | undefined {
     if (action.fields.some((field) => field.input.type === 'summary')) {
         return 'sm:max-w-xl';
     }
-    if (action.fields.some((field) => field.input.type === 'tmdb_search')) {
+    if (action.fields.some((field) => field.input.type === 'tmdb_search' || field.input.type === 'stream_picker')) {
         return 'sm:max-w-3xl';
     }
     if (action.fields.some((field) => field.input.type === 'checkboxes') || action.fields.length > 4) {
@@ -119,8 +120,9 @@ function dialogWidth(action: Action): string | undefined {
 
 /** The action's confirmation and form. */
 export function ActionDialog({
-    action,
+    action: given,
     url,
+    rowKey,
     keys,
     values,
     onClose,
@@ -128,11 +130,14 @@ export function ActionDialog({
 }: {
     action: Action;
     url: string;
+    /** A row action's row, whose key fills the `{key}` of a field's own route. */
+    rowKey?: string;
     keys?: string[];
     values?: Record<string, unknown>;
     onClose: () => void;
     onSuccess: () => void;
 }) {
+    const action = rowKey === undefined ? given : withRowKey(given, rowKey);
     const initial: Record<string, FieldValue | string[]> = Object.fromEntries(
         action.fields.map((field) => [field.name, initialValue(field, values)]),
     );
@@ -199,6 +204,19 @@ export function ActionDialog({
             </DialogContent>
         </Dialog>
     );
+}
+
+/** The action with its fields' routes (a stream picker's) for the row. */
+function withRowKey(action: Action, rowKey: string): Action {
+    if (!action.fields.some((field) => field.input.type === 'stream_picker')) {
+        return action;
+    }
+    return {
+        ...action,
+        fields: action.fields.map((field) =>
+            field.input.type === 'stream_picker' ? { ...field, input: { ...field.input, url: field.input.url.replace('{key}', rowKey) } } : field,
+        ),
+    };
 }
 
 /** A page's header actions, for `PageHeader`'s `actions`: buttons, or a menu on small screens. */
@@ -360,6 +378,7 @@ export function ActionMenu({
                 <ActionDialog
                     action={dialog}
                     url={urlOf(dialog)}
+                    rowKey={rowKey}
                     keys={keys}
                     values={values}
                     onClose={() => setDialog(null)}

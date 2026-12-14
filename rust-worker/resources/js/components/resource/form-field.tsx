@@ -41,6 +41,7 @@ import { PreviewButton } from './preview-button';
 import { RegexTesterPanel } from './regex-tester';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
 import { SearchSelect } from './search-select';
+import { StreamPicker } from './stream-picker';
 import { TableSelect } from './table-select';
 import { TagsInput } from './tags-input';
 import { TmdbSearch } from './tmdb-search';
@@ -65,6 +66,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
             return field.input.default ?? '';
         case 'search_select':
         case 'table_select':
+        case 'stream_picker':
             return [];
         case 'multi_select':
         case 'tags':
@@ -750,6 +752,7 @@ export function FormField({
             {field.input.type === 'file' && field.input.preview !== null && (
                 <FilePreview value={value} fallback={field.input.preview} onRemove={() => onChange('')} />
             )}
+            {field.input.type === 'stream_picker' && <StreamPicker url={field.input.url} onChange={onChange} />}
             {field.input.type === 'tmdb_search' && <TmdbSearch kind={field.input.kind} url={field.input.url} value={value} onChange={onChange} />}
             {field.input.type === 'file' && (
                 <FileUpload id={id} accept={field.input.accept} required={field.required} value={value} onChange={onChange} />
