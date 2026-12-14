@@ -53,9 +53,9 @@ jobs:
           SHA=$(git rev-parse HEAD)
           # Remove 'v' prefix if present for Docker tags
           VERSION="${TAG#v}"
-          CONFIG_VERSION=$(grep -oP "^\s*'version'\s*=>\s*'\K[^']+" config/dev.php)
+          CONFIG_VERSION=$(jq -r '.version // empty' app/config/editor.json)
           if [ "$CONFIG_VERSION" != "$VERSION" ]; then
-            echo "::error::Tag $TAG does not match config/dev.php version '$CONFIG_VERSION'"
+            echo "::error::Tag $TAG does not match app/config/editor.json version '$CONFIG_VERSION'"
             exit 1
           fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT

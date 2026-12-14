@@ -19,7 +19,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     secrets: inherit
 
-  # Extract version from config/dev.php
+  # Extract version from app/config/editor.json
   get-version:
     name: Get Version
     runs-on: ubuntu-latest
@@ -34,9 +34,9 @@ jobs:
       - name: Extract experimental version from config
         id: version
         run: |
-          VERSION=$(grep -oP "'experimental_version'\s*=>\s*'\K[^']+" config/dev.php | sed 's/-exp$//')
+          VERSION=$(jq -r '.experimental_version // empty' app/config/editor.json | sed 's/-exp$//')
           if [ -z "$VERSION" ]; then
-            echo "::error::Could not extract experimental_version from config/dev.php"
+            echo "::error::Could not extract experimental_version from app/config/editor.json"
             exit 1
           fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT

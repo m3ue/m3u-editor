@@ -97,7 +97,7 @@ RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/rep
     apk del builddeps ffmpeg-dev && rm -rf /var/cache/apk/* /tmp/*
 
 ########################################
-# Stage 3: App builder - the app's binary (rust-worker/): the HTTP server, jobs, Horizon,
+# Stage 3: App builder - the app's binary (app/): the HTTP server, jobs, Horizon,
 # Reverb and the schedule
 ########################################
 FROM rust:1.100-alpine AS rust_worker_builder
@@ -106,10 +106,15 @@ RUN apk add --no-cache build-base
 
 WORKDIR /build
 
-COPY rust-worker/Cargo.toml rust-worker/Cargo.lock ./
-COPY rust-worker/src ./src
-# Embedded in the binary (laravel::embed!): the UI's root view and the mail views
-COPY rust-worker/resources/views ./resources/views
+COPY app/Cargo.toml app/Cargo.lock app/build.rs ./
+COPY app/src ./src
+# Embedded in the binary: the UI's root view and the mail and error views (laravel::embed!,
+# include_str!), the schema (laravel::db::schema!), the version and links (config/editor.json)
+# and make:resource's stubs
+COPY app/resources/views ./resources/views
+COPY app/database ./database
+COPY app/config ./config
+COPY app/stubs ./stubs
 
 # A static musl binary, so the runtime stage needs no Rust toolchain or extra libraries
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -118,19 +123,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp target/release/m3ue-worker /usr/local/bin/m3ue-worker
 
 ########################################
-# Stage 4: UI builder - the app's Inertia, React and shadcn/ui frontend (rust-worker/resources/js)
+# Stage 4: UI builder - the app's Inertia, React and shadcn/ui frontend (app/resources/js)
 ########################################
 FROM node:22-alpine AS ui_builder
 WORKDIR /ui
 
-COPY rust-worker/package.json rust-worker/package-lock.json ./
+COPY app/package.json app/package-lock.json ./
 # npm ci uses the lock file, which may hold only the glibc variants of the native build tools
 # (@rollup/rollup-linux-x64-gnu); npm rebuild installs the musl ones for this Alpine image
 RUN npm ci --silent && npm rebuild
 
-COPY rust-worker/vite.config.ts rust-worker/tsconfig.json rust-worker/components.json ./
-COPY rust-worker/resources ./resources
-COPY rust-worker/public ./public
+COPY app/vite.config.ts app/tsconfig.json app/components.json ./
+COPY app/resources ./resources
+COPY app/public ./public
 
 RUN NODE_ENV=production npm run build
 
@@ -186,11 +191,11 @@ RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/rep
     glslang-libs@edge \
     spirv-tools@edge \
     vulkan-loader@edge \
-    # The web server in front of the app (docker/8.4/Caddyfile)
+    # The web server in front of the app (docker/Caddyfile)
     caddy \
     # Both full server generations ship side by side so start-container can
     # opt an existing install into PostgreSQL 18 (POSTGRES_VERSION=18) and
-    # pg_upgrade it in place - see docker/8.4/pg-cluster.sh. Everything always
+    # pg_upgrade it in place - see docker/pg-cluster.sh. Everything always
     # runs from the explicit /usr/libexec/postgresql<N>/ binaries, never the
     # unversioned /usr/bin ones, so the apk-chosen PATH default below only
     # matters for anything that still shells out to a bare `psql`/`pg_dump`.
@@ -238,9 +243,9 @@ RUN mkdir -p \
     /run/postgresql
 
 # Copy configuration files (these change less frequently)
-COPY --chown=${WWWUSER}:${WWWGROUP} ./docker/8.4/redis.conf /etc/redis/redis.tmpl
-COPY --chown=root:root ./docker/8.4/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
-COPY --chown=root:root ./docker/8.4/Caddyfile /etc/caddy/Caddyfile
+COPY --chown=${WWWUSER}:${WWWGROUP} ./docker/redis.conf /etc/redis/redis.tmpl
+COPY --chown=root:root ./docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+COPY --chown=root:root ./docker/Caddyfile /etc/caddy/Caddyfile
 
 # Copy container startup script
 COPY --chmod=755 start-container /usr/local/bin/start-container
@@ -259,9 +264,9 @@ COPY --from=comskip_builder /opt/comskip/comskip /usr/local/bin/comskip
 # Copy libargtable2.so* that comskip depends on at runtime (Alpine musl loader)
 COPY --from=comskip_builder /usr/local/lib/libargtable2.so.* /usr/lib/
 
-# The app's binary, started by docker/8.4/rust-worker.sh
+# The app's binary, started by docker/app.sh
 COPY --from=rust_worker_builder /usr/local/bin/m3ue-worker /usr/local/bin/m3ue-worker
-# The UI's built assets, served from the worker's directory (docker/8.4/rust-worker.sh)
+# The UI's built assets, served from the worker's directory (docker/app.sh)
 COPY --from=ui_builder /ui/public /opt/m3ue-worker/public
 
 # Copy application code (changes more frequently)
@@ -276,7 +281,7 @@ RUN echo "GIT_BRANCH=${GIT_BRANCH}" > /var/www/html/.git-info && \
 
 # The app's `app:` commands with the container's settings (`m3ue configure-pg-trgm` runs
 # `app:configure-pg-trgm`)
-RUN printf '#!/bin/sh\nexec /bin/sh /var/www/html/docker/8.4/rust-worker.sh "app:$@"\n' > /usr/bin/m3ue && \
+RUN printf '#!/bin/sh\nexec /bin/sh /var/www/html/docker/app.sh "app:$@"\n' > /usr/bin/m3ue && \
     chmod +x /usr/bin/m3ue
 
 # Set write permissions on the storage directory (the COPY above already set its owner)

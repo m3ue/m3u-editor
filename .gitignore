@@ -11,7 +11,7 @@
 .rr.yaml
 docker-config/
 .env
-.env.backup
+.env.backup*
 .env.docker
 .env.production
 npm-debug.log

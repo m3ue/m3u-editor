@@ -15,8 +15,8 @@ This document explains the features and technical details of the Network broadca
 
 ## Quick operational checklist (when to use what) 📋
 
-- Enable and start broadcasting for one network: `sh docker/8.4/rust-worker.sh network:broadcast:ensure {network_uuid_or_id}`
-- Fix stale/failed broadcasts: `sh docker/8.4/rust-worker.sh network:broadcast:heal [--dry-run]`
+- Enable and start broadcasting for one network: `sh docker/app.sh network:broadcast:ensure {network_uuid_or_id}`
+- Fix stale/failed broadcasts: `sh docker/app.sh network:broadcast:heal [--dry-run]`
 - Regenerate schedules (hourly job exists): `php artisan networks:regenerate-schedules`
 
 **Scheduled Broadcasts:**
@@ -26,7 +26,7 @@ This document explains the features and technical details of the Network broadca
 - The broadcast worker will automatically start the stream when the scheduled time is reached
 - Scheduled networks show status "Scheduled" with countdown in the networks list
 
-The broadcast commands run in the Rust app (`rust-worker/`); `docker/8.4/rust-worker.sh` runs its binary with the container's settings. Locally, use `tools/dev-rust.sh` in its place.
+The broadcast commands run in the Rust app (`app/`); `docker/app.sh` runs its binary with the container's settings. Locally, use `tools/dev-rust.sh` in its place.
 
 Tip: All HLS and broadcast segment GC runs automatically inside the proxy. ✅
 
@@ -47,7 +47,7 @@ Tip: All HLS and broadcast segment GC runs automatically inside the proxy. ✅
 
 ### Key classes & methods
 
-- `Broadcaster` (`rust-worker/src/network/broadcast.rs`)
+- `Broadcaster` (`app/src/network/broadcast.rs`)
   - `start_now()` / `start_requested()`: Start a network broadcast by asking m3u-proxy to run it, seeking into the current programme and persisting `broadcast_programme_id` and `broadcast_initial_offset_seconds`.
   - `stop()`: Stop the proxy's broadcast and clear the persisted state.
   - `tick()`: One pass of the `network:broadcast` daemon (start scheduled and requested broadcasts, stop idle on-demand ones, heal dead ones).
@@ -109,10 +109,10 @@ ffmpeg -y -ss 3600 -re -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 1
 - Run garbage collection (dry-run):
   - `php artisan hls:gc --dry-run --threshold=3600`
 - Heal stale broadcast state (dry-run then run):
-  - `sh docker/8.4/rust-worker.sh network:broadcast:heal --dry-run`
-  - If dry-run shows stale broadcasts, then `sh docker/8.4/rust-worker.sh network:broadcast:heal` will clear them and attempt restarts
+  - `sh docker/app.sh network:broadcast:heal --dry-run`
+  - If dry-run shows stale broadcasts, then `sh docker/app.sh network:broadcast:heal` will clear them and attempt restarts
 - Manually enable, generate schedule, and start a network in one step:
-  - `sh docker/8.4/rust-worker.sh network:broadcast:ensure <network_uuid_or_id>`
+  - `sh docker/app.sh network:broadcast:ensure <network_uuid_or_id>`
 
 ---
 
@@ -155,7 +155,7 @@ This section summarizes what has already been implemented for the Network → HL
 
 ### Completed (✅)
 - **Controller guards**: playlist/segment endpoints and legacy stream endpoint now require the network to be actively broadcasting (`isBroadcasting()`) before serving content.
-- **Stop cleanup**: `Broadcaster::stop()` (`rust-worker/src/network/broadcast.rs`) clears persisted broadcast refs and deletes `live.m3u8`, `*.m3u8.tmp`, and `*.ts` files to prevent stale playback.
+- **Stop cleanup**: `Broadcaster::stop()` (`app/src/network/broadcast.rs`) clears persisted broadcast refs and deletes `live.m3u8`, `*.m3u8.tmp`, and `*.ts` files to prevent stale playback.
 - **Sequence tracking**: `broadcast_segment_sequence` and `broadcast_discontinuity_sequence` columns track HLS continuity across programme transitions. FFmpeg uses `-start_number` to continue segment numbering.
 - **Discontinuity markers**: `insertDiscontinuityMarker()` adds `#EXT-X-DISCONTINUITY` to playlists when transitioning between programmes.
 - **Non-cache headers**: segment and stream responses include `Cache-Control: no-cache, no-store, must-revalidate` (and related headers) to avoid proxies/browsers replaying stopped content.
@@ -195,7 +195,7 @@ This section summarizes what has already been implemented for the Network → HL
 - [ ] Add race-condition tests
 
 ### How to verify manually 🔍
-1. Start a broadcast: `sh docker/8.4/rust-worker.sh network:broadcast:ensure <network_id>` or use Filament UI.
+1. Start a broadcast: `sh docker/app.sh network:broadcast:ensure <network_id>` or use Filament UI.
 2. Confirm playlist & segment are reachable (200 status) and segment header contains `Cache-Control` that includes `no-cache`.
 3. Stop the broadcast via Filament action (**Stop Broadcast**).
 4. Confirm playlist returns `503` (or `404` if files removed) and segment returns `503`/`404`.
@@ -220,11 +220,11 @@ This section summarizes what has already been implemented for the Network → HL
 ## Where to look in the codebase 🔎
 
 - Service & logic:
-  - `rust-worker/src/network/broadcast.rs` (broadcasts), `rust-worker/src/http/handlers/network_hls.rs` (the HLS routes)
+  - `app/src/network/broadcast.rs` (broadcasts), `app/src/http/handlers/network_hls.rs` (the HLS routes)
   - `app/Services/NetworkScheduleService.php`
   - `app/Models/Network.php` (helpers like `getCurrentProgramme()`, persisted reference logic)
 - Commands:
-  - `rust-worker/src/console/network_broadcast.rs` (`network:broadcast`, `network:broadcast:ensure`, `network:broadcast:heal`)
+  - `app/src/console/network_broadcast.rs` (`network:broadcast`, `network:broadcast:ensure`, `network:broadcast:heal`)
   - `app/Console/Commands/RegenerateNetworkSchedulesCommand.php`
 - Xtream API:
   - `app/Http/Controllers/XtreamApiController.php`

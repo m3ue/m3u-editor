@@ -31,12 +31,24 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: rust-worker
+        working-directory: app
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref }}
+
+      # Installs from before the Rust app check for updates with config/dev.php
+      - name: Legacy version file matches
+        run: |
+          for key in version dev_version experimental_version; do
+            json=$(jq -r ".${key}" config/editor.json)
+            php=$(grep -oP "'${key}'\s*=>\s*'\K[^']+" ../config/dev.php)
+            if [ "$json" != "$php" ]; then
+              echo "::error::config/dev.php ${key} '${php}' does not match app/config/editor.json '${json}'"
+              exit 1
+            fi
+          done
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
@@ -47,7 +59,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust-worker
+          workspaces: app
 
       - name: Check formatting
         run: cargo fmt --check
@@ -60,7 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: rust-worker
+        working-directory: app
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -72,7 +84,7 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
-          cache-dependency-path: rust-worker/package-lock.json
+          cache-dependency-path: app/package-lock.json
 
       - name: Install safe-chain (npm supply-chain protection)
         run: |
@@ -89,14 +101,14 @@ jobs:
         uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          working-directory: rust-worker
+          working-directory: app
 
   ui:
     name: UI
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: rust-worker
+        working-directory: app
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -108,7 +120,7 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
-          cache-dependency-path: rust-worker/package-lock.json
+          cache-dependency-path: app/package-lock.json
 
       - name: Install npm dependencies
         run: npm ci
@@ -125,7 +137,7 @@ jobs:
     needs: [lint]
     defaults:
       run:
-        working-directory: rust-worker
+        working-directory: app
     services:
       postgres:
         image: postgres:17-alpine
@@ -164,7 +176,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust-worker
+          workspaces: app
 
       - name: Tests
         run: cargo test --locked

@@ -28,8 +28,8 @@ db-dumps/
 database/*.sqlite*
 
 # Testing
-rust-worker/tests/
-rust-worker/parity/
+app/tests/
+app/parity/
 
 # Scripts (exclude build scripts)
 *.sh
@@ -70,10 +70,10 @@ Thumbs.db
 # Logs
 *.log
 
-# Rust worker build output (built inside the image)
-rust-worker/target
+# The app's build output (built inside the image)
+app/target
 
 # The Rust app UI's local dependencies and build (built in the ui_builder stage)
-rust-worker/node_modules
-rust-worker/public/build
-rust-worker/public/hot
+app/node_modules
+app/public/build
+app/public/hot

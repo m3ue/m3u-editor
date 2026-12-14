@@ -23,7 +23,7 @@ export PG_PASSWORD="${PG_PASSWORD:-root}"
 export PG_PORT="${PG_PORT:-5432}" # Default 5432
 # Which embedded Postgres major to run. Never auto-detected - bumping this
 # and restarting upgrades the existing data directory in place (see
-# docker/8.4/pg-cluster.sh); the previous version's cluster is retained for
+# docker/pg-cluster.sh); the previous version's cluster is retained for
 # rollback. Lowering it after an upgrade does nothing unless paired with
 # POSTGRES_ROLLBACK=true, since that discards any writes made since.
 export POSTGRES_VERSION="${POSTGRES_VERSION:-17}"
@@ -34,7 +34,7 @@ export POSTGRES_ROLLBACK="${POSTGRES_ROLLBACK:-false}"
 export POSTGRES_BIN_DIR="${POSTGRES_BIN_DIR:-/usr/libexec/postgresql17}"
 export POSTGRES_ACTIVE_VERSION="${POSTGRES_ACTIVE_VERSION:-17}"
 # pg_trgm similarity threshold for EPG candidate-recall matching (embedded
-# Postgres only - see docker/8.4/db-init.sh). Lower = more typo-tolerant
+# Postgres only - see docker/db-init.sh). Lower = more typo-tolerant
 # candidates surface for review, at the cost of a larger candidate pool.
 export TRGM_THRESHOLD="${TRGM_THRESHOLD:-0.35}"
 # Tells supervisord whether to start [program:postgresql] and [program:db-init].
@@ -247,7 +247,7 @@ export REVERB_PORT="${REVERB_PORT:-36800}" # Default 36800
 export REVERB_HOST="${REVERB_HOST:-localhost}"
 export REVERB_SCHEME="${REVERB_SCHEME:-http}"
 
-# The Reverb app key is fixed (rust-worker/src/app.rs, REVERB_APP_KEY), so the built UI has it
+# The Reverb app key is fixed (app/src/app.rs, REVERB_APP_KEY), so the built UI has it
 
 # Using reverse proxy, port not needed in client
 if [ -z "$REVERB_APP_ID" ]; then
@@ -276,10 +276,10 @@ if [[ "$APP_URL" == *"https"* ]]; then
 else
     echo "⚡️ Starting app at: $APP_URL:$APP_PORT"
 fi
-# The Xtream-only site (docker/8.4/xtream.caddy), which the Caddyfile imports when it's there
+# The Xtream-only site (docker/xtream.caddy), which the Caddyfile imports when it's there
 if [ "${XTREAM_ONLY_ENABLED}" = "true" ]; then
     echo "⚡️ Starting Xtream API only endpoint at port: $XTREAM_PORT (proxying to 127.0.0.1:$APP_PORT)"
-    cp /var/www/html/docker/8.4/xtream.caddy /etc/caddy/xtream.caddy
+    cp /var/www/html/docker/xtream.caddy /etc/caddy/xtream.caddy
 else
     echo "⚠️  Xtream API only endpoint disabled (set XTREAM_ONLY_ENABLED=true to enable)"
     rm -f /etc/caddy/xtream.caddy
@@ -434,8 +434,8 @@ if [ "${ENABLE_POSTGRES}" = "true" ]; then
     # on that surviving into every runtime (e.g. a tmpfs-mounted /run).
     mkdir -p /run/postgresql && chown $WWWUSER:$WWWGROUP /run/postgresql
 
-    # shellcheck source=docker/8.4/pg-cluster.sh
-    . /var/www/html/docker/8.4/pg-cluster.sh
+    # shellcheck source=docker/pg-cluster.sh
+    . /var/www/html/docker/pg-cluster.sh
     pg_cluster_prepare
 
     export POSTGRES_LOCAL_ENABLED="true"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the app (rust-worker/) for local development, as docker/8.4/rust-worker.sh runs it in the
+# Runs the app (app/) for local development, as docker/app.sh runs it in the
 # container: with only the variables it reads, taken from the editor's .env, so anything else
 # in that file (or your shell) can't change its settings.
 #
@@ -15,10 +15,10 @@ set -euo pipefail
 
 editor_dir="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="${editor_dir}/.env"
-worker_bin="${RUST_WORKER_BIN:-${editor_dir}/rust-worker/target/fastdev/m3ue-worker}"
+worker_bin="${RUST_WORKER_BIN:-${editor_dir}/app/target/fastdev/m3ue-worker}"
 
 [[ -f "${env_file}" ]] || { echo "No .env in ${editor_dir}" >&2; exit 1; }
-[[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cd rust-worker && cargo build --profile fastdev)" >&2; exit 1; }
+[[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cd app && cargo build --profile fastdev)" >&2; exit 1; }
 
 # Whether the editor's .env sets a variable, and its value (first match, quotes removed)
 has() { grep -q "^$1=" "${env_file}"; }
@@ -55,32 +55,13 @@ vars=(
 )
 
 # Passed only when the .env sets them, as the container passes them only when set
-optional=(
-    APP_URL APP_LOCALE REDIS_PREFIX HORIZON_PREFIX
-    RUST_WORKER_QUEUE RUST_WORKER_MAX_PROCESSES RUST_WORKER_MEMORY
-    CACHED_CONTENT_ENABLED SCHEDULES_DIRECT_ENABLED AIOSTREAMS_ENABLED PLAYLIST_TMDB_DYNAMIC_GROUPS
-    HORIZON_AIOSTREAMS_MAX_PROCESSES HORIZON_CACHE_MAX_PROCESSES HORIZON_DVR_MAX_PROCESSES
-    AUTO_LOGIN AUTO_LOGIN_EMAIL LOGIN_PATH REDIRECT_GUEST_TO_LOGIN API_VERSION
-    OIDC_ENABLED OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_ISSUER_URL OIDC_SCOPES OIDC_AUTO_REDIRECT
-    OIDC_AUTO_CREATE_USERS OIDC_BUTTON_LABEL OIDC_HIDE_LOGIN_FORM
-    DEFAULT_EPG_DAYS M3U_PROXY_INTEGRATION_ENABLED M3U_PROXY_HOST M3U_PROXY_PORT M3U_PROXY_TOKEN
-    PROXY_URL_OVERRIDE PROXY_URL_OVERRIDE_INCLUDE_LOGOS DISABLE_M3U_XTREAM_FORMAT TVGID_REGEX
-    DVR_ENABLED DVR_STORAGE_DISK DVR_STORAGE_PATH DVR_FFMPEG_PATH DVR_COMSKIP_PATH DVR_COMSKIP_INI
-    DVR_TMDB_API_KEY DVR_STREAM_BASE_URL
-    BROADCAST_ON_DEMAND_DISCONNECT_SECONDS BROADCAST_ON_DEMAND_OVERLAP_SECONDS
-    BROADCAST_ON_DEMAND_STARTUP_GRACE_SECONDS BROADCAST_ON_DEMAND_STARTUP_WAIT_SECONDS
-    BROADCAST_ON_DEMAND_STARTUP_POLL_MS BROADCAST_ON_DEMAND_STARTUP_MIN_SEGMENTS
-    TRAKT_CLIENT_ID SIMKL_CLIENT_ID MDBLIST_CLIENT_ID FAILED_RETRY_COOLDOWN_MINUTES STUCK_PROCESSING_MINUTES LOGO_CACHE_EXPIRY_DAYS PUSH_RELAY_STALE_DAYS PLUGIN_RUN_RETENTION_DAYS PLUGINS_ENABLED PLUGIN_INSTALL_MODE PLUGIN_DEV_DIRECTORIES
-    ALLOWED_PLAYLIST_DOMAINS SHOW_WAN_DETAILS PUSH_RELAY_STATUS_MONITOR_URL
-    BACKUP_ARCHIVE_PASSWORD PG_CLIENT_VERSION GIT_COMMIT LOG_DIR NETWORK_BROADCAST_ENABLED
-)
-for name in "${optional[@]}"; do
-    if has "${name}"; then
+while read -r name; do
+    if [[ -n "${name}" ]] && has "${name}"; then
         vars+=("${name}=$(dotenv "${name}")")
     fi
-done
+done < <(sed 's/#.*//' "${editor_dir}/docker/app-env.list")
 
 # The UI's public/ (Vite's build, or public/hot under `npm run dev`) is read from the working
-# directory. rust-worker/ has no .env of its own, so nothing else is picked up from it.
-cd "${editor_dir}/rust-worker"
+# directory. app/ has no .env of its own, so nothing else is picked up from it.
+cd "${editor_dir}/app"
 exec env -i "${vars[@]}" "${worker_bin}" "$@"

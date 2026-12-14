@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Serves the app on one address for local development, with the container's own web server
-# config (docker/8.4/Caddyfile): static files from public/, Reverb at /app and /apps, m3u-proxy
+# config (docker/Caddyfile): static files from public/, Reverb at /app and /apps, m3u-proxy
 # at /m3u-proxy/, and everything else to the app's HTTP server (tools/dev-rust.sh serve).
 #
 #   tools/dev-caddy.sh
@@ -28,4 +28,4 @@ export REVERB_PORT="${REVERB_PORT:-6005}"
 export M3U_PROXY_UPSTREAM="${M3U_PROXY_DEV_TARGET:-127.0.0.1:8085}"
 export PUBLIC_ROOT="${editor_dir}/public"
 export STORAGE_PUBLIC_ROOT="${editor_dir}/storage/app/public"
-exec "${caddy_bin}" run --config docker/8.4/Caddyfile --adapter caddyfile
+exec "${caddy_bin}" run --config docker/Caddyfile --adapter caddyfile
