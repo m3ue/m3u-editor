@@ -74,7 +74,13 @@ These variables change its ports:
 | `M3U_PROXY_DEV_TARGET` | `127.0.0.1:8085` | m3u-proxy's address |
 | `CADDY_BIN` | `caddy`, else `frankenphp` | the binary |
 
-To use a local domain, point it at port 8899 with your environment's proxy feature. For example, Flock: `flock proxy m3ueditor 8899`. Herd: `herd proxy m3ueditor http://127.0.0.1:8899`. Valet: `valet proxy m3ueditor http://127.0.0.1:8899`.
+To use a local domain, point it at the `tools/dev-caddy.sh` port with your environment's proxy feature, never at the app's own port (36402): Caddy is what routes `/m3u-proxy/` and Reverb's `/app`, as in the container. These proxies pass WebSocket upgrades through. For example, Herd: `herd proxy m3ueditor http://127.0.0.1:8899`. Valet: `valet proxy m3ueditor http://127.0.0.1:8899`. Flock: `flock proxy m3ueditor 8899`, or, so Flock starts and stops the Caddy itself, give the proxy the command (Flock runs it without its FrankenPHP on the `PATH`, hence `CADDY_BIN`):
+
+```bash
+CADDY_BIN="$HOME/Library/Application Support/Flock/frankenphp/8.4/bin/frankenphp" tools/dev-caddy.sh
+```
+
+Flock's own `caddyfile:` setting (in `flock.yml`) adds directives to a PHP site Flock serves, so it doesn't apply here; the proxy above runs the container's `docker/Caddyfile` unchanged.
 
 ### Without Caddy
 
