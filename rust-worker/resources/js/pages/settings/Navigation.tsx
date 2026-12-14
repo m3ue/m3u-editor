@@ -361,7 +361,7 @@ export default function Navigation({ title, page, layout, header_actions, hidden
                         <Preview groups={groups} />
                     </aside>
                 </div>
-                <div className="sticky bottom-0 z-10 border-t bg-background">
+                <div className="sticky bottom-0 z-10 bg-background">
                     <div className={cn(COLUMNS, 'px-4 py-3')}>
                         <div className="flex items-center justify-end gap-2 lg:col-start-2">
                             {dirty && <span className="mr-auto text-sm text-muted-foreground">{__('You have unsaved changes.')}</span>}

@@ -28,7 +28,8 @@ function viewFromUrl(url: string, tabs: RecordTab[], fallback: string): string {
  * A record page's sections (its form, details and related tables, Filament's relation managers),
  * a tab each under the header instead of one long page, kept in the URL's `?view=`. Every tab
  * stays mounted, so an unsaved form keeps its edits while another tab is open. A record with a
- * single section draws it without a tab list.
+ * single section draws it without a tab list. The tab bar spans the inset as the header does, its
+ * tabs and the sections kept to the content width.
  */
 export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | false | undefined)[]; defaultValue?: string }) {
     const shown = tabs.filter((tab): tab is RecordTab => Boolean(tab));
@@ -53,9 +54,9 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
     };
 
     return (
-        <Tabs value={view} onValueChange={select} className="min-w-0 gap-0">
+        <Tabs value={view} onValueChange={select} data-full-width className="min-w-0 gap-0">
             <div className="sticky top-14 z-[9] border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-                <TabsList variant="line" className="h-11">
+                <TabsList variant="line" className="mx-auto flex h-11 w-full max-w-(--content-width) justify-start">
                     {shown.map((tab) => (
                         <TabsTrigger key={tab.value} value={tab.value} className="gap-2">
                             {tab.icon}
@@ -72,7 +73,12 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
             {shown
                 .filter((tab) => tab.content !== null)
                 .map((tab) => (
-                    <TabsContent key={tab.value} value={tab.value} forceMount className="grid min-w-0 gap-4 p-4 data-[state=inactive]:hidden">
+                    <TabsContent
+                        key={tab.value}
+                        value={tab.value}
+                        forceMount
+                        className="mx-auto grid w-full max-w-(--content-width) min-w-0 gap-4 p-4 data-[state=inactive]:hidden"
+                    >
                         {tab.content}
                     </TabsContent>
                 ))}

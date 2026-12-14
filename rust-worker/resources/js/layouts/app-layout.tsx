@@ -55,10 +55,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                  * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
                  * pins beside an input near its edge can't widen the page.
                  */}
-                {/* Every page's content stays within the content width, centered; its header spans the inset */}
+                {/* Every page's content stays within the content width, centered; its header (and a record's tab bar) spans the inset */}
                 <SidebarInset
                     style={{ '--content-width': contentWidth } as CSSProperties}
-                    className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto [&>:not(header)]:mx-auto [&>:not(header)]:w-full [&>:not(header)]:max-w-(--content-width)"
+                    className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto [&>:not(header,[data-full-width])]:mx-auto [&>:not(header,[data-full-width])]:w-full [&>:not(header,[data-full-width])]:max-w-(--content-width)"
                 >
                     <ImpersonationBanner />
                     {children}
