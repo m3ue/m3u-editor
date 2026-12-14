@@ -94,15 +94,26 @@ impl TableTab {
 }
 
 /// A filter of a table's rows (Filament's `SelectFilter` and `TernaryFilter`): one of its
-/// options, or all rows while none is picked. The page's query reads it back.
+/// options, or all rows while none is picked; or a date (a `Filter` of a `DatePicker`). The
+/// page's query reads it back.
 #[typescript]
 #[derive(Clone, Debug, Serialize)]
 pub struct TableFilter {
     pub name: String,
     pub label: String,
+    pub kind: FilterKind,
     pub options: Vec<Choice>,
-    /// The picked option.
+    /// The picked option, or the date as `Y-m-d`.
     pub value: Option<String>,
+}
+
+/// How a filter picks its value.
+#[typescript]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterKind {
+    Select,
+    Date,
 }
 
 impl TableFilter {
@@ -112,9 +123,27 @@ impl TableFilter {
         Self {
             name: name.to_owned(),
             label: label.to_owned(),
+            kind: FilterKind::Select,
             options,
             value,
         }
+    }
+
+    /// A date picked on a calendar, as `Y-m-d` (anything else is ignored).
+    pub fn date(name: &str, label: &str, value: Option<String>) -> Self {
+        let value = value.filter(|value| value.parse::<laravel::time::civil::Date>().is_ok());
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            kind: FilterKind::Date,
+            options: Vec::new(),
+            value,
+        }
+    }
+
+    /// The picked date.
+    pub fn date_value(&self) -> Option<laravel::time::civil::Date> {
+        self.value.as_deref().and_then(|value| value.parse().ok())
     }
 }
 

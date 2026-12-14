@@ -123,6 +123,22 @@ async fn watch_history_lists_the_users_sessions(app: Application) -> laravel::Re
         .assert_inertia()
         .has_count("table.rows", 1)
         .equals("table.rows.0.cells.title", "News HD");
+    // Started between (whole days): Bob's sessions started Dec 1 and Nov 30
+    app.get("/watch-history?started_from=2026-12-01")
+        .acting_as(&bob)
+        .await
+        .assert_inertia()
+        .has_count("table.rows", 1)
+        .equals("table.rows.0.cells.title", "The Show")
+        .equals("table.filters.3.kind", "date")
+        .equals("table.filters.3.value", "2026-12-01");
+    app.get("/watch-history?started_until=2026-11-30&started_from=nonsense")
+        .acting_as(&bob)
+        .await
+        .assert_inertia()
+        .has_count("table.rows", 1)
+        .equals("table.rows.0.cells.title", "News HD")
+        .equals("table.filters.3.value", serde_json::Value::Null);
     app.get("/watch-history?search=Pilot")
         .acting_as(&bob)
         .await

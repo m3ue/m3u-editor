@@ -311,6 +311,8 @@ pub struct HistoryQuery {
     playlist_auth_id: Option<String>,
     watching_now: Option<String>,
     is_transcoded: Option<String>,
+    started_from: Option<String>,
+    started_until: Option<String>,
 }
 
 const SEARCHABLE: &[&str] = &["title", "episode_title", "programme_title", "username", "ip_address"];
@@ -343,6 +345,8 @@ pub async fn index(
         ),
         TableFilter::new("watching_now", "Watching now", yes_no(), query.watching_now.clone()),
         TableFilter::new("is_transcoded", "Transcoded", yes_no(), query.is_transcoded.clone()),
+        TableFilter::date("started_from", "Started from", query.started_from.clone()),
+        TableFilter::date("started_until", "Started until", query.started_until.clone()),
     ];
     let mut builder = owned(&user);
     if let Some(auth) = filters[0].value.as_deref().and_then(|id| id.parse::<i64>().ok()) {
@@ -355,6 +359,13 @@ pub async fn index(
     }
     if let Some(value @ ("1" | "0")) = filters[2].value.as_deref() {
         builder = builder.filter(Session::is_transcoded.eq(value == "1"));
+    }
+    // `whereDate('started_at', '>=' / '<=', $date)`: from the day's start, to the next day's
+    if let Some(from) = filters[3].date_value() {
+        builder = builder.filter(col("started_at").ge(from.at(0, 0, 0, 0)));
+    }
+    if let Some(until) = filters[4].date_value().and_then(|until| until.tomorrow().ok()) {
+        builder = builder.filter(col("started_at").lt(until.at(0, 0, 0, 0)));
     }
     let table_query = resource::TableQuery {
         search: query.search.clone(),

@@ -396,6 +396,11 @@ link: boolean, new_tab: boolean, };
 export type FieldLink = { label: string, url: string, };
 
 /**
+ * How a filter picks its value.
+ */
+export type FilterKind = "select" | "date";
+
+/**
  * A record's form page (Filament's create and edit pages): tabs of sections of fields,
  * filled with the record's `values`, sent to `url`. A field hidden by `visible_when` isn't
  * sent, so the handler leaves its column as it was.
@@ -876,11 +881,12 @@ active_tab: string | null, };
 
 /**
  * A filter of a table's rows (Filament's `SelectFilter` and `TernaryFilter`): one of its
- * options, or all rows while none is picked. The page's query reads it back.
+ * options, or all rows while none is picked; or a date (a `Filter` of a `DatePicker`). The
+ * page's query reads it back.
  */
-export type TableFilter = { name: string, label: string, options: Array<Choice>, 
+export type TableFilter = { name: string, label: string, kind: FilterKind, options: Array<Choice>, 
 /**
- * The picked option.
+ * The picked option, or the date as `Y-m-d`.
  */
 value: string | null, };
 

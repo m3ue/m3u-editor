@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { type DragEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
+import { DatePicker } from '@/components/date-picker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -469,6 +470,15 @@ function TableTabs({ table }: { table: Table }) {
     );
 }
 
+/** A filter's picked value as its chip shows it: the option's label, or the date. */
+function filterValueLabel(filter: TableFilter): string {
+    if (filter.kind === 'date' && filter.value) {
+        const [year, month, day] = filter.value.split('-').map(Number);
+        return new Date(year, month - 1, day).toLocaleDateString(undefined, { dateStyle: 'medium' });
+    }
+    return __(filter.options.find((option) => option.value === filter.value)?.label ?? filter.value ?? '');
+}
+
 /** The search and filters on, as chips that each clear their own, and a button that clears them all. */
 function ActiveFilters({ table, onClear, onClearSearch }: { table: Table; onClear: () => void; onClearSearch: () => void }) {
     const chips = [
@@ -477,7 +487,7 @@ function ActiveFilters({ table, onClear, onClearSearch }: { table: Table; onClea
             .filter((filter) => filter.value)
             .map((filter) => ({
                 key: filter.name,
-                label: `${__(filter.label)}: ${__(filter.options.find((option) => option.value === filter.value)?.label ?? filter.value ?? '')}`,
+                label: `${__(filter.label)}: ${filterValueLabel(filter)}`,
                 clear: () => visit(table, { [filter.name]: null, page: null }),
             })),
     ];
@@ -533,7 +543,16 @@ function FilterMenu({ table }: { table: Table }) {
                 {table.filters.map((filter) => (
                     <div key={filter.name} className="grid gap-1.5">
                         <span className="text-sm font-medium">{__(filter.label)}</span>
-                        <FilterSelect table={table} filter={filter} />
+                        {filter.kind === 'date' ? (
+                            <DatePicker
+                                value={filter.value ?? ''}
+                                clearable
+                                triggerClassName="w-full"
+                                onChange={(value) => visit(table, { [filter.name]: value || null, page: null })}
+                            />
+                        ) : (
+                            <FilterSelect table={table} filter={filter} />
+                        )}
                     </div>
                 ))}
             </PopoverContent>
