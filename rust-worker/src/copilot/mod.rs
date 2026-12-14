@@ -22,7 +22,7 @@ pub fn configured(settings: &GeneralSettings) -> Option<Provider> {
         return None;
     }
     let provider = Provider::configured(settings)?;
-    if crate::ai::requires_api_key(Some(&provider.name)) && provider.key.is_none() {
+    if crate::ai::requires_api_key(Some(&provider.name), Some(&provider.url)) && provider.key.is_none() {
         return None;
     }
     Some(provider)

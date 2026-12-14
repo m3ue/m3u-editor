@@ -1,7 +1,7 @@
 //! The AI provider Settings > AI Copilot picks (`CopilotProvider` and `laravel/ai`'s drivers):
 //! its model, key and URL, and a prompt or a conversation step (with tool calls) over the
-//! provider's own API. Anthropic, Gemini and Ollama have their own; every other provider speaks
-//! OpenAI's chat completions (`dialect` writes and reads each).
+//! provider's own API. Anthropic, Gemini and Ollama have their own; the OpenAI-compatible one
+//! speaks OpenAI's chat completions at any base URL (`dialect` writes and reads each).
 
 mod dialect;
 
@@ -12,32 +12,112 @@ use serde_json::{Value, json};
 
 use crate::support::settings::GeneralSettings;
 
-/// `CopilotProvider::options()`.
-pub const PROVIDERS: [(&str, &str); 13] = [
-    ("openai", "OpenAI"),
-    ("opencode_zen", "OpenCode Zen"),
-    ("opencode_go", "OpenCode Go"),
+/// The providers Settings > AI Copilot offers. Anthropic, Gemini and Ollama speak their own APIs;
+/// "OpenAI-compatible" is OpenAI or any server speaking its chat completions at a base URL of
+/// the user's (OpenCode, OpenRouter, LM Studio, vLLM, ...).
+pub const PROVIDERS: [(&str, &str); 4] = [
+    ("openai", "OpenAI-compatible"),
     ("anthropic", "Anthropic"),
     ("gemini", "Google Gemini"),
-    ("mistral", "Mistral"),
-    ("groq", "Groq"),
-    ("deepseek", "DeepSeek"),
-    ("xai", "xAI (Grok)"),
-    ("minimax", "MiniMax"),
-    ("openrouter", "OpenRouter"),
     ("ollama", "Ollama (Local)"),
-    ("unsloth_studio", "Unsloth Studio (Local)"),
 ];
 
-/// `CopilotProvider::supportsCustomUrl()`.
-pub const CUSTOM_URL_PROVIDERS: [&str; 6] = [
-    "openai",
-    "opencode_zen",
-    "opencode_go",
-    "ollama",
-    "minimax",
-    "unsloth_studio",
+/// The providers whose base URL the user may change.
+pub const CUSTOM_URL_PROVIDERS: [&str; 2] = ["openai", "ollama"];
+
+/// The OpenAI-compatible providers the old panel listed on their own, saved settings may still
+/// name: their base URL, default model and environment variables. Each now runs as
+/// "OpenAI-compatible" at that URL, and Settings shows it that way.
+struct Legacy {
+    name: &'static str,
+    url: &'static str,
+    model: &'static str,
+    key_env: &'static str,
+    url_env: Option<&'static str>,
+    keyless: bool,
+}
+
+const LEGACY: [Legacy; 9] = [
+    Legacy {
+        name: "opencode_zen",
+        url: "https://opencode.ai/zen/v1",
+        model: "gpt-5.4-mini",
+        key_env: "OPENCODE_ZEN_API_KEY",
+        url_env: Some("OPENCODE_ZEN_URL"),
+        keyless: false,
+    },
+    Legacy {
+        name: "opencode_go",
+        url: "https://opencode.ai/inference/go/openai/v1",
+        model: "deepseek-v4.1-flash",
+        key_env: "OPENCODE_GO_API_KEY",
+        url_env: Some("OPENCODE_GO_URL"),
+        keyless: false,
+    },
+    Legacy {
+        name: "mistral",
+        url: "https://api.mistral.ai/v1",
+        model: "mistral-large-latest",
+        key_env: "MISTRAL_API_KEY",
+        url_env: None,
+        keyless: false,
+    },
+    Legacy {
+        name: "groq",
+        url: "https://api.groq.com/openai/v1",
+        model: "llama-3.3-70b-versatile",
+        key_env: "GROQ_API_KEY",
+        url_env: None,
+        keyless: false,
+    },
+    Legacy {
+        name: "deepseek",
+        url: "https://api.deepseek.com",
+        model: "deepseek-v4-flash",
+        key_env: "DEEPSEEK_API_KEY",
+        url_env: None,
+        keyless: false,
+    },
+    Legacy {
+        name: "xai",
+        url: "https://api.x.ai/v1",
+        model: "grok-3",
+        key_env: "XAI_API_KEY",
+        url_env: None,
+        keyless: false,
+    },
+    Legacy {
+        name: "minimax",
+        url: "https://api.minimax.io/v1",
+        model: "MiniMax-M2.7",
+        key_env: "MINIMAX_API_KEY",
+        url_env: Some("MINIMAX_URL"),
+        keyless: false,
+    },
+    Legacy {
+        name: "openrouter",
+        url: "https://openrouter.ai/api/v1",
+        model: "openai/gpt-5.4",
+        key_env: "OPENROUTER_API_KEY",
+        url_env: None,
+        keyless: false,
+    },
+    Legacy {
+        name: "unsloth_studio",
+        url: "http://localhost:8888/v1",
+        model: "default",
+        key_env: "UNSLOTH_STUDIO_API_KEY",
+        url_env: Some("UNSLOTH_STUDIO_URL"),
+        keyless: true,
+    },
 ];
+
+fn legacy(provider: &str) -> Option<&'static Legacy> {
+    LEGACY.iter().find(|legacy| legacy.name == provider)
+}
+
+/// OpenAI's own API, which the OpenAI-compatible provider calls unless given another URL.
+const OPENAI_URL: &str = "https://api.openai.com/v1";
 
 /// The OpenCode Go base URL a user may paste, which `normalizeUrl()` completes.
 const OPENCODE_GO_BASE_URL: &str = "https://opencode.ai/inference/go";
@@ -45,39 +125,44 @@ const OPENCODE_GO_BASE_URL: &str = "https://opencode.ai/inference/go";
 /// How long a prompt may take: models think for a while on a long answer.
 const TIMEOUT_SECONDS: i64 = 120;
 
-/// `CopilotProvider::defaultModel()`.
+/// The model a provider uses unless Settings names one.
 pub fn default_model(provider: Option<&str>) -> &'static str {
     match provider {
         Some("anthropic") => "claude-sonnet-4-6",
         Some("gemini") => "gemini-2.5-flash",
-        Some("mistral") => "mistral-large-latest",
-        Some("groq") => "llama-3.3-70b-versatile",
-        Some("deepseek") => "deepseek-v4-flash",
-        Some("opencode_go") => "deepseek-v4.1-flash",
-        Some("xai") => "grok-3",
-        Some("minimax") => "MiniMax-M2.7",
-        Some("openrouter") => "openai/gpt-5.4",
         Some("ollama") => "llama3",
-        Some("unsloth_studio") => "default",
-        _ => "gpt-5.4-mini",
+        Some(name) => legacy(name).map_or("gpt-5.4-mini", |legacy| legacy.model),
+        None => "gpt-5.4-mini",
     }
 }
 
-/// `CopilotProvider::defaultUrl()`.
+/// The base URL a provider uses unless Settings (or the environment) gives another.
 pub fn default_url(provider: Option<&str>) -> &'static str {
     match provider {
+        Some("anthropic") => "https://api.anthropic.com/v1",
+        Some("gemini") => "https://generativelanguage.googleapis.com/v1beta",
         Some("ollama") => "http://localhost:11434",
-        Some("unsloth_studio") => "http://localhost:8888/v1",
-        Some("minimax") => "https://api.minimax.io/v1",
-        Some("opencode_zen") => "https://opencode.ai/zen/v1",
-        Some("opencode_go") => "https://opencode.ai/inference/go/openai/v1",
-        _ => "https://api.openai.com/v1",
+        Some(name) => legacy(name).map_or(OPENAI_URL, |legacy| legacy.url),
+        None => OPENAI_URL,
     }
 }
 
-/// `CopilotProvider::requiresApiKey()`.
-pub fn requires_api_key(provider: Option<&str>) -> bool {
-    !matches!(provider, Some("ollama" | "unsloth_studio"))
+/// Whether a provider needs an API key at `url` (its base URL, else its default): Ollama
+/// doesn't, and an OpenAI-compatible server only does at OpenAI's own API (a self-hosted
+/// one may not ask for any).
+pub fn requires_api_key(provider: Option<&str>, url: Option<&str>) -> bool {
+    match provider {
+        Some("ollama") => false,
+        Some("anthropic" | "gemini") | None => true,
+        Some(name) if legacy(name).is_some_and(|legacy| legacy.keyless) => false,
+        Some(name) => {
+            let url = url
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .unwrap_or(default_url(Some(name)));
+            url.trim_end_matches('/') == default_url(Some(name))
+        }
+    }
 }
 
 /// The environment variables `config/ai.php` reads a provider's key and URL from.
@@ -85,32 +170,26 @@ fn env_names(provider: &str) -> (&'static str, Option<&'static str>) {
     match provider {
         "anthropic" => ("ANTHROPIC_API_KEY", None),
         "gemini" => ("GEMINI_API_KEY", None),
-        "mistral" => ("MISTRAL_API_KEY", None),
-        "groq" => ("GROQ_API_KEY", None),
-        "deepseek" => ("DEEPSEEK_API_KEY", None),
-        "xai" => ("XAI_API_KEY", None),
-        "openrouter" => ("OPENROUTER_API_KEY", None),
-        "minimax" => ("MINIMAX_API_KEY", Some("MINIMAX_URL")),
         "ollama" => ("OLLAMA_API_KEY", Some("OLLAMA_BASE_URL")),
-        "opencode_zen" => ("OPENCODE_ZEN_API_KEY", Some("OPENCODE_ZEN_URL")),
-        "opencode_go" => ("OPENCODE_GO_API_KEY", Some("OPENCODE_GO_URL")),
-        "unsloth_studio" => ("UNSLOTH_STUDIO_API_KEY", Some("UNSLOTH_STUDIO_URL")),
-        _ => ("OPENAI_API_KEY", Some("OPENAI_URL")),
+        name => legacy(name).map_or(("OPENAI_API_KEY", Some("OPENAI_URL")), |legacy| {
+            (legacy.key_env, legacy.url_env)
+        }),
     }
 }
 
-/// The base URL of a provider without a custom one (the drivers' own).
-fn fixed_url(provider: &str) -> Option<&'static str> {
-    match provider {
-        "anthropic" => Some("https://api.anthropic.com/v1"),
-        "gemini" => Some("https://generativelanguage.googleapis.com/v1beta"),
-        "mistral" => Some("https://api.mistral.ai/v1"),
-        "groq" => Some("https://api.groq.com/openai/v1"),
-        "deepseek" => Some("https://api.deepseek.com"),
-        "xai" => Some("https://api.x.ai/v1"),
-        "openrouter" => Some("https://openrouter.ai/api/v1"),
-        _ => None,
-    }
+/// What Settings shows for an old panel's OpenAI-compatible provider saved by name:
+/// "OpenAI-compatible" at its base URL, with its default model. `None` for any other provider.
+pub fn as_offered(
+    provider: Option<&str>,
+    model: Option<String>,
+    url: Option<String>,
+) -> Option<(&'static str, String, String)> {
+    let legacy = legacy(provider?)?;
+    Some((
+        "openai",
+        filled(model).unwrap_or_else(|| legacy.model.to_owned()),
+        filled(url).unwrap_or_else(|| legacy.url.to_owned()),
+    ))
 }
 
 fn filled(value: Option<String>) -> Option<String> {
@@ -135,17 +214,11 @@ impl Provider {
         let name = filled(settings.string("copilot_provider"))?;
         let (key_env, url_env) = env_names(&name);
         let key = filled(settings.string("copilot_api_key")).or_else(|| filled(std::env::var(key_env).ok()));
-        let url = fixed_url(&name)
-            .map(str::to_owned)
-            .or_else(|| {
-                filled(settings.string("copilot_url"))
-                    .filter(|_| CUSTOM_URL_PROVIDERS.contains(&name.as_str()))
-                    .map(|url| match name.as_str() {
-                        "opencode_go" if url.trim_end_matches('/') == OPENCODE_GO_BASE_URL => {
-                            default_url(Some("opencode_go")).to_owned()
-                        }
-                        _ => url,
-                    })
+        let url = filled(settings.string("copilot_url"))
+            .filter(|_| CUSTOM_URL_PROVIDERS.contains(&name.as_str()) || legacy(&name).is_some())
+            .map(|url| match url.trim_end_matches('/') {
+                OPENCODE_GO_BASE_URL => default_url(Some("opencode_go")).to_owned(),
+                _ => url,
             })
             .or_else(|| url_env.and_then(|env| filled(std::env::var(env).ok())))
             .unwrap_or_else(|| default_url(Some(&name)).to_owned());
@@ -216,7 +289,7 @@ impl Provider {
             }
             _ => {
                 let mut request = self.authorized(client::post(self.endpoint("chat/completions")));
-                if self.name == "opencode_go" {
+                if self.url.contains("opencode.ai/inference/go") {
                     // `requestHeaders()`: OpenCode Go wants a session per conversation
                     request = request.header("x-opencode-session", laravel::str::uuid().to_string());
                 }

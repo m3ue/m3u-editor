@@ -34,6 +34,15 @@ async fn setting(name: &str, payload: Value, locked: bool) -> laravel::Result<()
     Ok(())
 }
 
+/// Replaces a setting a test (or an earlier request) already saved.
+async fn resetting(name: &str, payload: Value) -> laravel::Result<()> {
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq(name))
+        .delete()
+        .await?;
+    setting(name, payload, false).await
+}
+
 async fn stored(name: &str) -> laravel::Result<Option<Value>> {
     #[derive(db::FromRow)]
     struct Row {
@@ -807,6 +816,34 @@ async fn admins_edit_the_copilot_settings(app: Application) -> laravel::Result<(
         stored("copilot_quick_actions").await?,
         Some(json!([{"label": "Find", "prompt": "Find a channel."}]))
     );
+
+    // A provider the old panel listed on its own shows as OpenAI-compatible at its URL
+    resetting("copilot_provider", json!("groq")).await?;
+    resetting("copilot_model", Value::Null).await?;
+    app.get("/settings/ai-copilot")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("form.values.copilot_provider", json!("openai"))
+        .equals("form.values.copilot_model", json!("llama-3.3-70b-versatile"))
+        .equals("form.values.copilot_url", json!("https://api.groq.com/openai/v1"));
+    app.put("/settings/ai-copilot")
+        .acting_as(&admin)
+        .json(json!({"copilot_enabled": true, "copilot_provider": "groq"}))
+        .await
+        .assert_invalid(&["copilot_provider"]);
+    // A self-hosted OpenAI-compatible server needs no key; OpenAI's own API does
+    resetting("copilot_api_key", Value::Null).await?;
+    app.put("/settings/ai-copilot")
+        .acting_as(&admin)
+        .json(json!({"copilot_enabled": true, "copilot_provider": "openai", "copilot_url": "http://localhost:1234/v1"}))
+        .await
+        .assert_redirect();
+    app.put("/settings/ai-copilot")
+        .acting_as(&admin)
+        .json(json!({"copilot_enabled": true, "copilot_provider": "openai", "copilot_url": null}))
+        .await
+        .assert_invalid(&["copilot_api_key"]);
     Ok(())
 }
 

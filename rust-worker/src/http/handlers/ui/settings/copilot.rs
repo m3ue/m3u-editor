@@ -13,7 +13,7 @@ use crate::http::handlers::ui::resource::{Field, Form, FormSection, FormTab, Met
 use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
-use crate::ai::{CUSTOM_URL_PROVIDERS, PROVIDERS, default_model, default_url, requires_api_key};
+use crate::ai::{CUSTOM_URL_PROVIDERS, PROVIDERS, as_offered, default_model, default_url, requires_api_key};
 use crate::copilot::tools::GLOBAL_TOOLS;
 
 pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
@@ -31,6 +31,16 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         ("copilot_system_prompt", Value::Null),
     ] {
         values.insert(name.to_owned(), stored(&settings, name, default));
+    }
+    // A provider the old panel listed on its own shows as OpenAI-compatible at its URL
+    if let Some((provider, model, url)) = as_offered(
+        settings.string("copilot_provider").as_deref(),
+        settings.string("copilot_model"),
+        settings.string("copilot_url"),
+    ) {
+        values.insert("copilot_provider".into(), json!(provider));
+        values.insert("copilot_model".into(), json!(model));
+        values.insert("copilot_url".into(), json!(url));
     }
     // Built-in tools older versions saved aren't offered (`afterStateHydrated()`)
     let tools: Vec<String> = crate::playlist::output::items(settings.value("copilot_global_tools"))
@@ -55,7 +65,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         .help("The model to use. Leave blank to use the provider default.");
     let mut url = Field::text("copilot_url", "Base URL")
         .placeholder(default_url(None))
-        .help("Override the default API base URL. Leave blank to use the provider default. Useful for self-hosted models or proxy endpoints.")
+        .help("Override the default API base URL. Leave blank to use the provider default. For OpenAI-compatible, point it at any server that speaks OpenAI's chat completions (OpenCode, OpenRouter, LM Studio, vLLM, a LiteLLM proxy).")
         .visible_when_equals("copilot_provider", json!(CUSTOM_URL_PROVIDERS));
     for (provider, _) in PROVIDERS {
         model = model.placeholder_when("copilot_provider", provider, default_model(Some(provider)));
@@ -94,8 +104,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                         Field::password("copilot_api_key", "API Key")
                             .help("Your API key for the selected provider. Stored in the database.")
                             .help_when_all(
-                                &[("copilot_provider", json!("unsloth_studio"))],
-                                "Your Unsloth Studio API key (starts with sk-unsloth-), created in Studio under Settings > API. Leave blank if keyless API access is enabled in Studio.",
+                                &[("copilot_provider", json!("openai"))],
+                                "Your API key for the server. Stored in the database. Leave blank if a self-hosted server doesn't need one.",
                             )
                             .hidden_when_all(&[("copilot_provider", json!("ollama"))])
                             .column_span_full(),
@@ -182,24 +192,7 @@ pub struct QuickAction {
 pub struct CopilotForm {
     copilot_enabled: Sometimes<bool>,
     copilot_mgmt_enabled: Sometimes<bool>,
-    #[validate(
-        one_of(
-            "openai",
-            "opencode_zen",
-            "opencode_go",
-            "anthropic",
-            "gemini",
-            "mistral",
-            "groq",
-            "deepseek",
-            "xai",
-            "minimax",
-            "openrouter",
-            "ollama",
-            "unsloth_studio"
-        ),
-        label = "Provider"
-    )]
+    #[validate(one_of("openai", "anthropic", "gemini", "ollama"), label = "Provider")]
     copilot_provider: Sometimes<Option<String>>,
     copilot_model: Sometimes<Option<String>>,
     copilot_api_key: Sometimes<Option<String>>,
@@ -229,8 +222,13 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
     let settings = GeneralSettings::load().await?;
     let stored_key = settings.string("copilot_api_key").is_some_and(|key| !key.is_empty());
     if enabled
-        && provider.as_deref() != Some("ollama")
-        && requires_api_key(provider.as_deref())
+        && requires_api_key(
+            provider.as_deref(),
+            match &input.copilot_url {
+                Sometimes::Present(url) => url.as_deref(),
+                Sometimes::Missing => None,
+            },
+        )
         && !filled(&input.copilot_api_key)
         && !stored_key
     {
