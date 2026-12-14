@@ -1,8 +1,23 @@
 import { Head, router } from '@inertiajs/react';
-import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, Flag, Monitor, MonitorOff, RefreshCw, Scale, ShieldCheck, User, X } from 'lucide-react';
+import {
+    ArrowLeftRight,
+    Calendar,
+    ChevronLeft,
+    ChevronRight,
+    CirclePlay,
+    Flag,
+    Monitor,
+    MonitorOff,
+    RefreshCw,
+    Scale,
+    ShieldCheck,
+    User,
+    X,
+} from 'lucide-react';
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DatePicker } from '@/components/date-picker';
+import { playFrom } from '@/components/player/store';
 import { TableSelect } from '@/components/resource/table-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -363,6 +378,16 @@ function GameSheet({
                                                                     </div>
                                                                 )}
                                                             </div>
+                                                            <Button
+                                                                type="button"
+                                                                variant="ghost"
+                                                                size="icon-sm"
+                                                                aria-label={__('Play Channel')}
+                                                                title={__('Play Channel')}
+                                                                onClick={() => playFrom(`/player/items/channel/${channel.id}`)}
+                                                            >
+                                                                <CirclePlay />
+                                                            </Button>
                                                         </div>
                                                     );
                                                 })}

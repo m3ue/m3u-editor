@@ -421,7 +421,12 @@ pub async fn index(
                 Some(error) if recording.status == "failed" => row.tooltip("status", error),
                 _ => row,
             };
-            row.actions(&["delete", "view"])
+            // A recording plays while it records and once it's done (`play`'s `visible()`)
+            if matches!(recording.status.as_str(), "recording" | "completed") {
+                row.actions(&["play", "delete", "view"])
+            } else {
+                row.actions(&["delete", "view"])
+            }
         })
         .collect();
 
@@ -454,6 +459,7 @@ pub async fn index(
         header_actions: Vec::new(),
         // The rest of a recording's actions are on its page
         row_actions: vec![
+            Action::play("play", "Watch", "/player/items/dvr-recording/{key}"),
             Action::delete("delete", "Delete", "/dvr-recordings/{key}")
                 .icon_only()
                 .confirm(

@@ -34,7 +34,7 @@ void createInertiaApp({
     title: (title) => (title ? `${title} - M3U Editor` : 'M3U Editor'),
     progress: { color: '#6366f1' },
     // Every page but the guest ones (sign-in, errors) sits in the app shell
-    layout: (name: string) => (name.startsWith('auth/') || name === 'Error' ? undefined : AppLayout),
+    layout: (name: string) => (name.startsWith('auth/') || name.startsWith('player/') || name === 'Error' ? undefined : AppLayout),
     withApp: (app) => (
         <TooltipProvider>
             {app}

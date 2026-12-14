@@ -356,6 +356,7 @@ async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
                 "manual_tmdb_search",
                 "process_vod",
                 "sync",
+                "play",
                 "delete",
                 "edit",
                 "view"
@@ -369,6 +370,7 @@ async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
                 "process_vod",
                 "sync",
                 "probe",
+                "play",
                 "delete",
                 "edit",
                 "view"
@@ -536,6 +538,7 @@ async fn caching_a_vod_now(app: Application) -> laravel::Result<()> {
                 "manual_tmdb_search",
                 "process_vod",
                 "sync",
+                "play",
                 "delete",
                 "edit",
                 "view"
@@ -559,7 +562,7 @@ async fn caching_a_vod_now(app: Application) -> laravel::Result<()> {
         .assert_inertia()
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync", "cache_now", "delete", "edit", "view"]),
+            json!(["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync", "cache_now", "play", "delete", "edit", "view"]),
         )
         .equals("table.rows.0.overrides.cache_now.confirm.description", "Dispatch a background job to download \"Caper\" to local storage for offline playback, or add it to Radarr if Radarr is set up for caching.");
 

@@ -38,7 +38,11 @@ disabled: boolean,
 /**
  * A dialog to read, closed rather than submitted (Filament's `modalSubmitAction(false)`).
  */
-view_only: boolean, };
+view_only: boolean, 
+/**
+ * Opens its URL's stream (a `crate::player::PlayerItem`) in the floating player.
+ */
+play: boolean, };
 
 /**
  * Add Progress (`addProgressAction()`): a movie or episode searched on TMDB, with its position.
@@ -712,6 +716,31 @@ export type Pagination = { page: number, per_page: number, total: number, last_p
  * The actor (`getPersonDetails()`).
  */
 export type Person = { name: string, photo: string | null, bio: string | null, };
+
+/**
+ * A stream the player opens: the floating player's attributes.
+ */
+export type PlayerItem = { 
+/**
+ * What tells two items apart (a channel's id, `episode-{id}`, `dvr-recording-{id}`).
+ */
+id: string, 
+/**
+ * The channel, episode or recording the progress and the proxy's stop are for.
+ */
+stream_id: number | null, 
+/**
+ * `live`, `vod`, `episode` or `dvr_recording`.
+ */
+content_type: string, playlist_id: number | null, series_id: number | null, season_number: number | null, title: string, display_title: string, logo: string | null, url: string, format: string, 
+/**
+ * What the proxy's stop takes: `channel` or `episode`.
+ */
+type: string, 
+/**
+ * A recording's commercial breaks (`[{start, end}]`).
+ */
+edl_url: string | null, };
 
 /**
  * One of the playlist's output URLs.
@@ -1501,6 +1530,16 @@ export type NetworksScheduleBuilder = {
     network: BuilderNetwork;
 };
 
+/**
+ * The player in a tab of its own (`PlayerController::popout()`), carrying on the floating
+ * player's stream under the same client id.
+ */
+export type PlayerPopout = {
+    item: PlayerItem;
+    /** The floating player's client id, so the proxy sees one uninterrupted client. */
+    client_id: string | null;
+};
+
 /** An auth's form page. */
 export type PlaylistAuthsEdit = {
     title: string;
@@ -1826,6 +1865,11 @@ export type SharedData = {
      * fetches from `/external-ip`.
      */
     wan_address: boolean;
+    /**
+     * How many floating players may be open at once (Settings > Proxy's "Max Concurrent
+     * Players"), 0 for no limit.
+     */
+    player_limit: number;
     /** How wide pages' content may grow (Settings > General's `content_width`), app-wide. */
     content_width: string;
     /** The sidebar's order and visibility (Settings > Navigation), `null` for the default. */
@@ -1903,6 +1947,7 @@ export type PagePropsByComponent = {
     'networks/Edit': NetworksEdit;
     'networks/Index': NetworksIndex;
     'networks/ScheduleBuilder': NetworksScheduleBuilder;
+    'player/Popout': PlayerPopout;
     'playlist-auths/Edit': PlaylistAuthsEdit;
     'playlist-auths/Index': PlaylistAuthsIndex;
     'playlist-viewers/Index': PlaylistViewersIndex;

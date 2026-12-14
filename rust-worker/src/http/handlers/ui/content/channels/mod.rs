@@ -526,9 +526,9 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .cell("created_at", formatted(channel.created_at))
             .cell("updated_at", formatted(channel.updated_at))
             .actions(if channel.is_custom.unwrap_or(false) {
-                &["view", "edit", "delete"]
+                &["play", "view", "edit", "delete"]
             } else {
-                &["view", "edit"]
+                &["play", "view", "edit"]
             });
         if let Some(description) = info_description(channel) {
             row = row.description("info", description);
@@ -617,6 +617,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .map(|scope| scope.detach_action())
             .into_iter()
             .chain([
+                Action::play("play", "Play Channel", "/player/items/channel/{key}"),
                 Action::visit("view", "View", format!("{PATH}/{{key}}"))
                     .icon(Icon::Eye)
                     .icon_only(),

@@ -18,6 +18,7 @@ pub mod media;
 pub mod models;
 pub mod network;
 pub mod notifications;
+pub mod player;
 pub mod playlist;
 pub mod plugins;
 pub mod post_process;

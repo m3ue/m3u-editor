@@ -671,6 +671,8 @@ pub struct Action {
     pub disabled: bool,
     /// A dialog to read, closed rather than submitted (Filament's `modalSubmitAction(false)`).
     pub view_only: bool,
+    /// Opens its URL's stream (a `crate::player::PlayerItem`) in the floating player.
+    pub play: bool,
 }
 
 /// What an action's dialog says.
@@ -817,7 +819,19 @@ impl Action {
             section: None,
             disabled: false,
             view_only: false,
+            play: false,
         }
+    }
+
+    /// Plays a stream in the floating player: its URL answers the `crate::player::PlayerItem`
+    /// (`/player/items/{kind}/{key}`), as the panel's Play actions dispatched
+    /// `openFloatingStream`.
+    pub fn play(name: &str, label: &str, url: impl Into<String>) -> Self {
+        let mut action = Self::new(name, label, url, Method::Get)
+            .icon(Icon::CirclePlay)
+            .icon_only();
+        action.play = true;
+        action
     }
 
     /// A dialog that only shows its fields, with a Close button and nothing to submit.

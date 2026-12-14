@@ -1,7 +1,8 @@
 import { router } from '@inertiajs/react';
-import { ArrowDownWideNarrow, Calendar, ChevronLeft, ChevronRight, Clock, ListOrdered, Pencil, Search, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Calendar, ChevronLeft, ChevronRight, CirclePlay, Clock, ListOrdered, Pencil, Search, X } from 'lucide-react';
 import { type FormEvent, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { openPlayer, playFrom } from '@/components/player/store';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
@@ -13,6 +14,30 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Viewer } from '@/wayfinder/pages';
+
+/** Plays a guide channel: the user's channel as a Play action opens it, else (a network) its stream. */
+function playChannel(id: string, channel: Channel) {
+    if (channel.database_id) {
+        void playFrom(`/player/items/channel/${channel.database_id}`);
+        return;
+    }
+    const title = channel.display_name || id;
+    openPlayer({
+        id: `guide-${id}`,
+        stream_id: null,
+        content_type: 'live',
+        playlist_id: null,
+        series_id: null,
+        season_number: null,
+        title,
+        display_title: title,
+        logo: channel.icon ?? null,
+        url: channel.url ?? '',
+        format: channel.format || 'ts',
+        type: 'channel',
+        edl_url: null,
+    });
+}
 
 /** An EPG channel's overrides and the provider values behind them (`/epg-channels/{id}/values`). */
 type ChannelValues = {
@@ -40,6 +65,9 @@ type Channel = {
     database_id?: number | null;
     display_name?: string | null;
     icon?: string | null;
+    /** A playlist guide's stream for the in-app player (a network's has no `database_id`). */
+    url?: string | null;
+    format?: string | null;
     sort_index?: number | null;
 };
 
@@ -541,6 +569,17 @@ export function EpgViewer({ viewer }: { viewer: Viewer }) {
                                                 </p>
                                                 {!isMobile && <p className="truncate text-xs text-muted-foreground">{id}</p>}
                                             </div>
+                                            {channel.url && (
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    aria-label={__('Play Channel')}
+                                                    title={__('Play Channel')}
+                                                    onClick={() => playChannel(id, channel)}
+                                                >
+                                                    <CirclePlay />
+                                                </Button>
+                                            )}
                                             {viewer.channel_url && channel.database_id && !isMobile && (
                                                 <Button
                                                     variant="ghost"

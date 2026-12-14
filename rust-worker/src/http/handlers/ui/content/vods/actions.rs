@@ -447,6 +447,7 @@ pub(super) fn row_actions() -> Vec<Action> {
             ),
         ],
         ),
+        Action::play("play", "Play", "/player/items/channel/{key}"),
         Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
             .icon(Icon::Pencil)
             .icon_only(),
@@ -487,7 +488,7 @@ pub(super) fn offered(channel: &Channel, caching: bool) -> Vec<&'static str> {
     {
         offered.push("cache_now");
     }
-    offered.extend(["delete", "edit", "view"]);
+    offered.extend(["play", "delete", "edit", "view"]);
     offered
 }
 

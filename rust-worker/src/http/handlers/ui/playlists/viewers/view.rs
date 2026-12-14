@@ -481,6 +481,7 @@ pub async fn show(
     let mut table_rows = Vec::with_capacity(rows.len());
     for progress in &rows {
         let (title, details, plot, poster) = describe(progress, &linked, &logos).await?;
+        let playable = progress.content_type != "aiostreams" && progress.stream_id.is_some();
         let plays = if live {
             lang::choice(
                 ":count tune-in|:count tune-ins",
@@ -521,7 +522,12 @@ pub async fn show(
                     .map(|duration| format_seconds(i64::from(duration))),
             )
             .value("completed", progress.completed)
-            .actions(if live { &["delete"][..] } else { &["edit", "delete"][..] });
+            .actions(match (live, playable) {
+                (true, true) => &["play", "delete"][..],
+                (true, false) => &["delete"][..],
+                (false, true) => &["play", "edit", "delete"][..],
+                (false, false) => &["edit", "delete"][..],
+            });
         if let Some(details) = details {
             row = row.description("title", details);
         }
@@ -572,6 +578,7 @@ pub async fn show(
         pagination,
         header_actions: Vec::new(),
         row_actions: vec![
+            Action::play("play", "Play", "/player/items/watch-progress/{key}"),
             Action::put("edit", "Edit progress", "/watch-progress/{key}")
                 .icon(Icon::Pencil)
                 .icon_only()

@@ -674,7 +674,7 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
         .equals("table.pagination.total", 3)
         .equals("table.rows.0.key", first.to_string())
         .equals("table.rows.0.disabled", json!(["probe_enabled"]))
-        .equals("table.rows.0.actions", json!(["details", "rescan"]))
+        .equals("table.rows.0.actions", json!(["play", "details", "rescan"]))
         .equals("table.rows.0.overrides.details.fields.0.input.facts.1.value", "55")
         .equals(
             "table.rows.0.overrides.details.fields.0.input.facts.1.url",
@@ -684,7 +684,7 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
             "table.rows.0.overrides.details.fields.0.input.chips.0.label",
             "4000 kbps",
         )
-        .equals("table.rows.2.actions", json!(["details"]))
+        .equals("table.rows.2.actions", json!(["play", "details"]))
         .equals("table.rows.1.key", second.to_string())
         .equals("table.rows.1.cells.plot", "Then more.")
         .equals("table.rows.1.cells.release_date", "Released: May 3, 2019")
@@ -875,8 +875,8 @@ async fn caching_a_series_its_seasons_and_episodes(app: Application) -> laravel:
         .acting_as(&alice)
         .await
         .assert_inertia()
-        .equals("table.rows.0.actions", json!(["details", "cache_now"]))
-        .equals("table.rows.1.actions", json!(["details"]))
+        .equals("table.rows.0.actions", json!(["play", "details", "cache_now"]))
+        .equals("table.rows.1.actions", json!(["play", "details"]))
         .equals("actions.1.name", "cache_seasons");
     app.post(format!("/episodes/{pilot}/cache-now"))
         .acting_as(&alice)

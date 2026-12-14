@@ -134,7 +134,7 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
             .cell("rating", info(episode, "rating"))
             .cell("release_date", released(info(episode, "release_date")))
             .cell("probe_enabled", episode.probe_enabled);
-        let mut offered = vec!["details"];
+        let mut offered = vec!["play", "details"];
         row = row.action(details_action(
             episode,
             series.name.as_deref().unwrap_or_default(),
@@ -201,7 +201,12 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
         sort,
         pagination,
         header_actions: Vec::new(),
-        row_actions: vec![details_action_base(), rescan_action(), cache_now_action("")],
+        row_actions: vec![
+            Action::play("play", "Play Episode", "/player/items/episode/{key}"),
+            details_action_base(),
+            rescan_action(),
+            cache_now_action(""),
+        ],
         bulk_actions: bulk_actions(caching),
         empty: "No episodes".to_owned(),
         record_action: None,

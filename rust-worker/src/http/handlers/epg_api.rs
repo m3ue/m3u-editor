@@ -629,16 +629,7 @@ async fn viewer(
 ) -> laravel::Result<Option<(String, String)>> {
     let user: Option<crate::models::User> = request.user().await.ok().flatten();
     if let Some(user) = user.filter(|user| user.id == playlist.user_id) {
-        let password = crate::xtream::login::internal_auth_password(
-            &playlist.uuid,
-            match playlist.default_auth_mode {
-                output::DefaultAuthMode::Disabled => Some("disabled"),
-                output::DefaultAuthMode::Custom => Some("custom"),
-                output::DefaultAuthMode::Uuid => None,
-            },
-            playlist.internal_auth_secret.as_deref(),
-        );
-        return Ok(Some((user.name, password)));
+        return Ok(Some((user.name, playlist.internal_password())));
     }
     let text = |key: &str| input.get(key).filter(|value| php::truthy(value)).map(php::to_string);
     let (Some(username), Some(password)) = (text("username"), text("password")) else {
@@ -657,8 +648,7 @@ struct Player {
     password: String,
     channel_profiles: HashMap<i64, i64>,
     xtream_outputs: HashMap<i64, Option<String>>,
-    default_live: Option<i64>,
-    default_vod: Option<i64>,
+    settings: GeneralSettings,
 }
 
 impl Player {
@@ -694,66 +684,42 @@ impl Player {
                 (id, output)
             })
             .collect();
-        let profile_id = |key: &str| settings.value(key).filter(|id| php::truthy(id)).map(php::int);
         Ok(Self {
             username: credentials.0,
             password: credentials.1,
             channel_profiles,
             xtream_outputs,
-            default_live: profile_id("default_stream_profile_id"),
-            default_vod: profile_id("default_vod_stream_profile_id"),
+            settings: settings.clone(),
         })
     }
 
     /// `getFloatingPlayerAttributes()`'s url and format: `getProxyUrl()` for the in-app
     /// player, with the channel's profile (else the in-app default) deciding the format.
     async fn url(&self, channel: &OutputChannel) -> laravel::Result<(String, String)> {
-        let profile_id = self.channel_profiles.get(&channel.id).copied().or(if channel.is_vod {
-            self.default_vod
-        } else {
-            self.default_live
-        });
-        let profile = crate::proxy::stream_profile::unwrap(
-            crate::proxy::stream_profile::StreamProfile::find_some(profile_id).await?,
+        let profile_id = self.channel_profiles.get(&channel.id).copied();
+        let profile_format = crate::player::channel_profile_format(
+            profile_id,
+            channel.is_vod,
+            channel.container_extension.as_deref(),
             channel.stream_stats.as_ref(),
+            &self.settings,
         )
         .await?;
-        let profile_format = match &profile {
-            Some(profile) => profile.format.clone(),
-            None if channel.is_vod => Some(channel.container_extension.clone().unwrap_or_else(|| "mkv".into())),
-            None => None,
-        };
-
-        let original = channel
-            .url_custom
-            .clone()
-            .or_else(|| channel.url.clone())
-            .unwrap_or_default();
-        let path = php_url::path(&original).unwrap_or_default();
-        let detected = if path.ends_with(".m3u8") {
-            "m3u8".to_owned()
-        } else if path.ends_with(".mpd") {
-            "mpd".to_owned()
-        } else if path.ends_with(".ts") {
-            "ts".to_owned()
-        } else if channel.is_vod {
-            channel.container_extension.clone().unwrap_or_else(|| "mkv".into())
-        } else if let Some(Some(output)) = channel.playlist_id.and_then(|id| self.xtream_outputs.get(&id)) {
-            output.clone()
-        } else {
-            channel.container_extension.clone().unwrap_or_else(|| "ts".into())
-        };
-        let format = profile_format
-            .filter(|format| php::truthy(&json!(format)))
-            .unwrap_or(detected);
-        let kind = if channel.is_vod { "movie" } else { "live" };
-        let path = format!(
-            "/{kind}/{}/{}/{}.{format}",
-            crate::support::url::urlencode(&self.username),
-            crate::support::url::urlencode(&self.password),
-            channel.id
-        );
-        Ok((format!("{}?proxy=true&player=true", path.trim_end_matches('.')), format))
+        let original = channel.url_custom.as_deref().or(channel.url.as_deref());
+        Ok(crate::player::channel_url(
+            &crate::player::ChannelStream {
+                id: channel.id,
+                is_vod: channel.is_vod,
+                url: original,
+                container_extension: channel.container_extension.as_deref(),
+                xtream_output: channel
+                    .playlist_id
+                    .and_then(|id| self.xtream_outputs.get(&id).cloned().flatten()),
+            },
+            profile_format,
+            &self.username,
+            &self.password,
+        ))
     }
 }
 

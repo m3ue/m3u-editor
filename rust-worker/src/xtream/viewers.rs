@@ -7,6 +7,7 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::{Context, Reply};
+use crate::http::input::Input;
 use crate::models::{Episode, PlaylistViewer, Series, ViewerWatchProgress, serialize_date};
 use crate::playlist::output::m3u::Environment;
 use crate::support::{app_time, eloquent, json as php, numbers, strings};
@@ -143,28 +144,24 @@ pub async fn create_viewer(context: &Context) -> laravel::Result<Reply> {
 }
 
 /// `(int) $request->input($key)`.
-fn int_input(context: &Context, key: &str) -> i64 {
-    context.input.get(key).map_or(0, php::int)
+fn int_input(input: &Input, key: &str) -> i64 {
+    input.get(key).map_or(0, php::int)
 }
 
 /// `$request->input($key) ? (int) $request->input($key) : null`.
-fn optional_int(context: &Context, key: &str) -> Option<i64> {
-    context.input.get(key).filter(|value| php::truthy(value)).map(php::int)
+fn optional_int(input: &Input, key: &str) -> Option<i64> {
+    input.get(key).filter(|value| php::truthy(value)).map(php::int)
 }
 
 /// `$request->input($key)` stored in a text column.
-fn text_input(context: &Context, key: &str) -> Option<String> {
-    context
-        .input
-        .get(key)
-        .filter(|value| !value.is_null())
-        .map(php::to_string)
+fn text_input(input: &Input, key: &str) -> Option<String> {
+    input.get(key).filter(|value| !value.is_null()).map(php::to_string)
 }
 
 /// `get_progress`.
 pub async fn progress(context: &Context) -> laravel::Result<Reply> {
     let content_type = context.input.get("content_type").filter(|value| php::truthy(value));
-    let stream_id = int_input(context, "stream_id");
+    let stream_id = int_input(&context.input, "stream_id");
     let (Some(content_type), true) = (content_type, stream_id != 0) else {
         return Ok(Reply::error(400, "content_type and stream_id are required"));
     };
@@ -203,7 +200,11 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
         .filter(|value| php::truthy(value))
         .map(php::to_string);
     let is_aio = context.input.get("content_type") == Some(&json!("aiostreams"));
-    let stream_id = if is_aio { 0 } else { int_input(context, "stream_id") };
+    let stream_id = if is_aio {
+        0
+    } else {
+        int_input(&context.input, "stream_id")
+    };
     let Some(content_type) = content_type.filter(|_| (is_aio && aio_item_id.is_some()) || (!is_aio && stream_id != 0))
     else {
         return Ok(Reply::error(
@@ -216,25 +217,52 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
         Err(reply) => return Ok(reply),
     };
 
-    let position = context.input.get("position_seconds").map_or(0, php::int) as i32;
-    let duration = context
-        .input
+    // A recording resumes against its own id: one this login can list
+    if content_type == "dvr_recording" && !can_reach_recording(context, stream_id).await? {
+        return Ok(Reply::error(404, "Recording not found"));
+    }
+
+    Ok(Reply::ok(
+        save_progress(&viewer, &context.input, now(context), &context.timezone).await?,
+    ))
+}
+
+/// What `update_progress` saves for a viewer, which the UI's player shares (the panel's
+/// `WatchProgressController::update()`): the body it answers with.
+pub async fn save_progress(
+    viewer: &PlaylistViewer,
+    input: &Input,
+    now: Timestamp,
+    timezone: &laravel::time::tz::TimeZone,
+) -> laravel::Result<Value> {
+    let content_type = input
+        .get("content_type")
+        .filter(|value| php::truthy(value))
+        .map(php::to_string)
+        .unwrap_or_default();
+    let aio_item_id = input
+        .get("aio_item_id")
+        .filter(|value| php::truthy(value))
+        .map(php::to_string);
+    let is_aio = input.get("content_type") == Some(&json!("aiostreams"));
+    let stream_id = if is_aio { 0 } else { int_input(input, "stream_id") };
+
+    let position = input.get("position_seconds").map_or(0, php::int) as i32;
+    let duration = input
         .get("duration_seconds")
         .filter(|value| !value.is_null())
         .map(|value| php::int(value) as i32);
-    let series_id = optional_int(context, "series_id");
-    let season = optional_int(context, "season_number").map(|season| season as i16);
-    let episode = optional_int(context, "episode_number").map(|episode| episode as i16);
-    let mut completed = context.input.boolean("completed");
+    let series_id = optional_int(input, "series_id");
+    let season = optional_int(input, "season_number").map(|season| season as i16);
+    let episode = optional_int(input, "episode_number").map(|episode| episode as i16);
+    let mut completed = input.boolean("completed");
     if !completed && let Some(duration) = duration.filter(|duration| *duration > 0) {
         completed = f64::from(position) >= f64::from(duration) * 0.9;
     }
-    let now = now(context);
-    let timezone = &context.timezone;
 
     if is_aio {
         let aio_item_id = aio_item_id.unwrap_or_default();
-        let aio_integration_id = optional_int(context, "aio_integration_id").map(|id| id as i32);
+        let aio_integration_id = optional_int(input, "aio_integration_id").map(|id| id as i32);
         let existing = ViewerWatchProgress::query()
             .filter(
                 ViewerWatchProgress::playlist_viewer_id.eq(viewer.id)
@@ -244,13 +272,13 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
             .await?;
         let values = AioValues {
             aio_integration_id,
-            title: text_input(context, "title"),
-            episode_title: text_input(context, "episode_title"),
-            thumbnail_url: text_input(context, "thumbnail_url"),
-            backdrop_url: text_input(context, "backdrop_url"),
-            rating: text_input(context, "rating"),
-            year: text_input(context, "year"),
-            plot: text_input(context, "plot"),
+            title: text_input(input, "title"),
+            episode_title: text_input(input, "episode_title"),
+            thumbnail_url: text_input(input, "thumbnail_url"),
+            backdrop_url: text_input(input, "backdrop_url"),
+            rating: text_input(input, "rating"),
+            year: text_input(input, "year"),
+            plot: text_input(input, "plot"),
         };
         let body = match existing {
             Some(mut progress) => {
@@ -338,13 +366,13 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
                 body.insert("last_watched_at".into(), serialize_date(Some(now), timezone));
                 body.insert("content_type".into(), json!("aiostreams"));
                 body.insert("aio_integration_id".into(), json!(values.aio_integration_id));
-                body.insert("title".into(), raw_input(context, "title"));
-                body.insert("episode_title".into(), raw_input(context, "episode_title"));
-                body.insert("thumbnail_url".into(), raw_input(context, "thumbnail_url"));
-                body.insert("backdrop_url".into(), raw_input(context, "backdrop_url"));
-                body.insert("rating".into(), raw_input(context, "rating"));
-                body.insert("year".into(), raw_input(context, "year"));
-                body.insert("plot".into(), raw_input(context, "plot"));
+                body.insert("title".into(), raw_input(input, "title"));
+                body.insert("episode_title".into(), raw_input(input, "episode_title"));
+                body.insert("thumbnail_url".into(), raw_input(input, "thumbnail_url"));
+                body.insert("backdrop_url".into(), raw_input(input, "backdrop_url"));
+                body.insert("rating".into(), raw_input(input, "rating"));
+                body.insert("year".into(), raw_input(input, "year"));
+                body.insert("plot".into(), raw_input(input, "plot"));
                 body.insert("season_number".into(), json!(season));
                 body.insert("episode_number".into(), json!(episode));
                 body.insert("position_seconds".into(), json!(position));
@@ -356,7 +384,7 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
                 Value::Object(body)
             }
         };
-        return Ok(Reply::ok(body));
+        return Ok(body);
     }
 
     if content_type == "live" {
@@ -413,12 +441,7 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
                 })
             }
         };
-        return Ok(Reply::ok(body));
-    }
-
-    // A recording resumes against its own id: one this login can list
-    if content_type == "dvr_recording" && !can_reach_recording(context, stream_id).await? {
-        return Ok(Reply::error(404, "Recording not found"));
+        return Ok(body);
     }
 
     let existing = ViewerWatchProgress::query()
@@ -509,11 +532,10 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
         if let Some((relation, item)) = loaded {
             body.insert(relation.into(), item);
         }
-        let client_providers =
-            crate::media::watch_history::parse_client_providers(context.input.get("client_scrobblers"));
+        let client_providers = crate::media::watch_history::parse_client_providers(input.get("client_scrobblers"));
         crate::jobs::queue_watch_history_pushes(&progress, viewer.playlist_auth_id, &client_providers).await?;
     }
-    Ok(Reply::ok(Value::Object(body)))
+    Ok(Value::Object(body))
 }
 
 /// What an AIOStreams progress update sets.
@@ -529,8 +551,8 @@ struct AioValues {
 }
 
 /// `$request->input($key)` as the new model holds it.
-fn raw_input(context: &Context, key: &str) -> Value {
-    context.input.get(key).cloned().unwrap_or(Value::Null)
+fn raw_input(input: &Input, key: &str) -> Value {
+    input.get(key).cloned().unwrap_or(Value::Null)
 }
 
 /// `canReachDvrRecording()`: the recording is on a DVR setting the playlist uses and, for a
@@ -631,7 +653,7 @@ async fn episode(id: i64) -> laravel::Result<Option<Episode>> {
 
 /// `get_series_progress`: the viewer's episodes of a series, by season and episode.
 pub async fn series_progress(context: &Context) -> laravel::Result<Reply> {
-    let series_id = int_input(context, "series_id");
+    let series_id = int_input(&context.input, "series_id");
     if series_id == 0 {
         return Ok(Reply::error(400, "series_id is required"));
     }

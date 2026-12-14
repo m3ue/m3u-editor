@@ -2,6 +2,7 @@ import { Link, router, useForm } from '@inertiajs/react';
 import { EllipsisVertical } from 'lucide-react';
 import { type ComponentProps, type FormEvent, useState } from 'react';
 
+import { playFrom } from '@/components/player/store';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -95,9 +96,11 @@ export function ActionButton({ action, rowKey, keys, url: target, values, disabl
     );
 }
 
-/** Runs an action: its dialog when it confirms or has a form, else the request. */
+/** Runs an action: a stream in the floating player, its dialog when it confirms or has a form, else the request. */
 export function runAction(action: Action, url: string, openDialog: () => void, keys?: string[], onSuccess?: () => void) {
-    if (action.confirm || action.fields.length > 0) {
+    if (action.play) {
+        playFrom(url);
+    } else if (action.confirm || action.fields.length > 0) {
         openDialog();
     } else {
         router.visit(url, { method: action.method, data: keys ? { keys } : {}, preserveScroll: true, onSuccess });
@@ -249,7 +252,9 @@ export function HeaderActions({
         .sort((a, b) => STANDARD_ACTIONS[a.name].order - STANDARD_ACTIONS[b.name].order)
         .map((action) => ({ ...action, icon: action.icon ?? STANDARD_ACTIONS[action.name].icon, icon_only: true }));
     const back = standard.filter((action) => action.name === 'back');
-    const loose = actions.filter((action) => action.children.length === 0 && !STANDARD_ACTIONS[action.name]);
+    // Play is the page's main thing to do, so it stays a labeled button of its own.
+    const play = actions.filter((action) => action.play && action.children.length === 0).map((action) => ({ ...action, icon_only: false }));
+    const loose = actions.filter((action) => action.children.length === 0 && !action.play && !STANDARD_ACTIONS[action.name]);
     // The other actions join the page's own plain three-dot menu when it has one, rather than a second
     const plain = actions.find((action) => action.children.length > 0 && !action.modal && (action.icon === null || action.icon === 'ellipsis'));
     const groups = actions
@@ -261,6 +266,7 @@ export function HeaderActions({
     return (
         <div className="flex items-center gap-1">
             {back.map(button)}
+            {play.map(button)}
             {groups.map((action) =>
                 action.modal ? (
                     <GroupModal key={action.name} group={action} values={values} />

@@ -23,7 +23,7 @@ pub(crate) mod sports;
 mod stream_stats;
 pub(crate) mod streams;
 pub(crate) mod validation;
-mod viewers;
+pub(crate) mod viewers;
 pub use viewers::{RelinkCounts, relink_watch_progress};
 
 use laravel::time::Timestamp;

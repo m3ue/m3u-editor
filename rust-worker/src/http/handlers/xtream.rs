@@ -15,7 +15,7 @@ pub(super) fn routes(router: &mut Router) {
 }
 
 /// The request's input, as `$request->input()` reads it.
-pub(super) fn input(request: &Request) -> Input {
+pub(crate) fn input(request: &Request) -> Input {
     let content_type = request
         .headers()
         .get(header::CONTENT_TYPE)

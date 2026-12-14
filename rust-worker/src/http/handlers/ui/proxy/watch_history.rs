@@ -39,6 +39,8 @@ struct Session {
     playlist_type: Option<String>,
     playlist_id: Option<i64>,
     content_type: String,
+    channel_id: Option<i64>,
+    episode_id: Option<i64>,
     title: Option<String>,
     episode_title: Option<String>,
     season_number: Option<i16>,
@@ -402,7 +404,11 @@ pub async fn index(
                 .cell("duration_seconds", session.watched_for(wall_now))
                 .cell("started_at", format!("{} {started}", lang::get("Started")))
                 .tooltip("started_at", started_at)
-                .actions(&["view", "delete"])
+                .actions(if session.channel_id.is_some() || session.episode_id.is_some() {
+                    &["play", "view", "delete"][..]
+                } else {
+                    &["view", "delete"][..]
+                })
         })
         .collect();
     let table = Table {
@@ -430,6 +436,7 @@ pub async fn index(
         pagination,
         header_actions: Vec::new(),
         row_actions: vec![
+            Action::play("play", "Play", "/player/items/watch-session/{key}"),
             Action::visit("view", "View", "/watch-history/{key}")
                 .icon(Icon::Eye)
                 .icon_only(),

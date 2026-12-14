@@ -8,6 +8,7 @@ import { AppSidebar } from '@/components/app-sidebar';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { NavLink } from '@/components/nav-link';
 import { NotificationsBell, NotificationsProvider } from '@/components/notifications';
+import { FloatingPlayers } from '@/components/player/floating-players';
 import { QueueIndicator } from '@/components/queue-indicator';
 import { WanAddress } from '@/components/wan-address';
 import { isActive, isCurrent, navigation, type NavPage } from '@/components/navigation';
@@ -69,6 +70,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                     </SidebarInset>
                     <ForcePasswordChange />
                     <QueueIndicator />
+                    <FloatingPlayers />
                 </SidebarProvider>
             </CopilotProvider>
         </NotificationsProvider>

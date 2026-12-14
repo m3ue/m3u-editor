@@ -15,6 +15,7 @@ mod lang;
 pub(crate) mod media;
 pub(crate) mod networks;
 mod not_ported;
+mod player;
 mod playlists;
 mod plugins;
 mod proxy;
@@ -55,6 +56,7 @@ pub fn routes(route: &mut Router) {
             epg::routes(route);
             dvr::routes(route);
             playlists::routes(route);
+            player::routes(route);
             media::routes(route);
             proxy::routes(route);
             settings::routes(route);
@@ -118,6 +120,9 @@ pub struct Shared {
     /// The header shows the server's WAN address (General's "Output WAN address in menu"), which it
     /// fetches from `/external-ip`.
     wan_address: bool,
+    /// How many floating players may be open at once (Settings > Proxy's "Max Concurrent
+    /// Players"), 0 for no limit.
+    player_limit: i64,
     /// How wide pages' content may grow (Settings > General's `content_width`), app-wide.
     content_width: String,
     /// The sidebar's order and visibility (Settings > Navigation), `null` for the default.
@@ -163,6 +168,12 @@ impl inertia::Middleware for HandleInertiaRequests {
                 (Some(user), Some(settings)) if user.is_admin => settings.bool("show_queue_indicator", true),
                 _ => false,
             },
+            player_limit: settings
+                .as_ref()
+                .and_then(|settings| settings.value("max_concurrent_floating_players"))
+                .filter(|value| crate::support::json::truthy(value))
+                .map_or(0, crate::support::json::int)
+                .max(0),
             wan_address: settings.as_ref().is_some_and(|settings| settings.bool("output_wan_address", false)),
             content_width: settings
                 .as_ref()

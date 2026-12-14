@@ -249,6 +249,21 @@ pub async fn resolve(uuid: &str) -> laravel::Result<Option<Playlist>> {
     Ok(None)
 }
 
+impl Playlist {
+    /// `getInternalAuthPassword()`: the password the owner's own stream URLs carry.
+    pub fn internal_password(&self) -> String {
+        crate::xtream::login::internal_auth_password(
+            &self.uuid,
+            match self.default_auth_mode {
+                DefaultAuthMode::Disabled => Some("disabled"),
+                DefaultAuthMode::Custom => Some("custom"),
+                DefaultAuthMode::Uuid => None,
+            },
+            self.internal_auth_secret.as_deref(),
+        )
+    }
+}
+
 /// A playlist by its kind and id (a Playlist Auth's assignment), or `None`.
 pub async fn find(kind: Kind, id: i64) -> laravel::Result<Option<Playlist>> {
     Ok(match kind {

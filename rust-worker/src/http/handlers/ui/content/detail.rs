@@ -200,18 +200,21 @@ fn header(kind: &str, id: i64, enabled: bool) -> Vec<Action> {
         _ => ("/vods", "Back to VOD", "Edit VOD", "Enable VOD", "Disable VOD"),
     };
     let label = if enabled { disable } else { enable };
-    vec![
-        Action::visit("back", back, path).icon(Icon::ArrowLeft),
-        Action::visit("edit", edit, format!("{path}/{id}/edit")).icon(Icon::Pencil),
-        Action::post("toggle_enabled", label, format!("{path}/{id}/toggle-enabled"))
-            .icon(if enabled { Icon::CircleX } else { Icon::CircleCheck })
-            .variant(if enabled {
-                Variant::Destructive
-            } else {
-                Variant::Default
-            })
-            .confirm(label, Some("Are you sure you would like to do this?"), "Confirm"),
-    ]
+    let play = (kind != "series").then(|| Action::play("play", "Play", format!("/player/items/channel/{id}")));
+    play.into_iter()
+        .chain([
+            Action::visit("back", back, path).icon(Icon::ArrowLeft),
+            Action::visit("edit", edit, format!("{path}/{id}/edit")).icon(Icon::Pencil),
+            Action::post("toggle_enabled", label, format!("{path}/{id}/toggle-enabled"))
+                .icon(if enabled { Icon::CircleX } else { Icon::CircleCheck })
+                .variant(if enabled {
+                    Variant::Destructive
+                } else {
+                    Variant::Default
+                })
+                .confirm(label, Some("Are you sure you would like to do this?"), "Confirm"),
+        ])
+        .collect()
 }
 
 pub(crate) async fn logos_environment(request: &Request) -> laravel::Result<Environment> {

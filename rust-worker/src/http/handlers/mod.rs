@@ -25,7 +25,7 @@ mod shortcuts;
 mod stream;
 mod tv_api;
 pub mod ui;
-mod xtream;
+pub(crate) mod xtream;
 
 use laravel::prelude::*;
 
