@@ -375,7 +375,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                                         <TableCell key={column.name}>
                                             <Cell column={column} row={row} />
                                             {row.descriptions[column.name] && (
-                                                <div className="max-w-xl min-w-64 text-xs whitespace-normal text-muted-foreground">
+                                                <div className="w-max max-w-sm text-xs whitespace-normal text-muted-foreground">
                                                     {row.descriptions[column.name]}
                                                 </div>
                                             )}
