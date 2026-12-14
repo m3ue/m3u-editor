@@ -693,6 +693,7 @@ pub async fn preview(
         });
     }
     Ok(Json(PreviewPanel {
+        cards: Vec::new(),
         heading,
         notice,
         badge: Some(PreviewBadge {

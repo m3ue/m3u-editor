@@ -1115,7 +1115,7 @@ impl Detail {
 }
 
 /// What a `Field::preview` opens: its heading, then whichever it has of a badged summary, a
-/// notice, and lists of items.
+/// notice, lists of items, and cards.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PreviewPanel {
     pub heading: String,
@@ -1123,6 +1123,17 @@ pub struct PreviewPanel {
     pub badge: Option<PreviewBadge>,
     pub summary: Option<String>,
     pub lists: Vec<PreviewList>,
+    pub cards: Vec<PreviewCard>,
+}
+
+/// One of a preview's cards: a title with a badge, a line under it, and details to expand
+/// (multi-line text).
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewCard {
+    pub title: String,
+    pub badge: Option<PreviewBadge>,
+    pub subtitle: Option<String>,
+    pub details: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1440,6 +1451,8 @@ pub enum Input {
         url: String,
         sends: Vec<String>,
         tooltip: Option<String>,
+        /// Sent as a JSON POST (lists intact) rather than a query string.
+        post: bool,
     },
     /// A list of records, each a card of `fields` in `columns` columns (Filament's relationship
     /// repeater), posted as a list of objects. Each card is titled by the first of its
@@ -2249,8 +2262,17 @@ impl Field {
                 url: url.into(),
                 sends: sends.iter().map(|field| (*field).to_owned()).collect(),
                 tooltip: (!tooltip.is_empty()).then(|| tooltip.to_owned()),
+                post: false,
             },
         )
+    }
+
+    /// Sends a preview's fields as a JSON POST, keeping lists whole.
+    pub fn preview_by_post(mut self) -> Self {
+        if let Input::Preview { post, .. } = &mut self.input {
+            *post = true;
+        }
+        self
     }
 
     /// A list of records, each a card of `fields`, at `columns` columns.

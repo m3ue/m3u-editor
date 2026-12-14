@@ -51,6 +51,22 @@ export const store = $action<void, ['post']>({
     segments: ['media-server-integrations', 'aiostreams-profiles'],
 });
 
+/** `POST /media-server-integrations/aiostreams-profiles/test`: `app::http::handlers::ui::media::aio_profiles::test` */
+export const test = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::media::aio_profiles::test',
+    methods: ['post'],
+    uri: '/media-server-integrations/aiostreams-profiles/test',
+    segments: ['media-server-integrations', 'aiostreams-profiles', 'test'],
+});
+
+/** `GET|HEAD /media-server-integrations/aiostreams-profiles/test-titles`: `app::http::handlers::ui::media::aio_profiles::test_titles` */
+export const testTitles = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::aio_profiles::test_titles',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/aiostreams-profiles/test-titles',
+    segments: ['media-server-integrations', 'aiostreams-profiles', 'test-titles'],
+});
+
 /** `PUT /media-server-integrations/aiostreams-profiles/{record}`: `app::http::handlers::ui::media::aio_profiles::update` */
 export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::handlers::ui::media::aio_profiles::update',
@@ -59,4 +75,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['media-server-integrations', 'aiostreams-profiles', ['', { name: 'record' }]],
 });
 
-export default { create, destroy, destroySelected, edit, index, store, update };
+export default { create, destroy, destroySelected, edit, index, store, test, testTitles, update };

@@ -787,6 +787,7 @@ pub async fn test(
     }
     let total = titles.len();
     Ok(Json(PreviewPanel {
+        cards: Vec::new(),
         heading,
         notice: None,
         badge: None,

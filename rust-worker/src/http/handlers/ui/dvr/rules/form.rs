@@ -873,6 +873,7 @@ pub(in crate::http::handlers::ui) async fn airings_preview(
         })
         .collect();
     Ok(PreviewPanel {
+        cards: Vec::new(),
         heading,
         notice: None,
         badge: None,

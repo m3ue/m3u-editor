@@ -4849,6 +4849,7 @@
     "Pick a playlist to edit its groups and channels on one screen.": "Pick a playlist to edit its groups and channels on one screen.",
     "Pick a playlist, or add a custom group to get started.": "Pick a playlist, or add a custom group to get started.",
     "Pick a specific release for this episode": "Choisir une version spécifique pour cet épisode",
+    "Pick a title to test the profile on.": "Choisissez un titre sur lequel tester le profil.",
     "Pick a transcoding profile based on probed channel metadata. Rules are evaluated top to bottom; the first matching rule wins. Conditions inside a rule are ANDed; to express OR, add another rule pointing at the same profile.": "Choisissez un profil de transcodage basé sur les métadonnées du canal sondé. Les règles sont évaluées de haut en bas ; la première règle correspondante gagne. Les conditions à l'intérieur d'une règle sont traitées par AND ; pour exprimer OR, ajoutez une autre règle pointant vers le même profil.",
     "Pick streams": "Choisir les flux",
     "Pick the leagues these channels carry. Channels then only match games in those leagues, which reduces incorrect matches and speeds up syncs and guide builds. Leave empty to check every league available from the Sports API.": "Choisissez les ligues diffusées par ces chaînes. Les chaînes ne sont alors associées qu'aux matchs de ces ligues, ce qui réduit les associations incorrectes et accélère les synchronisations et la création du guide. Laissez vide pour vérifier toutes les ligues disponibles via la Sports API.",

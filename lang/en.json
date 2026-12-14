@@ -5866,6 +5866,7 @@
     "Pick a playlist to edit its groups and channels on one screen.": "Pick a playlist to edit its groups and channels on one screen.",
     "Pick a playlist, or add a custom group to get started.": "Pick a playlist, or add a custom group to get started.",
     "Pick a specific release for this episode": "Pick a specific release for this episode",
+    "Pick a title to test the profile on.": "Pick a title to test the profile on.",
     "Pick a transcoding profile based on probed channel metadata. Rules are evaluated top to bottom; the first matching rule wins. Conditions inside a rule are ANDed; to express OR, add another rule pointing at the same profile.": "Pick a transcoding profile based on probed channel metadata. Rules are evaluated top to bottom; the first matching rule wins. Conditions inside a rule are ANDed; to express OR, add another rule pointing at the same profile.",
     "Pick streams": "Pick streams",
     "Pick the leagues these channels carry. Channels then only match games in those leagues, which reduces incorrect matches and speeds up syncs and guide builds. Leave empty to check every league available from the Sports API.": "Pick the leagues these channels carry. Channels then only match games in those leagues, which reduces incorrect matches and speeds up syncs and guide builds. Leave empty to check every league available from the Sports API.",

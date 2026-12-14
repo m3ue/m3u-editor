@@ -619,6 +619,7 @@ export function FormField({
                 tooltip={field.input.tooltip}
                 url={field.input.url}
                 sends={field.input.sends}
+                post={field.input.post}
                 context={context ?? {}}
             />
         );

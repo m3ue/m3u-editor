@@ -12,9 +12,10 @@ use serde_json::{Map, Value, json};
 
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, Variant, toast,
+    self, Action, Choice, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, Tone, Variant, toast,
 };
-use crate::models::User;
+use crate::media::aiostreams_candidates::Item;
+use crate::models::{Channel, Episode, Series, User};
 use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 
@@ -29,6 +30,8 @@ pub(super) fn routes(route: &mut Router) {
     route.get(&format!("{PATH}/{{record}}/edit"), edit);
     route.put(&format!("{PATH}/{{record}}"), update);
     route.delete(&format!("{PATH}/{{record}}"), destroy);
+    route.get(&format!("{PATH}/test-titles"), test_titles);
+    route.post(&format!("{PATH}/test"), test);
 }
 
 /// `resolutionOptions()`.
@@ -312,7 +315,7 @@ fn checkbox_options(options: &[(&str, &str)]) -> Vec<(String, String, Option<Str
 
 /// The form (`form()`).
 fn form(profile: Option<&ProfileRow>) -> Form {
-    let sections = vec![
+    let mut sections = vec![
         FormSection::new(
             Some("Profile"),
             vec![
@@ -409,6 +412,52 @@ fn form(profile: Option<&ProfileRow>) -> Form {
         )
         .columns(2),
     ];
+    // "Test profile" (`testProfileAction()`): the rules as they stand, unsaved edits included,
+    // tried on one of the user's AIOStreams titles
+    if profile.is_some() {
+        sections.push(
+            FormSection::new(
+                Some("Test profile"),
+                vec![
+                    Field::search_select("test_item", "Title", format!("{PATH}/test-titles"), &[], BTreeMap::new())
+                        .single()
+                        .help("Movies and episodes added to your library from AIOStreams."),
+                    Field::preview(
+                        "test",
+                        "Test profile",
+                        format!("{PATH}/test"),
+                        &[
+                            "test_item",
+                            "name",
+                            "resolutions",
+                            "languages",
+                            "excluded_sources",
+                            "avoid_codecs",
+                            "excluded_keywords",
+                            "preferred_keywords",
+                            "only_listed_resolutions",
+                            "require_language",
+                            "avoid_hdr",
+                            "avoid_dv",
+                            "avoid_lossless_audio",
+                            "prefer_smaller",
+                            "prefer_cached",
+                            "max_audio_channels",
+                            "min_size_gb",
+                            "max_size_gb",
+                            "max_candidates",
+                            "when_no_match",
+                        ],
+                        "",
+                    )
+                    .preview_by_post(),
+                ],
+            )
+            .description(
+                "See how the rules on this page, including unsaved changes, rank the streams AIOStreams offers for one of your titles right now. Nothing is changed.",
+            ),
+        );
+    }
 
     let rules = profile.and_then(|profile| profile.rules.clone()).unwrap_or(Value::Null);
     let mut values = BTreeMap::from([
@@ -692,4 +741,156 @@ pub async fn destroy_selected(
         .await?;
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
+}
+
+#[laravel::query]
+#[derive(Clone, Debug, Default)]
+pub struct TitleSearch {
+    search: Option<String>,
+}
+
+/// The titles a profile can be tried on (`titleOptions()`): the user's newest 25 AIOStreams
+/// movies and 25 episodes matching the search, as `channel:{id}` and `episode:{id}`.
+pub async fn test_titles(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<TitleSearch>,
+) -> laravel::Result<Json<Vec<Choice>>> {
+    access(&user)?;
+    let search = query.search.unwrap_or_default().trim().to_owned();
+    let mut movies = Channel::query()
+        .filter(Channel::user_id.eq(user.id))
+        .filter(Channel::is_custom.eq(true))
+        .filter(Channel::is_vod.eq(true))
+        .filter(Channel::aio_integration_id.is_not_null());
+    if !search.is_empty() {
+        movies = movies.filter(col("title").contains(search.as_str()));
+    }
+    let movies = movies.order_by(Channel::id.desc()).limit(25).get().await?;
+    let mut options: Vec<Choice> = movies
+        .iter()
+        .map(|channel| {
+            let title = channel
+                .title
+                .clone()
+                .or_else(|| channel.name.clone())
+                .unwrap_or_default();
+            Choice::new(
+                &format!("channel:{}", channel.id),
+                &lang::trans("Movie: :title", &[("title", &title)]),
+            )
+        })
+        .collect();
+
+    let mut episodes = Episode::query()
+        .filter(Episode::user_id.eq(user.id))
+        .filter(Episode::is_custom.eq(true))
+        .filter(Episode::aio_item_id.is_not_null());
+    if !search.is_empty() {
+        let series: Vec<i64> = Series::query()
+            .filter(col("name").contains(search.as_str()))
+            .pluck(Series::id)
+            .await?;
+        episodes = episodes.filter(db::any([
+            col("title").contains(search.as_str()),
+            Episode::series_id.is_in(series),
+        ]));
+    }
+    for episode in episodes.order_by(Episode::id.desc()).limit(25).get().await? {
+        let series = match episode.series_id {
+            Some(id) => Series::query()
+                .filter(Series::id.eq(id))
+                .value(Series::name)
+                .await?
+                .flatten(),
+            None => None,
+        };
+        let label = format!(
+            "{} S{:02}E{:02}",
+            series.or_else(|| episode.title.clone()).unwrap_or_default(),
+            episode.season.unwrap_or(0),
+            episode.episode_num.unwrap_or(0),
+        );
+        options.push(Choice::new(&format!("episode:{}", episode.id), &label));
+    }
+    Ok(Json(options))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct TestPick {
+    #[serde(default)]
+    test_item: Vec<String>,
+}
+
+/// "Test profile": the form's rules tried on the picked title's streams (`previewRules()`),
+/// each stream as a card with what the profile makes of it.
+pub async fn test(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Json<resource::PreviewPanel>> {
+    access(&user)?;
+    let profile: ProfileForm = request.validate().await?;
+    let input: TestPick = request.validate().await?;
+    let heading = lang::get("Test profile");
+    let notice = |text: &str| resource::PreviewPanel {
+        heading: heading.clone(),
+        notice: Some(lang::get(text)),
+        ..Default::default()
+    };
+    let picked = input.test_item.first().cloned().unwrap_or_default();
+    let (kind, id) = picked.split_once(':').unwrap_or(("", ""));
+    let id: i64 = id.parse().unwrap_or(0);
+    let found = match kind {
+        "channel" => match Channel::query()
+            .filter(Channel::id.eq(id) & Channel::user_id.eq(user.id))
+            .filter(Channel::aio_integration_id.is_not_null())
+            .first()
+            .await?
+        {
+            Some(channel) => {
+                let integration = channel.aio_integration_id;
+                Some((Item::Movie(channel), integration))
+            }
+            None => None,
+        },
+        "episode" => match Episode::query()
+            .filter(Episode::id.eq(id) & Episode::user_id.eq(user.id))
+            .filter(Episode::aio_item_id.is_not_null())
+            .first()
+            .await?
+        {
+            Some(episode) => crate::http::handlers::ui::media::servers::aio::episode_item(episode).await?,
+            None => None,
+        },
+        _ => None,
+    };
+    let Some((item, integration)) = found else {
+        return Ok(Json(notice("Pick a title to test the profile on.")));
+    };
+    let rows =
+        crate::http::handlers::ui::media::servers::aio::preview(&item, integration, &rules(&profile, None)).await?;
+    if rows.is_empty() {
+        return Ok(Json(notice("No streams found for this title right now")));
+    }
+    let cards = rows
+        .into_iter()
+        .map(|row| resource::PreviewCard {
+            title: row.name,
+            badge: row.outcome.map(|label| resource::PreviewBadge {
+                label,
+                tone: if row.excluded.is_some() {
+                    Tone::Danger
+                } else {
+                    Tone::Success
+                },
+            }),
+            subtitle: Some(row.tags),
+            details: Some(row.details).filter(|details| !details.is_empty()),
+        })
+        .collect();
+    Ok(Json(resource::PreviewPanel {
+        heading,
+        cards,
+        ..Default::default()
+    }))
 }

@@ -4849,6 +4849,7 @@
     "Pick a playlist to edit its groups and channels on one screen.": "Pick a playlist to edit its groups and channels on one screen.",
     "Pick a playlist, or add a custom group to get started.": "Pick a playlist, or add a custom group to get started.",
     "Pick a specific release for this episode": "为该剧集选择特定版本",
+    "Pick a title to test the profile on.": "选择一个标题来测试此配置文件。",
     "Pick a transcoding profile based on probed channel metadata. Rules are evaluated top to bottom; the first matching rule wins. Conditions inside a rule are ANDed; to express OR, add another rule pointing at the same profile.": "根据探测到的通道元数据选择转码配置文件。规则是从上到下评估的；第一个匹配规则获胜。规则内的条件是 AND 运算；要表达 OR，请添加另一个指向同一配置文件的规则。",
     "Pick streams": "选择流",
     "Pick the leagues these channels carry. Channels then only match games in those leagues, which reduces incorrect matches and speeds up syncs and guide builds. Leave empty to check every league available from the Sports API.": "选择这些频道播出的联赛。频道将只匹配这些联赛的比赛，从而减少错误匹配并加快同步和节目指南的构建。留空则检查 Sports API 提供的所有联赛。",

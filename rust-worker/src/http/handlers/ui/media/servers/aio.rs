@@ -113,6 +113,24 @@ pub(crate) async fn manual_candidates(item: &Item, integration_id: Option<i64>) 
     }
 }
 
+/// The profile tester's dry run (`previewRules()`); empty when no streams can be fetched.
+pub(crate) async fn preview(
+    item: &Item,
+    integration_id: Option<i64>,
+    rules: &Value,
+) -> laravel::Result<Vec<CandidateRow>> {
+    let Some(resolver) = resolver_for(integration_id).await? else {
+        return Ok(Vec::new());
+    };
+    match resolver.preview_rules(item, rules).await {
+        Ok(rows) => Ok(rows),
+        Err(error) => {
+            tracing::warn!("Test AIOStreams profile: fetching streams failed: {error}");
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// `applyManual()`: the picked streams stored, in order, with the toast that says how it went.
 pub(crate) async fn apply_manual(item: &Item, integration_id: Option<i64>, keys: &[String]) -> laravel::Result<()> {
     let keys: Vec<String> = keys.iter().filter(|key| !key.is_empty()).cloned().collect();

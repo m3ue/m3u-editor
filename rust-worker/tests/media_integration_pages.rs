@@ -641,3 +641,97 @@ async fn request_content_browses_tmdb_by_genre_with_filters(app: Application) ->
         .assert_json_path("total_pages", 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn an_aiostreams_profile_is_tested_on_a_title_before_saving(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with(
+        "https://aiostreams.test/abc/stream/*",
+        json!({"streams": [
+            {"name": "Movie.720p", "url": "https://example.com/720p.mkv"},
+            {"name": "Movie.2160p.HDR10", "url": "https://example.com/2160p.mkv", "description": "4K\nHDR"},
+            {"name": "Movie.1080p", "url": "https://example.com/1080p.mkv"},
+        ]}),
+    );
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    const PATH: &str = "/media-server-integrations/aiostreams-profiles";
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+    let integration: i64 = db::table("media_server_integrations")
+        .insert_get_id(
+            Values::new()
+                .set("name", "AIOStreams")
+                .set("type", "aiostreams")
+                .set("enabled", true)
+                .set("manifest_url", "https://aiostreams.test/abc/manifest.json")
+                .set("playlist_id", playlist)
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+    let movie: i64 = db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", alice.id)
+                .set("playlist_id", playlist)
+                .set("title", "The Odyssey")
+                .set("is_custom", true)
+                .set("is_vod", true)
+                .set("enabled", true)
+                .set("aio_integration_id", integration)
+                .set("aio_item_id", "tt1234567")
+                .set("aio_type", "movie"),
+            "id",
+        )
+        .await?;
+    let profile: i64 = db::table("aio_streams_match_profiles")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", alice.id)
+                .set("name", "No HDR")
+                .set("rules", json!({})),
+            "id",
+        )
+        .await?;
+
+    // The edit page offers the test; the title search finds the movie
+    app.get(format!("{PATH}/{profile}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("form.tabs.0.sections.6.fields.1.input.post", true);
+    app.get(format!("{PATH}/test-titles?search=odys"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.value", format!("channel:{movie}"))
+        .assert_json_path("0.label", "Movie: The Odyssey");
+
+    // The form's unsaved rules: HDR is skipped, the rest rank primary then failover
+    app.post(format!("{PATH}/test"))
+        .acting_as(&alice)
+        .json(json!({"test_item": [format!("channel:{movie}")], "name": "No HDR", "avoid_hdr": true, "max_candidates": 1}))
+        .await
+        .assert_ok()
+        .assert_json_count_at("cards", 3)
+        .assert_json_path("cards.0.title", "Movie.1080p")
+        .assert_json_path("cards.0.badge.label", "Primary")
+        .assert_json_path("cards.1.badge.label", "Not selected")
+        .assert_json_path("cards.2.title", "Movie.2160p.HDR10")
+        .assert_json_path("cards.2.badge.label", "Excluded: HDR")
+        .assert_json_path("cards.2.badge.tone", "danger")
+        .assert_json_path("cards.2.details", "4K\nHDR");
+    app.post(format!("{PATH}/test"))
+        .acting_as(&alice)
+        .json(json!({"name": "No HDR"}))
+        .await
+        .assert_ok()
+        .assert_json_path("notice", "Pick a title to test the profile on.");
+    Ok(())
+}

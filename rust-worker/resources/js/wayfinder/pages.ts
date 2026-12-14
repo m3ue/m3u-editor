@@ -466,7 +466,11 @@ options_field: string | null, } | { "type": "callout", title: string | null, des
 /**
  * A snippet drawn as code below the description (`callout_code()`).
  */
-code: string | null, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, 
+code: string | null, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, 
+/**
+ * Sent as a JSON POST (lists intact) rather than a query string.
+ */
+post: boolean, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, 
 /**
  * Whether its cards can be reordered (by dragging, or with their arrows).
  */
