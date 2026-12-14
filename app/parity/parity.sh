@@ -32,7 +32,9 @@ GOLDEN=${PARITY_GOLDEN:-$HERE/golden}
 case $MODE in compare|record|check) ;; *) echo "PARITY_MODE must be compare, record or check"; exit 1 ;; esac
 [ "$MODE" = record ] && mkdir -p "$GOLDEN"
 
-dotenv() { grep "^$1=" "$EDITOR/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
+# The database, Redis and key settings both sides share, from this checkout's .env (a PHP
+# worktree has none of its own)
+dotenv() { grep "^$1=" "$REPO/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
 export PGHOST=${PGHOST:-$(dotenv DB_HOST)} PGPORT=${PGPORT:-$(dotenv DB_PORT)}
 export PGUSER=${PGUSER:-$(dotenv DB_USERNAME)} PGPASSWORD=${PGPASSWORD:-$(dotenv DB_PASSWORD)}
 pg() { "${PG_BIN:+$PG_BIN/}$1" "${@:2}"; }
