@@ -43,6 +43,14 @@ export const store = $action<void, ['post']>({
     segments: ['aed-profiles'],
 });
 
+/** `POST /aed-profiles/suggest`: `app::http::handlers::ui::epg::aed_profiles::form::suggest` */
+export const suggest = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::epg::aed_profiles::form::suggest',
+    methods: ['post'],
+    uri: '/aed-profiles/suggest',
+    segments: ['aed-profiles', 'suggest'],
+});
+
 /** `GET|HEAD /aed-profiles/test`: `app::http::handlers::ui::epg::aed_profiles::form::test` */
 export const test = $action<void, ['get', 'head']>({
     handler: 'app::http::handlers::ui::epg::aed_profiles::form::test',
@@ -59,4 +67,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['aed-profiles', ['', { name: 'record' }]],
 });
 
-export default { channels, create, edit, samples, store, test, update };
+export default { channels, create, edit, samples, store, suggest, test, update };
