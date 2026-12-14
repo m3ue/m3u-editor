@@ -115,6 +115,8 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
     if std::env::var("HORIZON_PATH").is_err() {
         horizon.path = "laravel-horizon".to_owned();
     }
+    // The master runs no jobs, but this binary starts at about 70 MB, over PHP's 64
+    horizon.memory_limit = crate::config::env_number("HORIZON_MEMORY_LIMIT", 256);
     // The crate's stock `production` and `local` supervisors work `default`, the PHP queue
     horizon.defaults.clear();
     horizon.environments.clear();
