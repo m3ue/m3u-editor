@@ -19,6 +19,7 @@ import {
     VideoOff,
 } from 'lucide-react';
 
+import { DashboardCharts } from '@/components/dashboard-charts';
 import { SignalArtwork } from '@/components/signal-artwork';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -43,8 +44,8 @@ const attentionIcons: Record<string, LucideIcon> = {
     plugins: ShieldAlert,
 };
 
-/** The dashboard: a greeting with what needs a look, the user's content at a glance, and the apps' versions. */
-export default function Dashboard({ stats, attention, editor, tv }: PageProps<'Dashboard'>) {
+/** The dashboard: a greeting with what needs a look, the user's content at a glance, their activity, and the apps' versions. */
+export default function Dashboard({ stats, charts, attention, editor, tv }: PageProps<'Dashboard'>) {
     const { user } = usePage().props;
 
     return (
@@ -84,6 +85,7 @@ export default function Dashboard({ stats, attention, editor, tv }: PageProps<'D
                         );
                     })}
                 </div>
+                <DashboardCharts charts={charts} />
                 <div className={cn('grid gap-3', editor && 'md:grid-cols-2')}>
                     {editor && <EditorTile editor={editor} />}
                     <TvTile tv={tv} />

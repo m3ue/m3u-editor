@@ -204,6 +204,16 @@ export type CreateOption = { url: string, title: string, sends: Array<string>, f
 export type Credit = { tmdb_id: number, title: string, media_type: string, character: string | null, year: string | null, poster_url: string | null, url: string | null, };
 
 /**
+ * The dashboard's charts: the last 90 days, a row a day, oldest first.
+ */
+export type DashboardCharts = { 
+/**
+ * Watch History, while the proxy records it and the user may see it; without it the
+ * watch charts aren't drawn.
+ */
+watch_history_url: string | null, watch: Array<WatchDay>, syncs: Array<SyncDay>, top_titles: Array<TopTitle>, };
+
+/**
  * One of the user's counts, linking to its list.
  */
 export type DashboardStat = { 
@@ -857,6 +867,15 @@ export type SummaryChip = { label: string, icon: Icon | null, tone: Tone | null,
 export type SummaryFact = { label: string, value: string, url: string | null, };
 
 /**
+ * A day's source syncs, by how they ended.
+ */
+export type SyncDay = { 
+/**
+ * `YYYY-MM-DD`, in the app's timezone.
+ */
+date: string, completed: number, failed: number, };
+
+/**
  * A table, as the page's props carry it.
  */
 export type Table = { columns: Array<Column>, rows: Array<Row>, 
@@ -939,6 +958,15 @@ status: string, duration: string | null, };
 export type Tone = "gray" | "primary" | "info" | "success" | "warning" | "danger";
 
 /**
+ * One of the most watched titles of the last 30 days, in minutes.
+ */
+export type TopTitle = { title: string, 
+/**
+ * `live`, `vod` or `episode`.
+ */
+content_type: string, minutes: number, };
+
+/**
  * The M3U TV app's newest version, and where to get it.
  */
 export type TvVersion = { 
@@ -981,6 +1009,15 @@ export type Viewer = { api_url: string, groups_api_url: string | null,
 channel_url: string | null, };
 
 /**
+ * A day's watch time, in minutes, by what was watched.
+ */
+export type WatchDay = { 
+/**
+ * `YYYY-MM-DD`, in the app's timezone.
+ */
+date: string, live: number, vod: number, episode: number, };
+
+/**
  * What an Xtream API client signs in with.
  */
 export type XtreamLogin = { url: string, username: string, password: string, };
@@ -988,6 +1025,7 @@ export type XtreamLogin = { url: string, username: string, password: string, };
 /** The props of the page `Dashboard`. */
 export type Dashboard = {
     stats: Array<DashboardStat>;
+    charts: DashboardCharts;
     /** `None` for users who don't see it; empty when all is well. */
     attention: Array<AttentionItem> | null;
     editor: EditorVersion | null;

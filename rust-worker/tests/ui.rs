@@ -394,3 +394,102 @@ async fn the_old_playlist_viewer_sends_viewers_to_m3u_tv(app: Application) -> la
         .assert_redirect_to("/m3u-tv/");
     Ok(())
 }
+
+#[laravel::test]
+async fn the_dashboard_charts_the_user_s_own_watch_time_and_syncs(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", false).await?;
+    let other = user_id_of("other@example.com").await?;
+    let timezone = app::support::app_time::timezone(None);
+    let at = |hours_ago: i64| {
+        app::support::app_time::column(
+            app::support::app_time::instant() - laravel::time::ToSpan::hours(hours_ago),
+            &timezone,
+        )
+        .to_string()
+    };
+    let today = app::support::app_time::instant()
+        .to_zoned_datetime(timezone.clone())
+        .date()
+        .to_string();
+    for (owner, title, kind, minutes, started) in [
+        (user.id, "News 24", "live", 90, 0),
+        (user.id, "News 24", "live", 30, 0),
+        (user.id, "The Movie", "vod", 45, 0),
+        (user.id, "Old Show", "episode", 60, 24 * 120),
+        (other, "Elsewhere", "live", 600, 0),
+    ] {
+        db::table("stream_watch_sessions")
+            .insert(
+                Values::new()
+                    .set("user_id", owner)
+                    .set("content_type", kind)
+                    .set("title", title)
+                    .set("proxy_stream_id", "stream")
+                    .set("proxy_client_id", "client")
+                    .set("started_at", at(started))
+                    .set("duration_seconds", minutes * 60),
+            )
+            .await?;
+    }
+    let playlist_id: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Playlist")
+                .set("uuid", "uuid-charts")
+                .set("url", "http://provider.test/playlist.m3u")
+                .set("user_id", user.id),
+            "id",
+        )
+        .await?;
+    for status in ["completed", "completed", "failed", "running"] {
+        db::table("sync_runs")
+            .insert(
+                Values::new()
+                    .set("playlist_id", playlist_id)
+                    .set("user_id", user.id)
+                    .set("status", status)
+                    .set("phases", "[]")
+                    .set("phase_statuses", "{}")
+                    .set("context", "{}")
+                    .set("created_at", at(0)),
+            )
+            .await?;
+    }
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        // Watch History is off, so the page doesn't draw the watch charts
+        .equals("charts.watch_history_url", serde_json::Value::Null)
+        .has_count("charts.watch", 90)
+        .equals("charts.watch.89.date", today.as_str())
+        .equals("charts.watch.89.live", 120)
+        .equals("charts.watch.89.vod", 45)
+        .equals("charts.watch.89.episode", 0)
+        .equals("charts.syncs.89.completed", 2)
+        .equals("charts.syncs.89.failed", 1)
+        // The last 30 days' titles, most watched first, without another user's or older ones
+        .has_count("charts.top_titles", 2)
+        .equals("charts.top_titles.0.title", "News 24")
+        .equals("charts.top_titles.0.minutes", 120)
+        .equals("charts.top_titles.1.content_type", "vod");
+
+    // While the proxy records Watch History, the page links it
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "proxy_track_watch_history")
+                .set("locked", false)
+                .set("payload", serde_json::json!(true)),
+        )
+        .await?;
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("charts.watch_history_url", "/watch-history");
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! The dashboard: a quick overview rather than a wall of widgets. The user's content at a
 //! glance, what needs attention (`NeedsAttentionWidget`, for admins), and the editor's and the
-//! M3U TV app's versions (`UpdateNoticeWidget` and `M3uTvWidget`).
+//! M3U TV app's versions (`UpdateNoticeWidget` and `M3uTvWidget`), with charts of the last 90
+//! days: the user's watch time, their sources' syncs and their most watched titles.
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, col};
@@ -57,10 +58,54 @@ pub struct TvVersion {
     settings_url: Option<String>,
 }
 
+/// A day's watch time, in minutes, by what was watched.
+#[typescript]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WatchDay {
+    /// `YYYY-MM-DD`, in the app's timezone.
+    date: String,
+    live: i64,
+    vod: i64,
+    episode: i64,
+}
+
+/// A day's source syncs, by how they ended.
+#[typescript]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SyncDay {
+    /// `YYYY-MM-DD`, in the app's timezone.
+    date: String,
+    completed: i64,
+    failed: i64,
+}
+
+/// One of the most watched titles of the last 30 days, in minutes.
+#[typescript]
+#[derive(Clone, Debug, Serialize, Deserialize, db::FromRow)]
+pub struct TopTitle {
+    title: String,
+    /// `live`, `vod` or `episode`.
+    content_type: String,
+    minutes: i64,
+}
+
+/// The dashboard's charts: the last 90 days, a row a day, oldest first.
+#[typescript]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DashboardCharts {
+    /// Watch History, while the proxy records it and the user may see it; without it the
+    /// watch charts aren't drawn.
+    watch_history_url: Option<String>,
+    watch: Vec<WatchDay>,
+    syncs: Vec<SyncDay>,
+    top_titles: Vec<TopTitle>,
+}
+
 #[derive(Page)]
 #[page("Dashboard")]
 pub struct Dashboard {
     stats: Vec<DashboardStat>,
+    charts: DashboardCharts,
     /// `None` for users who don't see it; empty when all is well.
     attention: Option<Vec<AttentionItem>>,
     editor: Option<EditorVersion>,
@@ -115,6 +160,14 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
 
     Ok(Dashboard {
         stats,
+        charts: DashboardCharts {
+            watch_history_url: (user.can_use_proxy()
+                && crate::support::settings::GeneralSettings::load()
+                    .await?
+                    .bool("proxy_track_watch_history", false))
+            .then(|| "/watch-history".to_owned()),
+            ..charts(&user).await?
+        },
         attention,
         editor,
         tv: TvVersion {
@@ -125,6 +178,108 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
         },
     }
     .render())
+}
+
+/// How many days the charts cover.
+const CHART_DAYS: i64 = 90;
+
+#[derive(db::FromRow)]
+struct DayTotal {
+    day: String,
+    kind: String,
+    total: i64,
+}
+
+/// The charts' rows, cached a minute per user. Days with nothing are zeros, so each chart's line
+/// runs the whole range.
+async fn charts(user: &User) -> laravel::Result<DashboardCharts> {
+    let user_id = user.id;
+    let key = format!("rust.dashboard_charts_{user_id}");
+    laravel::cache::remember(&key, 1.minutes(), async move || {
+        let timezone = app_time::timezone(None);
+        let now = app_time::instant();
+        let today = now.to_zoned_datetime(timezone.clone()).date();
+        let days: Vec<String> = (0..CHART_DAYS)
+            .rev()
+            .filter_map(|ago| today.checked_sub(ago.days()).ok())
+            .map(|day| day.to_string())
+            .collect();
+        let since = app_time::column(now - (CHART_DAYS * 24).hours(), &timezone);
+
+        // Grouped by the day of a `timestamp(0)` column (the app's wall clock), which the
+        // builder can't express. A session still playing counts up to when it was last seen.
+        let watched: Vec<DayTotal> = db::table("stream_watch_sessions")
+            .select([
+                db::raw!("to_char(started_at, 'YYYY-MM-DD')").alias("day"),
+                db::raw!("content_type::text").alias("kind"),
+                db::raw!(
+                    "(COALESCE(SUM(COALESCE(duration_seconds, EXTRACT(EPOCH FROM (COALESCE(ended_at, last_seen_at, started_at) - started_at))::integer)), 0) / 60)::bigint"
+                )
+                .alias("total"),
+            ])
+            .filter(col("user_id").eq(user_id) & col("started_at").ge(since))
+            .group_by([db::raw!("1"), db::raw!("2")])
+            .get()
+            .await?;
+        let synced: Vec<DayTotal> = db::table("sync_runs")
+            .select([
+                db::raw!("to_char(created_at, 'YYYY-MM-DD')").alias("day"),
+                db::raw!("status::text").alias("kind"),
+                db::raw!("COUNT(*)::bigint").alias("total"),
+            ])
+            .filter(
+                col("user_id").eq(user_id)
+                    & col("created_at").ge(since)
+                    & col("status").is_in(["completed", "failed"]),
+            )
+            .group_by([db::raw!("1"), db::raw!("2")])
+            .get()
+            .await?;
+        let total = |rows: &[DayTotal], day: &str, kind: &str| {
+            rows.iter()
+                .filter(|row| row.day == day && row.kind == kind)
+                .map(|row| row.total)
+                .sum::<i64>()
+        };
+        let watch = days
+            .iter()
+            .map(|day| WatchDay {
+                date: day.clone(),
+                live: total(&watched, day, "live"),
+                vod: total(&watched, day, "vod"),
+                episode: total(&watched, day, "episode"),
+            })
+            .collect();
+        let syncs = days
+            .iter()
+            .map(|day| SyncDay {
+                date: day.clone(),
+                completed: total(&synced, day, "completed"),
+                failed: total(&synced, day, "failed"),
+            })
+            .collect();
+
+        let month = app_time::column(now - (30 * 24).hours(), &timezone);
+        let top_titles: Vec<TopTitle> = db::table("stream_watch_sessions")
+            .select([
+                db::raw!("title::text").alias("title"),
+                db::raw!("MIN(content_type)::text").alias("content_type"),
+                db::raw!(
+                    "(COALESCE(SUM(COALESCE(duration_seconds, EXTRACT(EPOCH FROM (COALESCE(ended_at, last_seen_at, started_at) - started_at))::integer)), 0) / 60)::bigint"
+                )
+                .alias("minutes"),
+            ])
+            .filter(col("user_id").eq(user_id) & col("started_at").ge(month) & col("title").is_not_null())
+            .group_by(["title"])
+            .order_by(db::raw!("3").desc())
+            .limit(5)
+            .get()
+            .await?;
+        let top_titles = top_titles.into_iter().filter(|title| title.minutes > 0).collect();
+
+        laravel::Result::Ok(DashboardCharts { watch_history_url: None, watch, syncs, top_titles })
+    })
+    .await
 }
 
 /// `NeedsAttentionWidget::getViewData()`'s rows, cached a minute per user.
