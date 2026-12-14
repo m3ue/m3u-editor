@@ -100,9 +100,19 @@ RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/rep
 # Stage 3: App builder - the app's binary (app/): the HTTP server, jobs, Horizon,
 # Reverb and the schedule
 ########################################
-FROM rust:1.100-alpine AS rust_worker_builder
+# Built on Debian, not Alpine: the compiler itself on musl (rust:alpine) runs on musl's
+# allocator, which makes a crate this size far slower and more memory hungry to compile. It
+# still targets musl, so the binary is static and runs on the Alpine runtime below.
+FROM rust:1.100-slim AS rust_worker_builder
 
-RUN apk add --no-cache build-base
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends musl-tools && \
+    rm -rf /var/lib/apt/lists/* && \
+    rustup target add "$(uname -m)-unknown-linux-musl"
+
+# The C the dependencies build (ring, SQLite, PCRE2, QuickJS, mimalloc) against musl too
+ENV CC_x86_64_unknown_linux_musl=musl-gcc \
+    CC_aarch64_unknown_linux_musl=musl-gcc
 
 WORKDIR /build
 
@@ -116,11 +126,20 @@ COPY app/database ./database
 COPY app/config ./config
 COPY app/stubs ./stubs
 
-# A static musl binary, so the runtime stage needs no Rust toolchain or extra libraries
+# The release profile's single codegen unit compiles the app as one LLVM job, which needs more
+# memory than a typical Docker host gives a build. Sixteen units build in parallel instead, much
+# faster, at a small cost in run-time speed. BUILD_JOBS caps how many compile at once (one
+# per CPU by default; each holds its share of the app in memory), for a host short of memory.
+ARG CARGO_CODEGEN_UNITS=16
+# (Not named CARGO_BUILD_JOBS: a build arg is in the environment, which cargo reads too.)
+ARG BUILD_JOBS=
+ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_CODEGEN_UNITS}
+
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
-    cargo build --release --locked && \
-    cp target/release/m3ue-worker /usr/local/bin/m3ue-worker
+    target="$(uname -m)-unknown-linux-musl" && \
+    cargo build --release --locked --target "${target}" ${BUILD_JOBS:+--jobs "${BUILD_JOBS}"} && \
+    cp "target/${target}/release/m3ue-worker" /usr/local/bin/m3ue-worker
 
 ########################################
 # Stage 4: UI builder - the app's Inertia, React and shadcn/ui frontend (app/resources/js)
