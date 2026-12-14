@@ -4055,6 +4055,7 @@
     "Manually selected": "Sélectionné manuellement",
     "Manually trigger this EPG mapping to run again. This will not modify the \"Recurring\" setting.": "Déclenchez manuellement la réexécution de ce mappage EPG. Cela ne modifiera pas le paramètre « Récurrent ».",
     "Manually trigger this scrubber to run.": "Déclenchez manuellement l’exécution de ce nettoyeur.",
+    "Map EPG Channels": "Associer les chaînes EPG",
     "Map EPG to Playlist": "Mapper l'EPG à la liste de lecture",
     "Map EPG to selected": "Mapper l'EPG à la sélection",
     "Map name": "Nom de l'association",

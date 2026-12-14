@@ -2,7 +2,7 @@
 //! (`rules`, with their form).
 
 pub(super) mod browse;
-pub(super) mod recordings;
+pub(crate) mod recordings;
 pub(super) mod rules;
 
 use laravel::prelude::*;

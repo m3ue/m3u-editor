@@ -201,6 +201,15 @@ async fn contentables(items: &[NetworkContent]) -> laravel::Result<HashMap<(&'st
     Ok(found)
 }
 
+/// An item's `title` (`getTitleAttribute()`), or "Unknown" when its movie or episode is gone.
+pub(crate) async fn item_title(item: &NetworkContent) -> laravel::Result<String> {
+    let found = contentables(std::slice::from_ref(item)).await?;
+    Ok(found
+        .values()
+        .next()
+        .map_or_else(|| "Unknown".to_owned(), Contentable::title))
+}
+
 async fn series_names(ids: Vec<i64>) -> laravel::Result<HashMap<i64, String>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
@@ -506,7 +515,7 @@ async fn items(network: &NetworkRow, keys: &[String]) -> laravel::Result<Vec<Net
 /// `RegenerateNetworkSchedule::queueAfterContentChange()` for a sequential or shuffled network
 /// that regenerates itself: one regeneration a few seconds on, however many changes land
 /// before it.
-async fn regenerate_after_change(network_id: i64) -> laravel::Result<()> {
+pub(crate) async fn regenerate_after_change(network_id: i64) -> laravel::Result<()> {
     let Some(network) = db::table("networks")
         .filter(col("id").eq(network_id))
         .select(["schedule_type", "auto_regenerate_schedule"])

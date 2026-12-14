@@ -4,7 +4,7 @@
 pub mod aiostreams;
 mod categories;
 pub mod client_config;
-mod dvr;
+pub(crate) mod dvr;
 pub use dvr::{SavingFields, normalize_series_title, saving_rule, used_bytes};
 pub use library::{ProxyUrls, channel_proxy_url, get_base_url};
 pub(crate) use streams::series_relation as streams_series_relation;

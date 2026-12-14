@@ -169,13 +169,7 @@ impl CandidateOptions {
             channels: map_ids(&map.channels),
             group_ids: map_ids(&map.group_ids),
             settings: map_settings(map),
-            reasons: Some(Reasons {
-                exact: lang::get("Exact normalized :field"),
-                words: lang::get("Same normalized words via :field"),
-                containment: lang::get("Strong normalized containment via :field"),
-                similar: lang::get("Similar normalized :field"),
-                preferred_region: lang::get("; preferred region"),
-            }),
+            reasons: Some(Reasons::translated()),
         }
     }
 }
@@ -195,6 +189,53 @@ pub fn map_settings(map: &EpgMap) -> Value {
         Some(Value::Object(settings)) => Value::Object(settings.clone()),
         _ => Value::Object(serde_json::Map::new()),
     }
+}
+
+/// Each channel's automatic match and review candidates against `epg`, with a map's settings:
+/// the names cleaned, the EPG's candidates for all their search terms loaded once, then each
+/// channel reviewed against them.
+async fn reviews(
+    pool: &Connection,
+    epg: &EpgSource,
+    settings: &Value,
+    channels: &[Channel],
+    reasons: &Reasons,
+) -> laravel::Result<Vec<Review>> {
+    let mut matcher = Matcher::new(settings)?;
+    let mut cleaned = Vec::with_capacity(channels.len());
+    for channel in channels {
+        let title = matcher.clean_name(channel.title_custom.as_deref().or(channel.title.as_deref()))?;
+        let name = matcher.clean_name(channel.name_custom.as_deref().or(channel.name.as_deref()))?;
+        cleaned.push((title, name));
+    }
+    let union_terms = unique(
+        cleaned
+            .iter()
+            .flat_map(|(title, name)| matcher.search_terms(title, name))
+            .collect::<Vec<_>>(),
+    );
+    let candidates = matcher.load_candidates(pool, epg, &union_terms).await?;
+    Ok(cleaned
+        .iter()
+        .map(|(title, name)| matcher.review(epg, &candidates, title, name, reasons))
+        .collect())
+}
+
+/// `EpgChannelMatcherTool`'s preview: each channel's review against the EPG `epg_id`, with the
+/// settings of the user's latest map of that playlist and EPG, as a map run would match them.
+/// `None` when the EPG isn't there.
+pub(crate) async fn preview(
+    epg_id: i64,
+    settings: &Value,
+    channels: &[Channel],
+) -> laravel::Result<Option<Vec<Review>>> {
+    let pool = sql::connection()?;
+    let Some(epg) = EpgSource::find(&pool, epg_id).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        reviews(&pool, &epg, settings, channels, &Reasons::translated()).await?,
+    ))
 }
 
 /// Rows inserted per statement, as `BuildEpgMapCandidatesJob` flushes them.
@@ -438,26 +479,12 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
         return Ok(0);
     }
 
-    let mut matcher = Matcher::new(&options.settings)?;
     let reasons = options.reasons.clone().unwrap_or_default();
-    let mut cleaned = Vec::with_capacity(channels.len());
-    for channel in &channels {
-        let title = matcher.clean_name(channel.title_custom.as_deref().or(channel.title.as_deref()))?;
-        let name = matcher.clean_name(channel.name_custom.as_deref().or(channel.name.as_deref()))?;
-        cleaned.push((title, name));
-    }
-    let union_terms = unique(
-        cleaned
-            .iter()
-            .flat_map(|(title, name)| matcher.search_terms(title, name))
-            .collect::<Vec<_>>(),
-    );
-    let candidates = matcher.load_candidates(&pool, &epg, &union_terms).await?;
+    let reviews = reviews(&pool, &epg, &options.settings, &channels, &reasons).await?;
 
     let total = channels.len();
     let mut rows = Vec::new();
-    for (processed, (channel, (title, name))) in channels.iter().zip(&cleaned).enumerate() {
-        let review = matcher.review(&epg, &candidates, title, name, &reasons);
+    for (processed, (channel, review)) in channels.iter().zip(reviews).enumerate() {
         let top = review.candidates.first();
         let alternatives = if top.is_some() && review.candidates.len() > 1 {
             Some(json::json_encode_ascii(&review.candidates[1..].to_vec()))
@@ -1659,6 +1686,17 @@ impl Default for Reasons {
 }
 
 impl Reasons {
+    /// The reasons in the app's locale.
+    pub fn translated() -> Self {
+        Self {
+            exact: lang::get("Exact normalized :field"),
+            words: lang::get("Same normalized words via :field"),
+            containment: lang::get("Strong normalized containment via :field"),
+            similar: lang::get("Similar normalized :field"),
+            preferred_region: lang::get("; preferred region"),
+        }
+    }
+
     fn text(&self, reason: &str, field: &str, preferred_region: bool) -> String {
         let template = match reason {
             "exact" => &self.exact,

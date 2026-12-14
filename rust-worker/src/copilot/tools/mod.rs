@@ -2,9 +2,12 @@
 //! the editor's resources) and the global ones Settings > AI Copilot switches on, by the PHP
 //! class names it saves.
 
+mod content;
 mod core;
 mod database;
 mod docs;
+mod dvr;
+mod epg;
 pub mod records;
 
 use serde_json::Value;
@@ -32,17 +35,17 @@ pub const GLOBAL_TOOLS: &[Global] = &[
     global(
         "App\\Filament\\CopilotTools\\EpgMappingStateTool",
         "EPG Mapper: Mapping State",
-        Vec::new,
+        || vec![Box::new(epg::MappingState)],
     ),
     global(
         "App\\Filament\\CopilotTools\\EpgChannelMatcherTool",
         "EPG Mapper: Channel Matcher",
-        Vec::new,
+        || vec![Box::new(epg::ChannelMatcher)],
     ),
     global(
         "App\\Filament\\CopilotTools\\EpgMappingApplyTool",
         "EPG Mapper: Apply Mappings",
-        Vec::new,
+        || vec![Box::new(epg::MappingApply)],
     ),
     global(
         "App\\Filament\\CopilotTools\\GetDatabaseSchemaTool",
@@ -54,30 +57,26 @@ pub const GLOBAL_TOOLS: &[Global] = &[
         "Database: Execute Query",
         || vec![Box::new(database::Query)],
     ),
-    global(
-        "App\\Filament\\CopilotTools\\DvrOverviewTool",
-        "DVR: Overview",
-        Vec::new,
-    ),
-    global(
-        "App\\Filament\\CopilotTools\\DvrScheduleTool",
-        "DVR: Schedule",
-        Vec::new,
-    ),
+    global("App\\Filament\\CopilotTools\\DvrOverviewTool", "DVR: Overview", || {
+        vec![Box::new(dvr::Overview)]
+    }),
+    global("App\\Filament\\CopilotTools\\DvrScheduleTool", "DVR: Schedule", || {
+        vec![Box::new(dvr::Schedule)]
+    }),
     global(
         "App\\Filament\\CopilotTools\\VodContentSearchTool",
         "Content: VOD Search",
-        Vec::new,
+        || vec![Box::new(content::VodSearch)],
     ),
     global(
         "App\\Filament\\CopilotTools\\NetworkContentBulkAddTool",
         "Content: Network Bulk Add",
-        Vec::new,
+        || vec![Box::new(content::NetworkBulkAdd)],
     ),
     global(
         "App\\Filament\\CopilotTools\\NetworkContentPinTool",
         "Content: Pin to Timeslot",
-        Vec::new,
+        || vec![Box::new(content::NetworkPin)],
     ),
 ];
 

@@ -3,7 +3,7 @@
 //! Stop Broadcast, the logo actions and deletes; the create and edit form in `form`, and the
 //! content table below it in `content`.
 
-mod content;
+pub(crate) mod content;
 mod form;
 mod schedule_builder;
 

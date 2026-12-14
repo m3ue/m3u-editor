@@ -17,8 +17,8 @@ use crate::copilot::{Context, available_to};
 use crate::http::handlers::ui::resource::list::since;
 use crate::models::copilot::{PANEL_ID, PARTICIPANT_TYPE};
 use crate::models::{CopilotConversation, CopilotMessage, User};
-use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
+use crate::support::{app_time, lang};
 
 pub fn routes(route: &mut Router) {
     route.get("/copilot/conversations", conversations);
@@ -49,18 +49,35 @@ pub fn props(user: &User, settings: &GeneralSettings) -> Option<CopilotProps> {
     if !available_to(user, settings) {
         return None;
     }
-    let quick_actions = settings
-        .value("copilot_quick_actions")
+    // `buildQuickActions()`: the EPG mapper's first while its tool is on
+    let epg_mapper = settings
+        .value("copilot_global_tools")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|action| {
-            Some(QuickAction {
-                label: action["label"].as_str()?.trim().to_owned(),
-                prompt: action["prompt"].as_str()?.trim().to_owned(),
-            })
+        .is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| tool.as_str() == Some("App\\Filament\\CopilotTools\\EpgMappingStateTool"))
         })
-        .filter(|action| !action.label.is_empty() && !action.prompt.is_empty())
+        .then(|| QuickAction {
+            label: lang::get("Map EPG Channels"),
+            prompt: "I want to map EPG guide data to my playlist channels. Call the EPG mapping state tool now without a playlist_id to list all available playlists and their mapped/unmapped counts.".to_owned(),
+        });
+    let quick_actions = epg_mapper
+        .into_iter()
+        .chain(
+            settings
+                .value("copilot_quick_actions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|action| {
+                    Some(QuickAction {
+                        label: action["label"].as_str()?.trim().to_owned(),
+                        prompt: action["prompt"].as_str()?.trim().to_owned(),
+                    })
+                })
+                .filter(|action| !action.label.is_empty() && !action.prompt.is_empty()),
+        )
         .collect();
     Some(CopilotProps { quick_actions })
 }

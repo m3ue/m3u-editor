@@ -178,7 +178,7 @@ fn relative(at: Timestamp, now: Timestamp) -> String {
 
 /// `dvrSetting->owner()->name`: each setting's playlist, else custom playlist, else merged
 /// playlist, by name.
-pub(super) async fn owner_names(setting_ids: Vec<i64>) -> laravel::Result<HashMap<i64, String>> {
+pub(crate) async fn owner_names(setting_ids: Vec<i64>) -> laravel::Result<HashMap<i64, String>> {
     #[derive(db::FromRow)]
     struct Owners {
         id: i64,

@@ -4055,6 +4055,7 @@
     "Manually selected": "手动选择",
     "Manually trigger this EPG mapping to run again. This will not modify the \"Recurring\" setting.": "手动触发此 EPG 映射。这不会修改“周期性”设置。",
     "Manually trigger this scrubber to run.": "手动触发此链接清理工具运行。",
+    "Map EPG Channels": "映射 EPG 频道",
     "Map EPG to Playlist": "将 EPG 映射到播放列表",
     "Map EPG to selected": "将 EPG 映射到所选内容",
     "Map name": "映射名称",

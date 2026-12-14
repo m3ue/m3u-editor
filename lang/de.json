@@ -4055,6 +4055,7 @@
     "Manually selected": "Manuell ausgewählt",
     "Manually trigger this EPG mapping to run again. This will not modify the \"Recurring\" setting.": "Lösen Sie die erneute Ausführung dieser EPG-Zuordnung manuell aus. Dadurch wird die Einstellung „Wiederkehrend“ nicht geändert.",
     "Manually trigger this scrubber to run.": "Lösen Sie die Ausführung dieses Scrubbers manuell aus.",
+    "Map EPG Channels": "EPG-Kanäle zuordnen",
     "Map EPG to Playlist": "Ordnen Sie EPG der Playlist zu",
     "Map EPG to selected": "EPG der Auswahl zuordnen",
     "Map name": "Zuordnungsname",
