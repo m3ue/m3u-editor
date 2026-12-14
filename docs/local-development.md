@@ -168,7 +168,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 **PHP** (this folder):
 
 - The old Filament panel under `/prev`, as a reference for porting its pages. The UI doesn't link to it.
-- The scheduler (`schedule:run`) for the tasks not yet in the Rust app's schedule, and Horizon for the jobs not yet ported.
+- The scheduler (`schedule:run`), now only for PHP's own housekeeping, which goes with PHP: `app:flush-jobs-table` (its `jobs.sqlite` staging table, which the Rust app doesn't use), `queue:prune-failed` (PHP's `failed_jobs`; the Rust app prunes its `rust_failed_jobs`), `app:start-optional-queue-supervisors` (PHP's Horizon only; the Rust supervisors are fixed, gated by their features' env flags) and the PHP plugins' `plugins:*` tasks (which the Rust plugin host takes over with the plugins). And Horizon for the jobs not yet ported.
 - The callbacks the Rust app still hands back: resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
 - Routes only PHP serves: the PHP plugins' routes (`/api/plugins/*`, `/extension-plugins/*`), and the old panel's own endpoints (`/api/watch-progress`, `/player/popout`, `/admin/*`).
 
