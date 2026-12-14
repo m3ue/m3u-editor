@@ -6,6 +6,7 @@ pub(crate) mod account;
 pub(crate) mod admin;
 mod build;
 mod content;
+pub(crate) mod copilot;
 pub(crate) mod dashboard;
 mod devices;
 mod dvr;
@@ -60,6 +61,7 @@ pub fn routes(route: &mut Router) {
             networks::routes(route);
             devices::routes(route);
             plugins::routes(route);
+            copilot::routes(route);
             // make:resource adds domains above this line
         });
     });
@@ -117,6 +119,8 @@ pub struct Shared {
     content_width: String,
     /// The sidebar's order and visibility (Settings > Navigation), `null` for the default.
     nav_layout: Option<settings::navigation::NavLayout>,
+    /// The AI Copilot's chat, while the user may use it (`null` otherwise).
+    copilot: Option<copilot::CopilotProps>,
 }
 
 /// Settings > General's content width when none is saved: wide enough for the tables.
@@ -161,6 +165,10 @@ impl inertia::Middleware for HandleInertiaRequests {
                 .and_then(|settings| settings.string("content_width"))
                 .unwrap_or_else(|| DEFAULT_CONTENT_WIDTH.to_owned()),
             nav_layout: settings.as_ref().and_then(settings::navigation::NavLayout::stored),
+            copilot: match (&user, &settings) {
+                (Some(user), Some(settings)) => copilot::props(user, settings),
+                _ => None,
+            },
         }
         .into_props())
     }

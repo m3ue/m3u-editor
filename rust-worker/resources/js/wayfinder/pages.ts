@@ -187,6 +187,11 @@ export type Condition = { field: string, value: JsonValue, };
 export type Confirm = { title: string, description: string | null, submit_label: string, };
 
 /**
+ * The Copilot as every page sees it, while the user may chat with it.
+ */
+export type CopilotProps = { quick_actions: Array<QuickAction>, };
+
+/**
  * A dialog that makes a new option for a select (Filament's `createOptionForm()` and
  * `createOptionUsing()`): its `fields`, with the form's `sends` fields, are posted as JSON to
  * `url`, which answers with a `CreatedOption`, and the select picks the new option.
@@ -729,6 +734,11 @@ source: string,
  * How long ago the last event was.
  */
 last_event: string | null, event_id: number | null, media_request_id: number | null, requested_by: string | null, can_dismiss: boolean, };
+
+/**
+ * A quick action the chat offers before the first message (Settings > AI Copilot's).
+ */
+export type QuickAction = { label: string, prompt: string, };
 
 /**
  * The infolist's entries, formatted.
@@ -1777,6 +1787,8 @@ export type SharedData = {
     content_width: string;
     /** The sidebar's order and visibility (Settings > Navigation), `null` for the default. */
     nav_layout: NavLayout | null;
+    /** The AI Copilot's chat, while the user may use it (`null` otherwise). */
+    copilot: CopilotProps | null;
 };
 
 /** Each page's props, by the page's component. */

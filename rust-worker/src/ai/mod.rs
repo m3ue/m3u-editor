@@ -1,9 +1,13 @@
 //! The AI provider Settings > AI Copilot picks (`CopilotProvider` and `laravel/ai`'s drivers):
-//! its model, key and URL, and a one-shot prompt over the provider's own API. Anthropic, Gemini
-//! and Ollama have their own; every other provider speaks OpenAI's chat completions.
+//! its model, key and URL, and a prompt or a conversation step (with tool calls) over the
+//! provider's own API. Anthropic, Gemini and Ollama have their own; every other provider speaks
+//! OpenAI's chat completions (`dialect` writes and reads each).
+
+mod dialect;
 
 use laravel::http::client;
 use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::support::settings::GeneralSettings;
@@ -155,6 +159,12 @@ impl Provider {
 
     /// `agent($system)->prompt($user)`: the model's answer as text.
     pub async fn prompt(&self, system: &str, user: &str) -> laravel::Result<String> {
+        Ok(self.chat(system, &[Message::User(user.to_owned())], &[]).await?.text)
+    }
+
+    /// One step of a conversation: the model's answer to `messages`, which may call `tools`
+    /// instead of (or as well as) answering in text.
+    pub async fn chat(&self, system: &str, messages: &[Message], tools: &[ToolSpec]) -> laravel::Result<Reply> {
         match self.name.as_str() {
             "anthropic" => {
                 let mut request = client::post(self.endpoint("messages"))
@@ -163,17 +173,19 @@ impl Provider {
                 if let Some(key) = &self.key {
                     request = request.header("x-api-key", key);
                 }
-                let body = send(
-                    request,
-                    json!({
-                        "model": self.model,
-                        "max_tokens": 8192,
-                        "system": system,
-                        "messages": [{"role": "user", "content": user}],
-                    }),
-                )
-                .await?;
-                Ok(joined(&body["content"], "text"))
+                let mut payload = json!({
+                    "model": self.model,
+                    "max_tokens": 8192,
+                    "system": system,
+                    "messages": dialect::anthropic_messages(messages),
+                });
+                if !tools.is_empty() {
+                    payload["tools"] = tools
+                        .iter()
+                        .map(|tool| json!({"name": tool.name, "description": tool.description, "input_schema": tool.parameters}))
+                        .collect();
+                }
+                Ok(dialect::anthropic_reply(&send(request, payload).await?))
             }
             "gemini" => {
                 let mut request = client::post(self.endpoint(&format!("models/{}:generateContent", self.model)))
@@ -181,23 +193,26 @@ impl Provider {
                 if let Some(key) = &self.key {
                     request = request.header("x-goog-api-key", key);
                 }
-                let body = send(
-                    request,
-                    json!({
-                        "systemInstruction": {"parts": [{"text": system}]},
-                        "contents": [{"role": "user", "parts": [{"text": user}]}],
-                    }),
-                )
-                .await?;
-                Ok(joined(&body["candidates"][0]["content"]["parts"], "text"))
+                let mut payload = json!({
+                    "systemInstruction": {"parts": [{"text": system}]},
+                    "contents": dialect::gemini_contents(messages),
+                });
+                if !tools.is_empty() {
+                    payload["tools"] = json!([{"functionDeclarations": tools.iter().map(dialect::gemini_declaration).collect::<Vec<_>>()}]);
+                }
+                Ok(dialect::gemini_reply(&send(request, payload).await?))
             }
             "ollama" => {
-                let body = send(
-                    self.authorized(client::post(self.endpoint("api/chat"))),
-                    json!({"model": self.model, "stream": false, "messages": messages(system, user)}),
-                )
-                .await?;
-                Ok(body["message"]["content"].as_str().unwrap_or_default().to_owned())
+                let mut payload = json!({
+                    "model": self.model,
+                    "stream": false,
+                    "messages": dialect::chat_messages(system, messages, false),
+                });
+                if !tools.is_empty() {
+                    payload["tools"] = dialect::function_tools(tools);
+                }
+                let body = send(self.authorized(client::post(self.endpoint("api/chat"))), payload).await?;
+                Ok(dialect::ollama_reply(&body))
             }
             _ => {
                 let mut request = self.authorized(client::post(self.endpoint("chat/completions")));
@@ -205,15 +220,12 @@ impl Provider {
                     // `requestHeaders()`: OpenCode Go wants a session per conversation
                     request = request.header("x-opencode-session", laravel::str::uuid().to_string());
                 }
-                let body = send(
-                    request,
-                    json!({"model": self.model, "messages": messages(system, user)}),
-                )
-                .await?;
-                Ok(body["choices"][0]["message"]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned())
+                let mut payload =
+                    json!({"model": self.model, "messages": dialect::chat_messages(system, messages, true)});
+                if !tools.is_empty() {
+                    payload["tools"] = dialect::function_tools(tools);
+                }
+                Ok(dialect::completions_reply(&send(request, payload).await?))
             }
         }
     }
@@ -227,18 +239,49 @@ impl Provider {
     }
 }
 
-fn messages(system: &str, user: &str) -> Value {
-    json!([{"role": "system", "content": system}, {"role": "user", "content": user}])
+/// A message of a conversation, as the providers' dialects each write it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "role", content = "message", rename_all = "snake_case")]
+pub enum Message {
+    User(String),
+    Assistant {
+        text: String,
+        tool_calls: Vec<ToolCall>,
+    },
+    /// A tool's answer to the assistant's call of the same `call_id`.
+    Tool {
+        call_id: String,
+        name: String,
+        content: String,
+    },
 }
 
-/// The `field` of each part, joined (Anthropic's content blocks, Gemini's parts).
-fn joined(parts: &Value, field: &str) -> String {
-    parts
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|part| part[field].as_str())
-        .collect()
+/// The assistant's call of a tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: Value,
+    /// Gemini's thought signature, which must go back with the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+/// A tool the model may call: its name, what it does, and its arguments' JSON schema (an object).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+/// The model's answer to one step.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reply {
+    pub text: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
 }
 
 /// Posts `payload`, answering the response's JSON, or an error with the provider's message.

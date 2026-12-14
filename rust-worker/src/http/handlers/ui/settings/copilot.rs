@@ -14,45 +14,7 @@ use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
 use crate::ai::{CUSTOM_URL_PROVIDERS, PROVIDERS, default_model, default_url, requires_api_key};
-
-/// The global tools a user may turn on, by their PHP class (as they're saved).
-const GLOBAL_TOOLS: [(&str, &str); 11] = [
-    ("App\\Filament\\CopilotTools\\SearchDocsTool", "Search Documentation"),
-    (
-        "App\\Filament\\CopilotTools\\EpgMappingStateTool",
-        "EPG Mapper: Mapping State",
-    ),
-    (
-        "App\\Filament\\CopilotTools\\EpgChannelMatcherTool",
-        "EPG Mapper: Channel Matcher",
-    ),
-    (
-        "App\\Filament\\CopilotTools\\EpgMappingApplyTool",
-        "EPG Mapper: Apply Mappings",
-    ),
-    (
-        "App\\Filament\\CopilotTools\\GetDatabaseSchemaTool",
-        "Database: Get Schema",
-    ),
-    (
-        "App\\Filament\\CopilotTools\\ExecuteDatabaseQueryTool",
-        "Database: Execute Query",
-    ),
-    ("App\\Filament\\CopilotTools\\DvrOverviewTool", "DVR: Overview"),
-    ("App\\Filament\\CopilotTools\\DvrScheduleTool", "DVR: Schedule"),
-    (
-        "App\\Filament\\CopilotTools\\VodContentSearchTool",
-        "Content: VOD Search",
-    ),
-    (
-        "App\\Filament\\CopilotTools\\NetworkContentBulkAddTool",
-        "Content: Network Bulk Add",
-    ),
-    (
-        "App\\Filament\\CopilotTools\\NetworkContentPinTool",
-        "Content: Pin to Timeslot",
-    ),
-];
+use crate::copilot::tools::GLOBAL_TOOLS;
 
 pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     admin(&user)?;
@@ -74,7 +36,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
     let tools: Vec<String> = crate::playlist::output::items(settings.value("copilot_global_tools"))
         .iter()
         .map(crate::support::json::to_string)
-        .filter(|tool| GLOBAL_TOOLS.iter().any(|(class, _)| class == tool))
+        .filter(|tool| GLOBAL_TOOLS.iter().any(|global| global.class == *tool))
         .collect();
     values.insert("copilot_global_tools".into(), json!(tools));
     let quick_actions: Vec<Value> = crate::playlist::output::items(settings.value("copilot_quick_actions"))
@@ -159,7 +121,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                         Field::checkboxes(
                             "copilot_global_tools",
                             "Enabled Tools",
-                            GLOBAL_TOOLS.map(|(class, label)| (class.to_owned(), label.to_owned(), None)),
+                            GLOBAL_TOOLS.iter().map(|tool| (tool.class.to_owned(), tool.label.to_owned(), None)),
                         )
                         .bulk_toggleable()
                         .help("Select which additional tools the AI assistant can use. Core tools (navigation, memory) are always available."),
@@ -292,7 +254,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
     if let Sometimes::Present(tools) = &input.copilot_global_tools {
         let tools: Vec<&String> = tools
             .iter()
-            .filter(|tool| GLOBAL_TOOLS.iter().any(|(class, _)| class == tool))
+            .filter(|tool| GLOBAL_TOOLS.iter().any(|global| global.class == *tool))
             .collect();
         changes.set("copilot_global_tools", json!(tools));
     }

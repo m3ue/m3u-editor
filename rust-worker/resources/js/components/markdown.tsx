@@ -1,8 +1,8 @@
 import { Fragment, type ReactNode } from 'react';
 
 /**
- * A small Markdown renderer for release notes: headings, lists, paragraphs, fenced code, and
- * inline code, bold, italics and links. It builds React elements only, so no HTML in the
+ * A small Markdown renderer for release notes and the Copilot's answers: headings, lists, tables,
+ * quotes, rules, paragraphs, fenced code, and inline code, bold, italics and links. It builds React elements only, so no HTML in the
  * source reaches the page (as `Str::markdown(['html_input' => 'escape'])` escaped it).
  */
 export function Markdown({ source, className }: { source: string; className?: string }) {
@@ -44,6 +44,58 @@ function blocks(source: string): ReactNode[] {
             index++;
             continue;
         }
+        if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+            out.push(<hr key={out.length} className="my-4 border-border" />);
+            index++;
+            continue;
+        }
+        if (line.trimStart().startsWith('|') && index + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[index + 1])) {
+            const header = cells(line);
+            const rows: string[][] = [];
+            index += 2;
+            while (index < lines.length && lines[index].trimStart().startsWith('|')) {
+                rows.push(cells(lines[index++]));
+            }
+            out.push(
+                <div key={out.length} className="my-2 overflow-x-auto rounded-md border">
+                    <table className="w-full text-left text-xs">
+                        <thead className="bg-muted/60">
+                            <tr>
+                                {header.map((cell, key) => (
+                                    <th key={key} className="px-2 py-1.5 font-medium">
+                                        {inline(cell)}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((row, at) => (
+                                <tr key={at} className="border-t">
+                                    {row.map((cell, key) => (
+                                        <td key={key} className="px-2 py-1.5 align-top">
+                                            {inline(cell)}
+                                        </td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>,
+            );
+            continue;
+        }
+        if (line.trimStart().startsWith('>')) {
+            const quoted: string[] = [];
+            while (index < lines.length && lines[index].trimStart().startsWith('>')) {
+                quoted.push(lines[index++].trimStart().replace(/^>\s?/, ''));
+            }
+            out.push(
+                <blockquote key={out.length} className="my-2 border-l-2 pl-3 text-muted-foreground">
+                    {blocks(quoted.join('\n'))}
+                </blockquote>,
+            );
+            continue;
+        }
         if (/^\s*([-*+]|\d+\.)\s+/.test(line)) {
             const ordered = /^\s*\d+\./.test(line);
             const items: string[] = [];
@@ -67,6 +119,9 @@ function blocks(source: string): ReactNode[] {
             lines[index].trim() !== '' &&
             !/^(#{1,6})\s+/.test(lines[index]) &&
             !/^\s*([-*+]|\d+\.)\s+/.test(lines[index]) &&
+            !/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(lines[index]) &&
+            !lines[index].trimStart().startsWith('|') &&
+            !lines[index].trimStart().startsWith('>') &&
             !lines[index].trimStart().startsWith('```')
         ) {
             paragraph.push(lines[index++]);
@@ -78,6 +133,16 @@ function blocks(source: string): ReactNode[] {
         );
     }
     return out;
+}
+
+/** A table row's cells, without its outer pipes. */
+function cells(line: string): string[] {
+    return line
+        .trim()
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map((cell) => cell.trim());
 }
 
 /** Inline code, links, bold and italics, and bare URLs. */
