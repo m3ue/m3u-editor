@@ -6254,6 +6254,7 @@
     "Showing :shown of :total items": "Affichage de :shown éléments sur :total",
     "Shows the \"Cache Now\" actions and plays completed downloads. When off, playback uses the provider and existing files are kept.": "Affiche les actions \"Mettre en cache\" et lit les téléchargements terminés. Si désactivé, la lecture utilise le fournisseur et les fichiers existants sont conservés.",
     "Shows the Sports screen in M3U TV. Channels are matched using your EPG and channel names, so games are only watchable when your playlist carries them.": "Affiche l'écran Sports dans M3U TV. Les chaînes sont associées à l'aide de votre EPG et des noms de chaînes, les matchs ne sont donc regardables que si votre playlist les diffuse.",
+    "Sidebar preview": "Aperçu de la barre latérale",
     "Sign In Failed": "Échec de la connexion",
     "Sign M3U TV in with a short pairing code instead of typing a password on the remote.": "Connectez M3U TV avec un code de couplage court au lieu de saisir un mot de passe à la télécommande.",
     "Sign in": "Se connecter",

@@ -6254,6 +6254,7 @@
     "Showing :shown of :total items": "显示 :total 个项目中的 :shown 个",
     "Shows the \"Cache Now\" actions and plays completed downloads. When off, playback uses the provider and existing files are kept.": "显示\"立即缓存\"操作并播放已完成的下载。关闭后，播放将使用提供商来源，现有文件会保留。",
     "Shows the Sports screen in M3U TV. Channels are matched using your EPG and channel names, so games are only watchable when your playlist carries them.": "在 M3U TV 中显示体育页面。频道会根据你的 EPG 和频道名称进行匹配，因此只有你的播放列表转播的比赛才能观看。",
+    "Sidebar preview": "侧边栏预览",
     "Sign In Failed": "登录失败",
     "Sign M3U TV in with a short pairing code instead of typing a password on the remote.": "使用简短的配对码登录 M3U TV，无需用遥控器输入密码。",
     "Sign in": "登录",

@@ -19,7 +19,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
-/** The app shell: the sidebar, a header with the page's title and actions, and its content. */
 /** Settings > General's content width, as a CSS length (`none` for Full). */
 const CONTENT_WIDTHS: Record<string, string> = {
     'screen-md': '48rem',
@@ -30,6 +29,7 @@ const CONTENT_WIDTHS: Record<string, string> = {
     full: 'none',
 };
 
+/** The app shell: the sidebar, a header with the page's title and actions, and its content. */
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { flash, props } = usePage();
     const contentWidth = CONTENT_WIDTHS[props.content_width] ?? CONTENT_WIDTHS['screen-2xl'];

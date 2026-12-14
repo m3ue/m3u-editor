@@ -7271,6 +7271,7 @@
     "Showing :shown of :total items": "Showing :shown of :total items",
     "Shows the \"Cache Now\" actions and plays completed downloads. When off, playback uses the provider and existing files are kept.": "Shows the \"Cache Now\" actions and plays completed downloads. When off, playback uses the provider and existing files are kept.",
     "Shows the Sports screen in M3U TV. Channels are matched using your EPG and channel names, so games are only watchable when your playlist carries them.": "Shows the Sports screen in M3U TV. Channels are matched using your EPG and channel names, so games are only watchable when your playlist carries them.",
+    "Sidebar preview": "Sidebar preview",
     "Sign In Failed": "Sign In Failed",
     "Sign M3U TV in with a short pairing code instead of typing a password on the remote.": "Sign M3U TV in with a short pairing code instead of typing a password on the remote.",
     "Sign in": "Sign in",
