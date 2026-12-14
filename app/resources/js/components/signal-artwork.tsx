@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useId, useState } from 'react';
+import { type CSSProperties, useEffect, useId, useRef, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -12,6 +12,9 @@ const GRID = { columns: 11, rows: 11, width: 36, height: 18 } as const;
 
 /** How long the signal takes to reach one block further from the back corner. */
 const SPREAD_MS = 70;
+
+/** The idle pulse: a ripple every so often while nobody hovers, the first a little after it shows. */
+const PULSE = { firstMs: 4000, everyMs: 9000, afterHoverMs: 5000, holdMs: 700 } as const;
 
 const ORIGIN_X = GRID.rows * (GRID.width / 2);
 const TALLEST = 52;
@@ -78,7 +81,9 @@ function Grain({ id, strength }: { id: string; strength: number }) {
  */
 export function SignalArtwork({ className }: { className?: string }) {
     const id = useId();
+    const ref = useRef<HTMLDivElement>(null);
     const [lit, setLit] = useState(false);
+    const pulsing = useIdlePulse(ref);
 
     useEffect(() => {
         const timer = window.setTimeout(() => setLit(true), 250);
@@ -87,6 +92,8 @@ export function SignalArtwork({ className }: { className?: string }) {
 
     return (
         <div
+            ref={ref}
+            data-pulse={pulsing || undefined}
             style={{ '--artwork-grain': `url(#${id}-grain)`, '--artwork-grain-dark': `url(#${id}-grain-dark)` } as CSSProperties}
             className={cn('group/artwork absolute inset-0 overflow-hidden bg-(--artwork-bg)', className)}
         >
@@ -107,7 +114,7 @@ export function SignalArtwork({ className }: { className?: string }) {
                         <g
                             key={block.key}
                             style={delay}
-                            className="transition-transform duration-500 ease-out group-hover/artwork:-translate-y-1.5 motion-reduce:transition-none"
+                            className="transition-transform duration-500 ease-out group-hover/artwork:-translate-y-1.5 group-data-pulse/artwork:-translate-y-1.5 motion-reduce:transition-none"
                         >
                             <g className="[filter:var(--artwork-grain)] dark:[filter:var(--artwork-grain-dark)]">
                                 <polygon points={block.left} fill={FACES.left} />
@@ -140,4 +147,53 @@ export function SignalArtwork({ className }: { className?: string }) {
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-(--artwork-bg) via-transparent to-transparent" />
         </div>
     );
+}
+
+/**
+ * Whether the blocks should lift now for the idle pulse: briefly, every `PULSE.everyMs`, unless the
+ * artwork (or the card it sits in) is hovered or was within `PULSE.afterHoverMs`, the tab is hidden,
+ * or the user prefers reduced motion. The lift reuses the hover's ripple, so it rolls across the
+ * blocks and settles back the same way.
+ */
+function useIdlePulse(ref: React.RefObject<HTMLDivElement | null>) {
+    const [pulsing, setPulsing] = useState(false);
+
+    useEffect(() => {
+        const area = ref.current?.parentElement;
+        if (!area || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+        let lastHover = 0;
+        let hovering = false;
+        let release: number | undefined;
+        const enter = () => {
+            hovering = true;
+        };
+        const leave = () => {
+            hovering = false;
+            lastHover = Date.now();
+        };
+        area.addEventListener('pointerenter', enter);
+        area.addEventListener('pointerleave', leave);
+
+        const pulse = () => {
+            if (hovering || document.hidden || Date.now() - lastHover < PULSE.afterHoverMs) return;
+            setPulsing(true);
+            release = window.setTimeout(() => setPulsing(false), PULSE.holdMs);
+        };
+        let interval: number | undefined;
+        const first = window.setTimeout(() => {
+            pulse();
+            interval = window.setInterval(pulse, PULSE.everyMs);
+        }, PULSE.firstMs);
+
+        return () => {
+            area.removeEventListener('pointerenter', enter);
+            area.removeEventListener('pointerleave', leave);
+            window.clearTimeout(first);
+            window.clearInterval(interval);
+            window.clearTimeout(release);
+        };
+    }, [ref]);
+
+    return pulsing;
 }
