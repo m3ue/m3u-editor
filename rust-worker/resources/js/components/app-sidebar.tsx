@@ -4,14 +4,7 @@ import { useState } from 'react';
 
 import { CommandMenu } from '@/components/command-menu';
 import { NavLink } from '@/components/nav-link';
-import {
-    isActive,
-    isCurrent,
-    type NavItem,
-    type NavPage,
-    type NavSection,
-    visibleNavigation,
-} from '@/components/navigation';
+import { isActive, isCurrent, type NavItem, type NavPage, type NavSection, visibleNavigation } from '@/components/navigation';
 import { UserMenu } from '@/components/user-menu';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -69,15 +62,13 @@ export function AppSidebar() {
                         >
                             <Search />
                             <span>{__('Search')}</span>
-                            <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">
-                                {isMac ? '⌘K' : 'Ctrl K'}
-                            </Kbd>
+                            <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">{isMac ? '⌘K' : 'Ctrl K'}</Kbd>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
                 </SidebarMenu>
             </SidebarHeader>
             <SidebarContent>
-                {visibleNavigation(props.user?.is_admin ?? false, props.auto_login).map((section) => (
+                {visibleNavigation(props.user?.is_admin ?? false, props.auto_login, props.nav_layout).map((section) => (
                     <NavSectionGroup key={section.title ?? ''} section={section} url={url} />
                 ))}
             </SidebarContent>
@@ -168,10 +159,7 @@ function NavSectionFlyout({ section, icon: Icon, url }: { section: NavSection; i
                 <SidebarMenuItem>
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                            <SidebarMenuButton
-                                isActive={section.items.some((item) => isActive(url, item))}
-                                tooltip={title}
-                            >
+                            <SidebarMenuButton isActive={section.items.some((item) => isActive(url, item))} tooltip={title}>
                                 <Icon />
                                 <span>{title}</span>
                             </SidebarMenuButton>
@@ -182,9 +170,7 @@ function NavSectionFlyout({ section, icon: Icon, url }: { section: NavSection; i
                             {section.items.map((item) =>
                                 item.tabs ? (
                                     <DropdownMenuSub key={item.href}>
-                                        <DropdownMenuSubTrigger
-                                            className={isActive(url, item) ? 'bg-accent' : undefined}
-                                        >
+                                        <DropdownMenuSubTrigger className={isActive(url, item) ? 'bg-accent' : undefined}>
                                             <item.icon />
                                             {__(item.title)}
                                         </DropdownMenuSubTrigger>

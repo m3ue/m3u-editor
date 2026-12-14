@@ -9,6 +9,7 @@ mod cache;
 mod copilot;
 mod general;
 mod integrations;
+pub(crate) mod navigation;
 mod proxy;
 mod smtp;
 mod sync;
@@ -31,6 +32,9 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/settings/general", general::show);
     route.put("/settings/general", general::update);
     route.post("/settings/general/test-websocket", general::test_websocket);
+    route.get("/settings/navigation", navigation::show);
+    route.put("/settings/navigation", navigation::update);
+    route.post("/settings/navigation/reset", navigation::reset);
     route.get("/settings/cache", cache::show);
     route.put("/settings/cache", cache::update);
     route.get("/settings/integrations", integrations::show);

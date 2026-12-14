@@ -3,15 +3,7 @@ import { UserRound } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { accountPages, type NavPage, visibleNavigation } from '@/components/navigation';
-import {
-    Command,
-    CommandDialog,
-    CommandEmpty,
-    CommandGroup,
-    CommandInput,
-    CommandItem,
-    CommandList,
-} from '@/components/ui/command';
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { __ } from '@/lib/i18n';
 
 function visit(page: NavPage) {
@@ -20,7 +12,7 @@ function visit(page: NavPage) {
 
 /** Jump to any page by name (Cmd+K or Ctrl+K), tabs included. */
 export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-    const { user, auto_login } = usePage().props;
+    const { user, auto_login, nav_layout } = usePage().props;
     const isAdmin = user?.is_admin ?? false;
 
     useEffect(() => {
@@ -45,14 +37,11 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                 <CommandInput placeholder={__('Go to a page')} />
                 <CommandList>
                     <CommandEmpty>{__('No pages found.')}</CommandEmpty>
-                    {visibleNavigation(isAdmin, auto_login).map((section) => (
+                    {visibleNavigation(isAdmin, auto_login, nav_layout, true).map((section) => (
                         <CommandGroup key={section.title ?? ''} heading={section.title && __(section.title)}>
                             {section.items.flatMap((item) =>
                                 (item.tabs ?? [item]).map((page) => {
-                                    const label =
-                                        item.tabs && page.title !== item.title
-                                            ? `${__(item.title)} / ${__(page.title)}`
-                                            : __(page.title);
+                                    const label = item.tabs && page.title !== item.title ? `${__(item.title)} / ${__(page.title)}` : __(page.title);
                                     return (
                                         <CommandItem key={page.href} value={label} onSelect={() => go(page)}>
                                             <item.icon />

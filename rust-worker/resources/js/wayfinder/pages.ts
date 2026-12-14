@@ -638,6 +638,16 @@ output_media_info: JsonValue | null, clients: Array<MonitorClient>, has_failover
 failover_channel: string | null, epg: NowNext | null, broadcast: boolean, is_dvr: boolean, };
 
 /**
+ * `admin_nav_layout`: the sections' order, then each section's entries'.
+ */
+export type NavLayout = { groups: NavOrder, items: { [key in string]: NavOrder }, };
+
+/**
+ * The order of a list of keys, and those hidden.
+ */
+export type NavOrder = { order: Array<string>, hidden: Array<string>, };
+
+/**
  * The programme on now and the one after it.
  */
 export type NowNext = { title: string, description: string | null, 
@@ -1622,6 +1632,15 @@ export type SettingsEdit = {
     hidden_pages: Array<string>;
 };
 
+/** The props of the page `settings/Navigation`. */
+export type SettingsNavigation = {
+    title: string;
+    page: string;
+    layout: NavLayout | null;
+    header_actions: Array<Action>;
+    hidden_pages: Array<string>;
+};
+
 /** A source's form page. */
 export type SourcesEdit = {
     title: string;
@@ -1754,6 +1773,8 @@ export type SharedData = {
     must_change_password: boolean;
     /** The header shows the queue indicator: to admins, while General's "Show queue indicator" is on. */
     queue_indicator: boolean;
+    /** The sidebar's order and visibility (Settings > Navigation), `null` for the default. */
+    nav_layout: NavLayout | null;
 };
 
 /** Each page's props, by the page's component. */
@@ -1846,6 +1867,7 @@ export type PagePropsByComponent = {
     'series/Edit': SeriesEdit;
     'series/Index': SeriesIndex;
     'settings/Edit': SettingsEdit;
+    'settings/Navigation': SettingsNavigation;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;

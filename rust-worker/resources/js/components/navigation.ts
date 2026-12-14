@@ -55,6 +55,8 @@ import {
     Wrench,
 } from 'lucide-react';
 
+import { type NavLayout } from '@/wayfinder/pages';
+
 /** A page. `ported` pages are built; the rest show that they aren't available yet. */
 export type NavPage = {
     /** The label, also the translation key. */
@@ -322,7 +324,7 @@ export const navigation: NavSection[] = [
 /** The Settings pages (the old panel's Settings cluster), in its order. */
 export const settingsPages: (NavPage & { slug: string })[] = [
     { slug: 'general', title: 'General', href: '/settings/general', ported: true },
-    { slug: 'navigation', title: 'Navigation', href: '/settings/navigation' },
+    { slug: 'navigation', title: 'Navigation', href: '/settings/navigation', ported: true },
     { slug: 'proxy', title: 'Proxy', href: '/settings/proxy', ported: true },
     { slug: 'tv-app', title: 'TV App', href: '/settings/tv-app', ported: true },
     { slug: 'sync', title: 'Sync Options', href: '/settings/sync', ported: true },
@@ -352,16 +354,52 @@ export function isActive(url: string, item: NavItem): boolean {
     return [item, ...(item.tabs ?? [])].some((page) => isCurrent(url, page.href));
 }
 
+/** A section's key in the stored layout: its title's slug (the untitled top section stays put). */
+export function sectionKey(section: NavSection): string {
+    return (section.title ?? '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+}
+
+/** `list` in the stored `order`, the keys it doesn't name after, in their default order. */
+function ordered<T>(list: T[], order: string[] | undefined, key: (entry: T) => string): T[] {
+    const at = (entry: T) => {
+        const index = order?.indexOf(key(entry)) ?? -1;
+        return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+    };
+    return list
+        .map((entry, index) => ({ entry, index }))
+        .sort((a, b) => at(a.entry) - at(b.entry) || a.index - b.index)
+        .map(({ entry }) => entry);
+}
+
+/**
+ * The sidebar in Settings > Navigation's order (`admin_nav_layout`), the untitled top section
+ * first. With `withHidden` the hidden sections and entries stay in, for the page that edits them
+ * and for search, which reaches every page.
+ */
+export function arrangedNavigation(layout: NavLayout | null | undefined, withHidden = false): NavSection[] {
+    const [top, ...rest] = navigation;
+    const sections = ordered(rest, layout?.groups.order, sectionKey).filter(
+        (section) => withHidden || !layout?.groups.hidden.includes(sectionKey(section)),
+    );
+    return [top, ...sections].map((section) => {
+        const items = layout?.items[sectionKey(section)];
+        return {
+            ...section,
+            items: ordered(section.items, items?.order, (item) => item.href).filter((item) => withHidden || !items?.hidden.includes(item.href)),
+        };
+    });
+}
+
 /** The sections and entries a user sees. */
-export function visibleNavigation(isAdmin: boolean, autoLogin: boolean): NavSection[] {
-    return navigation
+export function visibleNavigation(isAdmin: boolean, autoLogin: boolean, layout?: NavLayout | null, withHidden = false): NavSection[] {
+    return arrangedNavigation(layout, withHidden)
         .map((section) => ({
             ...section,
             items: section.items.filter(
-                (item) =>
-                    (isAdmin || !item.adminOnly) &&
-                    !(isAdmin && item.nonAdminOnly) &&
-                    !(autoLogin && item.hiddenWithAutoLogin),
+                (item) => (isAdmin || !item.adminOnly) && !(isAdmin && item.nonAdminOnly) && !(autoLogin && item.hiddenWithAutoLogin),
             ),
         }))
         .filter((section) => section.items.length > 0);

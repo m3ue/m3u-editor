@@ -874,3 +874,59 @@ async fn admins_edit_the_alert_settings(app: Application) -> laravel::Result<()>
         .flash("toast.message", "SMTP Not Configured");
     Ok(())
 }
+
+#[laravel::test]
+async fn admins_arrange_the_sidebar_for_everyone(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let member = user("member@example.com", false).await?;
+
+    app.get("/settings/navigation")
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.get("/settings/navigation")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Navigation")
+        .equals("layout", Value::Null)
+        .equals("nav_layout", Value::Null);
+
+    let layout = json!({
+        "groups": {"order": ["library", "providers"], "hidden": ["streaming"]},
+        "items": {"library": {"order": ["/series", "/channels"], "hidden": ["/sports-games"]}},
+    });
+    app.put("/settings/navigation")
+        .acting_as(&admin)
+        .json(json!({"groups": "library", "items": []}))
+        .await
+        .assert_invalid(&["groups"]);
+    app.put("/settings/navigation")
+        .acting_as(&admin)
+        .json(layout.clone())
+        .await
+        .assert_redirect();
+    assert_eq!(stored("admin_nav_layout").await?, Some(layout.clone()));
+    assert_eq!(stored("admin_nav_active_preset").await?, Some(json!("custom")));
+
+    // Every page shares it, members' too
+    app.get("/")
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .equals("nav_layout.groups.hidden", json!(["streaming"]))
+        .equals("nav_layout.items.library.order", json!(["/series", "/channels"]));
+
+    app.post("/settings/navigation/reset")
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.post("/settings/navigation/reset")
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    assert_eq!(stored("admin_nav_layout").await?, Some(Value::Null));
+    assert_eq!(stored("admin_nav_active_preset").await?, Some(json!("default")));
+    Ok(())
+}

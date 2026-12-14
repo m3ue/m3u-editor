@@ -113,6 +113,8 @@ pub struct Shared {
     must_change_password: bool,
     /// The header shows the queue indicator: to admins, while General's "Show queue indicator" is on.
     queue_indicator: bool,
+    /// The sidebar's order and visibility (Settings > Navigation), `null` for the default.
+    nav_layout: Option<settings::navigation::NavLayout>,
 }
 
 pub struct HandleInertiaRequests;
@@ -120,6 +122,10 @@ pub struct HandleInertiaRequests;
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;
+        let settings = match &user {
+            Some(_) => Some(crate::support::settings::GeneralSettings::load().await?),
+            None => None,
+        };
         let locale = user
             .as_ref()
             .and_then(|user| user.locale.clone())
@@ -141,12 +147,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             must_change_password: user
                 .as_ref()
                 .is_some_and(|user| user.must_change_password && account::auth::manages_password(user)),
-            queue_indicator: match &user {
-                Some(user) if user.is_admin => crate::support::settings::GeneralSettings::load()
-                    .await?
-                    .bool("show_queue_indicator", true),
+            queue_indicator: match (&user, &settings) {
+                (Some(user), Some(settings)) if user.is_admin => settings.bool("show_queue_indicator", true),
                 _ => false,
             },
+            nav_layout: settings.as_ref().and_then(settings::navigation::NavLayout::stored),
         }
         .into_props())
     }
