@@ -1,6 +1,22 @@
 #!/usr/bin/env bash
+#
+# Builds and starts one of the compose files.
+#   ./rebuild.sh [--no-cache] [choice]
+# The build reuses Docker's cache unless --no-cache is passed: changed files rebuild their own
+# layers, and the m3u-proxy clone is pinned to its branch's current commit, so it's fetched again
+# whenever the proxy changes.
 
 set -euo pipefail
+
+NO_CACHE=false
+ARGS=()
+for arg in "$@"; do
+	case "$arg" in
+		--no-cache) NO_CACHE=true ;;
+		*) ARGS+=("$arg") ;;
+	esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
 
 ENV_FILE=".env.docker"
 
@@ -88,8 +104,22 @@ choose_from_arg_or_prompt() {
 
 run_compose() {
 	local file="$1"
-	echo "Building ${file} (no-cache) and starting..."
-	docker compose --env-file "$ENV_FILE" -f "$file" build --no-cache --build-arg GIT_BRANCH=local --build-arg GIT_COMMIT=local --build-arg GIT_TAG=local
+	local build_args=(--build-arg GIT_BRANCH=local --build-arg GIT_COMMIT=local --build-arg GIT_TAG=local)
+	if [ "$NO_CACHE" = true ]; then
+		echo "Building ${file} (no-cache) and starting..."
+		build_args+=(--no-cache)
+	else
+		echo "Building ${file} and starting..."
+		# Pin the proxy to master's tip, so a new proxy commit busts its cached clone
+		local proxy_commit
+		proxy_commit=$(git ls-remote https://github.com/m3ue/m3u-proxy.git refs/heads/master 2>/dev/null | cut -f1 || true)
+		if [ -n "$proxy_commit" ]; then
+			build_args+=(--build-arg "M3U_PROXY_COMMIT=${proxy_commit}")
+		else
+			echo "-- Couldn't read m3u-proxy's latest commit; its cached clone may be stale (use --no-cache)" >&2
+		fi
+	fi
+	docker compose --env-file "$ENV_FILE" -f "$file" build "${build_args[@]}"
 	docker compose --env-file "$ENV_FILE" -f "$file" up --remove-orphans
 }
 
