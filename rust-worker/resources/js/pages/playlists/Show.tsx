@@ -25,16 +25,16 @@ function CopyField({ label, value, secret = false }: { label: string; value: str
     );
 }
 
-/** A playlist's view page (Sources, Merged and Custom Playlists): its counts, links, Xtream API login and guide. */
+/** A playlist's view page (Sources, Merged and Custom Playlists, and Aliases, which have no counts): its counts, links, Xtream API login and guide. */
 export default function Show({ title, actions, stats, links, xtream, viewer }: PageProps<'playlists/Show'>) {
     return (
         <>
             <Head title={title} />
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <div className="grid gap-4 p-4">
-                <Tabs defaultValue="details">
+                <Tabs defaultValue={stats.length > 0 ? 'details' : 'links'}>
                     <TabsList className="self-center">
-                        <TabsTrigger value="details">{__('Details')}</TabsTrigger>
+                        {stats.length > 0 && <TabsTrigger value="details">{__('Details')}</TabsTrigger>}
                         <TabsTrigger value="links">{__('Links')}</TabsTrigger>
                         {xtream && <TabsTrigger value="xtream">{__('Xtream API')}</TabsTrigger>}
                     </TabsList>

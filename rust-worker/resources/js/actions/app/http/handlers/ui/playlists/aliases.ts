@@ -51,4 +51,12 @@ export const link = $action<{ record: $Value; kind: $Value } | [record: $Value, 
     segments: ['aliases', ['', { name: 'record' }], 'links', ['', { name: 'kind' }]],
 });
 
-export default { destroy, destroySelected, duplicate, flags, index, link };
+/** `GET|HEAD /aliases/{record}`: `app::http::handlers::ui::playlists::aliases::show` */
+export const show = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::playlists::aliases::show',
+    methods: ['get', 'head'],
+    uri: '/aliases/{record}',
+    segments: ['aliases', ['', { name: 'record' }]],
+});
+
+export default { destroy, destroySelected, duplicate, flags, index, link, show };

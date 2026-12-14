@@ -174,6 +174,13 @@ export type Condition = { field: string, value: JsonValue, };
 export type Confirm = { title: string, description: string | null, submit_label: string, };
 
 /**
+ * A dialog that makes a new option for a select (Filament's `createOptionForm()` and
+ * `createOptionUsing()`): its `fields`, with the form's `sends` fields, are posted as JSON to
+ * `url`, which answers with a `CreatedOption`, and the select picks the new option.
+ */
+export type CreateOption = { url: string, title: string, sends: Array<string>, fields: Array<Field>, };
+
+/**
  * A credit (`getPersonCombinedCredits()`), with its page in the playlist when it has one.
  */
 export type Credit = { tmdb_id: number, title: string, media_type: string, character: string | null, year: string | null, poster_url: string | null, url: string | null, };
@@ -341,7 +348,11 @@ regex_tester: RegexTester | null,
 /**
  * A button beside a text input that copies its value (the `copy-to-clipboard` hint).
  */
-copyable: boolean, };
+copyable: boolean, 
+/**
+ * A "Create" button beside a select's label (Filament's `createOptionForm()`).
+ */
+create_option: CreateOption | null, };
 
 /**
  * A button beside a field (or on each item of a list) that posts some of the form's values

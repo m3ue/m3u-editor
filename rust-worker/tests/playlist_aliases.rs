@@ -397,3 +397,58 @@ async fn a_merged_alias_stores_its_picks_per_source(app: Application) -> laravel
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn an_alias_has_a_view_page_and_makes_bouquets_from_its_select(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let mine = playlist(&alice, "Mine", None).await?;
+    let id = alias(&alice, mine, json!({})).await?;
+
+    app.get(format!("/aliases/{id}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("playlists/Show")
+        .equals("title", "Alias")
+        .has_count("stats", 0)
+        .equals("actions.0.url", format!("/aliases/{id}/edit"));
+    app.get(format!("/aliases/{id}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    // The bouquets select offers to create one, on the alias's target
+    app.get(format!("/aliases/{id}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok();
+    app.post(format!("/aliases/{id}/bouquets"))
+        .acting_as(&alice)
+        .json(json!({"name": ""}))
+        .await
+        .assert_unprocessable();
+    app.post(format!("/aliases/{id}/bouquets"))
+        .acting_as(&bob)
+        .json(json!({"name": "Theirs"}))
+        .await
+        .assert_not_found();
+    let response = app
+        .post(format!("/aliases/{id}/bouquets"))
+        .acting_as(&alice)
+        .json(json!({"name": "Kids", "description": " "}))
+        .await;
+    let kids = || db::table("bouquets").filter(col("name").eq("Kids") & col("user_id").eq(alice.id));
+    let bouquet: i64 = kids().value("id").await?.expect("the bouquet");
+    let target: Option<i64> = kids().value("playlist_id").await?;
+    let no_description = kids().filter(col("description").is_null()).exists().await?;
+    response
+        .assert_ok()
+        .assert_json_path("option.value", bouquet.to_string())
+        .assert_json_path("option.label", "Kids")
+        .assert_json_path("title", "Bouquet created");
+    assert_eq!(target, Some(mine));
+    assert!(no_description);
+    Ok(())
+}

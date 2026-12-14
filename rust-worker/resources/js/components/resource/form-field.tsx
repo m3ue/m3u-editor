@@ -31,6 +31,7 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Choice, type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
 
+import { CreateOptionButton } from './create-option';
 import { CronHelper } from './cron-helper';
 import { FieldActionButton } from './field-action-button';
 import { icons } from './icons';
@@ -238,6 +239,11 @@ function generateUrlSafePassword(length = 10): string {
     return chars.join('');
 }
 
+/** The options, then those made since the page loaded that it doesn't have yet. */
+function withCreated(options: Choice[], created: Choice[]): Choice[] {
+    return created.length === 0 ? options : [...options, ...created.filter((option) => !options.some((known) => known.value === option.value))];
+}
+
 /** One field of an action's form, as `resource::Field` describes it. */
 export function FormField({
     field,
@@ -266,6 +272,8 @@ export function FormField({
     const [revealed, setRevealed] = useState(false);
     const id = `field-${field.name}`;
     const remoteOptions = useRemoteOptions(field, context ?? {});
+    /** Options made with its "Create" button, until the page reloads with them. */
+    const [created, setCreated] = useState<Choice[]>([]);
     // The first label (and placeholder) whose field holds its value, else the field's own
     const label = __(variantFor(field.label_variants, context ?? {})?.label ?? field.label);
     const placeholderText = variantFor(field.placeholder_variants, context ?? {})?.label ?? field.placeholder;
@@ -335,8 +343,18 @@ export function FormField({
         );
     const inlineTester = field.input.type === 'text' && testerPanel(true);
     const labelTester = field.input.type !== 'text' && testerPanel(false);
+    const creator = field.create_option && (
+        <CreateOptionButton
+            create={field.create_option}
+            context={context ?? {}}
+            onCreated={(option) => {
+                setCreated((current) => [...current, option]);
+                onChange([...(Array.isArray(value) ? (value as string[]) : []), option.value]);
+            }}
+        />
+    );
     const labelRow =
-        hint || info || note || helper || clear || link || labelTester ? (
+        hint || info || note || helper || clear || link || labelTester || creator ? (
             <div className="flex items-center justify-between gap-2">
                 <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="flex items-center gap-1">
@@ -344,6 +362,7 @@ export function FormField({
                     {info}
                     {hint}
                     {link}
+                    {creator}
                     {clear}
                     {helper}
                     {labelTester}
@@ -475,7 +494,7 @@ export function FormField({
                 {labelRow}
                 <MultiSelect
                     id={id}
-                    options={remoteOptions ?? optionsFor(field, field.input.options, context ?? {})}
+                    options={withCreated(remoteOptions ?? optionsFor(field, field.input.options, context ?? {}), created)}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     reorderable={field.input.reorderable}

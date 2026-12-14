@@ -943,6 +943,45 @@ pub struct Field {
     pub regex_tester: Option<RegexTester>,
     /// A button beside a text input that copies its value (the `copy-to-clipboard` hint).
     pub copyable: bool,
+    /// A "Create" button beside a select's label (Filament's `createOptionForm()`).
+    pub create_option: Option<CreateOption>,
+}
+
+/// A dialog that makes a new option for a select (Filament's `createOptionForm()` and
+/// `createOptionUsing()`): its `fields`, with the form's `sends` fields, are posted as JSON to
+/// `url`, which answers with a `CreatedOption`, and the select picks the new option.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct CreateOption {
+    pub url: String,
+    pub title: String,
+    pub sends: Vec<String>,
+    pub fields: Vec<Field>,
+}
+
+/// What a `CreateOption`'s route answers: the new option, and the toast that says so.
+#[derive(Clone, Debug, Serialize)]
+pub struct CreatedOption {
+    pub option: Choice,
+    pub title: String,
+    pub description: Option<String>,
+}
+
+impl CreateOption {
+    pub fn new(title: &str, url: impl Into<String>, fields: Vec<Field>) -> Self {
+        Self {
+            url: url.into(),
+            title: title.to_owned(),
+            sends: Vec::new(),
+            fields,
+        }
+    }
+
+    /// The form's fields it sends with its own.
+    pub fn sends(mut self, fields: &[&str]) -> Self {
+        self.sends = fields.iter().map(|field| (*field).to_owned()).collect();
+        self
+    }
 }
 
 /// A stats widget's card (Filament's `StatsOverviewWidget\Stat`): its value, with a line of
@@ -1655,7 +1694,14 @@ impl Field {
             actions: Vec::new(),
             regex_tester: None,
             copyable: false,
+            create_option: None,
         }
+    }
+
+    /// A "Create" button beside the select's label that makes a new option in a dialog.
+    pub fn create_option(mut self, create: CreateOption) -> Self {
+        self.create_option = Some(create);
+        self
     }
 
     /// A button beside the text input that copies its value.

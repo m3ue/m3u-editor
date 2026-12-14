@@ -38,6 +38,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/aliases/create", form::create);
     route.post("/aliases", form::store);
     route.post("/aliases/provider-urls", form::provider_urls);
+    route.get("/aliases/{record}", show);
     route.get("/aliases/{record}/edit", form::edit);
     route.put("/aliases/{record}", form::update);
     route.delete("/aliases/{record}", destroy);
@@ -46,6 +47,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/aliases/{record}/test-xtream", form::test_xtream);
     route.get("/aliases/{record}/links/{kind}", link);
     route.post("/aliases/{record}/filter/{kind}", filter::picker_rows);
+    route.post("/aliases/{record}/bouquets", filter::create_bouquet);
 }
 
 /// A `playlist_aliases` row: the columns the pages read and save.
@@ -88,6 +90,17 @@ pub(super) struct AliasRow {
     pub xtream_status: Option<Value>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+}
+
+/// The alias's view page (the panel's View slide-over): its links, Xtream API login and guide.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<laravel::inertia::Page> {
+    let alias = find(&user, id).await?;
+    let actions = vec![Action::visit("edit", "Edit", format!("/aliases/{id}/edit")).icon(Icon::Pencil)];
+    super::view::render(OutputKind::Alias, id, alias.name, Vec::new(), actions, &request).await
 }
 
 /// The user's alias, else a 404.
@@ -367,6 +380,9 @@ pub async fn index(
             )
             .icon(Icon::Ellipsis)
             .icon_only(),
+            Action::visit("view", "View", "/aliases/{key}")
+                .icon(Icon::Eye)
+                .icon_only(),
             Action::visit("edit", "Edit", "/aliases/{key}/edit")
                 .icon(Icon::Pencil)
                 .icon_only(),

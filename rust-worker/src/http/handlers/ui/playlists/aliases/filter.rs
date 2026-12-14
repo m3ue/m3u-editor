@@ -17,8 +17,8 @@ use serde_json::{Map, Value, json};
 use super::super::sources::processing::{category_names, group_names, label_for};
 use super::AliasRow;
 use crate::http::handlers::ui::resource::{
-    Choice, Field, FormSection, FormTab, Icon, Picked, TableSelectColumn, TableSelectPage, TableSelectQuery,
-    TableSelectRow, Tone,
+    Choice, CreateOption, CreatedOption, Field, FormSection, FormTab, Icon, Picked, TableSelectColumn, TableSelectPage,
+    TableSelectQuery, TableSelectRow, Tone,
 };
 use crate::models::User;
 use crate::playlist::output::channels::{CHANNEL_MORPH, SERIES_MORPH};
@@ -669,6 +669,14 @@ pub(super) async fn tab(alias: &AliasRow, user: &User) -> laravel::Result<Option
         Field::multi_select("bouquets", "Assigned bouquets", bouquet_choices(user, &source).await?)
             .clearable("Are you sure you want to remove all assigned bouquets? Changes are saved when you save the alias.")
             .reorderable()
+            .create_option(CreateOption::new(
+                "Create bouquet",
+                format!("/aliases/{}/bouquets", alias.id),
+                vec![
+                    Field::text("name", "Name").required(),
+                    Field::textarea("description", "Description"),
+                ],
+            ))
             .column_span_full()
             .help("Channels are allowed if their group is in ANY assigned allow bouquet OR in the manual selections below. Groups in a block bouquet are always hidden, even when something else allows them."),
     ];
@@ -1037,4 +1045,43 @@ pub(super) async fn sync_bouquets(alias_id: i64, ids: &[i64]) -> laravel::Result
         crate::playlist::output::epg::bulk_delete_cache_files(&[(super::TABLE, &[alias_id])]).await?;
     }
     Ok(())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewBouquet {
+    #[validate(required, max_length(255), label = "Name")]
+    name: String,
+    description: Option<String>,
+}
+
+/// A bouquet made from the bouquets select (`createOptionUsing()`), on the alias's target, as
+/// the select's new option.
+pub async fn create_bouquet(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<NewBouquet>,
+) -> laravel::Result<Json<CreatedOption>> {
+    let alias = super::find(&user, id).await?;
+    let source = Source::of(&alias, user.id).await?.or_abort(404)?;
+    let (column, target) = source.bouquet_target();
+    let now = crate::http::handlers::ui::resource::list::fresh_timestamp().await?;
+    let description = input.description.filter(|description| !description.trim().is_empty());
+    let bouquet: i64 = db::table("bouquets")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", user.id)
+                .set(column, target)
+                .set("name", input.name.as_str())
+                .set("description", description)
+                .set("created_at", now)
+                .set("updated_at", now),
+            "id",
+        )
+        .await?;
+    Ok(Json(CreatedOption {
+        option: Choice::new(&bouquet.to_string(), &input.name),
+        title: lang::get("Bouquet created"),
+        description: Some(lang::get("Select its groups under Playlist Bouquets.")),
+    }))
 }

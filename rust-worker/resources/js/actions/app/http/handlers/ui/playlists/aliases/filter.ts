@@ -3,6 +3,14 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../../../wayfinder';
 
+/** `POST /aliases/{record}/bouquets`: `app::http::handlers::ui::playlists::aliases::filter::create_bouquet` */
+export const createBouquet = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::playlists::aliases::filter::create_bouquet',
+    methods: ['post'],
+    uri: '/aliases/{record}/bouquets',
+    segments: ['aliases', ['', { name: 'record' }], 'bouquets'],
+});
+
 /** `POST /aliases/{record}/filter/{kind}`: `app::http::handlers::ui::playlists::aliases::filter::picker_rows` */
 export const pickerRows = $action<{ record: $Value; kind: $Value } | [record: $Value, kind: $Value], ['post']>({
     handler: 'app::http::handlers::ui::playlists::aliases::filter::picker_rows',
@@ -11,4 +19,4 @@ export const pickerRows = $action<{ record: $Value; kind: $Value } | [record: $V
     segments: ['aliases', ['', { name: 'record' }], 'filter', ['', { name: 'kind' }]],
 });
 
-export default { pickerRows };
+export default { createBouquet, pickerRows };
