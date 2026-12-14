@@ -9,10 +9,8 @@ Dockerfile*
 .github
 
 # Build artifacts & dependencies (will be built inside container)
-vendor
 node_modules
 .npm
-.composer
 
 # Storage directories with user data
 storage/app/private/*
@@ -30,13 +28,10 @@ db-dumps/
 database/*.sqlite*
 
 # Testing
-tests/
-stubs/blueprint/
-.phpunit*
-phpunit.xml
-Pest.php
+rust-worker/tests/
+rust-worker/parity/
 
-# Scripts (keep artisan, exclude build scripts)
+# Scripts (exclude build scripts)
 *.sh
 rebuild.sh
 refresh.sh
@@ -74,10 +69,6 @@ Thumbs.db
 
 # Logs
 *.log
-
-# Build outputs (already built by multi-stage)
-public/build/*
-public/hot
 
 # Rust worker build output (built inside the image)
 rust-worker/target

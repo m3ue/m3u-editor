@@ -7,7 +7,9 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-EDITOR=$(cd "$HERE/../.." && pwd)
+# The PHP app was removed from this checkout: compare and record need one that still has it
+# (a worktree of the commit before its removal), named by PARITY_PHP_EDITOR.
+EDITOR=${PARITY_PHP_EDITOR:-$(cd "$HERE/../.." && pwd)}
 LIB=$HERE/lib
 API_TESTER=${API_TESTER:-$(cd "$EDITOR/.." && pwd)/m3u-api-tester}
 PORT=${PARITY_PORT:-18780}

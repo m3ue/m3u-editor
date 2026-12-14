@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/Fixtures/epg-cache-parity")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/Fixtures/epg-cache-parity")
 }
 
 /// Builds a fixture's cache into a fresh directory; returns the stats, channels.json and rows.

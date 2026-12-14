@@ -15,7 +15,7 @@ use serde_json::Value;
 
 #[test]
 fn populates_dvr_programmes_like_the_php_import() {
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/Fixtures/epg-dvr-parity");
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/Fixtures/epg-dvr-parity");
     let expected: Value = serde_json::from_reader(File::open(fixtures.join("expected.json")).unwrap()).unwrap();
     let timezone = TimeZone::get(expected["timezone"].as_str().unwrap()).unwrap();
     let now: Timestamp = expected["now"].as_str().unwrap().parse().unwrap();

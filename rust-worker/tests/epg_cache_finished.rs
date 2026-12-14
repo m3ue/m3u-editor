@@ -92,7 +92,7 @@ fn build(fixture: &Fixture, has_dvr: bool, notify: bool) -> GenerateEpgCache {
     GenerateEpgCache {
         epg_id: fixture.epg_id,
         uuid: fixture.uuid.clone(),
-        file: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/Fixtures/epg-cache-parity/guide.xml"),
+        file: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/Fixtures/epg-cache-parity/guide.xml"),
         cache_root: fixture.cache_root.clone(),
         timezone: "UTC".into(),
         progress_ceiling: if has_dvr { 60 } else { 99 },

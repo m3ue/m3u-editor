@@ -1,7 +1,0 @@
-created:
-    - database/factories/StreamProfileFactory.php
-    - database/migrations/2025_10_16_111539_create_stream_profiles_table.php
-    - app/Models/StreamProfile.php
-models:
-    ChannelFailover: { user_id: 'id foreign', channel_id: 'id foreign', channel_failover_id: 'id foreign:channels', sort: 'unsigned integer', metadata: jsonb }
-    StreamProfile: { user_id: 'id foreign', name: string, description: 'string nullable', args: 'jsonb nullable', sort: 'unsigned integer' }

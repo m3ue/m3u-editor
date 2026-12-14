@@ -12,7 +12,7 @@ use app::playlist::import::{ChannelRow, collision};
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/Fixtures/m3u-import-parity")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/Fixtures/m3u-import-parity")
 }
 
 fn number(cell: &Option<String>) -> Value {

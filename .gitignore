@@ -1,4 +1,3 @@
-/.phpunit.cache
 /node_modules
 /public/build
 /public/hot
@@ -6,19 +5,15 @@
 /public/m3u-tv
 /storage/*.key
 /storage/logs
-/storage/pail
 /vendor
-/docker/sail-mariadb
+/storage/pail
+.phpunit.result.cache
+.rr.yaml
 docker-config/
 .env
 .env.backup
 .env.docker
 .env.production
-.phpactor.json
-.phpunit.result.cache
-Homestead.json
-Homestead.yaml
-auth.json
 npm-debug.log
 yarn-error.log
 /.fleet
@@ -33,8 +28,6 @@ yarn-error.log
 *.m3u
 docker-compose.yml
 DockerfileDev
-.rr.yaml
-rr
 websockets.sh
 config/database
 config/logs
@@ -50,7 +43,6 @@ data/
 *ANALYSIS*.md
 *SUMMARY*.md
 *FIXES*.md
-app/context.md
 docs/provider-profiles-plan.md
 npm_output.log
 .github/agents

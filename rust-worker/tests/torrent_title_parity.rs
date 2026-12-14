@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn parses_names_like_the_php_parser() {
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/Fixtures/torrent-title-parity");
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/Fixtures/torrent-title-parity");
     let expected: Value = serde_json::from_reader(File::open(fixtures.join("expected.json")).unwrap()).unwrap();
     let year = expected["year"].as_i64().unwrap();
 

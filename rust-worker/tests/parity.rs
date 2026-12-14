@@ -10,7 +10,7 @@ use app::epg::xmltv;
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/Fixtures/epg-import-parity")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/Fixtures/epg-import-parity")
 }
 
 #[test]
