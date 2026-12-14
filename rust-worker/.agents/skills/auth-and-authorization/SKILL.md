@@ -14,7 +14,7 @@ Consult the installed framework docs (locate via `node .agents/skills/writing-la
 - Mark core auth page handlers with `#[laravel::auth::page(...)]` (e.g., `#[laravel::auth::page(login)]`) only for the pages your app uses so guest redirects, password resets, and email verification links resolve to the right routes.
 - Extract the signed-in user in handlers with `Authenticated(user): Authenticated<User>` (or `Auth<User>` and `auth.user().await?` when guests are allowed). Protect route groups with auth middleware—don't hand-roll session checks inside handlers.
 - Register one session guard for one `User` type. Represent roles (like admin) on `User` and check them in policies rather than adding extra guards.
-- Apply rate limiting to login, password reset, and verification endpoints.
+- Limit login attempts by login and IP with `auth.attempt(&form.email, &form.password).throttle(Limit::per_minute(5)).await?` using `laravel::rate_limit::Limit`. Laravel clears the count on success. Limit password reset and verification requests separately.
 
 ## Authorization & Policies
 
@@ -22,13 +22,11 @@ Consult the installed framework docs (locate via `node .agents/skills/writing-la
 - Define policies by applying `#[policy]` to an `impl PostPolicy` block on a unit struct, kept right beside the model in `src/models/post.rs` (ordered top-down as model, then policy, then factory, and re-exported from `src/models/mod.rs`).
 - Every function inside a `#[policy]` block is treated as an ability—put private helper functions in a separate `impl PostPolicy` block without `#[policy]`.
 - Return `bool` for standard checks or `Access` (`Access::allow()` / `Access::deny("...")`) when you need a custom denial message.
-- Check abilities with `user.authorize(PostPolicy::update, &post).await?` (passing the policy method directly so names and types are verified at compile time), or authorize directly on a `#[laravel::input]` struct via `ValidatesRequest::authorize`.
+- Check abilities with `user.authorize(PostPolicy::update, &post).await?` or put `#[validate(authorize(PostPolicy::update, route))]` on the form to authorize the bound `{post}`.
 
 ```rust
 // src/models/post.rs (alongside Post and PostFactory)
 use laravel::auth::policy;
-
-use crate::models::{Post, User};
 
 pub struct PostPolicy;
 

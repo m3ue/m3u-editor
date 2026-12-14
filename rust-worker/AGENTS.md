@@ -98,5 +98,6 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `queues-and-workflows`: queued jobs, events, listeners and scheduled tasks.
 - `testing-laravel-rust-apps`: feature tests, fakes, and testing jobs directly.
 - `upgrading-laravel-rust`: upgrading `laravel-rust` and applying the bundled `docs/upgrade.md`.
+- `inertia-frontend`: Inertia pages, shared props and the React frontend under `resources/js`.
 
-The skills come from the Laravel for Rust starter app (`laravel/rust`, branch `0.x`) and are kept as published so they can be refreshed from it. Its `inertia-frontend` skill isn't copied in yet; use the framework's `inertia.md` docs for the UI.
+The skills come from the Laravel for Rust starter app (`laravel/rust`, branch `0.x`) and are kept as published so they can be refreshed from it (copy `.agents/skills/` over whole). They follow the branch's head, so one may name an API newer than the installed `laravel-rust` (Cargo.lock): when it doesn't compile, the installed docs (`writing-laravel-rust-apps`' `docs-path.mjs`) are what this version has.
