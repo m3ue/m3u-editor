@@ -108,7 +108,7 @@ DB_PASSWORD=
 REDIS_SERVER_PORT=6379
 ```
 
-Each test gets its own copy of a database built from `app/database/schema/postgres-schema.sql`. Redis tests use database 15. The copies rebuild when the dump or a migration changes. If a rebuild fails with "out of shared memory", many copies dropped their tables at once: run the suite once with `-- --test-threads=2`, or raise PostgreSQL's `max_locks_per_transaction`.
+Each test gets its own copy of a database built from `app/database/schema/postgres-schema.sql`. Redis tests use database 15. The copies rebuild after every compile, many at once, which overflows PostgreSQL's default lock table ("out of shared memory", on every run until they rebuild). Raise the test server's `max_locks_per_transaction` once (`ALTER SYSTEM SET max_locks_per_transaction = 256;` as a superuser, then restart it), as CI does, or run tests with `-- --test-threads=4`.
 
 **Parity** (the old PHP app against Rust): `app/parity/parity.sh` runs a job on both sides on the same data and compares the results. Most suites' PHP side is a golden file now, so they run with `PARITY_MODE=check`, Rust only:
 

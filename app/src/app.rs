@@ -7,6 +7,8 @@ use laravel_rust_wayfinder::WayfinderServiceProvider;
 use crate::http::handlers::ui::HandleInertiaRequests;
 use crate::models::User;
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// The key Laravel Echo connects with: fixed, since the editor's compiled `echo.js` carries it
 /// (as `config/broadcasting.php` and `config/reverb.php` do on the PHP side).
 pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11db31029abd13b13538";
@@ -16,9 +18,11 @@ pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11
 /// SMTP settings.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        // The editor's schema, squashed from the PHP migrations. Schema changes since are Rust
-        // migrations, registered with `migrations!` once there is one (see AGENTS.md).
+        // The editor's schema, squashed from the PHP migrations, then the migrations since: the
+        // PHP ones after v0.14.0 ported for upgraded databases (under their PHP names, which the
+        // squashed schema already lists) and the Rust app's own
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_migrations(migrations())
         .with_config(|config, env| {
             for app in &mut config.reverb.apps {
                 app.key = REVERB_APP_KEY.into();
