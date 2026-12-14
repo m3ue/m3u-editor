@@ -23,13 +23,17 @@ async fn user(email: &str, is_admin: bool) -> laravel::Result<User> {
 
 async fn setting(name: &str, payload: Value, locked: bool) -> laravel::Result<()> {
     db::table("settings")
-        .insert(vec![
-            Values::new()
-                .set("group", "general")
-                .set("name", name)
-                .set("locked", locked)
-                .set("payload", payload),
-        ])
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", name)
+                    .set("locked", locked)
+                    .set("payload", payload),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
+        )
         .await?;
     Ok(())
 }
@@ -118,9 +122,9 @@ async fn admins_edit_the_general_settings(app: Application) -> laravel::Result<(
         Some(json!({"http_port": null, "https_port": 8443}))
     );
     assert_eq!(stored("allowed_urls").await?, Some(json!(["*.example.com*"])));
-    // A locked property keeps its value, and a field the form didn't send isn't written
+    // A locked property keeps its value, and a field the form didn't send keeps its default
     assert_eq!(stored("xtream_api_message").await?, Some(json!("locked message")));
-    assert_eq!(stored("show_breadcrumbs").await?, None);
+    assert_eq!(stored("show_breadcrumbs").await?, Some(json!(true)));
 
     // A custom format left empty saves the default
     app.put("/settings/general")
@@ -191,7 +195,8 @@ async fn admins_edit_the_proxy_settings(app: Application) -> laravel::Result<()>
         .assert_inertia()
         .component("settings/Edit")
         .equals("form.values.default_stream_profile_id", mine.to_string().as_str())
-        .equals("form.values.silence_threshold_db", -50.0)
+        // The editor's default, stored whole
+        .equals("form.values.silence_threshold_db", -50)
         .equals("form.values.proxy_normalization_encoder", "cpu")
         .equals("header_actions.0.name", "test_connection");
 
@@ -896,7 +901,8 @@ async fn admins_edit_the_alert_settings(app: Application) -> laravel::Result<()>
         .await
         .assert_inertia()
         .flash("toast.message", "Test Alert Sent");
-    // No SMTP server set up yet
+    // No SMTP server set up (the default is a placeholder host)
+    setting("smtp_host", json!(""), false).await?;
     let response = app
         .post("/settings/alerts/test-email")
         .acting_as(&admin)
@@ -929,7 +935,8 @@ async fn admins_arrange_the_sidebar_for_everyone(app: Application) -> laravel::R
         .component("settings/Navigation")
         .equals("layout", Value::Null)
         .equals("nav_layout", Value::Null)
-        .equals("content_width", "screen-2xl");
+        // The editor's default, which every install was given
+        .equals("content_width", "screen-xl");
 
     let layout = json!({
         "groups": {"order": ["library", "providers"], "hidden": ["streaming"]},

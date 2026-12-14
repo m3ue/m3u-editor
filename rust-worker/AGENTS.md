@@ -1,6 +1,6 @@
 # M3U Editor (Laravel for Rust)
 
-This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the schedule (`src/console/schedule.rs`, as tasks move from PHP's `routes/console.php`), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The PHP app one directory up owns the database migrations and settings; its old Filament panel (under `/prev`) is only a reference for porting, and the UI shows a "not available yet" page for the pages it doesn't have yet. Both apps share one database, one Redis, and the `storage/app/private` disk.
+This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the schedule (`src/console/schedule.rs`, as tasks move from PHP's `routes/console.php`), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The schema and its migrations are this app's (`m3ue-worker migrate`); the PHP app's old Filament panel (under `/prev`) is only a reference for porting, and the UI shows a "not available yet" page for the pages it doesn't have yet. Both apps share one database, one Redis, and the `storage/app/private` disk.
 
 This app is becoming the main application, and PHP is going away. Until then, ports are faithful: a Rust port matches the PHP code's output byte for byte, and the parity suite proves it.
 
@@ -21,13 +21,13 @@ This app is becoming the main application, and PHP is going away. Until then, po
 - `src/plugins/`: the plugin host. Plugins are JavaScript (`plugin.json` with `api_version` 2 and a `plugin.js` exporting `runAction` and `runHook`), checked by `manifest`, trusted by their files' hashes and run by `manager` in a queued job (`ExecutePluginInvocation`) on QuickJS (`runtime`, over `rquickjs`, with `prelude.js` building the plugin's `ctx`). `host` is all a plugin can reach: its run log, heartbeat and cancellation, HTTP (with `network_egress`), and the user's playlists and channels (with `db_read` and `db_write`, only listed columns). `crate::support::plugin_hooks::dispatch` queues the hooks.
 - `src/support/`: shared value objects and helpers that mirror PHP behavior (string, URL, JSON and time quirks).
 - `tests/`: integration tests (`#[laravel::test]`, built by `src/testing.rs`). `parity/`: the PHP against Rust parity suite (see `parity/README.md`).
-- `database/schema/postgres-schema.sql`: the editor's schema, dumped from its PHP migrations, that the test databases are built from.
+- `database/schema/postgres-schema.sql`: the editor's schema, the PHP migrations squashed, with the default settings inserted at its end (`ON CONFLICT DO NOTHING`). `migrate` and the test databases load it into an empty database. There are no Rust migrations yet: the first one goes in `database/migrations`, registered with `laravel::db::migrations!(fn migrations = "database/migrations")` and `.with_migrations(migrations())` in `src/app.rs`, plus a `cargo:rerun-if-changed=database/migrations` line in `build.rs`. A registered `migrations!` rebuilds every test database after each compile, which drops ~130 tables per copy at once: raise the test server's `max_locks_per_transaction` (for example to 256) before then.
+- `src/console/import_sqlite.rs`: `db:import-sqlite`, which moves an old SQLite install into a migrated PostgreSQL database (`docker/8.4/migrate-sqlite-to-postgres.sh` runs it when `SQLITE_MIGRATE=true`).
 
 ## Commands
 
 - Run tests: `cargo test --release --lib` (filter by name, e.g. `cargo test --release --lib epg`)
 - Run the integration tests: `cargo test --release --test <name>`. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`. Tests that reach Redis use its database 15 on the `.env.testing` server (`REDIS_SERVER_PORT`).
-- Refresh the test schema after the editor's migrations change: migrate a scratch database with the editor (`createdb m3ue_rust_schema`, then `DB_DATABASE=m3ue_rust_schema php artisan migrate`), dump it with `DB_DATABASE=m3ue_rust_schema php artisan schema:dump --path=rust-worker/database/schema/postgres-schema.sql`, then drop it. The test databases rebuild when the dump changes.
 - Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`
 - Build: `cargo build --release`

@@ -38,11 +38,15 @@ async fn an_actor_s_credits_are_listed_and_scoped_to_a_playlist(app: Application
     let bob = user("bob@example.com").await?;
     let eve = user("eve@example.com").await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     let playlist: i64 = db::table("playlists")

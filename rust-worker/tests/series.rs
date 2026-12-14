@@ -680,7 +680,10 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
             "table.rows.0.overrides.details.fields.0.input.facts.1.url",
             "https://www.themoviedb.org/tv/episode/55",
         )
-        .equals("table.rows.0.overrides.details.fields.0.input.chips.0.label", "4000 kbps")
+        .equals(
+            "table.rows.0.overrides.details.fields.0.input.chips.0.label",
+            "4000 kbps",
+        )
         .equals("table.rows.2.actions", json!(["details"]))
         .equals("table.rows.1.key", second.to_string())
         .equals("table.rows.1.cells.plot", "Then more.")
@@ -808,11 +811,15 @@ async fn caching_a_series_its_seasons_and_episodes(app: Application) -> laravel:
             ]),
         );
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "enable_cache")
-                .set("payload", db::raw!("'true'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "enable_cache")
+                    .set("payload", db::raw!("'true'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     app.get("/series?sort=name&direction=asc")

@@ -341,7 +341,7 @@ async fn a_restore_refuses_a_dump_with_a_shell_command_before_dropping_anything(
         .assert_ran("php artisan down '--refresh=15' --no-interaction")
         .assert_ran("php artisan up --no-interaction")
         .assert_not_ran("*psql*")
-        .assert_not_ran("* artisan migrate *");
+        .assert_not_ran("* migrate --force");
     // Nothing was dropped
     assert_eq!(User::query().filter(col("id").eq(admin.id)).count().await?, 1);
     Ok(())

@@ -25,7 +25,7 @@ pub async fn restore(path: &str) -> laravel::Result<()> {
         artisan(&["down", "--refresh=15"]).await?;
         restore_archive(path).await?;
         // If restoring from an older version of the app, make sure we run migrations
-        artisan(&["migrate", "--force"]).await?;
+        migrate().await?;
         // Pause to allow the restore to complete
         laravel::task::sleep(Duration::from_secs(3)).await;
         laravel::Result::Ok(())
@@ -79,6 +79,24 @@ async fn artisan(arguments: &[&str]) -> laravel::Result<()> {
         return Err(laravel::Error::msg(format!(
             "artisan {} exited with code {}: {}",
             arguments[0],
+            result.exit_code().unwrap_or(-1),
+            super::create::limit(output.trim(), 500),
+        )));
+    }
+    Ok(())
+}
+
+/// The worker's own `migrate --force`, in a process of its own (the migrations run as a command).
+async fn migrate() -> laravel::Result<()> {
+    let binary = std::env::current_exe()?.to_string_lossy().into_owned();
+    let result = Process::new([binary, "migrate".to_owned(), "--force".to_owned()])
+        .forever()
+        .run()
+        .await?;
+    if result.failed() {
+        let output = format!("{}{}", result.output(), result.error_output());
+        return Err(laravel::Error::msg(format!(
+            "migrate exited with code {}: {}",
             result.exit_code().unwrap_or(-1),
             super::create::limit(output.trim(), 500),
         )));

@@ -351,7 +351,15 @@ async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
         .equals("table.rows.0.key", caper.to_string())
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync", "delete", "edit", "view"]),
+            json!([
+                "fetch_tmdb_ids",
+                "manual_tmdb_search",
+                "process_vod",
+                "sync",
+                "delete",
+                "edit",
+                "view"
+            ]),
         )
         .equals(
             "table.rows.1.actions",
@@ -523,14 +531,26 @@ async fn caching_a_vod_now(app: Application) -> laravel::Result<()> {
         .assert_inertia()
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "manual_tmdb_search", "process_vod", "sync", "delete", "edit", "view"]),
+            json!([
+                "fetch_tmdb_ids",
+                "manual_tmdb_search",
+                "process_vod",
+                "sync",
+                "delete",
+                "edit",
+                "view"
+            ]),
         );
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "enable_cache")
-                .set("payload", db::raw!("'true'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "enable_cache")
+                    .set("payload", db::raw!("'true'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     app.get("/vods?sort=title&direction=asc")
@@ -576,11 +596,15 @@ async fn searching_tmdb_by_hand_and_applying_a_pick(app: Application) -> laravel
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"test-key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"test-key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     let matrix = json!({

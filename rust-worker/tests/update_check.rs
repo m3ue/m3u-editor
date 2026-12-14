@@ -55,11 +55,13 @@ async fn reads_the_published_version_and_saves_releases_by_kind(_app: Applicatio
     http.assert_sent(|request| {
         request.url().contains("per_page=30") && request.header("User-Agent") == Some("m3u-editor")
     });
-    Ok(())
+    drop(http);
+
+    keeps_the_saved_releases_when_github_fails().await
 }
 
-#[laravel::test]
-async fn keeps_the_saved_releases_when_github_fails(_app: Application) -> laravel::Result<()> {
+/// Run after the fetch above, in the same test: both use the one releases file.
+async fn keeps_the_saved_releases_when_github_fails() -> laravel::Result<()> {
     std::fs::create_dir_all(releases_path().parent().expect("a directory"))?;
     std::fs::write(releases_path(), r#"[{"tag_name":"0.1.0"}]"#)?;
     let _http = client::fake().with("*", client::response().status(500));

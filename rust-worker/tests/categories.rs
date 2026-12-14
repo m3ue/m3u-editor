@@ -374,11 +374,15 @@ async fn fetching_a_categorys_metadata(app: Application) -> laravel::Result<()> 
         .assert_redirect_to("/categories");
     queue.assert_not_pushed::<ReclassifyTmdbGenres>();
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     app.post("/categories/reclassify")

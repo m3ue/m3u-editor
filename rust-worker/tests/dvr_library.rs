@@ -224,11 +224,15 @@ impl Fixture {
             .delete()
             .await?;
         db::table("settings")
-            .insert(
-                Values::new()
-                    .set("group", "general")
-                    .set("name", "tmdb_api_key")
-                    .set("payload", db::raw!("'\"global-key\"'::json")),
+            .upsert(
+                vec![
+                    Values::new()
+                        .set("group", "general")
+                        .set("name", "tmdb_api_key")
+                        .set("payload", db::raw!("'\"global-key\"'::json")),
+                ],
+                ["group", "name"],
+                ["payload", "locked"],
             )
             .await?;
         Ok(())

@@ -61,11 +61,15 @@ async fn rules(playlist_id: i64) -> laravel::Result<Value> {
 
 async fn tmdb_configured() -> laravel::Result<()> {
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     Ok(())

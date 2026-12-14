@@ -100,23 +100,15 @@ fi
 # with the correct runtime env (DB_CONNECTION, APP_KEY, etc.) before supervisord starts.
 # No cache clearing is needed here — by the time db-init runs, the caches are already correct.
 
-# Run Laravel migrations (or migrate from SQLite first if requested)
+# Build or update the schema (the worker's migrations: the squashed editor schema, then the
+# migrations since), then move an old SQLite install's data in if requested
+echo "[db-init] Running migrations..."
+/bin/sh /var/www/html/docker/8.4/rust-worker.sh migrate --force
+echo "[db-init] Migrations complete."
 if [ "${SQLITE_MIGRATE:-false}" = "true" ] && [ "${DB_CONNECTION:-sqlite}" = "pgsql" ]; then
-    # The migration script drops all Postgres tables, recreates them from SQLite's
-    # schema via PRAGMA (bare columns, no constraints), imports all data including
-    # the migrations table, then resets sequences. php artisan migrate then applies
-    # only the migrations that post-date the user's SQLite install.
-    echo "[db-init] SQLITE_MIGRATE=true — importing SQLite data into PostgreSQL..."
+    echo "[db-init] SQLITE_MIGRATE=true - importing SQLite data into PostgreSQL..."
     /bin/bash /var/www/html/docker/8.4/migrate-sqlite-to-postgres.sh
     echo "[db-init] SQLite import complete."
-
-    echo "[db-init] Running post-import migrations..."
-    /usr/bin/php /var/www/html/artisan migrate --force
-    echo "[db-init] Post-import migrations complete."
-else
-    echo "[db-init] Running migrations..."
-    /usr/bin/php /var/www/html/artisan migrate --force
-    echo "[db-init] Migrations complete."
 fi
 /usr/bin/php /var/www/html/artisan migrate --database=jobs --force
 

@@ -360,11 +360,15 @@ async fn request_content_browses_tmdb_and_resolves_titles_to_servers(app: Applic
     let radarr = arr(&alice, "radarr").await?;
     let sonarr = arr(&alice, "sonarr").await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     let http = client::fake()
@@ -581,11 +585,15 @@ async fn request_content_browses_tmdb_by_genre_with_filters(app: Application) ->
     let alice = user("alice@example.com", json!(["use_integrations"])).await?;
     arr(&alice, "radarr").await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     let http = client::fake()

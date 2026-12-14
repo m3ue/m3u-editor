@@ -9,9 +9,7 @@ MIGRATION_LOG_FILE="${MIGRATION_LOG_FILE:-/var/www/config/logs/sqlite_migration.
 # Derive script/app paths so this works in Docker and locally without extra config.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="${APP_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
-MIGRATION_SCRIPT_DIR="${MIGRATION_SCRIPT_DIR:-${SCRIPT_DIR}}"
-PHP_CMD="${PHP_CMD:-php}"
-ARTISAN="${ARTISAN:-${APP_ROOT}/artisan}"
+WORKER="${WORKER:-${SCRIPT_DIR}/rust-worker.sh}"
 
 log() { echo "[sqlite-migrate] $*"; }
 
@@ -48,11 +46,10 @@ BACKUP_TS=$(date +%Y%m%d_%H%M%S)
 cp "${SQLITE_DB}" "${BACKUP_DIR}/database.sqlite.${BACKUP_TS}.bak"
 log "Backup created: ${BACKUP_DIR}/database.sqlite.${BACKUP_TS}.bak"
 
-# Step 3: Run the Python migration script (drop Postgres tables, recreate from SQLite PRAGMA,
-# import all data including the migrations table, create unique indexes, FK constraints and
-# regular indexes, remove pgsql-only migration records so they re-run, reset sequences).
-MIGRATION_LOG_FILE="${MIGRATION_LOG_FILE}" \
-    python3 "${MIGRATION_SCRIPT_DIR}/migrate-sqlite-to-postgres.py"
+# Step 3: Copy the data into the schema `migrate` built (the worker's db:import-sqlite: every
+# table emptied, then given the SQLite rows of the columns both have, settings merged over
+# their defaults, and the sequences moved past the copied ids)
+/bin/sh "${WORKER}" db:import-sqlite "${SQLITE_DB}" --force 2>&1 | tee -a "${MIGRATION_LOG_FILE}"
 
 # Step 4: Write idempotency flag — persisted on the host volume so it survives container restarts
 echo "Migrated on $(date) to ${DB_HOST:-localhost}:${DB_PORT:-5432}/${DB_DATABASE:-m3ue}" > "${FLAG_FILE}"

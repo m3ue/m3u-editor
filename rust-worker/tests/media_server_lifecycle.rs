@@ -546,11 +546,15 @@ async fn queues_a_tmdb_lookup_followed_by_the_matching(_app: Application) -> lar
     let _broadcasts = broadcast::fake();
     let fixture = fixture().await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     let integration_id = fixture

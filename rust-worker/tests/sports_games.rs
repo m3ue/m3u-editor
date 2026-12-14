@@ -13,11 +13,15 @@ async fn setting(name: &str, value: serde_json::Value) -> laravel::Result<()> {
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", name)
-                .set("payload", Json(value)),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", name)
+                    .set("payload", Json(value)),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     Ok(())

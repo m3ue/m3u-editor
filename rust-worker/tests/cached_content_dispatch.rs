@@ -232,11 +232,15 @@ async fn enable_cache(enabled: bool) -> laravel::Result<()> {
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "enable_cache")
-                .set("payload", Json(json!(enabled))),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "enable_cache")
+                    .set("payload", Json(json!(enabled))),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     Ok(())

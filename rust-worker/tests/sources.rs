@@ -752,11 +752,15 @@ async fn an_m3u_source_needs_an_allowed_url_or_a_file(app: Application) -> larav
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "allowed_urls")
-                .set("payload", db::raw!(r#"'["http://lists.example.test/*"]'::json"#)),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "allowed_urls")
+                    .set("payload", db::raw!(r#"'["http://lists.example.test/*"]'::json"#)),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     app.put(format!("/playlists/{news}"))
@@ -1991,11 +1995,15 @@ async fn tmdb_fetches_need_a_key_and_queue_the_playlists_lookup(app: Application
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"a-key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"a-key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     app.post(format!("/playlists/{news}/fetch-tmdb-vod"))
@@ -2121,11 +2129,15 @@ async fn a_dynamic_group_rule_previews_what_it_matches(app: Application) -> lara
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"a-key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"a-key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     for (title, tmdb_id, custom) in [

@@ -403,11 +403,15 @@ async fn general_setting(name: &str, payload: serde_json::Value) -> laravel::Res
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", name)
-                .set("payload", payload),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", name)
+                    .set("payload", payload),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     Ok(())

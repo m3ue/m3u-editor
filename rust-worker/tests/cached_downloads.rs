@@ -24,11 +24,15 @@ async fn user(email: &str, is_admin: bool) -> laravel::Result<User> {
 
 async fn caching_enabled() -> laravel::Result<()> {
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "enable_cache")
-                .set("payload", db::raw!("'true'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "enable_cache")
+                    .set("payload", db::raw!("'true'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     Ok(())

@@ -478,12 +478,16 @@ async fn the_dashboard_charts_the_user_s_own_watch_time_and_syncs(app: Applicati
 
     // While the proxy records Watch History, the page links it
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "proxy_track_watch_history")
-                .set("locked", false)
-                .set("payload", serde_json::json!(true)),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "proxy_track_watch_history")
+                    .set("locked", false)
+                    .set("payload", serde_json::json!(true)),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     app.get("/")

@@ -43,11 +43,15 @@ async fn watch_history_lists_the_users_sessions(app: Application) -> laravel::Re
     // Hidden until tracking is on
     app.get("/watch-history").acting_as(&bob).await.assert_forbidden();
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "proxy_track_watch_history")
-                .set("payload", db::raw!("'true'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "proxy_track_watch_history")
+                    .set("payload", db::raw!("'true'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
 

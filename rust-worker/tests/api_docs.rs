@@ -25,11 +25,15 @@ async fn show_api_docs(on: bool) -> laravel::Result<()> {
         .delete()
         .await?;
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "show_api_docs")
-                .set("payload", Json(serde_json::json!(on))),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "show_api_docs")
+                    .set("payload", Json(serde_json::json!(on))),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     Ok(())

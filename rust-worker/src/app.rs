@@ -16,6 +16,9 @@ pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11
 /// SMTP settings.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
+        // The editor's schema, squashed from the PHP migrations. Schema changes since are Rust
+        // migrations, registered with `migrations!` once there is one (see AGENTS.md).
+        .with_schema(laravel::db::schema!("database/schema"))
         .with_config(|config, env| {
             for app in &mut config.reverb.apps {
                 app.key = REVERB_APP_KEY.into();

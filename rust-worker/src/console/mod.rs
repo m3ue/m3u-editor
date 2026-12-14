@@ -1,6 +1,7 @@
 mod dvr_nfos;
 mod epg_cache;
 mod epg_import;
+mod import_sqlite;
 mod make_resource;
 mod network_broadcast;
 mod playlist_import;

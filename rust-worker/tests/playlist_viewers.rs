@@ -319,11 +319,15 @@ async fn progress_is_added_for_a_title_picked_on_tmdb(app: Application) -> larav
             "Add a TMDB API key in Settings to search titles.",
         );
     db::table("settings")
-        .insert(
-            Values::new()
-                .set("group", "general")
-                .set("name", "tmdb_api_key")
-                .set("payload", db::raw!("'\"key\"'::json")),
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"key\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
         )
         .await?;
     app.get(format!("/playlist-viewers/{watcher}"))
