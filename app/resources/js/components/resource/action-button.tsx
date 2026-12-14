@@ -187,7 +187,10 @@ export function ActionDialog({
                                     field={field}
                                     value={form.data[field.name] as FieldValue}
                                     error={errors[field.name]}
-                                    onChange={(value) => form.setData(field.name, value)}
+                                    context={form.data}
+                                    onChange={(value, others) =>
+                                        form.setData((data) => ({ ...data, ...(others as Record<string, FieldValue>), [field.name]: value }))
+                                    }
                                 />
                             ))}
                         </FieldGroup>
