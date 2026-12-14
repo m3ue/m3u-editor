@@ -178,6 +178,15 @@ jobs:
         with:
           workspaces: app
 
+      # Rebuilding a test database drops every table at once, more locks than Postgres's default
+      # allows once the app has migrations. A service container takes no server flags, so set it
+      # and restart the server.
+      - name: Raise Postgres lock limit
+        run: |
+          PGPASSWORD=root psql -h 127.0.0.1 -p 5433 -U postgres -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          docker restart ${{ job.services.postgres.id }}
+          until PGPASSWORD=root pg_isready -h 127.0.0.1 -p 5433 -U postgres; do sleep 1; done
+
       - name: Tests
         run: cargo test --locked
 
