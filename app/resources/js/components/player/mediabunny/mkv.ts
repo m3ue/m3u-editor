@@ -262,13 +262,15 @@ class MkvPlayer {
         const videoSource = new EncodedVideoPacketSource(videoTrack.codec!);
         output.addVideoTrack(videoSource);
         if (audioFeed) output.addAudioTrack(audioFeed.source);
-        // The muxer emits ftyp during start(), so the queue may already wait on the MIME type
-        let resolveMimeType: (type: string) => void = () => {};
+        // The muxer emits ftyp during start(), so the queue may already wait on the MIME type.
+        // getMimeType() settles only once every track has its first packet, so hand the queue
+        // the pending promise rather than awaiting it here, before any packet is added
+        let resolveMimeType: (type: Promise<string>) => void = () => {};
         session.mimeType = new Promise((resolve) => {
             resolveMimeType = resolve;
         });
         await output.start();
-        resolveMimeType(await output.getMimeType());
+        resolveMimeType(output.getMimeType());
 
         const videoConfig = await videoTrack.getDecoderConfig();
         const videoPackets = videoSink.packets(keyPacket);
