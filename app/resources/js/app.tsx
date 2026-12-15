@@ -26,6 +26,27 @@ configureEcho({
     forceTLS: secure,
     enabledTransports: ['ws', 'wss'],
     namespace: false,
+    // Private channels authorize at `/broadcasting/auth`, which checks CSRF like any POST. The
+    // pages render no `csrf-token` meta tag for Echo's default, so send the `XSRF-TOKEN` cookie
+    // as Inertia's requests do, read at each request since signing in replaces it.
+    authorizer: (channel: { name: string }) => ({
+        authorize: (socketId: string, callback: (error: Error | null, data: { auth: string } | null) => void) => {
+            const token = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/)?.[1];
+            fetch('/broadcasting/auth', {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-Socket-ID': socketId,
+                    ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {}),
+                },
+                body: JSON.stringify({ socket_id: socketId, channel_name: channel.name }),
+            })
+                .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`Channel auth failed: ${response.status}`))))
+                .then((data) => callback(null, data))
+                .catch((error) => callback(error, null));
+        },
+    }),
 });
 
 installSpotlight();

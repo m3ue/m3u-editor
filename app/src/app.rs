@@ -32,6 +32,27 @@ pub fn configure() -> ApplicationBuilder {
             for app in &mut config.reverb.apps {
                 app.key = REVERB_APP_KEY.into();
             }
+            // Broadcasts (the bell's notifications, TV pushes) publish to the Reverb server that
+            // runs beside the app, on `REVERB_PORT` over loopback (supervisord's
+            // `reverb:start --port`, or `tools/dev-rust.sh reverb:start`), once start-container
+            // (or the .env) gives it an app ID and secret, unless `BROADCAST_CONNECTION` picks
+            // another connection. The framework's default is `discard`.
+            let explicit = env
+                .get::<String>("BROADCAST_CONNECTION")
+                .is_some_and(|name| !name.is_empty());
+            let app_id = env.get::<String>("REVERB_APP_ID").filter(|id| !id.is_empty());
+            let secret = env
+                .get::<String>("REVERB_APP_SECRET")
+                .filter(|secret| !secret.is_empty());
+            if let (false, Some(app_id), Some(secret)) = (explicit, app_id, secret) {
+                let port = env.get::<u16>("REVERB_PORT").unwrap_or(36800);
+                config.broadcasting.add_connection(
+                    "reverb",
+                    laravel::config::broadcasting::Reverb::new(app_id, REVERB_APP_KEY, secret)
+                        .endpoint(format!("http://127.0.0.1:{port}")),
+                );
+                config.broadcasting.default = "reverb".into();
+            }
             // Every email goes through Settings > SMTP, from its sender (`SmtpMailService::apply()`).
             config.mail.add_mailer("smtp", MailerConfig::custom("smtp"));
             config.mail.default = "smtp".into();

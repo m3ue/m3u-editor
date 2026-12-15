@@ -167,10 +167,11 @@ impl Notification {
         Ok(self)
     }
 
-    /// `->broadcast($user)->sendToDatabase($user)`, the pair nearly every job sends.
+    /// `->broadcast($user)->sendToDatabase($user)`, the pair nearly every job sends, saved before
+    /// it broadcasts, since the bell reloads its list when the broadcast arrives.
     pub async fn send_to(&self, user_id: i64) -> laravel::Result<()> {
-        self.broadcast(user_id).await;
         self.send_to_database(user_id).await?;
+        self.broadcast(user_id).await;
         Ok(())
     }
 }

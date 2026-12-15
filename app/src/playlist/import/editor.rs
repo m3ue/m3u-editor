@@ -816,8 +816,8 @@ async fn finish_preprocessing(
     let notification = Notification::success()
         .title("Playlist Preprocessing Completed")
         .body(message);
-    notification.broadcast(playlist.user_id).await;
     notification.send_to_database(playlist.user_id).await?;
+    notification.broadcast(playlist.user_id).await;
     Ok(())
 }
 

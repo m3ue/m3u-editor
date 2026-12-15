@@ -31,4 +31,4 @@ pub mod tv_notifications;
 pub mod tv_web_app;
 pub mod xtream;
 
-pub use app::configure;
+pub use app::{REVERB_APP_KEY, configure};

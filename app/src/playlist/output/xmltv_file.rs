@@ -83,8 +83,8 @@ pub(super) async fn locate(epg: &EpgFile, playlist_name: &str, disk: &Path) -> l
                 epg.name
             ))
             .body(error);
-        notification.broadcast(epg.user_id).await;
         notification.send_to_database(epg.user_id).await?;
+        notification.broadcast(epg.user_id).await;
     }
     Ok(path)
 }
