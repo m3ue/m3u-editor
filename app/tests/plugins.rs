@@ -1,12 +1,12 @@
 //! Plugins: a plugin found on disk, trusted, enabled and configured from its page, its action
-//! queued and run in the JavaScript runtime (writing channels, a dry run writing nothing), a
-//! permission it didn't ask for refused, a file change taking its trust away, and a hook
+//! queued and run in the JavaScript runtime (writing channels, a dry run writing nothing, its own
+//! files), a permission it didn't ask for refused, a file change taking its trust away, and a hook
 //! queuing a run.
 
 use std::path::Path;
 
 use app::jobs::ExecutePluginInvocation;
-use app::models::User;
+use app::models::{ExtensionPlugin, User};
 use app::plugins::manager;
 use laravel::db::{self, Values, col};
 use laravel::http::client;
@@ -60,6 +60,20 @@ async fn station(id: i64) -> laravel::Result<Option<String>> {
 /// A small station mapper: the guide's call signs matched to channel titles.
 const SCRIPT: &str = r#"
 export function runAction(action, payload, ctx) {
+    if (action === 'files') {
+        ctx.files.write('cache/matches.json', { hits: 3 });
+        const back = ctx.files.readJson('cache/matches.json');
+        let escaped = 'refused';
+        try {
+            ctx.files.write('../escape.json', 'x');
+            escaped = 'written';
+        } catch (error) {
+            escaped = String(error.message);
+        }
+        const missing = ctx.files.read('missing.json');
+        const deleted = ctx.files.delete('cache/matches.json');
+        return ctx.success(`${back.hits} ${missing === null} ${deleted} ${ctx.files.read('cache/matches.json') === null}`, { escaped });
+    }
     if (action === 'write_anyway') {
         ctx.channels.updateMany([{ id: Number(payload.channel_id), station_id: 'x' }]);
         return ctx.success('wrote');
@@ -133,6 +147,7 @@ fn manifest(id: &str, permissions: &[&str]) -> Value {
             {"id": "preview", "label": "Preview", "dry_run": true, "fields": [
                 {"id": "playlist_id", "label": "Playlist", "type": "model_select", "model": "App\\Models\\Playlist", "required": true},
             ]},
+            {"id": "files", "label": "Files", "fields": []},
             {"id": "write_anyway", "label": "Write anyway", "fields": [
                 {"id": "channel_id", "label": "Channel", "type": "number"},
             ]},
@@ -445,5 +460,72 @@ async fn a_manifest_for_the_old_php_host_is_refused(_app: Application) -> larave
     let errors = plugin.validation_errors.clone().unwrap_or_default().to_string();
     assert!(errors.contains("api_version"), "{errors}");
     assert!(manager::trust(&plugin, 1, None).await.is_err());
+    Ok(())
+}
+
+/// Runs the test plugin's `files` action, which writes, reads and deletes its own files.
+async fn run_files(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Result<i64> {
+    let id = manager::queue_run(
+        plugin,
+        manager::Kind::Action("files".to_owned()),
+        json!({}),
+        "manual",
+        false,
+        Some(user_id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    Ok(id)
+}
+
+#[laravel::test]
+async fn a_plugin_keeps_files_in_its_own_folder(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let folder = tempfile::tempdir().unwrap();
+
+    let dir = folder.path().join("cacher");
+    write_plugin(
+        &dir,
+        &manifest(
+            "cacher",
+            &[
+                "filesystem_read",
+                "filesystem_write",
+                "hook_subscriptions",
+                "queue_jobs",
+            ],
+        ),
+    );
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    let id = run_files(&plugin, admin.id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    // Written, read back, a missing file is null, and deleted
+    assert_eq!(summary.as_deref(), Some("3 true true true"));
+    let result = app::models::ExtensionPluginRun::query()
+        .filter(app::models::ExtensionPluginRun::id.eq(id))
+        .first()
+        .await?
+        .and_then(|run| run.result)
+        .unwrap_or_default();
+    assert!(result.to_string().contains("valid plugin file name"), "{result}");
+
+    // Without the permissions, it can't
+    let dir = folder.path().join("nofiles");
+    write_plugin(&dir, &manifest("nofiles", &["hook_subscriptions", "queue_jobs"]));
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    let id = run_files(&plugin, admin.id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "failed");
+    assert!(summary.unwrap_or_default().contains("filesystem_write"));
     Ok(())
 }

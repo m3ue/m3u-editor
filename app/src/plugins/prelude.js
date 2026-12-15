@@ -77,6 +77,24 @@
                     request({ ...options, method: 'PATCH', url, ...(typeof body === 'string' ? { body } : { json: body ?? null }) }),
             }),
 
+            /** The plugin's own files, under storage's plugin-data/<plugin id> folder. */
+            files: Object.freeze({
+                read: (name) => call('files.read', { name }),
+                write: (name, contents) => call('files.write', { name, contents: text(contents) }),
+                delete: (name) => call('files.delete', { name }),
+                readJson(name) {
+                    const contents = call('files.read', { name });
+                    if (contents === null) {
+                        return null;
+                    }
+                    try {
+                        return JSON.parse(contents);
+                    } catch {
+                        return null;
+                    }
+                },
+            }),
+
             playlists: Object.freeze({
                 list: () => call('playlists.list', {}),
             }),

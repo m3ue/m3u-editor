@@ -932,6 +932,7 @@ pub async fn execute(run_id: i64) -> laravel::Result<()> {
     });
     let host = Arc::new(Host {
         run_id,
+        plugin_id: plugin.plugin_id.clone(),
         user_id: run.user_id,
         permissions: plugin.permission_names(),
         dry_run: run.dry_run,

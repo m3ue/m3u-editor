@@ -13,6 +13,9 @@ use crate::models::{Channel, ExtensionPluginRun, Playlist};
 /// The most channels one `channels.list` call answers.
 const MAX_LIST: i64 = 5000;
 
+/// The largest file a plugin may write (`ctx.files.write`).
+const MAX_FILE_BYTES: usize = 20_000_000;
+
 /// The channel columns a plugin reads.
 const READABLE: &[&str] = &[
     "id",
@@ -77,6 +80,7 @@ enum Kind {
 /// A run's way into the editor.
 pub struct Host {
     pub run_id: i64,
+    pub plugin_id: String,
     pub user_id: Option<i64>,
     pub permissions: Vec<String>,
     pub dry_run: bool,
@@ -96,6 +100,26 @@ impl Host {
     fn user(&self) -> Result<i64, String> {
         self.user_id
             .ok_or_else(|| "This run has no user, so it can't read or change records.".to_owned())
+    }
+
+    /// A plugin's file, under its own `plugin-data/<id>` folder (the manifest's data
+    /// directory): a relative name of plain segments, never reaching outside it.
+    fn file_path(&self, args: &Value) -> Result<String, String> {
+        let name = args.get("name").and_then(Value::as_str).unwrap_or_default().trim();
+        let valid = !name.is_empty()
+            && name.len() <= 200
+            && name.split('/').all(|segment| {
+                !segment.is_empty()
+                    && segment != "."
+                    && segment != ".."
+                    && segment
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            });
+        if !valid {
+            return Err(format!("[{name}] isn't a valid plugin file name."));
+        }
+        Ok(format!("plugin-data/{}/{name}", self.plugin_id))
     }
 
     /// Answers one operation.
@@ -139,6 +163,40 @@ impl Host {
                 self.require("db_write")?;
                 let rows = args.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
                 self.update_channels(rows).await
+            }
+            "files.read" => {
+                self.require("filesystem_read")?;
+                let disk = laravel::storage::disk("local").map_err(failed)?;
+                let path = self.file_path(&args)?;
+                if !disk.exists(&path).await.map_err(failed)? {
+                    return Ok(Value::Null);
+                }
+                let bytes = disk.get(&path).await.map_err(failed)?;
+                Ok(Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+            }
+            "files.write" => {
+                self.require("filesystem_write")?;
+                let path = self.file_path(&args)?;
+                let contents = args.get("contents").and_then(Value::as_str).unwrap_or_default();
+                if contents.len() > MAX_FILE_BYTES {
+                    return Err(format!(
+                        "A plugin file can't be larger than {} MB.",
+                        MAX_FILE_BYTES / 1_000_000
+                    ));
+                }
+                let disk = laravel::storage::disk("local").map_err(failed)?;
+                disk.put(&path, contents.as_bytes().to_vec()).await.map_err(failed)?;
+                Ok(Value::Null)
+            }
+            "files.delete" => {
+                self.require("filesystem_write")?;
+                let path = self.file_path(&args)?;
+                let disk = laravel::storage::disk("local").map_err(failed)?;
+                let existed = disk.exists(&path).await.map_err(failed)?;
+                if existed {
+                    disk.delete(&path).await.map_err(failed)?;
+                }
+                Ok(Value::Bool(existed))
             }
             other => Err(format!("Unknown host operation [{other}].")),
         }
