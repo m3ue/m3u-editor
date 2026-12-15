@@ -1,0 +1,2 @@
+# Test fixtures are kept byte for byte (some test line endings on purpose)
+/tests/Fixtures/** -text
