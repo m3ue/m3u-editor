@@ -346,3 +346,20 @@ fn cleanup_loose_files(base: &Path, known: &Known, dry_run: bool, counts: &mut C
         counts.files += 1;
     }
 }
+
+/// `app:update-check`: the latest version published for the build's branch, and the recent
+/// releases saved for Release Logs, as the hourly schedule checks them. The container runs it
+/// at boot so a fresh install shows its update status at once.
+#[command("app:update-check")]
+pub async fn update_check(console: &mut Console) -> laravel::Result<()> {
+    let check = crate::support::update_check::run().await;
+    if check.update_available() {
+        console.info(format!(
+            "Update available! Latest version: {}, installed version: {}",
+            check.remote, check.installed
+        ));
+    } else {
+        console.info(format!("Up to date (installed version: {}).", check.installed));
+    }
+    Ok(())
+}
