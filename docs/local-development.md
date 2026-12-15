@@ -110,6 +110,18 @@ REDIS_SERVER_PORT=6379
 
 Each test gets its own copy of a database built from `app/database/schema/postgres-schema.sql`. Redis tests use database 15. The copies rebuild after every compile, many at once, which overflows PostgreSQL's default lock table ("out of shared memory", on every run until they rebuild). Raise the test server's `max_locks_per_transaction` once (`ALTER SYSTEM SET max_locks_per_transaction = 256;` as a superuser, then restart it), as CI does, or run tests with `-- --test-threads=4`.
 
+**Before pushing**, `tools/ci.sh` runs what CI runs (`.github/workflows/ci.yml`), from the editor's folder:
+
+```sh
+tools/ci.sh                          # lint, security, ui and test (the whole suite)
+tools/ci.sh lint ui                  # only those jobs
+CARGO_PROFILE=fastdev tools/ci.sh    # reuse the local development build
+TEST_THREADS=4 tools/ci.sh test      # a test server with the default lock limit
+tools/ci.sh all docker               # with CI's Docker build too
+```
+
+`lint` checks that `config/dev.php` matches `app/config/editor.json`, then runs `cargo fmt --check` and clippy. `security` runs `npm audit` and `cargo audit` (install it once with `cargo install cargo-audit --locked`). `ui` runs the TypeScript check and the build. `test` runs every Rust test, so it takes a while. It ends by listing any jobs that failed.
+
 **Parity** (the old PHP app against Rust): `app/parity/parity.sh` runs a job on both sides on the same data and compares the results. Most suites' PHP side is a golden file now, so they run with `PARITY_MODE=check`, Rust only:
 
 ```sh

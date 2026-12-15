@@ -34,6 +34,7 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
 - Format Rust: `cargo fmt`
 - Build: `cargo build --release`
 - Parity: `PARITY_MODE=check parity/parity.sh <suite>` (or `all`), Rust against the recorded PHP goldens; never `record` a check-only suite, or its goldens are lost. `compare` and `record` need a checkout with the PHP app, named by `PARITY_PHP_EDITOR`.
+- Run what CI runs before pushing: `tools/ci.sh` (one directory up; `lint`, `security`, `ui`, `test`, `docker`).
 - Run the app locally: `docs/local-development.md` (one directory up), with `tools/dev-rust.sh` and `tools/dev-caddy.sh`.
 
 ## Keeping the local development docs current
