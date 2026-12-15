@@ -16,7 +16,15 @@ async fn reads_the_published_version_and_saves_releases_by_kind(_app: Applicatio
     let http = client::fake()
         .with(
             "raw.githubusercontent.com/*",
-            "<?php\n\nreturn [\n    'version' => '99.0.0',\n    'dev_version' => '99.0.1-dev',\n];\n",
+            client::response().json(json!({
+                "version": "99.0.0",
+                "dev_version": "99.0.1-dev",
+                "experimental_version": "99.0.1-exp",
+                "repo": "m3ue/m3u-editor",
+                "tv_repo": "m3ue/m3u-tv",
+                "tv_releases_url": "https://m3ue.sparkison.dev/tv",
+                "support_url": "https://ko-fi.com/sparkison",
+            })),
         )
         .with("api.github.com/*", |request: &Request| {
             // A full first page (20 releases, 10 dev) and a short second one

@@ -176,6 +176,9 @@ async fn clears_the_cached_guides_only_when_games_change(_app: Application) -> l
     let guide = root.join(format!("playlist-epg-files/playlists-{playlist_id}-epg.xml"));
     std::fs::create_dir_all(guide.parent().expect("the folder"))?;
     let refresh = |force| RefreshSportsAedProfile { profile_id, force };
+    // The games' fingerprint lives in Redis, which outlives a test's database, and every test's
+    // profile ids start at 1, so one left by an earlier test or run would read as unchanged
+    php_cache::forget_many(&[format!("sports:aed:fingerprint:{profile_id}")]).await;
 
     // The first run has nothing to compare with
     std::fs::write(&guide, "<tv/>")?;

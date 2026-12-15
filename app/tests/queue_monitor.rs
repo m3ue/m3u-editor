@@ -297,7 +297,8 @@ async fn the_queue_indicator_is_for_admins(app: Application) -> laravel::Result<
         .await
         .assert_ok()
         .assert_json_path("running", 0)
-        .assert_json_count_at("running_jobs", 0)
-        .assert_json_count_at("upcoming", 0);
+        .assert_json_count_at("running_jobs", 0);
+    // Not `upcoming`: it lists Horizon's pending jobs in Redis, which the test files before this
+    // one share, so what it holds depends on them
     Ok(())
 }

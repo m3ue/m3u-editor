@@ -150,8 +150,16 @@ async fn the_dashboard_counts_the_user_s_own_records(app: Application) -> larave
             client::response().body("name: m3u_tv\nversion: 1.4.2+55\n".to_owned()),
         )
         .with(
-            "raw.githubusercontent.com/*/dev.php",
-            client::response().body("'version' => '9.9.9',".to_owned()),
+            "raw.githubusercontent.com/*/app/config/editor.json",
+            client::response().json(serde_json::json!({
+                "version": "9.9.9",
+                "dev_version": "9.9.9-dev",
+                "experimental_version": "9.9.9-exp",
+                "repo": "m3ue/m3u-editor",
+                "tv_repo": "m3ue/m3u-tv",
+                "tv_releases_url": "https://m3ue.sparkison.dev/tv",
+                "support_url": "https://ko-fi.com/sparkison",
+            })),
         );
     php_cache::put("app.tvRemoteVersion", &serde_json::Value::Null, 0).await;
     php_cache::put("app.remoteVersion", &serde_json::Value::Null, 0).await;
