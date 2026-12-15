@@ -24,6 +24,8 @@ pub(super) fn routes(route: &mut Router) {
     route.post(&format!("{PATH}/{{record}}/trust"), show::trust);
     route.post(&format!("{PATH}/{{record}}/block"), show::block);
     route.post(&format!("{PATH}/{{record}}/verify"), show::verify);
+    route.post(&format!("{PATH}/{{record}}/install"), show::install);
+    route.post(&format!("{PATH}/{{record}}/check-updates"), show::check_updates);
     route.put(&format!("{PATH}/{{record}}/settings"), show::save_settings);
     route.post(&format!("{PATH}/{{record}}/actions/{{action}}"), show::run_action);
     route.get(&format!("{PATH}/{{record}}/runs/{{run}}"), runs::show);
@@ -109,8 +111,15 @@ pub async fn index(
         direction: query.direction.or(Some(resource::Direction::Asc)),
         ..query
     };
-    let (plugins, sort, pagination) =
-        resource::paginate(ExtensionPlugin::query(), &query, SEARCHABLE, SORTABLE, "id").await?;
+    let (plugins, sort, pagination) = resource::paginate(
+        // Plugins built for another plugin API can't run here, so they aren't listed
+        ExtensionPlugin::query().filter(ExtensionPlugin::installation_status.ne("incompatible")),
+        &query,
+        SEARCHABLE,
+        SORTABLE,
+        "id",
+    )
+    .await?;
     let rows = plugins
         .into_iter()
         .map(|plugin| {
@@ -124,7 +133,11 @@ pub async fn index(
                 .cell("integrity_status", label(&plugin.integrity_status))
                 .cell("installation_status", label(&plugin.installation_status))
                 .cell("enabled", plugin.enabled)
-                .actions(&["view"]);
+                .actions(if show::installable(&plugin) {
+                    &["install", "view"]
+                } else {
+                    &["view"]
+                });
             if !plugin.enabled && !ready(&plugin) {
                 row = row
                     .disable("enabled")
@@ -154,6 +167,9 @@ pub async fn index(
         pagination,
         header_actions: Vec::new(),
         row_actions: vec![
+            Action::post("install", "Install", format!("{PATH}/{{key}}/install"))
+                .icon(Icon::Download)
+                .icon_only(),
             Action::visit("view", "View", format!("{PATH}/{{key}}"))
                 .icon(Icon::Eye)
                 .icon_only(),

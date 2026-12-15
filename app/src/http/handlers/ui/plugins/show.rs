@@ -18,7 +18,7 @@ use crate::http::handlers::ui::resource::{
     Variant, toast,
 };
 use crate::models::{ExtensionPlugin, ExtensionPluginRun, User};
-use crate::plugins::{manager, manifest};
+use crate::plugins::{manager, manifest, official};
 use crate::support::lang;
 
 #[derive(Page)]
@@ -146,10 +146,42 @@ fn values(fields: &[Value], saved: &Value) -> BTreeMap<String, Value> {
         .collect()
 }
 
-/// The page's header actions: the manifest's actions, while it can run, then the switches.
+/// An official plugin whose files the editor doesn't have yet.
+pub(super) fn installable(plugin: &ExtensionPlugin) -> bool {
+    official::official(&plugin.plugin_id).is_some() && plugin.source_type == "official" && plugin.path.is_none()
+}
+
+/// An installed official plugin with a newer release to install.
+fn updatable(plugin: &ExtensionPlugin) -> bool {
+    official::official(&plugin.plugin_id).is_some()
+        && plugin.source_type == "official"
+        && plugin.path.is_some()
+        && plugin.has_update_available()
+}
+
+/// The page's header actions: install or update, the manifest's actions while it can run,
+/// then the switches.
 async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Result<Vec<Action>> {
     let base = format!("{PATH}/{}", plugin.id);
     let mut actions = Vec::new();
+    if installable(plugin) {
+        actions.push(
+            Action::post("install", "Install", format!("{base}/install"))
+                .icon(Icon::Download)
+                .variant(Variant::Default),
+        );
+    } else if updatable(plugin) {
+        let version = plugin.latest_version.clone().unwrap_or_default();
+        actions.push(
+            Action::post(
+                "install",
+                &lang::trans("Update to :version", &[("version", &version)]),
+                format!("{base}/install"),
+            )
+            .icon(Icon::Download)
+            .variant(Variant::Default),
+        );
+    }
     if plugin.can_run() {
         for definition in plugin.action_definitions() {
             let id = text(&definition, "id", "");
@@ -201,6 +233,11 @@ async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Resu
         .join("\n");
     let mut security =
         vec![Action::post("verify", "Check for File Changes", format!("{base}/verify")).icon(Icon::Fingerprint)];
+    if official::official(&plugin.plugin_id).is_some() && plugin.source_type == "official" {
+        security.push(
+            Action::post("check-updates", "Check for updates", format!("{base}/check-updates")).icon(Icon::RefreshCw),
+        );
+    }
     if !plugin.is_trusted() || plugin.integrity_status != "verified" {
         let description = lang::trans(
             "Trusting runs this plugin's code with these permissions:\n:permissions",
@@ -528,6 +565,70 @@ pub async fn verify(Authenticated(user): Authenticated<User>, Params(id): Params
             Some("Review the changes, then trust the plugin again to run it."),
         )?,
         _ => toast("warning", &label(&plugin.integrity_status), None)?,
+    }
+    Ok(Redirect::back())
+}
+
+/// Installs an official plugin, or updates it, from its newest release built for this host.
+pub async fn install(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let plugin = find(&user, id).await?;
+    let Some(listed) = official::official(&plugin.plugin_id).filter(|_| plugin.source_type == "official") else {
+        toast("warning", "Only official plugins install from GitHub", None)?;
+        return Ok(Redirect::back());
+    };
+    let release = match official::latest_release(listed.repository, listed.id).await {
+        Ok(Some(release)) => release,
+        Ok(None) => {
+            toast(
+                "warning",
+                "No release yet",
+                Some("This plugin has no release built for this version of M3U Editor yet."),
+            )?;
+            return Ok(Redirect::back());
+        }
+        Err(error) => {
+            toast("error", "The release couldn't be found", Some(&error.to_string()))?;
+            return Ok(Redirect::back());
+        }
+    };
+    match official::install(listed.id, &release, user.id).await {
+        Ok(installed) => {
+            let title = lang::trans(
+                "Installed :name :version",
+                &[("name", &installed.name), ("version", &release.version)],
+            );
+            if installed.is_trusted() {
+                toast("success", &title, None)?;
+            } else {
+                toast("warning", &title, Some("Review the plugin, then trust it to run it."))?;
+            }
+        }
+        Err(error) => toast("error", "The plugin couldn't be installed", Some(&error.to_string()))?,
+    }
+    Ok(Redirect::back())
+}
+
+/// Checks the plugin's GitHub releases for a newer one now.
+pub async fn check_updates(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let plugin = find(&user, id).await?;
+    match official::check_for_update(&plugin).await {
+        Ok(_) => {
+            let plugin = manager::reload(plugin.id).await?;
+            if plugin.has_update_available() {
+                let version = plugin.latest_version.clone().unwrap_or_default();
+                toast(
+                    "success",
+                    &lang::trans("Version :version is available", &[("version", &version)]),
+                    None,
+                )?;
+            } else {
+                toast("success", "This plugin is up to date", None)?;
+            }
+        }
+        Err(error) => toast("error", "The update check failed", Some(&error.to_string()))?,
     }
     Ok(Redirect::back())
 }

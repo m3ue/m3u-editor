@@ -325,6 +325,24 @@ pub struct Editor {
     #[env("PLUGIN_DEV_DIRECTORIES")]
     pub plugin_dev_directories: Option<String>,
 
+    /// `env('PLUGIN_AUTO_TRUST_OFFICIAL', true)`: trust an official plugin installed from a
+    /// trusted org's GitHub release without an admin's review.
+    #[env("PLUGIN_AUTO_TRUST_OFFICIAL")]
+    pub plugin_auto_trust_official: Option<String>,
+
+    /// `env('PLUGIN_UPDATE_CHECK_ENABLED', true)`: check plugins' GitHub releases for updates.
+    #[env("PLUGIN_UPDATE_CHECK_ENABLED")]
+    pub plugin_update_check_enabled: Option<String>,
+
+    /// `env('PLUGIN_UPDATE_CHECK_FREQUENCY', 4)`: hours between plugin update checks.
+    #[env("PLUGIN_UPDATE_CHECK_FREQUENCY")]
+    pub plugin_update_check_frequency: Option<String>,
+
+    /// `env('PLUGIN_GITHUB_TOKEN')`: a GitHub token for the plugin update check, past the
+    /// unauthenticated rate limit.
+    #[env("PLUGIN_GITHUB_TOKEN")]
+    pub plugin_github_token: Option<String>,
+
     /// `env('ALLOWED_PLAYLIST_DOMAINS')`: the URLs (wildcards allowed, comma separated) a
     /// source may use, over the `allowed_urls` setting.
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
@@ -661,6 +679,29 @@ impl Editor {
         self.plugins_enabled
             .as_deref()
             .is_none_or(|value| !matches!(value.trim().to_lowercase().as_str(), "false" | "(false)" | "0"))
+    }
+
+    /// `config('plugins.auto_trust_official')`.
+    pub fn plugin_auto_trust_official(&self) -> bool {
+        Self::env_value(self.plugin_auto_trust_official.as_deref()).is_none_or(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('plugins.update_check.enabled')`.
+    pub fn plugin_update_check_enabled(&self) -> bool {
+        Self::env_value(self.plugin_update_check_enabled.as_deref()).is_none_or(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('plugins.update_check.frequency_hours')`, at least 1.
+    pub fn plugin_update_check_frequency(&self) -> i64 {
+        Self::int_or(self.plugin_update_check_frequency.as_deref(), 4).max(1)
+    }
+
+    /// `config('plugins.update_check.github_token')`.
+    pub fn plugin_github_token(&self) -> Option<String> {
+        Self::env_value(self.plugin_github_token.as_deref())
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned)
     }
 
     /// `config('plugins.dev_directories')`, in the `dev` install mode only.

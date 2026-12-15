@@ -71,6 +71,14 @@ fn schedule(schedule: &mut Schedule) {
         .without_overlapping_for(15.minutes())
         .when(proxy_integration_enabled);
 
+    // `plugins:check-updates`: the plugins' GitHub releases, every PLUGIN_UPDATE_CHECK_FREQUENCY
+    // hours on the hour
+    schedule
+        .command("plugins:check-updates")
+        .hourly()
+        .without_overlapping_for(30.minutes())
+        .when(plugin_update_check_due);
+
     // `app:close-abandoned-stream-history`: end the watch history sessions the proxy never
     // reported closed (a single indexed query; nothing to do while tracking is off)
     schedule
@@ -361,6 +369,16 @@ async fn clean_up_cached_content_orphans() -> laravel::Result<()> {
 
 async fn sweep_arr_cache_failback() -> laravel::Result<()> {
     crate::media::arr_failback::sweep().await
+}
+
+/// `cron("0 */{$hours} * * *")`, while plugins and their update check are on.
+async fn plugin_update_check_due() -> bool {
+    let config = crate::config::editor();
+    if !config.plugins_enabled() || !config.plugin_update_check_enabled() {
+        return false;
+    }
+    let hour: i64 = laravel::now().strftime("%H").to_string().parse().unwrap_or(0);
+    hour % config.plugin_update_check_frequency() == 0
 }
 
 async fn dvr_enabled() -> bool {

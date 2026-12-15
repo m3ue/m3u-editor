@@ -47,6 +47,14 @@ pub struct ExtensionPlugin {
     pub integrity_verified_at: Option<Timestamp>,
     pub repository: Option<String>,
     pub api_endpoints: Option<Value>,
+    /// The newest compatible release the update check found (`v`-less).
+    pub latest_version: Option<String>,
+    pub latest_release_url: Option<String>,
+    pub latest_release_sha256: Option<String>,
+    /// The release's tag and page.
+    pub latest_release_metadata: Option<Value>,
+    pub update_check_enabled: bool,
+    pub last_update_check_at: Option<Timestamp>,
 }
 
 /// A JSON list column's strings (`hooks`, `permissions`, `capabilities`).
@@ -107,6 +115,15 @@ impl ExtensionPlugin {
 
     pub fn is_trusted(&self) -> bool {
         self.trust_state == "trusted"
+    }
+
+    /// `hasUpdateAvailable()`: the update check found a release newer than the installed one.
+    pub fn has_update_available(&self) -> bool {
+        match (&self.latest_version, &self.version) {
+            (Some(latest), Some(installed)) => crate::support::update_check::version_compare(latest, installed).is_gt(),
+            (Some(_), None) => true,
+            _ => false,
+        }
     }
 
     /// Everything `ExecutePluginInvocation` checks before running it.

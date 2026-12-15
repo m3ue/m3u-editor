@@ -155,3 +155,6 @@ echo "[db-init] Stale file cleanup complete."
 
 # Check for a newer release (the dashboard and Release Logs show it)
 /bin/sh /var/www/html/docker/app.sh app:update-check || true
+
+# List the official plugins so an admin can install them from Plugins
+/bin/sh /var/www/html/docker/app.sh plugins:sync-official || true

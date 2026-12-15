@@ -10,4 +10,5 @@ mod network_broadcast;
 mod pg_trgm;
 mod playlist_import;
 mod playlist_rules;
+mod plugins;
 mod schedule;

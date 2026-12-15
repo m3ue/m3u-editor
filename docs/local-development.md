@@ -143,6 +143,6 @@ docker build -f m3u-editor/Dockerfile --build-arg M3U_PROXY_LOCAL_DIR=m3u-proxy 
 The app replaced a Laravel (PHP) app with a Filament panel. What it doesn't have yet:
 
 - The pages whose paths still say they aren't available yet (`app/src/http/handlers/ui/not_ported.rs` lists the ported ones).
-- The rest of the plugin system: installs from an archive or GitHub release and their reviews, the malware scan, plugin-owned tables, plugin API endpoints, scheduled runs, file storage permissions, the update checker, uninstall, and the Overview and Create Plugin pages. Plugins are JavaScript now (`api_version` 2), and PHP plugins are refused.
+- The rest of the plugin system: installs from an uploaded archive or any GitHub release and their reviews, the malware scan, plugin-owned tables, plugin API endpoints, scheduled runs, file storage permissions, uninstall, and the Overview and Create Plugin pages. Plugins are JavaScript now (`api_version` 2). Official plugins install and update from their GitHub releases (`src/plugins/official.rs`); plugins built for the PHP API are retired at boot and not listed.
 
 Remove an entry here when its port lands.

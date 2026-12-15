@@ -168,6 +168,11 @@ pub async fn register(path: &Path, source: &str) -> laravel::Result<ExtensionPlu
         .filter(ExtensionPlugin::plugin_id.eq(&plugin_id))
         .first()
         .await?;
+    // An official plugin found again where it was installed stays official
+    let source = match &existing {
+        Some(plugin) if plugin.source_type == "official" && plugin.path.as_deref() == path.to_str() => "official",
+        _ => source,
+    };
     let current = hash_snapshot(path, checked.string("entrypoint").as_deref());
     let (trust, reason, integrity, enabled) = security_state(existing.as_ref(), &checked, &current, true);
     let path_text = path.to_string_lossy().to_string();
@@ -214,15 +219,92 @@ pub async fn register(path: &Path, source: &str) -> laravel::Result<ExtensionPlu
         .ok_or_else(|| laravel::Error::msg(format!("plugin {plugin_id} wasn't recorded")))
 }
 
+/// A manifest built for another plugin API: a PHP plugin from before M3U Editor 1.0.
+pub fn built_for_another_api(checked: &Checked) -> bool {
+    checked
+        .string("api_version")
+        .is_some_and(|version| !manifest::api_compatible(&version))
+}
+
+/// Takes a record built for another plugin API out of use, so an upgraded install doesn't
+/// list plugins that look ready but can't run. An official plugin goes back to installable,
+/// so installing it fetches its release for this API (its settings kept); any other is
+/// marked incompatible, disabled and left off the list.
+pub async fn retire(plugin: &ExtensionPlugin) -> laravel::Result<()> {
+    let now = laravel::now();
+    let api = plugin.api_version.clone().unwrap_or_default();
+    let values = match super::official::official(&plugin.plugin_id) {
+        Some(listed) => Values::new()
+            .set("path", Option::<String>::None)
+            .set("source_type", "official")
+            .set("repository", listed.repository)
+            .set("name", listed.name)
+            .set("description", listed.description)
+            .set("version", Option::<String>::None)
+            .set("api_version", Option::<String>::None)
+            .set("entrypoint", Option::<String>::None)
+            .set("available", false)
+            .set("installation_status", "uninstalled")
+            .set("validation_status", "pending")
+            .set("validation_errors", json_column(&json!([])))
+            .set("trust_state", "pending_review")
+            .set(
+                "trust_reason",
+                format!("Built for plugin API {api}. Install the official release for this version of M3U Editor."),
+            )
+            .set("trusted_hashes", Option::<String>::None)
+            .set("integrity_status", "unknown"),
+        None => Values::new().set("installation_status", "incompatible").set(
+            "trust_reason",
+            format!(
+                "Built for plugin API {api}, and this version of M3U Editor runs plugin API {}.",
+                manifest::API_VERSION
+            ),
+        ),
+    };
+    db::table("extension_plugins")
+        .filter(col("id").eq(plugin.id))
+        .update(values.set("enabled", false).set("updated_at", now))
+        .await?;
+    Ok(())
+}
+
+/// Retires every record built for another plugin API (`retire`). Returns how many.
+pub async fn retire_incompatible() -> laravel::Result<usize> {
+    let plugins = ExtensionPlugin::query()
+        .filter(col("api_version").is_not_null())
+        .filter(ExtensionPlugin::installation_status.ne("incompatible"))
+        .get()
+        .await?;
+    let mut retired = 0;
+    for plugin in plugins {
+        if plugin
+            .api_version
+            .as_deref()
+            .is_some_and(|version| !manifest::api_compatible(version))
+        {
+            retire(&plugin).await?;
+            retired += 1;
+        }
+    }
+    Ok(retired)
+}
+
 /// `PluginManager::discover()`: records every plugin on disk, and marks the ones whose files
-/// are gone. A new plugin starts uninstalled and untrusted, waiting for an admin.
+/// are gone. A new plugin starts uninstalled and untrusted, waiting for an admin. A folder
+/// built for another plugin API isn't recorded, and a record of one is retired.
 pub async fn discover() -> laravel::Result<Vec<ExtensionPlugin>> {
+    super::official::seed().await?;
     let now = laravel::now();
     let mut seen = Vec::new();
     for (path, source) in plugin_paths() {
+        if built_for_another_api(&manifest::check(&path)) {
+            continue;
+        }
         register(&path, source).await?;
         seen.push(path.to_string_lossy().to_string());
     }
+    retire_incompatible().await?;
 
     // Plugins whose directory is gone (the pathless official stubs aside)
     let missing = ExtensionPlugin::query()

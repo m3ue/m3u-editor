@@ -3,12 +3,14 @@
 //!
 //! - `manifest`: `plugin.json`, its checks and the files' hashes.
 //! - `manager`: discovery, trust and integrity, settings, and running actions and hooks.
+//! - `official`: the official plugins, and installs and updates from GitHub releases.
 //! - `runtime`: the QuickJS engine a run happens in, and `prelude.js`, the `ctx` API.
 //! - `host`: what a plugin's `ctx` reaches, checked against its permissions.
 
 mod host;
 pub mod manager;
 pub mod manifest;
+pub mod official;
 mod runtime;
 
 pub use manager::{dispatch_hook, settings_for};

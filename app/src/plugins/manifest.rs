@@ -10,6 +10,20 @@ use serde_json::Value;
 /// The plugin API this host offers. A manifest's `api_version` must share its major version.
 pub const API_VERSION: &str = "2.0.0";
 
+/// Whether a manifest's `api_version` is one this host runs: the same major version.
+pub fn api_compatible(version: &str) -> bool {
+    let major = |value: &str| {
+        value
+            .trim()
+            .trim_start_matches(['v', 'V'])
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    major(version) == major(API_VERSION)
+}
+
 /// `config('plugins.capabilities')`.
 pub const CAPABILITIES: &[&str] = &[
     "channel_processor",
@@ -163,13 +177,12 @@ pub fn check(path: &Path) -> Checked {
                 .push("Manifest field [id] must be 1-64 lowercase letters, digits, hyphens or underscores.".to_owned());
         }
     }
-    if let Some(version) = data.get("api_version").and_then(Value::as_str) {
-        let major = |value: &str| value.split('.').next().unwrap_or_default().to_owned();
-        if major(version) != major(API_VERSION) {
-            errors.push(format!(
+    if let Some(version) = data.get("api_version").and_then(Value::as_str)
+        && !api_compatible(version)
+    {
+        errors.push(format!(
                 "Plugin api_version [{version}] does not match the host plugin API version [{API_VERSION}]. PHP plugins (api_version 1) need porting to JavaScript."
             ));
-        }
     }
     if let Some(repository) = data.get("repository").and_then(Value::as_str) {
         let parts: Vec<&str> = repository.split('/').collect();
