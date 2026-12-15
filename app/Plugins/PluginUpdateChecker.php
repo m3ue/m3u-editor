@@ -4,6 +4,7 @@ namespace App\Plugins;
 
 use App\Models\Plugin;
 use Exception;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -68,6 +69,19 @@ class PluginUpdateChecker
             }
 
             $latestVersion = $this->normalizeVersion($release['tag_name'] ?? '');
+
+            if (! $this->isReleaseApiCompatible($plugin, (string) ($release['tag_name'] ?? ''))) {
+                $plugin->update([
+                    'latest_version' => null,
+                    'latest_release_url' => null,
+                    'latest_release_sha256' => null,
+                    'latest_release_metadata' => null,
+                    'last_update_check_at' => now(),
+                ]);
+
+                return $result;
+            }
+
             $result['latest'] = $latestVersion;
 
             $asset = $this->findPluginAsset($release['assets'] ?? []);
@@ -114,18 +128,9 @@ class PluginUpdateChecker
      */
     private function fetchLatestRelease(string $repository): ?array
     {
-        $request = Http::timeout(15)
-            ->withHeaders([
-                'Accept' => 'application/vnd.github.v3+json',
-                'User-Agent' => 'm3u-editor-plugin-updater',
-            ]);
-
-        $token = config('plugins.update_check.github_token');
-        if ($token) {
-            $request = $request->withToken($token);
-        }
-
-        $response = $request->get("https://api.github.com/repos/{$repository}/releases/latest");
+        $response = $this->githubRequest(15)
+            ->accept('application/vnd.github.v3+json')
+            ->get("https://api.github.com/repos/{$repository}/releases/latest");
 
         if ($response->status() === 404) {
             return null;
@@ -136,6 +141,73 @@ class PluginUpdateChecker
         }
 
         return $response->json();
+    }
+
+    /**
+     * Determine whether a release targets the plugin API this host supports.
+     *
+     * Reads plugin.json at the release tag and applies the same exact-match rule
+     * as PluginValidator, so releases built for a newer plugin API (e.g. v2) are
+     * never offered to installs that could not load them. When the manifest
+     * cannot be read or declares no api_version, the release is not blocked.
+     */
+    private function isReleaseApiCompatible(Plugin $plugin, string $tag): bool
+    {
+        if ($tag === '') {
+            return true;
+        }
+
+        $releaseApiVersion = $this->fetchReleaseApiVersion((string) $plugin->repository, $tag);
+        $hostApiVersion = (string) config('plugins.api_version');
+
+        if ($releaseApiVersion === null || $releaseApiVersion === $hostApiVersion) {
+            return true;
+        }
+
+        Log::info("Ignoring plugin release [{$tag}] for [{$plugin->plugin_id}]: it targets plugin API [{$releaseApiVersion}], this host supports [{$hostApiVersion}].");
+
+        return false;
+    }
+
+    /**
+     * Read the api_version declared in plugin.json at a release tag.
+     */
+    private function fetchReleaseApiVersion(string $repository, string $tag): ?string
+    {
+        try {
+            $response = $this->githubRequest(10)
+                ->accept('application/vnd.github.raw+json')
+                ->get("https://api.github.com/repos/{$repository}/contents/plugin.json", ['ref' => $tag]);
+
+            if (! $response->successful()) {
+                return null;
+            }
+
+            $manifest = json_decode($response->body(), true);
+            $apiVersion = is_array($manifest) ? ($manifest['api_version'] ?? null) : null;
+
+            return is_scalar($apiVersion) && (string) $apiVersion !== '' ? (string) $apiVersion : null;
+        } catch (Exception $exception) {
+            Log::debug("Failed to read plugin.json for [{$repository}@{$tag}]: {$exception->getMessage()}");
+
+            return null;
+        }
+    }
+
+    /**
+     * Build a GitHub HTTP request, authenticated when a token is configured.
+     */
+    private function githubRequest(int $timeout): PendingRequest
+    {
+        $request = Http::timeout($timeout)
+            ->withHeaders(['User-Agent' => 'm3u-editor-plugin-updater']);
+
+        $token = config('plugins.update_check.github_token');
+        if ($token) {
+            $request = $request->withToken($token);
+        }
+
+        return $request;
     }
 
     /**
@@ -205,15 +277,7 @@ class PluginUpdateChecker
     private function downloadCompanionSha256(string $url): ?string
     {
         try {
-            $request = Http::timeout(10)
-                ->withHeaders(['User-Agent' => 'm3u-editor-plugin-updater']);
-
-            $token = config('plugins.update_check.github_token');
-            if ($token) {
-                $request = $request->withToken($token);
-            }
-
-            $response = $request->get($url);
+            $response = $this->githubRequest(10)->get($url);
 
             if ($response->successful()) {
                 $content = trim($response->body());
