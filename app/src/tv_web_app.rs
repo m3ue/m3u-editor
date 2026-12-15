@@ -9,7 +9,6 @@
 //! for rollback. Builds live under `storage/app/m3u-tv-web`: `releases/<version>+<build>/`,
 //! and `state.json` naming the current and previous release directories.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use laravel::http::client;
@@ -17,7 +16,7 @@ use laravel::time::ToSpan;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::support::{json as php, php_cache, php_version, storage};
+use crate::support::{json as php, php_cache, php_version, safe_zip, storage};
 
 pub const LATEST_CACHE_KEY: &str = "m3u-tv-web.latest-release";
 
@@ -304,81 +303,18 @@ fn download_failed(status: u16) -> laravel::Error {
     laravel::Error::msg(format!("Downloading the M3U TV web build failed (HTTP {status})."))
 }
 
-/// `SafeZipExtractor::extract()`: every entry under the root (no absolute or `..` paths, no
-/// symlinks), within the file count and extracted size budget.
+/// `SafeZipExtractor::extract()` with the web build's limits.
 fn extract(archive: &Path, root: &Path) -> laravel::Result<()> {
-    let label = "M3U TV web archive";
-    let name = archive.file_name().and_then(|name| name.to_str()).unwrap_or("web.zip");
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?)
-        .map_err(|_| laravel::Error::msg("The M3U TV web build is not a valid zip file."))?;
-    let (mut files, mut bytes) = (0usize, 0u64);
-    for index in 0..zip.len() {
-        let mut entry = zip
-            .by_index(index)
-            .map_err(|_| laravel::Error::msg(format!("{label} [{name}] contains an unreadable zip entry.")))?;
-        let raw = entry
-            .name()
-            .map_err(|_| laravel::Error::msg(format!("{label} [{name}] contains an unreadable zip entry.")))?
-            .into_owned();
-        let path = normalize_entry_path(&raw)
-            .map_err(|problem| laravel::Error::msg(format!("{label} [{name}] contains {problem} [{raw}].")))?;
-        if entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
-            return Err(laravel::Error::msg(format!(
-                "{label} [{name}] contains a symlink entry [{raw}], which is not allowed."
-            )));
-        }
-        let destination = root.join(&path);
-        if raw.ends_with('/') {
-            std::fs::create_dir_all(&destination)?;
-            continue;
-        }
-        files += 1;
-        bytes += entry.size();
-        if files > MAX_FILE_COUNT {
-            return Err(laravel::Error::msg(format!(
-                "{label} [{name}] contains too many files."
-            )));
-        }
-        if bytes > MAX_EXTRACTED_BYTES {
-            return Err(laravel::Error::msg(format!(
-                "{label} [{name}] exceeds the maximum extracted payload size."
-            )));
-        }
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut output = std::fs::File::create(&destination)?;
-        // Never more than the entry claims, whatever the stream holds
-        let size = entry.size();
-        std::io::copy(&mut (&mut entry).take(size), &mut output)?;
-    }
-    Ok(())
-}
-
-/// `normalizeEntryPath()`: the entry's path, or what's wrong with it.
-fn normalize_entry_path(entry: &str) -> Result<String, &'static str> {
-    let mut normalized = entry.trim().replace('\\', "/");
-    while normalized.contains("//") {
-        normalized = normalized.replace("//", "/");
-    }
-    while let Some(rest) = normalized.strip_prefix("./") {
-        normalized = rest.to_owned();
-    }
-    let trimmed = normalized.trim_matches('/');
-    if trimmed.is_empty() {
-        return Err("an empty entry name");
-    }
-    let drive = trimmed.len() >= 3 && trimmed.as_bytes()[0].is_ascii_alphabetic() && &trimmed[1..3] == ":/";
-    if trimmed.contains('\0') || drive || normalized.starts_with('/') {
-        return Err("an absolute path entry");
-    }
-    if trimmed
-        .split('/')
-        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-    {
-        return Err("an unsafe path entry");
-    }
-    Ok(trimmed.to_owned())
+    safe_zip::extract(
+        archive,
+        root,
+        &safe_zip::Limits {
+            label: "M3U TV web archive",
+            invalid: "The M3U TV web build is not a valid zip file.",
+            max_files: MAX_FILE_COUNT,
+            max_bytes: MAX_EXTRACTED_BYTES,
+        },
+    )
 }
 
 /// `assertBuildMatches()`: an `index.html`, and a manifest naming the release's version.
@@ -444,23 +380,5 @@ pub fn remove() -> laravel::Result<()> {
     match std::fs::remove_dir_all(root_path()) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn entry_paths_stay_under_the_root() {
-        assert_eq!(
-            normalize_entry_path("./assets//main.js"),
-            Ok("assets/main.js".to_owned())
-        );
-        assert_eq!(normalize_entry_path("dir\\file.txt"), Ok("dir/file.txt".to_owned()));
-        assert_eq!(normalize_entry_path("/etc/passwd"), Err("an absolute path entry"));
-        assert_eq!(normalize_entry_path("C:/x"), Err("an absolute path entry"));
-        assert_eq!(normalize_entry_path("a/../../b"), Err("an unsafe path entry"));
-        assert_eq!(normalize_entry_path("/"), Err("an empty entry name"));
     }
 }
