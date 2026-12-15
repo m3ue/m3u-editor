@@ -319,7 +319,11 @@ async fn validate_attribute(
                 let applies = if rule == "required_if" { matched } else { !matched };
                 (applies && !filled(value)).then(|| {
                     if rule == "required_if" {
-                        format!("The {name} field is required when {} is {}.", label(other, other), values.join(", "))
+                        format!(
+                            "The {name} field is required when {} is {}.",
+                            label(other, other),
+                            values.join(", ")
+                        )
                     } else {
                         format!(
                             "The {name} field is required unless {} is in {}.",

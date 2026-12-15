@@ -75,7 +75,10 @@ async fn users_with_stream_file_sync_list_their_settings(app: Application) -> la
     setting(&alice, "Shows", "series").await?;
     setting(&bob, "Theirs", "vod").await?;
 
-    app.get("/stream-file-settings").acting_as(&carol).await.assert_forbidden();
+    app.get("/stream-file-settings")
+        .acting_as(&carol)
+        .await
+        .assert_forbidden();
     app.get("/stream-file-settings")
         .acting_as(&alice)
         .await
@@ -202,7 +205,12 @@ async fn the_form_saves_a_setting(app: Application) -> laravel::Result<()> {
         .assert_redirect();
     let row = saved(id).await?;
     assert_eq!(
-        (row.name.as_str(), row.r#type.as_str(), row.enabled, row.location.as_deref()),
+        (
+            row.name.as_str(),
+            row.r#type.as_str(),
+            row.enabled,
+            row.location.as_deref()
+        ),
         ("Renamed", "series", false, Some(directory.as_str()))
     );
 

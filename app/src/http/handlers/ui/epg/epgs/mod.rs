@@ -12,7 +12,9 @@ use laravel::time::{Timestamp, ZonedDateTime};
 use laravel_rust_wayfinder::Page;
 
 use crate::epg::actions;
-use crate::http::handlers::ui::resource::list::{ActionFrom, AfterDelete, Selected, fresh_timestamp, status_label, sync_time};
+use crate::http::handlers::ui::resource::list::{
+    ActionFrom, AfterDelete, Selected, fresh_timestamp, status_label, sync_time,
+};
 use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
 use crate::models::{Epg, User};
 use crate::support::settings::GeneralSettings;

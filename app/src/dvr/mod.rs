@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod artwork;
+pub mod browse;
 pub mod comskip;
 pub mod enrich;
 pub mod events;
@@ -16,6 +17,5 @@ pub mod recorder;
 pub mod recording;
 pub mod retention;
 pub mod scheduler;
-pub mod browse;
 pub mod show_metadata;
 pub mod tick;

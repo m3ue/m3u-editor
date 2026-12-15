@@ -98,9 +98,9 @@ impl ValidationRule for LocalDirectory {
             return Err(field.reject("Must be a valid local file path"));
         }
         if !std::path::Path::new(value).is_dir() {
-            return Err(field.reject(
-                "Must be a valid directory path, unable to locate directory at the provided path.",
-            ));
+            return Err(
+                field.reject("Must be a valid directory path, unable to locate directory at the provided path.")
+            );
         }
         Ok(())
     }
