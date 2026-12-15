@@ -153,10 +153,21 @@ async fn gives_way_between_batches_keeping_soccer_together(_app: Application) ->
 async fn clears_the_cached_guides_only_when_games_change(_app: Application) -> laravel::Result<()> {
     let _http = empty_espn();
     let fixture = Fixture::new().await?;
-    let profile_id = fixture.profile(&["hockey/nhl".to_owned()]).await?;
+    // The games' fingerprint is cached in Redis by profile id, which the tests running beside
+    // this one share. Their profiles are id 1 in their own databases, so this one takes an id of
+    // its own, or their refreshes could store the fingerprint this test's first run compares with
+    let first = fixture.profile(&["hockey/nhl".to_owned()]).await?;
+    let profile_id: i64 = 4_242;
+    db::table("aed_profiles")
+        .filter(col("id").eq(first))
+        .update(Values::new().set("id", profile_id))
+        .await?;
+    php_cache::forget_many(&[format!("sports:aed:fingerprint:{profile_id}")]).await;
+    // Its own playlist id too: the guide's file name has it, in the folder those tests share
     let playlist_id: i64 = db::table("playlists")
         .insert_get_id(
             Values::new()
+                .set("id", 4_242_i64)
                 .set("name", "Provider")
                 .set("uuid", laravel::str::uuid().to_string())
                 .set("user_id", fixture.user_id),
@@ -176,9 +187,6 @@ async fn clears_the_cached_guides_only_when_games_change(_app: Application) -> l
     let guide = root.join(format!("playlist-epg-files/playlists-{playlist_id}-epg.xml"));
     std::fs::create_dir_all(guide.parent().expect("the folder"))?;
     let refresh = |force| RefreshSportsAedProfile { profile_id, force };
-    // The games' fingerprint lives in Redis, which outlives a test's database, and every test's
-    // profile ids start at 1, so one left by an earlier test or run would read as unchanged
-    php_cache::forget_many(&[format!("sports:aed:fingerprint:{profile_id}")]).await;
 
     // The first run has nothing to compare with
     std::fs::write(&guide, "<tv/>")?;
