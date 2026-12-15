@@ -31,6 +31,9 @@ export type Attached = { destroy: () => void };
  * when there's none.
  */
 export function attachStream(video: HTMLVideoElement, url: string, format: string, live: boolean, callbacks: Callbacks): Attached {
+    // The server hands out site-relative URLs (`/live/...`), which a worker (mpegts.js's demuxer)
+    // can't resolve, having no page to resolve them against
+    url = new URL(url, window.location.href).href;
     const effective = format || (url.includes('.m3u8') ? 'm3u8' : '');
     if (effective === 'hls' || effective === 'm3u8') {
         return attachHls(video, url, live, callbacks);
