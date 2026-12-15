@@ -70,6 +70,10 @@ jobs:
   security:
     name: Security Scan
     runs-on: ubuntu-latest
+    # rustsec/audit-check reports its findings as a check run
+    permissions:
+      contents: read
+      checks: write
     defaults:
       run:
         working-directory: app
