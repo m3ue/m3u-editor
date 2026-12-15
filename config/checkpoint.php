@@ -63,6 +63,8 @@ return [
             'guzzlehttp/guzzle',
             // updated alongside guzzlehttp/guzzle 7.12.1
             'guzzlehttp/psr7',
+            // v3.8.1 was the security patch for GHSA-wv76-v8xg-gx83 (quadratic RESP3 set parsing DoS)
+            'predis/predis',
             // v5.7.6 was the deliberate upgrade target: fixes an MFA access-control
             // gap (panel access wasn't checked before presenting the MFA challenge,
             // v5.7.5) and hashes cached MFA codes by secret instead of secret+code

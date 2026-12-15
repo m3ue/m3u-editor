@@ -166,16 +166,16 @@
             "hash": "tree-v2:19182f95f7c4750192e6cfe25b1f769686638fc59e5517710472b9f2b68315e7"
         },
         "guzzlehttp/guzzle": {
-            "version": "7.16.3",
-            "hash": "tree-v2:56706e21a8dd65ec06316cee1f4a98598ab6b9625ffa194fbe63349fa1d02bd4"
+            "version": "7.18.0",
+            "hash": "tree-v2:6f566e4f0378917b783055332baa433588a8058ec9422f2a3feb3e456b9004ac"
         },
         "guzzlehttp/promises": {
-            "version": "2.6.0",
-            "hash": "tree-v2:03510a9360ef9561791a88d58e64fd058966c508df6095d7e02736c335c29f34"
+            "version": "2.6.2",
+            "hash": "tree-v2:fc4dfd1e7fc6e4556db60757d7344d6b8a2f8f9b924a6df7f52baf999f0b4775"
         },
         "guzzlehttp/psr7": {
-            "version": "2.13.4",
-            "hash": "tree-v2:bd2bf1d91f5b30ab3d9370ebfe204c9972beae7138f122cb21d2ed668cafb366"
+            "version": "2.13.7",
+            "hash": "tree-v2:c262aabc69dc8fc0a687ea4f8df5bcf066c1af4724088994184e65736eb625fc"
         },
         "guzzlehttp/uri-template": {
             "version": "v2.0.1",
@@ -214,8 +214,8 @@
             "hash": "tree-v2:5a1c3012ffc561e8be2efbcd8ae9340cc1f33a6463f3bed657ded82d965e12ea"
         },
         "laravel/framework": {
-            "version": "v13.44.1",
-            "hash": "tree-v2:fd51260945fdeff7033d9b29a2bc5b3736569f0408c9b5e4cac474658673079d"
+            "version": "v13.47.0",
+            "hash": "tree-v2:67f41bd1f818060a9d6c758bef6e31b8dbfeead0b07e614d57062b1e48ac9935"
         },
         "laravel/horizon": {
             "version": "v5.52.0",
@@ -254,8 +254,8 @@
             "hash": "tree-v2:98c53b19343aa05c919bf1b833a2be31c09af378119d79db886f88f160211282"
         },
         "league/commonmark": {
-            "version": "2.10.7",
-            "hash": "tree-v2:879ef2199840056c2b5ce07e8a305e804d3f8b7929ddbb23ef2d31b0e0ff0292"
+            "version": "2.10.12",
+            "hash": "tree-v2:a2884f5ec2a4b892e48c2256bc6341fbec1bae643f5ac59c6384743d965eda69"
         },
         "league/config": {
             "version": "v1.2.0",
@@ -306,8 +306,8 @@
             "hash": "tree-v2:6f013d251808abbe250faa2a847f14d89804ba137fc7e085495311bc6ebc1822"
         },
         "nesbot/carbon": {
-            "version": "3.15.1",
-            "hash": "tree-v2:dce1691f0cefaa988dadbbdb82d35233f00f0b728870e69080ef7320f1f6b1ac"
+            "version": "3.15.2",
+            "hash": "tree-v2:a09bebffca7e9d03540f43f4031a21b9ac851997a5c350449b9e862035979d21"
         },
         "nette/php-generator": {
             "version": "v4.2.4",
@@ -354,8 +354,8 @@
             "hash": "tree-v2:88bf58174c3d5e79cc8ba99f6a072fc4c26e4aea72ad093b5d5a43d3d46ccea4"
         },
         "phpseclib/phpseclib": {
-            "version": "4.0.3",
-            "hash": "tree-v2:73631206054d83c88eb459f2f0a09ebae13c45435af00a9af3678ad5647c9cc8"
+            "version": "4.0.4",
+            "hash": "tree-v2:cf72d18fc18a7f65ca75f4a787024997d21344bce7290668568e4059d37d0d3c"
         },
         "phpstan/phpdoc-parser": {
             "version": "2.4.1",
@@ -370,8 +370,8 @@
             "hash": "tree-v2:7ce444855f6785c785d74adb3ea9199aa04a16c728af509af9aff2400a77ba1c"
         },
         "predis/predis": {
-            "version": "v3.8.0",
-            "hash": "tree-v2:9ed9dcf8b5b7fe52f57165e179cdce73ba4080e92c1a94645db92a2785652ccb"
+            "version": "v3.8.1",
+            "hash": "tree-v2:b9beb699736594f665bf89b19bf639659b7fb3308680ba2c880bca73bfe97584"
         },
         "psr/cache": {
             "version": "3.0.0",
@@ -764,8 +764,8 @@
             "hash": "tree-v2:a4979ba6a1811759bdd01063de9202136fc532059b277e711ddabffe7f370224"
         },
         "laravel/mcp": {
-            "version": "v0.8.2",
-            "hash": "tree-v2:fcb0b6acc0af4098d9c134d8426a96f41873e74424521f7f8211a0b4bf6749e4"
+            "version": "v1.4.0",
+            "hash": "tree-v2:819af572b59bdc5c8fe7ba733376ecc3a13d479a6d11d2afe84a52d7e40839af"
         },
         "laravel/pail": {
             "version": "v1.3.0",
