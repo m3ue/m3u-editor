@@ -2,7 +2,7 @@
 
 This is M3U Editor, a Laravel for Rust app: the queued jobs (under its own Horizon supervisors, run by `app:horizon` (`src/console/horizon.rs`), which starts the optional queues' supervisors once they get a job), the schedule (`src/console/schedule.rs`), the Reverb server, the public HTTP surface (playlists, EPGs, the Xtream API, HDHomeRun) and the UI (Inertia, React and shadcn/ui). The schema and its migrations are this app's (`m3ue-worker migrate`). It reads the editor's folder one level up for its `.env`, `lang/*.json`, `public/` images and `storage/`. Its version, and the repositories and links it shows, are in `config/editor.json` (embedded at build time); `../config/dev.php` only repeats the versions for installs from before the Rust app, whose update check reads it, and CI fails when the two differ. In the container, Caddy serves static files and proxies the rest to it (`../docker/Caddyfile`).
 
-The app was ported from a Laravel (PHP) app with a Filament panel, which has been removed. Its code is in the git history (and, for parity runs, a worktree of the commit before its removal). The UI shows a "not available yet" page for the pages it doesn't have yet. Ports kept PHP's output byte for byte, and the parity suite proves it for the jobs it covers; the UI is free to improve on the old panel rather than copy it.
+The app was ported from a Laravel (PHP) app with a Filament panel, which has been removed. Its code is in the git history. The UI shows a "not available yet" page for the pages it doesn't have yet, and is free to improve on the old panel rather than copy it.
 
 ## Project Layout
 
@@ -22,7 +22,7 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
 - `src/player.rs`: what the in-app player plays (`PlayerItem`): a channel's, episode's or DVR recording's stream URL as the panel's `getProxyUrl()` built it for the player, which the guide's channels share (`channel_url`).
 - `src/support/`: shared value objects and helpers that mirror PHP behavior (string, URL, JSON and time quirks).
 - `patches/`: framework crates patched in through `[patch.crates-io]` until the framework has their fixes (`patches/README.md`: what each changes, and how to redo it on an upgrade). `laravel-rust-http`'s local disk follows symlinked folders, as the container's data folders are, and it signs and checks relative URLs (`laravel_http::url::signed_relative_route()` and `sign_relative()`, `Request::has_valid_relative_signature()`, `ValidateSignature::relative()`), which the DVR, image and media server proxy URLs use.
-- `tests/`: integration tests (`#[laravel::test]`, built by `src/testing.rs`). `parity/`: the PHP against Rust parity suite (see `parity/README.md`).
+- `tests/`: integration tests (`#[laravel::test]`, built by `src/testing.rs`).
 - `database/schema/postgres-schema.sql`: the editor's schema, the PHP migrations squashed, with the default settings inserted at its end (`ON CONFLICT DO NOTHING`). `migrate` and the test databases load it into an empty database, then run `database/migrations` (registered with `migrations!` in `src/app.rs`). Those start with the PHP migrations after v0.14.0, ported under their PHP names for databases upgraded from the PHP app, which run only the ones they lack (a new database's dump already lists them): their SQL is the dump's, so an upgraded database matches a new one, and `2026_11_02_000000_require_upgrade_from_v0_14_0` stops `migrate` on a database older than v0.14.0, the oldest an upgrade starts from. New schema changes are new migrations (`make:migration`). Every compile rebuilds every test database copy (the `migrations!` fingerprint changes), each dropping ~130 tables at once, which with the copies rebuilding in parallel runs out of Postgres's default lock table (`out of shared memory`, failing again on each run until the copies rebuild): CI raises its test server's `max_locks_per_transaction` to 256 (`.github/workflows/ci.yml`), and a local test server (the one `.env.testing` names) needs the same (`ALTER SYSTEM SET max_locks_per_transaction = 256;` as a superuser, then restart it; until then, run tests with `-- --test-threads=4`). The container's own server never rebuilds the schema, so it needs no change.
 - `src/console/import_sqlite.rs`: `db:import-sqlite`, which moves an old SQLite install into a migrated PostgreSQL database (`docker/migrate-sqlite-to-postgres.sh` runs it when `SQLITE_MIGRATE=true`).
 
@@ -33,15 +33,15 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
 - Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`
 - Build: `cargo build --release`
-- Parity: `PARITY_MODE=check parity/parity.sh <suite>` (or `all`), Rust against the recorded PHP goldens; never `record` a check-only suite, or its goldens are lost. `compare` and `record` need a checkout with the PHP app, named by `PARITY_PHP_EDITOR`.
+- Parity: `PARITY_MODE=check parity/parity.sh <suite>` checks a job's output against the recorded PHP goldens (`parity/README.md`).
 - Run what CI runs before pushing: `tools/ci.sh` (one directory up; `lint`, `security`, `ui`, `test`, `docker`).
 - Run the app locally: `docs/local-development.md` (one directory up), with `tools/dev-rust.sh` and `tools/dev-caddy.sh`.
 
-## Keeping the local development docs current
+## Keeping the docs current
 
-`docs/local-development.md` is how contributors run and test the app. Update it in the same change when:
+`../docs/` holds only what contributors need: `local-development.md` (running, testing and building the app) and `dvr.md` (the DVR's scheduling, dedup and library filing; update it when those rules change). Docs for users go on the docs site (`m3u-editor-docs-v2`), not here. Update `local-development.md` in the same change when:
 
-- a page or feature of the old panel is ported (its "Port status" section);
+- a page or feature of the old panel is ported (its "Not ported yet" section);
 - a process is added or removed (a supervisor in `docker/supervisord.conf` or `start-container`);
 - the app reads a new environment variable (add it to `docker/app-env.list`, which the container's `docker/app.sh` and `tools/dev-rust.sh` pass through; `tests/app_env_list.rs` fails until it's there, and `.env.example` documents it);
 - the web server's routing changes (`docker/Caddyfile`, which `tools/dev-caddy.sh` runs too).
