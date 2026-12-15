@@ -161,6 +161,15 @@ async fn write_channel_stats(channel_id: i64, stats: Option<Value>, timezone: &T
     Ok(())
 }
 
+/// The guard's refusal of an item's stream URL, when its owner's probes must stay public
+/// (`network_guard::check_owned_stream_url`). An empty URL is left to the probe.
+pub async fn refused_url(url: Option<&str>, owner: Option<i64>) -> Option<String> {
+    let url = url.filter(|url| !strings::falsy(url))?;
+    crate::support::network_guard::check_owned_stream_url(url, owner)
+        .await
+        .err()
+}
+
 /// The settings `ProbeChannelStreams` reads from its constructor and the playlist.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveOptions {
@@ -264,6 +273,10 @@ pub async fn probe_live_channels(options: &LiveOptions, ids: &[i64], timezone: &
                     .await?;
                 for channel in channels {
                     let url = channel.url_custom.clone().or(channel.url.clone());
+                    if let Some(refused) = refused_url(url.as_deref(), channel.user_id).await {
+                        tracing::warn!(channel_id = channel.id, "Not probing channel: {refused}");
+                        continue;
+                    }
                     let stats = provider
                         .throttled_task(|| {
                             probe_stream_stats(
@@ -555,6 +568,7 @@ struct ProbeItem {
     stored: Value,
     probed: bool,
     inferred_from: Option<i64>,
+    owner: Option<i64>,
 }
 
 impl From<Channel> for ProbeItem {
@@ -566,6 +580,7 @@ impl From<Channel> for ProbeItem {
             stored: decode_stats(channel.stream_stats),
             probed: channel.stream_stats_probed_at.is_some(),
             inferred_from: None,
+            owner: channel.user_id,
         }
     }
 }
@@ -579,6 +594,7 @@ impl From<Episode> for ProbeItem {
             stored: decode_stats(episode.stream_stats),
             probed: episode.stream_stats_probed_at.is_some(),
             inferred_from: episode.stream_stats_inferred_from_id,
+            owner: episode.user_id,
         }
     }
 }
@@ -643,6 +659,11 @@ impl ItemProbe<'_> {
         let has_inferred_stats = item.inferred_from.is_some();
 
         let (label, with_format) = if episode { ("episode", false) } else { ("channel", true) };
+        // Skipped rather than recorded as failed, so it's tried again once allowed
+        if let Some(refused) = refused_url(item.url.as_deref(), item.owner).await {
+            tracing::warn!("Not probing {label} {}: {refused}", item.id);
+            return Ok(());
+        }
         let stats = self
             .provider
             .throttled_task(|| {

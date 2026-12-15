@@ -25,7 +25,7 @@ use crate::notifications::{Notification, existing_user};
 use crate::playlist::import::provider::{Provider, Throttle};
 use crate::playlist::{sync_pipeline, xtream_connection};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json as php_json, numbers, strings};
+use crate::support::{app_time, json as php_json, network_guard, numbers, strings};
 
 /// The logs a scrubber keeps (`ProcessChannelScrubberComplete::$maxLogs`).
 const MAX_LOGS: u64 = 15;
@@ -478,10 +478,25 @@ impl Run<'_> {
         }
 
         // `Channel::whereIn()->get()`: no order, and the model's scope leaves out failover clones
-        let channels = Channel::query()
+        let mut channels = Channel::query()
             .filter(Channel::id.is_in(ids.iter().copied()) & Channel::is_aio_failover_clone.eq(false))
             .get()
             .await?;
+        // A channel the owner's checks may not reach is skipped, neither dead nor live
+        let reach_private = network_guard::stream_checks_reach_private(Some(scrubber.user_id)).await;
+        if !reach_private {
+            let mut allowed = Vec::with_capacity(channels.len());
+            for channel in channels {
+                if let Some(url) = channel_url(&channel)
+                    && let Err(message) = network_guard::check_stream_url(url, false).await
+                {
+                    tracing::warn!("Channel scrubber: skipping channel #{}: {message}", channel.id);
+                    continue;
+                }
+                allowed.push(channel);
+            }
+            channels = allowed;
+        }
         let protected: Vec<i64> = if options.protect_failover_channels && !channels.is_empty() {
             ChannelFailover::query()
                 .filter(ChannelFailover::channel_failover_id.is_in(channels.iter().map(|channel| channel.id)))
@@ -494,7 +509,7 @@ impl Run<'_> {
         let dead = if options.check_method == "ffprobe" {
             self.check_ffprobe(&channels).await
         } else {
-            self.check_http(&channels).await
+            self.check_http(&channels, reach_private).await
         };
 
         let checked_at = app_time::now(self.timezone);
@@ -640,7 +655,7 @@ impl Run<'_> {
 
     /// `probeHttpBatch()`: HEAD requests, one at a time under the provider throttle, or
     /// `concurrency` at a time (`Http::pool()`) without it. The dead channels' ids.
-    async fn check_http(&self, channels: &[Channel]) -> Vec<i64> {
+    async fn check_http(&self, channels: &[Channel], reach_private: bool) -> Vec<i64> {
         let mut dead = Vec::new();
         if self.options.throttle.enabled {
             for channel in channels {
@@ -654,7 +669,7 @@ impl Run<'_> {
                     .throttled_task(|| async {
                         // `Http::head()` turns a redirect loop's last response into a
                         // ConnectionException, which the job counts as dead
-                        !matches!(head(url, self.options.probe_timeout).await, Ok(status) if status < 300)
+                        !matches!(head(url, self.options.probe_timeout, reach_private).await, Ok(status) if status < 300)
                     })
                     .await;
                 log_result(if is_dead { "OFF" } else { "ON" }, channel);
@@ -672,7 +687,7 @@ impl Run<'_> {
             }
             let statuses = futures_util::future::join_all(batch.iter().map(|channel| async move {
                 match channel_url(channel) {
-                    Some(url) => Some(head(url, self.options.probe_timeout).await),
+                    Some(url) => Some(head(url, self.options.probe_timeout, reach_private).await),
                     None => None,
                 }
             }))
@@ -757,8 +772,16 @@ enum Failure {
 }
 
 /// `Http::timeout()->withHeaders(['User-Agent' => …])->head($url)`: the final status, following
-/// up to Guzzle's 5 redirects (a longer chain stops at its last redirect response).
-async fn head(url: &str, timeout: u64) -> Result<u16, Failure> {
+/// up to Guzzle's 5 redirects (a longer chain stops at its last redirect response). A check
+/// that must stay public has each hop held to the guard; a refused hop counts as dead.
+async fn head(url: &str, timeout: u64, reach_private: bool) -> Result<u16, Failure> {
+    if !reach_private {
+        return match network_guard::head(url, USER_AGENT, (timeout as i64).seconds(), MAX_REDIRECTS).await {
+            network_guard::Head::Status(status) | network_guard::Head::TooManyRedirects(status) => Ok(status),
+            network_guard::Head::Failed(client::Error::Connection(_)) => Err(Failure::Connection),
+            network_guard::Head::Refused(_) | network_guard::Head::Failed(_) => Err(Failure::Other),
+        };
+    }
     let request = client::head(url)
         .header("User-Agent", USER_AGENT)
         .timeout((timeout as i64).seconds())

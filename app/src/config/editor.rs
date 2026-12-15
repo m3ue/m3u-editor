@@ -382,6 +382,11 @@ pub struct Editor {
     #[env("ALLOW_PRIVATE_WEBHOOK_URLS")]
     pub allow_private_webhook_urls: Option<String>,
 
+    /// `ALLOW_PRIVATE_STREAM_CHECKS`: every user's stream checks (availability, probes,
+    /// scrubbers) may reach private addresses, not only admins'.
+    #[env("ALLOW_PRIVATE_STREAM_CHECKS")]
+    pub allow_private_stream_checks: Option<String>,
+
     /// `env('HORIZON_QUEUE_MAX_PROCESSES')`: the editor's default queue pool, which sizes the
     /// stream probes' batches.
     #[env("HORIZON_QUEUE_MAX_PROCESSES")]
@@ -721,6 +726,13 @@ impl Editor {
     /// `config('proxy.allow_private_webhook_urls')`.
     pub fn private_webhook_urls_allowed(&self) -> bool {
         self.allow_private_webhook_urls
+            .as_deref()
+            .is_some_and(crate::xtream::features::php_env_truthy)
+    }
+
+    /// Whether a non-admin's stream checks may reach private addresses too.
+    pub fn private_stream_checks_allowed(&self) -> bool {
+        self.allow_private_stream_checks
             .as_deref()
             .is_some_and(crate::xtream::features::php_env_truthy)
     }

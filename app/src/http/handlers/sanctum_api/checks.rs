@@ -18,6 +18,7 @@ use super::{Call, Refused, forbidden, not_found, route_not_found, validated};
 use crate::http::response::php_json;
 use crate::playlist::output;
 use crate::playlist::stream_probe::probe_stream_stats;
+use crate::support::network_guard;
 
 const AVAILABILITY_AGENT: &str = "Mozilla/5.0 (m3u-editor availability check)";
 const STABILITY_AGENT: &str = "Mozilla/5.0 (m3u-editor stability test)";
@@ -86,7 +87,14 @@ impl Checked {
         }
     }
 
-    async fn probe(&self) -> Value {
+    /// ffprobe's stats, or `[]` when the URL must stay public and doesn't.
+    async fn probe(&self, reach_private: bool) -> Value {
+        if let (Some(url), false) = (self.url.as_deref(), reach_private)
+            && let Err(message) = network_guard::check_stream_url(url, false).await
+        {
+            tracing::warn!(channel_id = self.id, "Not probing channel: {message}");
+            return json!([]);
+        }
         probe_stream_stats(
             self.url.as_deref(),
             "channel",
@@ -114,9 +122,23 @@ async fn owned_channel(call: &Call<'_>, id: i64) -> laravel::Result<Result<Check
     Ok(Ok(channel))
 }
 
+/// Whether the caller's checks may reach private addresses (`stream_checks_reach_private`).
+async fn reach_private(call: &Call<'_>) -> bool {
+    network_guard::stream_checks_reach_private(Some(call.user_id)).await
+}
+
 /// `Http::timeout(5)->withHeaders(['User-Agent' => …])->head($url)`: the final status, or the
-/// failure's message. Guzzle follows 5 redirects and throws on the next one.
-async fn head(url: &str, user_agent: &str) -> Result<u16, String> {
+/// failure's message. Guzzle follows 5 redirects and throws on the next one. A check that must
+/// stay public has each hop held to the guard.
+async fn head(url: &str, user_agent: &str, reach_private: bool) -> Result<u16, String> {
+    if !reach_private {
+        return match network_guard::head(url, user_agent, 5.seconds(), 5).await {
+            network_guard::Head::Status(status) => Ok(status),
+            network_guard::Head::TooManyRedirects(_) => Err("Will not follow more than 5 redirects".into()),
+            network_guard::Head::Refused(message) => Err(message),
+            network_guard::Head::Failed(error) => Err(error.to_string()),
+        };
+    }
     let exceeded = Arc::new(AtomicBool::new(false));
     let flag = exceeded.clone();
     let request = client::head(url)
@@ -151,6 +173,7 @@ pub(super) async fn health(call: &Call<'_>, id: i64) -> laravel::Result<Response
         Ok(channel) => channel,
         Err(response) => return Ok(response),
     };
+    let reach_private = reach_private(call).await;
     Ok(php_json(
         200,
         &json!({
@@ -160,7 +183,7 @@ pub(super) async fn health(call: &Call<'_>, id: i64) -> laravel::Result<Response
                 "title": channel.display_title(),
                 "name": channel.display_name(),
                 "url": channel.url,
-                "stream_stats": channel.probe().await,
+                "stream_stats": channel.probe(reach_private).await,
             },
         }),
     ))
@@ -202,6 +225,7 @@ pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> 
         .get::<Checked>()
         .await?;
 
+    let reach_private = reach_private(call).await;
     let mut results = Vec::new();
     for channel in channels {
         results.push(json!({
@@ -210,7 +234,7 @@ pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> 
             "name": channel.display_name(),
             "url": channel.url,
             "stream_id": channel.stream_id,
-            "stream_stats": channel.probe().await,
+            "stream_stats": channel.probe(reach_private).await,
         }));
     }
     Ok(php_json(
@@ -229,14 +253,14 @@ pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> 
 
 /// One channel's availability, as `checkAvailability()` and `batchCheckAvailability()`
 /// report it: online for a 2xx or 3xx answer to a HEAD request.
-async fn availability_of(channel: &Checked) -> Result<(bool, Value), Refused> {
+async fn availability_of(channel: &Checked, reach_private: bool) -> Result<(bool, Value), Refused> {
     let url = channel.head_url()?;
     let start = Instant::now();
     let mut result = Map::new();
     result.insert("channel_id".into(), json!(channel.id));
     result.insert("title".into(), json!(channel.display_title()));
     result.insert("url".into(), json!(url));
-    let available = match head(url, AVAILABILITY_AGENT).await {
+    let available = match head(url, AVAILABILITY_AGENT, reach_private).await {
         Ok(status) => {
             let available = (200..400).contains(&status);
             result.insert("available".into(), json!(available));
@@ -263,7 +287,7 @@ pub(super) async fn availability(call: &Call<'_>, id: i64) -> laravel::Result<Re
             Ok(channel) => channel,
             Err(response) => return Ok(response),
         };
-        let (_, data) = availability_of(&channel).await?;
+        let (_, data) = availability_of(&channel, reach_private(call).await).await?;
         Ok(php_json(200, &json!({ "success": true, "data": data })))
     }
     .await;
@@ -301,10 +325,11 @@ async fn batch_availability_response(call: &Call<'_>) -> Result<Response, Refuse
         channel.head_url()?;
     }
 
+    let reach_private = reach_private(call).await;
     let (mut online, mut offline) = (0, 0);
     let mut results = Vec::new();
     for channel in &channels {
-        let (available, result) = availability_of(channel).await?;
+        let (available, result) = availability_of(channel, reach_private).await?;
         if available {
             online += 1;
         } else {
@@ -361,7 +386,8 @@ async fn stability_response(call: &Call<'_>, id: i64) -> Result<Response, Refuse
     let url = channel.head_url()?;
 
     let connect_start = Instant::now();
-    if let Err(error) = head(url, STABILITY_AGENT).await {
+    let reach_private = reach_private(call).await;
+    if let Err(error) = head(url, STABILITY_AGENT, reach_private).await {
         return Ok(php_json(
             200,
             &json!({

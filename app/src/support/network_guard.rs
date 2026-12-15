@@ -41,24 +41,41 @@ pub fn ip_is_private(ip: IpAddr) -> bool {
 /// itself for a literal one), or the editor's error message. `exempt` lists addresses treated
 /// as public anyway (the parity suite's local server; the editor never sends any).
 pub async fn assert_url_safe(url: &str, exempt: &[IpAddr]) -> Result<IpAddr, String> {
+    match verdict(url, exempt).await {
+        Verdict::Public(ip) => Ok(ip),
+        Verdict::Unresolved(message) | Verdict::Refused(message) => Err(message),
+    }
+}
+
+/// What the guard makes of a URL.
+enum Verdict {
+    /// A public address, the one its host resolves to.
+    Public(IpAddr),
+    /// A host that doesn't resolve, which reaches nothing.
+    Unresolved(String),
+    /// A private or reserved address, or a URL that isn't http(s).
+    Refused(String),
+}
+
+async fn verdict(url: &str, exempt: &[IpAddr]) -> Verdict {
     let parsed = Url::parse(url).ok();
     let host = parsed.as_ref().and_then(Url::host_str).filter(|host| !host.is_empty());
     let (Some(parsed), Some(host)) = (parsed.as_ref(), host) else {
-        return Err(format!("URL is missing scheme or host: {url}"));
+        return Verdict::Refused(format!("URL is missing scheme or host: {url}"));
     };
 
     let scheme = parsed.scheme().to_lowercase();
     if scheme != "http" && scheme != "https" {
-        return Err(format!("URL scheme '{scheme}' is not allowed (only http and https)."));
+        return Verdict::Refused(format!("URL scheme '{scheme}' is not allowed (only http and https)."));
     }
 
     let private = |ip: IpAddr| ip_is_private(ip) && !exempt.contains(&ip);
     let bare_host = host.trim_matches(|character| character == '[' || character == ']');
     if let Ok(ip) = bare_host.parse::<IpAddr>() {
         if private(ip) {
-            return Err(format!("URL host {host} resolves to a private/reserved IP."));
+            return Verdict::Refused(format!("URL host {host} resolves to a private/reserved IP."));
         }
-        return Ok(ip);
+        return Verdict::Public(ip);
     }
 
     // gethostbyname(): the first IPv4 address
@@ -66,13 +83,15 @@ pub async fn assert_url_safe(url: &str, exempt: &[IpAddr]) -> Result<IpAddr, Str
         .await
         .ok()
         .and_then(|mut addresses| addresses.find(|address| address.is_ipv4()))
-        .map(|address| address.ip())
-        .ok_or_else(|| format!("Could not resolve URL host: {host}"))?;
+        .map(|address| address.ip());
+    let Some(ip) = ip else {
+        return Verdict::Unresolved(format!("Could not resolve URL host: {host}"));
+    };
     if private(ip) {
-        return Err(format!("URL host {host} resolves to a private/reserved IP ({ip})."));
+        return Verdict::Refused(format!("URL host {host} resolves to a private/reserved IP ({ip})."));
     }
 
-    Ok(ip)
+    Verdict::Public(ip)
 }
 
 /// `PrivateNetworkGuard::get($url, fn () => Http::timeout(10))`: each hop checked and pinned
@@ -109,6 +128,114 @@ pub async fn get(url: &str, user_agent: Option<&str>) -> Option<client::Response
         }
     }
     None
+}
+
+/// Whether stream checks on an owner's channels (availability, stability, probes, scrubbers)
+/// may reach private and reserved addresses: an admin's may, as tuners on the local network
+/// need, and other users' only with `ALLOW_PRIVATE_STREAM_CHECKS` on. Otherwise a check is an
+/// oracle for the server's own network (GHSA-6r5g-cm2r-vp39).
+pub async fn stream_checks_reach_private(owner: Option<i64>) -> bool {
+    if crate::config::editor().private_stream_checks_allowed() {
+        return true;
+    }
+    let Some(owner) = owner else {
+        return false;
+    };
+    crate::models::User::query()
+        .find(owner)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|user| user.is_admin)
+}
+
+/// A stream check's URL: the guard's refusal when the check must stay public and the URL
+/// doesn't. A host that doesn't resolve isn't refused, so the check finds the stream dead.
+/// ffprobe opens the URL itself, so only its first hop is held to this.
+pub async fn check_stream_url(url: &str, reach_private: bool) -> Result<(), String> {
+    if reach_private {
+        return Ok(());
+    }
+    match verdict(url, &[]).await {
+        Verdict::Refused(message) => Err(message),
+        Verdict::Public(_) | Verdict::Unresolved(_) => Ok(()),
+    }
+}
+
+/// [`check_stream_url`] for a check on one owner's channel, the owner looked up only when the
+/// URL isn't public.
+pub async fn check_owned_stream_url(url: &str, owner: Option<i64>) -> Result<(), String> {
+    if crate::config::editor().private_stream_checks_allowed() {
+        return Ok(());
+    }
+    match verdict(url, &[]).await {
+        Verdict::Public(_) | Verdict::Unresolved(_) => Ok(()),
+        Verdict::Refused(_) if stream_checks_reach_private(owner).await => Ok(()),
+        Verdict::Refused(message) => Err(message),
+    }
+}
+
+/// How a guarded stream check's HEAD request ended.
+pub enum Head {
+    /// The final response's status.
+    Status(u16),
+    /// More redirects than allowed: the last redirect's status.
+    TooManyRedirects(u16),
+    /// A hop the guard refused, with its message.
+    Refused(String),
+    /// The request failed without a response.
+    Failed(client::Error),
+}
+
+/// A stream check's HEAD request held to the guard: each hop checked and pinned to the address
+/// that passed, following at most `max_redirects`.
+pub async fn head(url: &str, user_agent: &str, timeout: laravel::time::Span, max_redirects: usize) -> Head {
+    let mut current = url.to_owned();
+    let mut redirects = 0;
+    loop {
+        let ip = match assert_url_safe(&current, &[]).await {
+            Ok(ip) => ip,
+            Err(message) => return Head::Refused(message),
+        };
+        let Ok(parsed) = Url::parse(&current) else {
+            return Head::Refused(format!("URL is missing scheme or host: {current}"));
+        };
+        let host = parsed
+            .host_str()
+            .unwrap_or_default()
+            .trim_matches(['[', ']'])
+            .to_owned();
+        let pinned = std::net::SocketAddr::new(ip, parsed.port_or_known_default().unwrap_or(80));
+        let response = client::head(current.clone())
+            .header("User-Agent", user_agent)
+            .timeout(timeout)
+            .configure_transport(move |transport| {
+                transport
+                    .redirect(client::reqwest::redirect::Policy::none())
+                    .resolve(&host, pinned)
+            })
+            .send()
+            .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => return Head::Failed(error),
+        };
+        let status = response.status().as_u16();
+        let location = response
+            .header("Location")
+            .filter(|location| response.redirect() && !location.is_empty());
+        let Some(location) = location else {
+            return Head::Status(status);
+        };
+        if redirects == max_redirects {
+            return Head::TooManyRedirects(status);
+        }
+        let Ok(next) = parsed.join(location) else {
+            return Head::Status(status);
+        };
+        redirects += 1;
+        current = next.to_string();
+    }
 }
 
 #[cfg(test)]

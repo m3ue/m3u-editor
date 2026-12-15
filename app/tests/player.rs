@@ -143,6 +143,39 @@ async fn watch_history_and_progress_rows_play_what_they_were_for(app: Applicatio
 }
 
 #[laravel::test]
+async fn progress_is_kept_only_on_the_users_own_playlists(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let playlist = playlist(&alice).await?;
+    let movie = channel(&alice, playlist, "Movie", true).await?;
+
+    app.post("/player/progress")
+        .acting_as(&alice)
+        .json(json!({"content_type": "vod", "stream_id": movie, "position_seconds": 1810, "duration_seconds": 6000}))
+        .await
+        .assert_ok();
+
+    // GHSA-qw49-wmr6-h59h: another user can neither read nor overwrite it
+    app.get(format!("/player/progress?content_type=vod&stream_id={movie}"))
+        .acting_as(&bob)
+        .await
+        .assert_status(401);
+    app.post("/player/progress")
+        .acting_as(&bob)
+        .json(json!({"content_type": "vod", "stream_id": movie, "position_seconds": 5999, "duration_seconds": 6000, "completed": true}))
+        .await
+        .assert_status(401);
+
+    app.get(format!("/player/progress?content_type=vod&stream_id={movie}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("position_seconds", 1810)
+        .assert_json_path("completed", false);
+    Ok(())
+}
+
+#[laravel::test]
 async fn closing_a_player_stops_its_stream_and_the_popout_checks_what_it_plays(
     app: Application,
 ) -> laravel::Result<()> {
