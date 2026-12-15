@@ -72,14 +72,10 @@ WORKDIR /tmp
 
 # Build argtable2 (not in Alpine repos) then comskip from git.
 # Uses --virtual=builddeps to keep only the final binary in this layer.
-# ffmpeg-dev must come from edge to match the runtime ffmpeg ABI.
-# @edge tag doesn't work inside --virtual, so install ffmpeg-dev separately.
+# ffmpeg-dev comes from the same Alpine release as the runtime's ffmpeg, so the ABI matches.
 # Both are built with -std=gnu17 because GCC 15 defaults to C23, where their
 # K&R-style empty-parameter declarations (e.g. getopt(), OutputFrame()) break.
-RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/repositories && \
-    echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/community" >> /etc/apk/repositories && \
-    apk update && \
-    apk add --no-cache ffmpeg-dev@edge spirv-tools@edge && \
+RUN apk add --no-cache ffmpeg-dev && \
     apk add --no-cache --virtual=builddeps \
     autoconf automake libtool git wget tar build-base && \
     wget -q https://sourceforge.net/projects/argtable/files/argtable/argtable-2.13/argtable2-13.tar.gz && \
@@ -186,11 +182,9 @@ ENV GIT_BRANCH=${GIT_BRANCH} \
     WWWGROUP="m3ue" \
     WWWUSER="m3ue"
 
-# Add Alpine edge repositories and install ALL system packages in a single layer
+# Install ALL system packages in a single layer
 # This maximizes layer caching and reduces image size
-RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/repositories && \
-    echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/community" >> /etc/apk/repositories && \
-    apk update && apk add --no-cache \
+RUN apk add --no-cache \
     coreutils \
     openssl \
     supervisor \
@@ -205,13 +199,9 @@ RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/rep
     bash \
     tzdata \
     redis \
-    # FFmpeg 8.0 from Alpine edge (with matching edge deps to avoid symbol mismatches)
-    # glslang-libs, spirv-tools, and vulkan-loader must also come from edge
-    # to match the ABI that ffmpeg@edge was built against.
-    ffmpeg@edge \
-    glslang-libs@edge \
-    spirv-tools@edge \
-    vulkan-loader@edge \
+    # FFmpeg 8.1 from the image's own Alpine release. Never mix in edge's: it moves
+    # ahead (FFmpeg 9 needs edge's libxml2.so.16, which PostgreSQL here can't use).
+    ffmpeg \
     # The web server in front of the app (docker/Caddyfile)
     caddy \
     # Both full server generations ship side by side so start-container can
