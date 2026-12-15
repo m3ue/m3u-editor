@@ -1608,6 +1608,10 @@ export type PlaylistsShow = {
     title: string;
     actions: Array<Action>;
     stats: Array<Stat>;
+    /** A source's proxy and provider tiles, on a row of their own below the counts. */
+    streaming: Array<Stat>;
+    /** Where the page polls `streaming` from, while it has any. */
+    streaming_url: string | null;
     links: Array<PlaylistLink>;
     xtream: XtreamLogin | null;
     viewer: PlaylistViewer;

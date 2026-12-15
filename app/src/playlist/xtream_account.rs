@@ -449,6 +449,30 @@ pub async fn finish_stats(context: &Value, xtream: &Xtream, outcome: &Outcome) -
     Ok(())
 }
 
+/// `Playlist::xtreamStatus`'s getter: the status a fetch cached in the last five seconds, else
+/// the stored one, queueing `UpdateXtreamStats` (`FetchXtreamStats`) to refresh it, at most once
+/// while one is pending (the PHP job's `ShouldBeUnique`).
+pub async fn current_status(playlist_id: i64, stored: Option<&Value>) -> laravel::Result<Option<Value>> {
+    let key = format!("p:{playlist_id}:xtream_status");
+    if let Some(cached) = crate::support::php_cache::get(&key).await {
+        return Ok(Some(cached));
+    }
+    if crate::support::php_cache::add_number(&format!("{key}:queued"), 1, 5).await
+        && let Some(xtream) = crate::playlist::xtream_connection::connection(playlist_id).await?
+    {
+        let rate_limited = crate::playlist::xtream_connection::is_rate_limited(&xtream).await;
+        crate::jobs::FetchXtreamStats {
+            unique_id: format!("p_{playlist_id}"),
+            xtream,
+            rate_limited,
+            context: serde_json::json!({ "type": "playlist", "id": playlist_id }),
+        }
+        .dispatch()
+        .await?;
+    }
+    Ok(stored.cloned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

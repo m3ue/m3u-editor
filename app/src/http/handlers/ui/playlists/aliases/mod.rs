@@ -100,7 +100,16 @@ pub async fn show(
 ) -> laravel::Result<laravel::inertia::Page> {
     let alias = find(&user, id).await?;
     let actions = vec![Action::visit("edit", "Edit", format!("/aliases/{id}/edit")).icon(Icon::Pencil)];
-    super::view::render(OutputKind::Alias, id, alias.name, Vec::new(), actions, &request).await
+    super::view::render(
+        OutputKind::Alias,
+        id,
+        alias.name,
+        Vec::new(),
+        Vec::new(),
+        actions,
+        &request,
+    )
+    .await
 }
 
 /// The user's alias, else a 404.

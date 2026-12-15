@@ -155,4 +155,12 @@ export const show = $action<{ record: $Value } | [record: $Value] | $Value, ['ge
     segments: ['playlists', ['', { name: 'record' }]],
 });
 
-export default { copyChanges, destroy, destroySelected, duplicate, fetchTmdbSeries, fetchTmdbVod, flags, index, link, mergeWithLocalMedia, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected, show };
+/** `GET|HEAD /playlists/{record}/streaming`: `app::http::handlers::ui::playlists::sources::streaming` */
+export const streaming = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::playlists::sources::streaming',
+    methods: ['get', 'head'],
+    uri: '/playlists/{record}/streaming',
+    segments: ['playlists', ['', { name: 'record' }], 'streaming'],
+});
+
+export default { copyChanges, destroy, destroySelected, duplicate, fetchTmdbSeries, fetchTmdbVod, flags, index, link, mergeWithLocalMedia, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected, show, streaming };

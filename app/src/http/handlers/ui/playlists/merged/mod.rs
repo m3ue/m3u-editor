@@ -306,5 +306,14 @@ pub async fn show(
         super::view::count("Groups", counts.groups, None, Icon::Layers),
     ];
     let actions = vec![Action::visit("edit", "Edit", format!("/merged-playlists/{id}/edit")).icon(Icon::Pencil)];
-    super::view::render(KIND.output(), id, playlist.name.clone(), stats, actions, &request).await
+    super::view::render(
+        KIND.output(),
+        id,
+        playlist.name.clone(),
+        stats,
+        Vec::new(),
+        actions,
+        &request,
+    )
+    .await
 }

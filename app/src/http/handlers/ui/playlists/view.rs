@@ -18,6 +18,10 @@ pub struct Show {
     title: String,
     actions: Vec<Action>,
     stats: Vec<Stat>,
+    /// A source's proxy and provider tiles, on a row of their own below the counts.
+    streaming: Vec<Stat>,
+    /// Where the page polls `streaming` from, while it has any.
+    streaming_url: Option<String>,
     links: Vec<PlaylistLink>,
     xtream: Option<XtreamLogin>,
     viewer: PlaylistViewer,
@@ -68,6 +72,7 @@ pub(super) async fn render(
     id: i64,
     title: String,
     stats: Vec<Stat>,
+    streaming: Vec<Stat>,
     actions: Vec<Action>,
     request: &Request,
 ) -> laravel::Result<laravel::inertia::Page> {
@@ -103,6 +108,9 @@ pub(super) async fn render(
         title,
         actions,
         stats,
+        streaming_url: (!streaming.is_empty())
+            .then(|| format!("{}/streaming", request.uri().path().trim_end_matches('/'))),
+        streaming,
         links,
         xtream,
         viewer: PlaylistViewer {

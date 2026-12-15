@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp, status_label, sync_time};
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast,
+    self, Action, Choice, Column, Field, Icon, Row, Stat, Table, TableQuery, Tone, Variant, toast,
 };
 use crate::jobs::RunFollowUps;
 use crate::media::source_match;
@@ -735,10 +735,9 @@ async fn provider_streams(playlist: &Playlist) -> laravel::Result<(Value, Option
         return Ok((shown, Some(description)));
     }
     if playlist.xtream {
-        let user_info = playlist
-            .xtream_status
-            .as_ref()
-            .and_then(|status| status.get("user_info"));
+        let status =
+            crate::playlist::xtream_account::current_status(playlist.id, playlist.xtream_status.as_ref()).await?;
+        let user_info = status.as_ref().and_then(|status| status.get("user_info"));
         let max = user_info
             .and_then(|info| info.get("max_connections"))
             .cloned()
@@ -749,6 +748,88 @@ async fn provider_streams(playlist: &Playlist) -> laravel::Result<(Value, Option
         return Ok((max, Some(lang::trans("Active: :count", &[("count", &active)]))));
     }
     Ok((json!("N/A"), None))
+}
+
+/// The source's streaming tiles on their own, which its view page polls so they stay current.
+pub async fn streaming(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Json<Vec<Stat>>> {
+    let playlist = find(&user, id).await?;
+    Ok(Json(streaming_stats(&playlist).await?))
+}
+
+/// `PlaylistInfo`'s streaming tiles: the proxy's streams against the source's limit while it's
+/// proxied, and the provider's connections and expiry for an Xtream or pooled source.
+async fn streaming_stats(playlist: &Playlist) -> laravel::Result<Vec<Stat>> {
+    let mut stats = Vec::new();
+    if playlist.enable_proxy {
+        let active = active_streams(playlist).await?;
+        let limit = i64::from(playlist.available_streams);
+        stats.push(Stat {
+            label: lang::get("Proxy Streams"),
+            value: match limit {
+                0 => format!("{active}/∞"),
+                limit => format!("{active}/{limit}"),
+            },
+            description: if limit > 0 && active >= limit {
+                lang::get("Limit reached")
+            } else {
+                lang::trans("Active: :count", &[("count", &active)])
+            },
+            icon: Icon::Signal,
+        });
+    }
+    if !playlist.xtream && !playlist.profiles_enabled {
+        return Ok(stats);
+    }
+    let (max, active) = provider_streams(playlist).await?;
+    stats.push(Stat {
+        label: lang::get("Provider Streams"),
+        value: crate::support::json::to_string(&max),
+        description: active.unwrap_or_default(),
+        icon: Icon::Server,
+    });
+    let timezone = GeneralSettings::load().await?.timezone();
+    if let Some(expires) = provider_expiry(playlist, &timezone).await {
+        let remaining = expires.as_second() - laravel::now().timestamp().as_second();
+        let days = (remaining as f64 / 86_400.0).round() as i64;
+        stats.push(Stat {
+            label: lang::get("Expires"),
+            value: match days {
+                0 => lang::get("Today"),
+                days if days < 0 => lang::choice(":count day ago|:count days ago", -days, &[("count", &-days)]),
+                days => lang::choice(":count day|:count days", days, &[("count", &days)]),
+            },
+            description: php_date_format::format(&expires.to_zoned_datetime(timezone), "M j, Y g:i A"),
+            icon: Icon::CalendarClock,
+        });
+    }
+    Ok(stats)
+}
+
+/// When the provider account expires: the earliest of a pool's profiles, else the source's
+/// own stored status.
+async fn provider_expiry(playlist: &Playlist, timezone: &TimeZone) -> Option<Timestamp> {
+    if playlist.profiles_enabled {
+        let profiles = PlaylistProfile::query()
+            .filter(PlaylistProfile::playlist_id.eq(playlist.id))
+            .get()
+            .await
+            .ok()?;
+        let mut earliest: Option<Timestamp> = None;
+        for profile in profiles {
+            let info = profile.cached_provider_info().await;
+            if let Some(expires) = crate::playlist::profiles::expires_at(Some(&info), timezone) {
+                earliest = Some(earliest.map_or(expires, |earliest| earliest.min(expires)));
+            }
+        }
+        if earliest.is_some() {
+            return earliest;
+        }
+    }
+    let status = crate::playlist::xtream_account::current_status(playlist.id, playlist.xtream_status.as_ref())
+        .await
+        .ok()
+        .flatten();
+    crate::playlist::profiles::expires_at(status.as_ref(), timezone)
 }
 
 /// `ProfileService::getPoolStatus()`'s totals: the enabled profiles' capacity and active
@@ -1396,9 +1477,19 @@ pub async fn show(
         ),
         super::view::count("Groups", playlist.groups.count(), None, Icon::Layers),
     ];
+    let streaming = streaming_stats(&playlist).await?;
     let actions = vec![
         Action::visit("edit", "Edit Source", format!("/playlists/{id}/edit")).icon(Icon::Pencil),
         header_actions(&playlist),
     ];
-    super::view::render(Kind::Standard, id, playlist.name.clone(), stats, actions, &request).await
+    super::view::render(
+        Kind::Standard,
+        id,
+        playlist.name.clone(),
+        stats,
+        streaming,
+        actions,
+        &request,
+    )
+    .await
 }
