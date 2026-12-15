@@ -4,7 +4,7 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    for statement in [r#"ALTER TABLE public.extension_plugins ADD COLUMN api_endpoints json"#] {
+    for statement in [r#"ALTER TABLE public.extension_plugins ADD COLUMN IF NOT EXISTS api_endpoints json"#] {
         tx.query(statement).statement().await?;
     }
     Ok(())

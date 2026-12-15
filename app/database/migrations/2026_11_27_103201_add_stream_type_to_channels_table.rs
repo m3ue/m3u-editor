@@ -4,7 +4,7 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    for statement in [r#"ALTER TABLE public.channels ADD COLUMN stream_type character varying(255)"#] {
+    for statement in [r#"ALTER TABLE public.channels ADD COLUMN IF NOT EXISTS stream_type character varying(255)"#] {
         tx.query(statement).statement().await?;
     }
     Ok(())

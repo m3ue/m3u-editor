@@ -5,7 +5,7 @@ use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
-        r#"ALTER TABLE public.dvr_recordings ADD COLUMN file_missing_since timestamp(0) without time zone"#,
+        r#"ALTER TABLE public.dvr_recordings ADD COLUMN IF NOT EXISTS file_missing_since timestamp(0) without time zone"#,
         r#"CREATE INDEX dvr_recordings_setting_file_path_idx ON public.dvr_recordings USING btree (dvr_setting_id, file_path);"#,
     ] {
         tx.query(statement).statement().await?;

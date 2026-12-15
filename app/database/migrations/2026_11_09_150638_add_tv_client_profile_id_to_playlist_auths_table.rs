@@ -5,7 +5,7 @@ use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
-        r#"ALTER TABLE public.playlist_auths ADD COLUMN tv_client_profile_id bigint"#,
+        r#"ALTER TABLE public.playlist_auths ADD COLUMN IF NOT EXISTS tv_client_profile_id bigint"#,
         r#"ALTER TABLE ONLY public.playlist_auths
             ADD CONSTRAINT playlist_auths_tv_client_profile_id_foreign FOREIGN KEY (tv_client_profile_id) REFERENCES public.tv_client_profiles(id) ON DELETE SET NULL;"#,
     ] {

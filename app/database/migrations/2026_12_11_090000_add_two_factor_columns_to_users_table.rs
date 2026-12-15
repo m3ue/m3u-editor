@@ -8,7 +8,7 @@ use laravel::db::{self, Transaction};
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
-        r#"ALTER TABLE public.users ADD COLUMN two_factor_secret text, ADD COLUMN two_factor_recovery_codes text, ADD COLUMN two_factor_confirmed_at timestamp(0) without time zone"#,
+        r#"ALTER TABLE public.users ADD COLUMN IF NOT EXISTS two_factor_secret text, ADD COLUMN IF NOT EXISTS two_factor_recovery_codes text, ADD COLUMN IF NOT EXISTS two_factor_confirmed_at timestamp(0) without time zone"#,
     ] {
         tx.query(statement).statement().await?;
     }

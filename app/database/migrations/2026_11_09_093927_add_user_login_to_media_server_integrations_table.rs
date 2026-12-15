@@ -5,7 +5,7 @@ use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
-        r#"ALTER TABLE public.media_server_integrations ADD COLUMN auth_method character varying(255) DEFAULT 'api_key'::character varying NOT NULL, ADD COLUMN server_username character varying(255), ADD COLUMN server_user_id character varying(255)"#,
+        r#"ALTER TABLE public.media_server_integrations ADD COLUMN IF NOT EXISTS auth_method character varying(255) DEFAULT 'api_key'::character varying NOT NULL, ADD COLUMN IF NOT EXISTS server_username character varying(255), ADD COLUMN IF NOT EXISTS server_user_id character varying(255)"#,
     ] {
         tx.query(statement).statement().await?;
     }

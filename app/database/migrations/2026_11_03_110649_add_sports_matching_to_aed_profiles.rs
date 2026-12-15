@@ -5,7 +5,7 @@ use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
-        r#"ALTER TABLE public.aed_profiles ADD COLUMN sports_matching boolean DEFAULT false NOT NULL, ADD COLUMN sports_league_ids json, ADD COLUMN sports_title_format character varying(255), ADD COLUMN sports_event_duration_minutes smallint"#,
+        r#"ALTER TABLE public.aed_profiles ADD COLUMN IF NOT EXISTS sports_matching boolean DEFAULT false NOT NULL, ADD COLUMN IF NOT EXISTS sports_league_ids json, ADD COLUMN IF NOT EXISTS sports_title_format character varying(255), ADD COLUMN IF NOT EXISTS sports_event_duration_minutes smallint"#,
     ] {
         tx.query(statement).statement().await?;
     }

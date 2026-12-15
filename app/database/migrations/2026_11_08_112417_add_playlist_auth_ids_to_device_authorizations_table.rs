@@ -4,7 +4,7 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    for statement in [r#"ALTER TABLE public.device_authorizations ADD COLUMN playlist_auth_ids json"#] {
+    for statement in [r#"ALTER TABLE public.device_authorizations ADD COLUMN IF NOT EXISTS playlist_auth_ids json"#] {
         tx.query(statement).statement().await?;
     }
     Ok(())

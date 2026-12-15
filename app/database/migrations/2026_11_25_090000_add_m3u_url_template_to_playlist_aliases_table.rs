@@ -4,7 +4,7 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    for statement in [r#"ALTER TABLE public.playlist_aliases ADD COLUMN m3u_url_template text"#] {
+    for statement in [r#"ALTER TABLE public.playlist_aliases ADD COLUMN IF NOT EXISTS m3u_url_template text"#] {
         tx.query(statement).statement().await?;
     }
     Ok(())

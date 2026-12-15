@@ -5,7 +5,7 @@
 use laravel::db::{self, Transaction};
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    let baseline = "2026_10_28_081405_add_auto_sort_categories_to_playlists";
+    let baseline = crate::app::UPGRADE_BASELINE_MIGRATION;
     let upgraded = db::query!(tx, "SELECT 1 FROM migrations WHERE migration = {baseline}")
         .select_one()
         .await?;
