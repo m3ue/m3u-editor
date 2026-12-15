@@ -1,6 +1,8 @@
 //! `RestoreBackup`, over wnx/laravel-backup-restore's `backup:restore --reset`: the archive's
 //! database dumps checked, the database emptied, and the dumps imported with `psql` (or
 //! `pg_restore` for a custom-format dump), migrated after. The uploaded playlist and EPG files in an archive are never restored.
+//! A backup from before v0.14.0 is refused before anything is dropped, as `migrate` refuses such a
+//! database: the migrations it would need aren't ported.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -103,6 +105,7 @@ async fn restore_archive(path: &str) -> laravel::Result<()> {
         Ok((directory, dumps))
     })
     .await??;
+    require_baseline(path, &dumps, binaries.as_deref()).await?;
 
     reset().await?;
     for dump in &dumps {
@@ -184,6 +187,71 @@ fn dump_name(entry: &Path) -> Option<String> {
         .iter()
         .any(|extension| name.ends_with(extension));
     (safe && dump).then(|| name.to_owned())
+}
+
+/// Refuse a backup whose dumps don't record v0.14.0's last migration: one from an older version
+/// (or not M3U Editor's), which `migrate` couldn't bring up to date after the reset.
+async fn require_baseline(label: &str, dumps: &[Dump], binaries: Option<&Path>) -> laravel::Result<()> {
+    for dump in dumps {
+        let found = if dump.custom_format {
+            migrations_of_custom_dump(&dump.path, binaries)
+                .await?
+                .contains(crate::app::UPGRADE_BASELINE_MIGRATION)
+        } else {
+            let path = dump.path.clone();
+            laravel::task::spawn_blocking(move || mentions_baseline(BufReader::new(std::fs::File::open(path)?)))
+                .await??
+        };
+        if found {
+            return Ok(());
+        }
+    }
+    Err(laravel::Error::msg(format!(
+        "The backup \"{label}\" is from a version of M3U Editor older than v0.14.0, which this version can't restore. Restore it on v0.14.9 first, then upgrade, or pick a newer backup."
+    )))
+}
+
+/// Whether a plain dump mentions the baseline migration (its row in the `migrations` data), read a
+/// line at a time and stopping at the first.
+fn mentions_baseline(mut reader: impl BufRead) -> laravel::Result<bool> {
+    static BASELINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&regex::escape(crate::app::UPGRADE_BASELINE_MIGRATION)).expect("valid pattern"));
+
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(false);
+        }
+        if BASELINE.is_match(&line) {
+            return Ok(true);
+        }
+    }
+}
+
+/// A custom-format dump's `migrations` rows, as `pg_restore` writes them out (without a database).
+async fn migrations_of_custom_dump(dump: &Path, binaries: Option<&Path>) -> laravel::Result<String> {
+    let binary = binaries.map_or_else(
+        || "pg_restore".to_owned(),
+        |path| path.join("pg_restore").to_string_lossy().into_owned(),
+    );
+    let result = Process::new([
+        binary,
+        "--data-only".to_owned(),
+        "--table=migrations".to_owned(),
+        "--file=-".to_owned(),
+        dump.to_string_lossy().into_owned(),
+    ])
+    .forever()
+    .run()
+    .await?;
+    if result.failed() {
+        return Err(laravel::Error::msg(format!(
+            "pg_restore couldn't read the dump: {}",
+            result.error_output().trim().replace('\n', " ")
+        )));
+    }
+    Ok(result.output().into_owned())
 }
 
 /// `VerifyDumpsAction::verifyDump()`: refuse an empty dump, or a small one with no statements,
@@ -468,7 +536,7 @@ fn guard_against_meta_command(rest: &[u8], number: usize) -> Result<(), String> 
 mod tests {
     use std::io::Write;
 
-    use super::{MetaCommandScanner, extract_dumps};
+    use super::{MetaCommandScanner, extract_dumps, mentions_baseline};
 
     #[test]
     fn extracts_only_the_dumps_decrypted_and_decompressed() {
@@ -507,6 +575,17 @@ mod tests {
         let out = directory.path().join("wrong");
         std::fs::create_dir(&out).unwrap();
         assert!(extract_dumps(&archive, Some("wrong"), &out).is_err());
+    }
+
+    #[test]
+    fn finds_the_baseline_migration_in_a_plain_dump() {
+        let baseline = crate::app::UPGRADE_BASELINE_MIGRATION;
+        let copy = format!("COPY public.migrations (id, migration, batch) FROM stdin;\n1\t{baseline}\t1\n\\.\n");
+        assert!(mentions_baseline(copy.as_bytes()).unwrap());
+        let insert = format!("INSERT INTO public.migrations VALUES (1, '{baseline}', 1);\n");
+        assert!(mentions_baseline(insert.as_bytes()).unwrap());
+        let older = "COPY public.migrations (id, migration, batch) FROM stdin;\n1\t2026_09_01_000000_older\t1\n\\.\n";
+        assert!(!mentions_baseline(older.as_bytes()).unwrap());
     }
 
     fn scan(dump: &str) -> Result<(), String> {

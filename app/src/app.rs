@@ -9,6 +9,11 @@ use crate::models::User;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
+/// The oldest version a database may be upgraded or restored from, v0.14.0, by its last
+/// migration: the PHP migrations after it are ported to `database/migrations`, the ones before
+/// aren't.
+pub const UPGRADE_BASELINE_MIGRATION: &str = "2026_10_28_081405_add_auto_sort_categories_to_playlists";
+
 /// The key Laravel Echo connects with: fixed, since the editor's compiled `echo.js` carries it
 /// (as `config/broadcasting.php` and `config/reverb.php` do on the PHP side).
 pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11db31029abd13b13538";

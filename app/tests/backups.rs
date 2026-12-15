@@ -337,11 +337,39 @@ async fn a_restore_refuses_a_dump_with_a_shell_command_before_dropping_anything(
         "{}",
         bell[0].1
     );
-    processes
-        .assert_ran("php artisan down '--refresh=15' --no-interaction")
-        .assert_ran("php artisan up --no-interaction")
-        .assert_not_ran("*psql*")
-        .assert_not_ran("* migrate --force");
+    processes.assert_not_ran("*psql*").assert_not_ran("* migrate --force");
+    // Nothing was dropped
+    assert_eq!(User::query().filter(col("id").eq(admin.id)).count().await?, 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_restore_refuses_a_backup_from_before_v0_14_0_before_dropping_anything(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _turn = backups_directory().await;
+    let admin = user("admin@example.com", true).await?;
+    let processes = process::fake();
+    let path = archive(
+        1,
+        &[(
+            "db-dumps/postgresql-m3ue.sql",
+            b"CREATE TABLE public.migrations ();\nCOPY public.migrations (id, migration, batch) FROM stdin;\n1\t2026_09_01_000000_older\t1\n\\.\n",
+        )],
+    );
+
+    RestoreBackup { path: path.clone() }.dispatch_sync().await?;
+
+    assert_eq!(
+        bell(admin.id).await?,
+        [(
+            "Backup restore failed".to_owned(),
+            format!(
+                "Backup restore (\"{path}\") failed: The backup \"{path}\" is from a version of M3U Editor older than v0.14.0, which this version can't restore. Restore it on v0.14.9 first, then upgrade, or pick a newer backup."
+            )
+        )]
+    );
+    processes.assert_not_ran("*psql*").assert_not_ran("* migrate --force");
     // Nothing was dropped
     assert_eq!(User::query().filter(col("id").eq(admin.id)).count().await?, 1);
     Ok(())
