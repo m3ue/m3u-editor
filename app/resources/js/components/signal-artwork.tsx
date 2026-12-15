@@ -13,8 +13,11 @@ const GRID = { columns: 11, rows: 11, width: 36, height: 18 } as const;
 /** How long the signal takes to reach one block further from the back corner. */
 const SPREAD_MS = 70;
 
+/** How long a block takes to lift (its `duration-500`). */
+const LIFT_MS = 500;
+
 /** The idle pulse: a ripple every so often while nobody hovers, the first a little after it shows. */
-const PULSE = { firstMs: 4000, everyMs: 9000, afterHoverMs: 5000, holdMs: 700 } as const;
+const PULSE = { firstMs: 4000, everyMs: 9000, afterHoverMs: 5000 } as const;
 
 const ORIGIN_X = GRID.rows * (GRID.width / 2);
 const TALLEST = 52;
@@ -54,6 +57,12 @@ const BLOCKS = Array.from({ length: GRID.columns * GRID.rows }, (_, index) => {
         ridge: points(top[3], top[0], top[1]),
     };
 }).sort((a, b) => a.wave - b.wave || a.key - b.key);
+
+/**
+ * How long the pulse holds the blocks up: until the ripple has reached the furthest block and it has
+ * risen. Letting go sooner cancels the lift of every block the ripple hasn't reached yet.
+ */
+const PULSE_HOLD_MS = BLOCKS[BLOCKS.length - 1].wave * SPREAD_MS + LIFT_MS;
 
 /** Film grain over the blocks' faces: subtle on light faces, stronger on dark ones. */
 function Grain({ id, strength }: { id: string; strength: number }) {
@@ -178,7 +187,7 @@ function useIdlePulse(ref: React.RefObject<HTMLDivElement | null>) {
         const pulse = () => {
             if (hovering || document.hidden || Date.now() - lastHover < PULSE.afterHoverMs) return;
             setPulsing(true);
-            release = window.setTimeout(() => setPulsing(false), PULSE.holdMs);
+            release = window.setTimeout(() => setPulsing(false), PULSE_HOLD_MS);
         };
         let interval: number | undefined;
         const first = window.setTimeout(() => {
