@@ -191,6 +191,17 @@ jobs:
           docker restart ${{ job.services.postgres.id }}
           until PGPASSWORD=root pg_isready -h 127.0.0.1 -p 5433 -U postgres; do sleep 1; done
 
+      # The tests read their database and Redis from app/.env.testing, which isn't committed
+      - name: Point the tests at the services
+        run: |
+          cat > .env.testing <<'ENV'
+          DB_HOST=127.0.0.1
+          DB_PORT=5433
+          DB_USERNAME=postgres
+          DB_PASSWORD=root
+          REDIS_SERVER_PORT=6379
+          ENV
+
       - name: Tests
         run: cargo test --locked
 
