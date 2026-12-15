@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\User;
 use Closure;
 use CurlHandle;
 use GuzzleHttp\Psr7\UriResolver;
@@ -40,6 +41,12 @@ use RuntimeException;
  */
 class PrivateNetworkGuard
 {
+    /**
+     * Exception code assertUrlSafe() uses when the host does not resolve,
+     * so callers can tell "unreachable" apart from "refused".
+     */
+    public const UNRESOLVABLE_HOST = 1;
+
     /**
      * Determine whether an IP address is private, loopback, link-local,
      * multicast, or otherwise reserved.
@@ -131,7 +138,7 @@ class PrivateNetworkGuard
         $ip = gethostbyname($bareHost);
         if ($ip === $bareHost) {
             // gethostbyname failed (returned the hostname back unchanged).
-            throw new InvalidArgumentException("Could not resolve URL host: {$host}");
+            throw new InvalidArgumentException("Could not resolve URL host: {$host}", self::UNRESOLVABLE_HOST);
         }
 
         if (! $allowPrivate && self::ipIsPrivate($ip)) {
@@ -228,5 +235,68 @@ class PrivateNetworkGuard
         ]);
 
         return CURL_PREREQFUNC_ABORT;
+    }
+
+    /**
+     * Whether stream checks (availability, stability, ffprobe probes and
+     * channel scrubbers) run for this user's channels may reach private or
+     * reserved addresses. Admins' checks always can, for tuners on the local
+     * network; everyone else's only when ALLOW_PRIVATE_STREAM_CHECKS is set.
+     */
+    public static function allowsPrivateStreamChecks(User|int|null $user): bool
+    {
+        if (config('proxy.allow_private_stream_checks')) {
+            return true;
+        }
+
+        if ($user instanceof User) {
+            return $user->isAdmin();
+        }
+
+        if ($user === null) {
+            return false;
+        }
+
+        return (bool) User::whereKey($user)->value('is_admin');
+    }
+
+    /**
+     * Why a stream check of this URL is refused, or null when it may run.
+     * Refused: non-http(s) schemes and hosts that are or resolve to a
+     * private/reserved IP. A host that does not resolve is not refused, so
+     * the check itself runs and reports the stream as offline.
+     *
+     * The message is deliberately generic: it must not echo the resolved IP
+     * back to the user.
+     */
+    public static function streamCheckRefusal(string $url, bool $allowPrivate): ?string
+    {
+        if ($allowPrivate) {
+            return null;
+        }
+
+        try {
+            self::assertUrlSafe($url);
+        } catch (InvalidArgumentException $e) {
+            if ($e->getCode() === self::UNRESOLVABLE_HOST) {
+                return null;
+            }
+
+            return 'Stream checks can only reach public http(s) addresses.';
+        }
+
+        return null;
+    }
+
+    /**
+     * HTTP client options for a stream check: the connect guard (every
+     * redirect hop and the connected IP held to the private-address rules)
+     * unless private destinations are allowed.
+     *
+     * @return array<string, mixed>
+     */
+    public static function streamCheckOptions(bool $allowPrivate): array
+    {
+        return $allowPrivate ? [] : self::connectGuardOptions();
     }
 }

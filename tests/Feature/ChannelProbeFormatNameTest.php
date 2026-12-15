@@ -58,7 +58,7 @@ it('persists format_name alongside bit_rate from a successful probe', function (
 
     $channel = Channel::factory()->for($this->playlist)->create([
         'user_id' => $this->user->id,
-        'url' => 'http://example.test/stream.ts',
+        'url' => 'http://8.8.8.8/stream.ts',
     ]);
 
     $formatEntry = collect($channel->probeStreamStats())->firstWhere('format');
@@ -73,7 +73,7 @@ it('persists format_name even when no bitrate is present', function () {
 
     $channel = Channel::factory()->for($this->playlist)->create([
         'user_id' => $this->user->id,
-        'url' => 'http://example.test/stream.ts',
+        'url' => 'http://8.8.8.8/stream.ts',
     ]);
 
     $formatEntry = collect($channel->probeStreamStats())->firstWhere('format');
@@ -88,7 +88,7 @@ it('resolves a matching format-name adaptive rule to its target using a real pro
 
     $channel = Channel::factory()->for($this->playlist)->create([
         'user_id' => $this->user->id,
-        'url' => 'http://example.test/stream.ts',
+        'url' => 'http://8.8.8.8/stream.ts',
     ]);
 
     $adaptive = StreamProfile::factory()->for($this->user)->create([

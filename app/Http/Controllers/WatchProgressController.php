@@ -286,8 +286,11 @@ class WatchProgressController extends Controller
      */
     private function resolveViewerForPlaylist(Playlist|CustomPlaylist|MergedPlaylist $playlist): ?PlaylistViewer
     {
-        // Admin panel: standard Laravel auth — find or create the admin viewer
-        if (auth()->check()) {
+        // Admin panel: standard Laravel auth — find or create the admin viewer,
+        // but only for the playlist's owner. Anyone else falls through to the
+        // guest-session path, so a logged-in user can't read or overwrite
+        // another user's watch progress.
+        if (auth()->check() && (int) $playlist->user_id === (int) auth()->id()) {
             $user = auth()->user();
 
             return PlaylistViewer::firstOrCreate(

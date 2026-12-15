@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Scopes\ExcludeAioFailoverClonesScope;
 use App\Services\PlaylistService;
 use App\Settings\GeneralSettings;
+use App\Support\PrivateNetworkGuard;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
@@ -533,6 +534,13 @@ class Episode extends Model
         try {
             $url = $this->url;
             if (empty($url)) {
+                return [];
+            }
+
+            $refusal = PrivateNetworkGuard::streamCheckRefusal($url, PrivateNetworkGuard::allowsPrivateStreamChecks($this->user_id));
+            if ($refusal !== null) {
+                Log::warning("Skipped ffprobe for episode \"{$this->title}\": {$refusal}");
+
                 return [];
             }
 

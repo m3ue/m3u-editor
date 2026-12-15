@@ -76,3 +76,9 @@ mediaserver.env
 .env.testing
 debug*.md
 .claude/settings.local.json
+
+Caddyfile.local
+
+golden.zip
+
+serve-local.sh

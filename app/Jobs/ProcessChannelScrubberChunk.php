@@ -9,6 +9,7 @@ use App\Models\ChannelScrubber;
 use App\Models\ChannelScrubberLog;
 use App\Models\ChannelScrubberLogChannel;
 use App\Settings\GeneralSettings;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
 use Exception;
 use Illuminate\Bus\Batchable;
@@ -35,6 +36,12 @@ class ProcessChannelScrubberChunk implements ShouldQueue
     public $timeout = 60 * 60;
 
     private const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+
+    /** @var array<int, bool> Whether each owner's stream checks may reach private addresses, by user id. */
+    private array $allowPrivateByUser = [];
+
+    /** @var array<string, bool> Whether a check of a URL with this scheme and host is refused, by "scheme://host". */
+    private array $refusedByOrigin = [];
 
     /**
      * Create a new job instance.
@@ -81,7 +88,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
             return;
         }
 
-        $channels = Channel::whereIn('id', $this->channelIds)->get();
+        $channels = $this->withoutRefusedChannels(Channel::whereIn('id', $this->channelIds)->get());
 
         // Snapshot enabled state before probing so we know which were disabled going in
         $wasEnabled = $channels->pluck('enabled', 'id')->map(fn ($v) => (bool) $v)->all();
@@ -270,9 +277,12 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                 continue;
             }
 
-            $isDead = $this->withProviderThrottling(function () use ($url) {
+            $options = PrivateNetworkGuard::streamCheckOptions($this->allowsPrivateStreamChecks($channel->user_id));
+
+            $isDead = $this->withProviderThrottling(function () use ($url, $options) {
                 try {
                     $response = Http::timeout($this->probeTimeout)
+                        ->withOptions($options)
                         ->withHeaders(['User-Agent' => self::USER_AGENT])
                         ->head($url);
 
@@ -306,6 +316,9 @@ class ProcessChannelScrubberChunk implements ShouldQueue
             $urlMap = $batch->mapWithKeys(fn (Channel $ch) => [
                 (string) $ch->id => $this->resolveChannelUrl($ch),
             ])->filter()->all();
+            $optionsMap = $batch->mapWithKeys(fn (Channel $ch) => [
+                (string) $ch->id => PrivateNetworkGuard::streamCheckOptions($this->allowsPrivateStreamChecks($ch->user_id)),
+            ])->all();
 
             if (empty($urlMap)) {
                 $deadIds = array_merge($deadIds, $batch->pluck('id')->all());
@@ -314,10 +327,11 @@ class ProcessChannelScrubberChunk implements ShouldQueue
             }
 
             try {
-                $responses = Http::pool(function (Pool $pool) use ($urlMap) {
+                $responses = Http::pool(function (Pool $pool) use ($urlMap, $optionsMap) {
                     return collect($urlMap)->map(
                         fn (string $url, string $id) => $pool->as($id)
                             ->timeout($this->probeTimeout)
+                            ->withOptions($optionsMap[$id])
                             ->withHeaders(['User-Agent' => self::USER_AGENT])
                             ->head($url)
                     )->all();
@@ -478,6 +492,42 @@ class ProcessChannelScrubberChunk implements ShouldQueue
     {
         $padded = str_pad($status, 15, ' ', STR_PAD_BOTH);
         Log::info("[{$padded}] {$channelName}");
+    }
+
+    /**
+     * Drop channels whose URL their owner's stream checks may not reach:
+     * non-http(s) schemes and private/reserved destinations, unless the owner
+     * is an admin or ALLOW_PRIVATE_STREAM_CHECKS is set. They are skipped,
+     * not probed and neither marked dead nor live, so a refused check never
+     * disables a channel.
+     *
+     * @param  Collection<int, Channel>  $channels
+     * @return Collection<int, Channel>
+     */
+    private function withoutRefusedChannels(Collection $channels): Collection
+    {
+        return $channels->reject(function (Channel $channel): bool {
+            $url = $this->resolveChannelUrl($channel);
+            if ($url === null || $this->allowsPrivateStreamChecks($channel->user_id) || ! $this->isRefusedOrigin($url)) {
+                return false;
+            }
+
+            $this->logResult('SKIPPED', $this->resolveChannelName($channel));
+
+            return true;
+        })->values();
+    }
+
+    private function isRefusedOrigin(string $url): bool
+    {
+        $origin = strtolower((string) parse_url($url, PHP_URL_SCHEME)).'://'.strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return $this->refusedByOrigin[$origin] ??= PrivateNetworkGuard::streamCheckRefusal($url, allowPrivate: false) !== null;
+    }
+
+    private function allowsPrivateStreamChecks(int $userId): bool
+    {
+        return $this->allowPrivateByUser[$userId] ??= PrivateNetworkGuard::allowsPrivateStreamChecks($userId);
     }
 
     private function resolveChannelName(Channel $channel): string

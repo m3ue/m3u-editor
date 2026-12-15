@@ -11,10 +11,12 @@ use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\Group;
 use App\Services\M3uProxyService;
+use App\Support\PrivateNetworkGuard;
 use Dedoc\Scramble\Attributes\BodyParameter;
 use Dedoc\Scramble\Attributes\Group as ApiGroup;
 use Dedoc\Scramble\Attributes\QueryParameter;
 use Exception;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -623,13 +625,28 @@ class ChannelController extends Controller
         }
 
         $url = $channel->url_custom ?? $channel->url;
+        $allowPrivate = PrivateNetworkGuard::allowsPrivateStreamChecks($user);
+        $refusal = PrivateNetworkGuard::streamCheckRefusal((string) $url, $allowPrivate);
+
+        if ($refusal !== null) {
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'channel_id' => $channel->id,
+                    'title' => $channel->title_custom ?? $channel->title,
+                    'url' => $url,
+                    'available' => false,
+                    'status' => 'offline',
+                    'response_time_ms' => 0,
+                    'error' => $refusal,
+                ],
+            ]);
+        }
+
         $startTime = microtime(true);
 
         try {
-            $response = Http::timeout(5)
-                ->withHeaders([
-                    'User-Agent' => 'Mozilla/5.0 (m3u-editor availability check)',
-                ])
+            $response = $this->streamCheckRequest($allowPrivate, 'Mozilla/5.0 (m3u-editor availability check)')
                 ->head($url);
 
             $responseTime = round((microtime(true) - $startTime) * 1000);
@@ -692,16 +709,31 @@ class ChannelController extends Controller
         $results = [];
         $onlineCount = 0;
         $offlineCount = 0;
+        $allowPrivate = PrivateNetworkGuard::allowsPrivateStreamChecks($user);
 
         foreach ($channels as $channel) {
             $url = $channel->url_custom ?? $channel->url;
+            $refusal = PrivateNetworkGuard::streamCheckRefusal((string) $url, $allowPrivate);
+
+            if ($refusal !== null) {
+                $offlineCount++;
+                $results[] = [
+                    'channel_id' => $channel->id,
+                    'title' => $channel->title_custom ?? $channel->title,
+                    'url' => $url,
+                    'available' => false,
+                    'status' => 'offline',
+                    'response_time_ms' => 0,
+                    'error' => $refusal,
+                ];
+
+                continue;
+            }
+
             $startTime = microtime(true);
 
             try {
-                $response = Http::timeout(5)
-                    ->withHeaders([
-                        'User-Agent' => 'Mozilla/5.0 (m3u-editor availability check)',
-                    ])
+                $response = $this->streamCheckRequest($allowPrivate, 'Mozilla/5.0 (m3u-editor availability check)')
                     ->head($url);
 
                 $responseTime = round((microtime(true) - $startTime) * 1000);
@@ -748,6 +780,18 @@ class ChannelController extends Controller
                 'channels' => $results,
             ],
         ]);
+    }
+
+    /**
+     * The HTTP request a stream check is made with. Unless private
+     * destinations are allowed, every redirect hop and the connected IP
+     * are held to PrivateNetworkGuard's rules.
+     */
+    private function streamCheckRequest(bool $allowPrivate, string $userAgent): PendingRequest
+    {
+        return Http::timeout(5)
+            ->withOptions(PrivateNetworkGuard::streamCheckOptions($allowPrivate))
+            ->withHeaders(['User-Agent' => $userAgent]);
     }
 
     /**
@@ -924,12 +968,27 @@ class ChannelController extends Controller
         $pauseBetween = $validated['pause_between'] ?? 1;
 
         $url = $channel->url_custom ?? $channel->url;
+        $allowPrivate = PrivateNetworkGuard::allowsPrivateStreamChecks($user);
+        $refusal = PrivateNetworkGuard::streamCheckRefusal((string) $url, $allowPrivate);
+
+        if ($refusal !== null) {
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'channel_id' => $channel->id,
+                    'title' => $channel->title_custom ?? $channel->title,
+                    'url' => $url,
+                    'live' => false,
+                    'reason' => 'connection_failed',
+                    'error' => $refusal,
+                ],
+            ]);
+        }
 
         // Measure connect time
         $connectStart = microtime(true);
         try {
-            $connectResponse = Http::timeout(5)
-                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (m3u-editor stability test)'])
+            $connectResponse = $this->streamCheckRequest($allowPrivate, 'Mozilla/5.0 (m3u-editor stability test)')
                 ->head($url);
             $connectTime = round((microtime(true) - $connectStart) * 1000);
         } catch (Exception $e) {

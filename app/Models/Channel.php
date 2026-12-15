@@ -15,6 +15,7 @@ use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
 use App\Support\ChannelNumber;
 use App\Support\LocalMetadata;
+use App\Support\PrivateNetworkGuard;
 use App\Support\TmdbEnrichment;
 use Exception;
 use Filament\Notifications\Notification;
@@ -715,6 +716,13 @@ class Channel extends Model
         try {
             $url = $this->url_custom ?? $this->url;
             if (empty($url)) {
+                return [];
+            }
+
+            $refusal = PrivateNetworkGuard::streamCheckRefusal($url, PrivateNetworkGuard::allowsPrivateStreamChecks($this->user_id));
+            if ($refusal !== null) {
+                Log::warning("Skipped ffprobe for channel \"{$this->title}\": {$refusal}");
+
                 return [];
             }
 
