@@ -26,6 +26,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.tag.outputs.tag }}
       sha: ${{ steps.version.outputs.sha }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
       proxy_commit: ${{ steps.proxy.outputs.commit }}
     steps:
       - name: Determine release tag
@@ -49,6 +50,7 @@ jobs:
         id: version
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          MARKED_PRERELEASE: ${{ github.event.release.prerelease || false }}
         run: |
           SHA=$(git rev-parse HEAD)
           # Remove 'v' prefix if present for Docker tags
@@ -58,9 +60,16 @@ jobs:
             echo "::error::Tag $TAG does not match app/config/editor.json version '$CONFIG_VERSION'"
             exit 1
           fi
+          # A pre-release (1.0.0-alpha.1, or a release marked pre-release) gets the moving
+          # `next` tag instead of `latest`, so only those who opt in pull it
+          PRERELEASE=false
+          if [[ "$VERSION" == *-* ]] || [ "$MARKED_PRERELEASE" = "true" ]; then
+            PRERELEASE=true
+          fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "sha=$SHA" >> $GITHUB_OUTPUT
-          echo "Building version: $VERSION ($SHA)"
+          echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
+          echo "Building version: $VERSION ($SHA), pre-release: $PRERELEASE"
 
       - name: Get m3u-proxy latest commit
         id: proxy
@@ -110,7 +119,8 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
             type=semver,pattern={{version}},value=${{ needs.validate.outputs.tag }},suffix=-amd64
-            type=raw,value=latest,suffix=-amd64
+            type=raw,value=latest,suffix=-amd64,enable=${{ needs.validate.outputs.prerelease != 'true' }}
+            type=raw,value=next,suffix=-amd64,enable=${{ needs.validate.outputs.prerelease == 'true' }}
 
       - name: Build and push amd64
         id: build
@@ -161,7 +171,8 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
             type=semver,pattern={{version}},value=${{ needs.validate.outputs.tag }},suffix=-arm64
-            type=raw,value=latest,suffix=-arm64
+            type=raw,value=latest,suffix=-arm64,enable=${{ needs.validate.outputs.prerelease != 'true' }}
+            type=raw,value=next,suffix=-arm64,enable=${{ needs.validate.outputs.prerelease == 'true' }}
 
       - name: Build and push arm64
         id: build
@@ -199,21 +210,25 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Reference the exact digests built above rather than the per-arch tags
-      - name: Create and push version and latest manifests
+      - name: Create and push version and latest (or next) manifests
+        env:
+          CHANNEL: ${{ needs.validate.outputs.prerelease == 'true' && 'next' || 'latest' }}
         run: |
           docker buildx imagetools create \
             -t ${{ env.REGISTRY_IMAGE }}:${{ needs.validate.outputs.version }} \
-            -t ${{ env.REGISTRY_IMAGE }}:latest \
+            -t ${{ env.REGISTRY_IMAGE }}:${CHANNEL} \
             ${{ env.REGISTRY_IMAGE }}@${{ needs.release-amd64.outputs.digest }} \
             ${{ env.REGISTRY_IMAGE }}@${{ needs.release-arm64.outputs.digest }}
 
       - name: Inspect manifests
+        env:
+          CHANNEL: ${{ needs.validate.outputs.prerelease == 'true' && 'next' || 'latest' }}
         run: |
           echo "=== Version Manifest ==="
           docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:${{ needs.validate.outputs.version }}
           echo ""
-          echo "=== Latest Manifest ==="
-          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:latest
+          echo "=== ${CHANNEL} Manifest ==="
+          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:${CHANNEL}
 
   notify-success:
     name: Release Complete
@@ -229,7 +244,7 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Docker Images" >> $GITHUB_STEP_SUMMARY
           echo "- \`${{ env.REGISTRY_IMAGE }}:${{ needs.validate.outputs.version }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- \`${{ env.REGISTRY_IMAGE }}:latest\`" >> $GITHUB_STEP_SUMMARY
+          echo "- \`${{ env.REGISTRY_IMAGE }}:${{ needs.validate.outputs.prerelease == 'true' && 'next' || 'latest' }}\`" >> $GITHUB_STEP_SUMMARY
 
   notify-failure:
     name: Notify on Failure

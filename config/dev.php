@@ -7,7 +7,7 @@
  */
 
 return [
-    'version' => '0.14.9',
-    'dev_version' => '0.14.9-dev',
-    'experimental_version' => '0.14.9-exp',
+    'version' => '1.0.0-alpha.1',
+    'dev_version' => '1.0.0-alpha.1-dev',
+    'experimental_version' => '1.0.0-alpha.1-exp',
 ];
