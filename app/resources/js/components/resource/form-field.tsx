@@ -687,6 +687,8 @@ export function FormField({
                     fixed={field.input.fixed}
                     addable={isVisible({ visible_when: field.input.addable_when }, context ?? {})}
                     keptWhen={field.input.kept_when}
+                    headerFields={field.input.header_fields}
+                    collapsedByDefault={field.input.collapsed}
                     context={context ?? {}}
                     errors={errors ?? {}}
                     running={running}

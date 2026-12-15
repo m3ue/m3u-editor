@@ -1512,6 +1512,10 @@ pub enum Input {
         addable_when: Vec<Condition>,
         /// Keeps a card whose own values hold every condition from being removed.
         kept_when: Vec<Condition>,
+        /// Toggles drawn as switches in the card's header rather than its body.
+        header_fields: Vec<String>,
+        /// Whether cards start collapsed.
+        collapsed: bool,
     },
     /// A list of text values the user adds, removes and reorders (Filament's `simple()`
     /// repeater), with an optional action on each item.
@@ -2326,8 +2330,27 @@ impl Field {
                 fixed: false,
                 addable_when: Vec::new(),
                 kept_when: Vec::new(),
+                header_fields: Vec::new(),
+                collapsed: false,
             },
         )
+    }
+
+    /// Draws a repeater's toggles named here as switches in each card's header, beside its
+    /// title, so a card of a few switches reads as one line.
+    pub fn header_fields(mut self, names: &[&str]) -> Self {
+        if let Input::Repeater { header_fields, .. } = &mut self.input {
+            *header_fields = names.iter().map(|name| (*name).to_owned()).collect();
+        }
+        self
+    }
+
+    /// Starts a repeater's cards collapsed (Filament's `collapsed()`).
+    pub fn collapsed(mut self) -> Self {
+        if let Input::Repeater { collapsed, .. } = &mut self.input {
+            *collapsed = true;
+        }
+        self
     }
 
     /// A repeater whose cards can't be added or removed, only edited (and reordered).

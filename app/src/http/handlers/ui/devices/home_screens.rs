@@ -438,9 +438,10 @@ fn form(
         );
     }
     layout_fields.push(
+        // One line per section, its switches beside its name, opened to manage its rows
         Field::repeater(
             "sections",
-            "Sections",
+            "",
             vec![
                 Field::hidden("section", Value::Null),
                 Field::hidden("label", Value::Null),
@@ -449,9 +450,11 @@ fn form(
                 Field::toggle("home", "Show on Home").on(),
                 rows_repeater(categories, sports),
             ],
-            2,
+            1,
         )
         .repeater_items("Add", &["label"], "Section", BTreeMap::new())
+        .header_fields(&["nav", "home"])
+        .collapsed()
         .fixed()
         .reorderable()
         .column_span_full(),

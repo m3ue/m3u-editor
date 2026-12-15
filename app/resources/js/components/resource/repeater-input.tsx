@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
@@ -47,9 +48,7 @@ function shown(field: FieldDefinition | undefined, value: unknown, scope: Record
         .filter((item) => (typeof item === 'string' && item.trim() !== '') || typeof item === 'number')
         .map((item) => {
             const options =
-                field && (field.input.type === 'select' || field.input.type === 'multi_select')
-                    ? optionsFor(field, field.input.options, scope)
-                    : [];
+                field && (field.input.type === 'select' || field.input.type === 'multi_select') ? optionsFor(field, field.input.options, scope) : [];
             const option = options.find((choice) => choice.value === String(item));
             return option ? __(option.label) : String(item);
         });
@@ -61,6 +60,8 @@ function shown(field: FieldDefinition | undefined, value: unknown, scope: Record
  * first filled `item_label` field (or all of them, joined), with an optional action, a remove
  * button, and, when `reorderable`, a handle to drag it by and arrows to move it.
  * The cards' fields may follow the form's fields (`context`) as well as their own card's.
+ * `headerFields` (toggles) are drawn as switches beside the title, and a card with nothing
+ * else to show is a single line that doesn't expand.
  */
 export function RepeaterInput({
     id,
@@ -79,6 +80,8 @@ export function RepeaterInput({
     fixed,
     addable,
     keptWhen,
+    headerFields = [],
+    collapsedByDefault = false,
     context,
     errors,
     running,
@@ -105,6 +108,10 @@ export function RepeaterInput({
     addable: boolean;
     /** A card whose own values hold every one of these can't be removed. */
     keptWhen: FieldDefinition['visible_when'];
+    /** Toggles drawn as switches in each card's header rather than its body. */
+    headerFields?: string[];
+    /** Whether cards start collapsed. */
+    collapsedByDefault?: boolean;
     context: Record<string, unknown>;
     /** The form's errors, by path (`profiles.2.username`). */
     errors: Record<string, string | undefined>;
@@ -170,15 +177,14 @@ export function RepeaterInput({
         <div id={id} className="grid gap-3">
             {value.map((item, index) => {
                 const scope = { ...context, ...item };
-                const open = !collapsed[index];
+                const header = fields.filter((field) => headerFields.includes(field.name) && isVisible(field, scope));
+                const body = fields.filter((field) => field.input.type !== 'hidden' && !headerFields.includes(field.name) && isVisible(field, scope));
+                const expandable = body.length > 0;
+                const open = expandable && (collapsed[index] === undefined ? !collapsedByDefault : !collapsed[index]);
                 const ActionIcon = itemAction?.icon ? icons[itemAction.icon] : null;
                 const showAction = itemAction && onAction && isVisible(itemAction, context);
                 return (
-                    <Collapsible
-                        key={index}
-                        open={open}
-                        onOpenChange={(next) => setCollapsed({ ...collapsed, [index]: !next })}
-                    >
+                    <Collapsible key={index} open={open} onOpenChange={(next) => expandable && setCollapsed({ ...collapsed, [index]: !next })}>
                         <Card
                             className={cn(
                                 'gap-0 py-0',
@@ -208,7 +214,7 @@ export function RepeaterInput({
                             }}
                             onDragEnd={endDrag}
                         >
-                            <CardHeader className="flex items-center gap-2 py-3">
+                            <CardHeader className={cn('flex items-center gap-2', expandable ? 'py-3' : 'py-2')}>
                                 {reorderable && (
                                     <Button
                                         type="button"
@@ -222,18 +228,32 @@ export function RepeaterInput({
                                         <GripVertical />
                                     </Button>
                                 )}
-                                <CollapsibleTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        aria-label={open ? __('Collapse') : __('Expand')}
-                                    >
-                                        <ChevronDown className={cn('transition-transform', !open && '-rotate-90')} />
-                                    </Button>
-                                </CollapsibleTrigger>
+                                {expandable && (
+                                    <CollapsibleTrigger asChild>
+                                        <Button type="button" variant="ghost" size="icon-sm" aria-label={open ? __('Collapse') : __('Expand')}>
+                                            <ChevronDown className={cn('transition-transform', !open && '-rotate-90')} />
+                                        </Button>
+                                    </CollapsibleTrigger>
+                                )}
                                 <CardTitle className="truncate text-sm">{title(item)}</CardTitle>
                                 <CardAction className="flex items-center gap-1">
+                                    {header.length > 0 && (
+                                        <div className="mr-2 flex items-center gap-4">
+                                            {header.map((field) => (
+                                                <label
+                                                    key={field.name}
+                                                    className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
+                                                >
+                                                    <Switch
+                                                        size="sm"
+                                                        checked={item[field.name] === true}
+                                                        onCheckedChange={(checked) => set(index, field, checked)}
+                                                    />
+                                                    {__(field.label)}
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )}
                                     {showAction && (
                                         <Button
                                             type="button"
@@ -243,11 +263,7 @@ export function RepeaterInput({
                                             disabled={running === `${itemAction.name}:${index}`}
                                             onClick={() => onAction(itemAction, item, index)}
                                         >
-                                            {running === `${itemAction.name}:${index}` ? (
-                                                <Spinner />
-                                            ) : (
-                                                ActionIcon && <ActionIcon />
-                                            )}
+                                            {running === `${itemAction.name}:${index}` ? <Spinner /> : ActionIcon && <ActionIcon />}
                                             {__(itemAction.label)}
                                         </Button>
                                     )}
@@ -276,13 +292,7 @@ export function RepeaterInput({
                                         </>
                                     )}
                                     {!fixed && !(keptWhen.length > 0 && isVisible({ visible_when: keptWhen }, item)) && (
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon-sm"
-                                            aria-label={__('Remove')}
-                                            onClick={() => remove(index)}
-                                        >
+                                        <Button type="button" variant="ghost" size="icon-sm" aria-label={__('Remove')} onClick={() => remove(index)}>
                                             <Trash2 />
                                         </Button>
                                     )}
@@ -291,20 +301,18 @@ export function RepeaterInput({
                             <CollapsibleContent>
                                 <CardContent className="pb-4">
                                     <div className={cn('grid items-start gap-4', gridColumns[columns])}>
-                                        {fields
-                                            .filter((field) => isVisible(field, scope))
-                                            .map((field) => (
-                                                <div key={field.name} className={span(field)}>
-                                                    <FormField
-                                                        field={{ ...field, name: `${name}.${index}.${field.name}` }}
-                                                        value={editable(item[field.name])}
-                                                        error={errors[`${name}.${index}.${field.name}`]}
-                                                        errors={errors}
-                                                        context={scope}
-                                                        onChange={(next, others) => set(index, field, next, others)}
-                                                    />
-                                                </div>
-                                            ))}
+                                        {body.map((field) => (
+                                            <div key={field.name} className={span(field)}>
+                                                <FormField
+                                                    field={{ ...field, name: `${name}.${index}.${field.name}` }}
+                                                    value={editable(item[field.name])}
+                                                    error={errors[`${name}.${index}.${field.name}`]}
+                                                    errors={errors}
+                                                    context={scope}
+                                                    onChange={(next, others) => set(index, field, next, others)}
+                                                />
+                                            </div>
+                                        ))}
                                     </div>
                                 </CardContent>
                             </CollapsibleContent>
@@ -318,7 +326,11 @@ export function RepeaterInput({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => onChange([...value, { ...(itemDefaults as RepeaterItem) }])}
+                        onClick={() => {
+                            // A new card opens, even where cards start collapsed
+                            setCollapsed({ ...collapsed, [value.length]: false });
+                            onChange([...value, { ...(itemDefaults as RepeaterItem) }]);
+                        }}
                     >
                         <Plus />
                         {__(addLabel)}

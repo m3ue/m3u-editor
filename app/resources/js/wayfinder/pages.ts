@@ -521,7 +521,15 @@ addable_when: Array<Condition>,
 /**
  * Keeps a card whose own values hold every condition from being removed.
  */
-kept_when: Array<Condition>, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, 
+kept_when: Array<Condition>, 
+/**
+ * Toggles drawn as switches in the card's header rather than its body.
+ */
+header_fields: Array<string>, 
+/**
+ * Whether cards start collapsed.
+ */
+collapsed: boolean, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, 
 /**
  * A "Clear all" beside the label, confirmed with this question.
  */
