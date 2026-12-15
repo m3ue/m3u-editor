@@ -257,3 +257,40 @@
         opacity: 1;
     }
 }
+
+/* The Material-style indeterminate circle (`ActivitySpinner`): the arc grows and shrinks as it rotates */
+@keyframes activity-spinner-rotate {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes activity-spinner-dash {
+    0% {
+        stroke-dasharray: 1 150;
+        stroke-dashoffset: 0;
+    }
+    50% {
+        stroke-dasharray: 90 150;
+        stroke-dashoffset: -35;
+    }
+    100% {
+        stroke-dasharray: 90 150;
+        stroke-dashoffset: -124;
+    }
+}
+
+.activity-spinner {
+    animation: activity-spinner-rotate 2s linear infinite;
+}
+
+.activity-spinner circle {
+    animation: activity-spinner-dash 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .activity-spinner,
+    .activity-spinner circle {
+        animation-duration: 4s;
+    }
+}
