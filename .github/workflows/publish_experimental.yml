@@ -68,7 +68,7 @@ jobs:
   push-amd64:
     name: Build & Push (amd64)
     runs-on: ubuntu-latest
-    needs: [ci-check, get-version]
+    needs: [get-version]
     if: needs.get-version.outputs.tag_exists != 'true'
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -110,7 +110,7 @@ jobs:
   push-arm64:
     name: Build & Push (arm64)
     runs-on: ubuntu-22.04-arm
-    needs: [ci-check, get-version]
+    needs: [get-version]
     if: needs.get-version.outputs.tag_exists != 'true'
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -152,7 +152,8 @@ jobs:
   push-manifest:
     name: Create Multi-arch Manifest
     runs-on: ubuntu-latest
-    needs: [get-version, push-amd64, push-arm64]
+    # Built while CI runs; only the manifest, which publishes the public tags, waits for CI.
+    needs: [ci-check, get-version, push-amd64, push-arm64]
     if: needs.get-version.outputs.tag_exists != 'true'
     steps:
       - name: Set up Docker Buildx
@@ -366,7 +367,7 @@ jobs:
   notify-failure:
     name: Notify on Failure
     runs-on: ubuntu-latest
-    needs: [push-amd64, push-arm64, push-manifest, create-release]
+    needs: [ci-check, push-amd64, push-arm64, push-manifest, create-release]
     if: failure()
     steps:
       - name: Report failure

@@ -99,7 +99,7 @@ jobs:
   release-amd64:
     name: Build & Push (amd64)
     runs-on: ubuntu-latest
-    needs: [validate, ci-check]
+    needs: [validate]
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
@@ -151,7 +151,7 @@ jobs:
   release-arm64:
     name: Build & Push (arm64)
     runs-on: ubuntu-22.04-arm
-    needs: [validate, ci-check]
+    needs: [validate]
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
@@ -203,7 +203,8 @@ jobs:
   push-manifest:
     name: Create Multi-arch Manifest
     runs-on: ubuntu-latest
-    needs: [validate, release-amd64, release-arm64]
+    # Built while CI runs; only the manifest, which publishes the public tags, waits for CI.
+    needs: [validate, ci-check, release-amd64, release-arm64]
     steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

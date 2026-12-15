@@ -91,7 +91,7 @@ jobs:
   push-amd64:
     name: Build & Push (amd64)
     runs-on: ubuntu-latest
-    needs: [resolve, ci-check]
+    needs: [resolve]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -130,7 +130,7 @@ jobs:
   push-arm64:
     name: Build & Push (arm64)
     runs-on: ubuntu-22.04-arm
-    needs: [resolve, ci-check]
+    needs: [resolve]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -169,7 +169,8 @@ jobs:
   push-manifest:
     name: Create Multi-arch Manifest
     runs-on: ubuntu-latest
-    needs: [resolve, push-amd64, push-arm64]
+    # Built while CI runs; only the manifest, which publishes the public tags, waits for CI.
+    needs: [resolve, ci-check, push-amd64, push-arm64]
     steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
