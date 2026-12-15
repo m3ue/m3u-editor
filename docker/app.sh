@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the app's binary (app/) with only the variables it reads: `serve` (the HTTP
-# server), `horizon` (the queue's master and its workers), `reverb:start` (the websocket
+# server), `app:horizon` (the queue's master and its workers), `reverb:start` (the websocket
 # server), `schedule:work`, `network:broadcast` (the network broadcast daemon) and the app's
 # commands. The container's environment holds more than the app's settings (supervisord's,
 # m3u-proxy's, Postgres'), so it doesn't leak in. Its config (app/src/config/) maps the

@@ -2,6 +2,7 @@ mod boot;
 mod dvr_nfos;
 mod epg_cache;
 mod epg_import;
+mod horizon;
 mod import_sqlite;
 mod lang;
 mod make_resource;

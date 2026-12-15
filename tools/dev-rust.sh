@@ -4,7 +4,7 @@
 # in that file (or your shell) can't change its settings.
 #
 #   tools/dev-rust.sh serve --host 127.0.0.1 --port 36402
-#   tools/dev-rust.sh horizon
+#   tools/dev-rust.sh app:horizon
 #   tools/dev-rust.sh schedule:work
 #   tools/dev-rust.sh reverb:start --host=127.0.0.1 --port=6005
 #

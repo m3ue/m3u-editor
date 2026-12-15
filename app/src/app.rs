@@ -18,9 +18,9 @@ pub const UPGRADE_BASELINE_MIGRATION: &str = "2026_10_28_081405_add_auto_sort_ca
 /// (as `config/broadcasting.php` and `config/reverb.php` do on the PHP side).
 pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11db31029abd13b13538";
 
-/// The worker's application: its jobs, the `horizon` master that runs them, the Reverb server
-/// (`reverb:start`), the editor's public routes and the UI (`serve`), and its email over the
-/// SMTP settings.
+/// The worker's application: its jobs, the Horizon master that runs them (`app:horizon`), the
+/// Reverb server (`reverb:start`), the editor's public routes and the UI (`serve`), and its email
+/// over the SMTP settings.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         // The editor's schema, squashed from the PHP migrations, then the migrations since: the
@@ -118,7 +118,8 @@ pub fn configure() -> ApplicationBuilder {
 /// SchedulesDirect syncs (gone with `SCHEDULES_DIRECT_ENABLED` false). Like the editor's `dvr-queue`
 /// and `cache-queue`, they take their sizes from `HORIZON_DVR_MAX_PROCESSES` and
 /// `HORIZON_CACHE_MAX_PROCESSES`, and the download one goes when `CACHED_CONTENT_ENABLED` is
-/// false.
+/// false. `app:horizon` (`src/console/horizon.rs`) starts the DVR, download, AIOStreams and
+/// SchedulesDirect ones only once their queue has a job.
 fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
     // `config/horizon.php`'s path, which leaves `/horizon` to the queue monitor's redirect
     if std::env::var("HORIZON_PATH").is_err() {
