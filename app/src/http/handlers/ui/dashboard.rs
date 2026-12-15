@@ -424,8 +424,10 @@ async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
             "/media-server-integrations/download-queue",
         );
         if crate::config::editor().plugins_enabled() {
+            // Only an installed plugin can be reviewed: an official plugin not installed yet
+            // and one built for another plugin API wait on review too, with nothing to trust.
             let plugins = db::table("extension_plugins")
-                .filter(col("trust_state").eq("pending_review"))
+                .filter(col("trust_state").eq("pending_review") & col("installation_status").eq("installed"))
                 .count()
                 .await?;
             item(

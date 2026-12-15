@@ -290,6 +290,17 @@ async fn an_upgrades_php_plugins_are_retired(app: Application) -> laravel::Resul
         .or_abort(404)?;
     assert_eq!(retired.installation_status, "incompatible");
     assert!(!retired.enabled);
+    // Nor do it and the official plugins not installed yet wait on a review the dashboard flags
+    let dashboard = app.get("/").acting_as(&admin).await.assert_ok().assert_inertia();
+    let attention = dashboard.prop("attention").cloned().unwrap_or_default();
+    assert!(
+        !attention
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["key"] == "plugins"),
+        "{attention}"
+    );
     let list = app.get("/plugins").acting_as(&admin).await.assert_ok().assert_inertia();
     let rows = list.prop("table.rows").cloned().unwrap_or_default();
     let names: Vec<String> = rows
