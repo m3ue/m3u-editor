@@ -228,7 +228,8 @@ function GameCard({
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
     return (
-        <section className="grid gap-3 rounded-lg border bg-background/70 p-3">
+        // grid-cols-1 is minmax(0, 1fr): an auto column grows to its longest line and pushes rows off screen
+        <section className="grid grid-cols-1 gap-3 rounded-lg border bg-background/70 p-3">
             <h3 className="text-sm font-semibold">{title}</h3>
             {children}
         </section>
@@ -369,11 +370,11 @@ function GameSheet({
                                                                 className="h-9 w-12 shrink-0 object-contain"
                                                             />
                                                             <div className="min-w-0 flex-1">
-                                                                <div className="truncate text-sm font-medium" title={channel.title}>
+                                                                <div className="line-clamp-2 text-sm font-medium break-words" title={channel.title}>
                                                                     {channel.title}
                                                                 </div>
                                                                 {detail !== '' && (
-                                                                    <div className={cn('truncate', muted)} title={detail}>
+                                                                    <div className={cn('line-clamp-2 break-words', muted)} title={detail}>
                                                                         {detail}
                                                                     </div>
                                                                 )}
@@ -382,6 +383,7 @@ function GameSheet({
                                                                 type="button"
                                                                 variant="ghost"
                                                                 size="icon-sm"
+                                                                className="shrink-0"
                                                                 aria-label={__('Play Channel')}
                                                                 title={__('Play Channel')}
                                                                 onClick={() => playFrom(`/player/items/channel/${channel.id}`)}
