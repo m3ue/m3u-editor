@@ -31,7 +31,7 @@ const EMBEDDED_POSTGRES_STATUS_PATH: &str = "/var/lib/postgresql/data/.m3ue-post
 const PROCESS_PATTERNS: &[(&str, &str)] = &[
     ("supervisord", r"(^|/)supervisord(\s|$)"),
     ("web_server", r"(^|/)caddy run(\s|$)"),
-    ("queue", r"m3ue-worker horizon(\s|$)"),
+    ("queue", r"m3ue-worker (app:)?horizon(\s|$)"),
     ("http", r"m3ue-worker serve(\s|$)"),
     ("websocket", r"m3ue-worker reverb:start"),
     ("scheduler", r"m3ue-worker schedule:work(\s|$)"),
@@ -746,15 +746,10 @@ async fn proxy_info() -> Value {
     } else {
         "embedded"
     };
+    // The proxy's own `/info` body (the client doesn't wrap it in PHP's `success` and `info`)
     let response = crate::proxy::client::proxy_info().await;
-    let info = response
-        .as_ref()
-        .and_then(|response| response.get("info"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let reachable = response
-        .as_ref()
-        .is_some_and(|response| crate::support::json::truthy(&response["success"]));
+    let reachable = response.is_some();
+    let info = response.unwrap_or(Value::Null);
     let hardware = &info["hardware_acceleration"];
     json!({
         "enabled": true,
@@ -870,5 +865,20 @@ mod tests {
         assert_eq!(file_size(5 * 1024 * 1024 * 1024), "5 GB");
         assert_eq!(placement("localhost"), "embedded");
         assert_eq!(placement("db.internal"), "external");
+    }
+
+    #[test]
+    fn finds_the_services_supervisord_starts() {
+        // docker/supervisord.conf's commands, as docker/app.sh execs them
+        let commands = [
+            "/usr/local/bin/m3ue-worker app:horizon".to_owned(),
+            "/usr/local/bin/m3ue-worker serve --host 127.0.0.1 --port 36400".to_owned(),
+            "/usr/local/bin/m3ue-worker reverb:start --host=0.0.0.0 --port=36800".to_owned(),
+            "/usr/bin/python3 /opt/m3u-proxy/main.py".to_owned(),
+        ];
+        for service in ["queue", "http", "websocket", "m3u_proxy"] {
+            assert!(is_running(&commands, service), "{service}");
+        }
+        assert!(!is_running(&commands, "scheduler"));
     }
 }
