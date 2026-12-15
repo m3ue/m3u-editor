@@ -166,7 +166,21 @@ jobs:
         ports:
           - 6379:6379
 
+    env:
+      # Each file in tests/ is its own binary with the whole app linked in. Without debug info
+      # they're a fraction of the size (a panic still names its file and line).
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
+      # The test binaries outgrew the runner's free disk, and a full disk takes the runner down
+      # with no log ("lost communication with the server"). Drop toolchains this job never uses.
+      - name: Free disk space
+        working-directory: /
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force > /dev/null
+          df -h /
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -204,6 +218,10 @@ jobs:
 
       - name: Tests
         run: cargo test --locked --no-fail-fast
+
+      - name: Disk space after the tests
+        if: always()
+        run: df -h / && du -sh target
 
   build-check:
     name: Docker Build Validation
