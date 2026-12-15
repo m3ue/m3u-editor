@@ -767,6 +767,29 @@ export type PlaylistLink = { label: string, url: string, };
 export type PlaylistViewer = { api_url: string, groups_api_url: string | null, channel_url: string | null, };
 
 /**
+ * One of the four checks a plugin passes before it runs.
+ */
+export type PluginCheck = { 
+/**
+ * `validation`, `trust`, `integrity` or `installation`.
+ */
+key: string, label: string, value: string, tone: Tone, };
+
+/**
+ * A manifest entry the page lists: a permission, hook, action or API endpoint.
+ */
+export type PluginEntry = { name: string, 
+/**
+ * The entry's label, when the manifest gives one apart from its name.
+ */
+label: string | null, description: string | null, };
+
+/**
+ * What the plugin page shows about the plugin (`EditPlugin`'s infolist).
+ */
+export type PluginOverview = { plugin_id: string, version: string | null, api_version: string | null, enabled: boolean, available: boolean, checks: Array<PluginCheck>, validation_errors: Array<string>, permissions: Array<PluginEntry>, capabilities: Array<string>, hooks: Array<PluginEntry>, actions: Array<PluginEntry>, endpoints: Array<PluginEntry>, source: string, path: string | null, repository: string | null, trust_reason: string | null, trusted_at: string | null, validated_at: string | null, verified_at: string | null, };
+
+/**
  * The m3u-proxy: whether it answers, its version and the newest published, and what it's
  * streaming now (admins only, while the proxy integration is on).
  */
@@ -1671,7 +1694,7 @@ export type PluginsShow = {
     title: string;
     description: string | null;
     actions: Array<Action>;
-    details: Array<Detail>;
+    overview: PluginOverview;
     /** The settings form, when the plugin has settings. */
     settings: Form | null;
     table: Table;

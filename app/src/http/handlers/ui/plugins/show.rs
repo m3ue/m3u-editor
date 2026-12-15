@@ -6,13 +6,15 @@ use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::validation::InvalidInput;
-use laravel_rust_wayfinder::Page;
+use laravel_rust_wayfinder::{Page, typescript};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{PATH, STATE_COLORS, find, label, ready, tone};
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Detail, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, TableQuery,
+    self, Action, Choice, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, TableQuery, Tone,
     Variant, toast,
 };
 use crate::models::{ExtensionPlugin, ExtensionPluginRun, User};
@@ -25,7 +27,7 @@ pub struct Show {
     title: String,
     description: Option<String>,
     actions: Vec<Action>,
-    details: Vec<Detail>,
+    overview: PluginOverview,
     /// The settings form, when the plugin has settings.
     settings: Option<Form>,
     table: Table,
@@ -236,68 +238,138 @@ fn permission_description(permission: &str) -> String {
         )
 }
 
-/// The infolist.
-fn details(plugin: &ExtensionPlugin) -> Vec<Detail> {
-    let list = |names: Vec<String>| {
-        if names.is_empty() {
-            "-".to_owned()
-        } else {
-            names.join(", ")
-        }
+/// One of the four checks a plugin passes before it runs.
+#[typescript]
+#[derive(Serialize)]
+pub struct PluginCheck {
+    /// `validation`, `trust`, `integrity` or `installation`.
+    key: &'static str,
+    label: String,
+    value: String,
+    tone: Tone,
+}
+
+/// A manifest entry the page lists: a permission, hook, action or API endpoint.
+#[typescript]
+#[derive(Serialize)]
+pub struct PluginEntry {
+    name: String,
+    /// The entry's label, when the manifest gives one apart from its name.
+    label: Option<String>,
+    description: Option<String>,
+}
+
+/// What the plugin page shows about the plugin (`EditPlugin`'s infolist).
+#[typescript]
+#[derive(Serialize)]
+pub struct PluginOverview {
+    plugin_id: String,
+    version: Option<String>,
+    api_version: Option<String>,
+    enabled: bool,
+    available: bool,
+    checks: Vec<PluginCheck>,
+    validation_errors: Vec<String>,
+    permissions: Vec<PluginEntry>,
+    capabilities: Vec<String>,
+    hooks: Vec<PluginEntry>,
+    actions: Vec<PluginEntry>,
+    endpoints: Vec<PluginEntry>,
+    source: String,
+    path: Option<String>,
+    repository: Option<String>,
+    trust_reason: Option<String>,
+    trusted_at: Option<String>,
+    validated_at: Option<String>,
+    verified_at: Option<String>,
+}
+
+/// A manifest list of objects (actions, API endpoints) as entries.
+fn entries(definitions: Vec<Value>) -> Vec<PluginEntry> {
+    definitions
+        .iter()
+        .map(|definition| {
+            let id = text(definition, "id", "").to_owned();
+            PluginEntry {
+                label: definition
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .filter(|label| *label != id)
+                    .map(str::to_owned),
+                description: definition.get("description").and_then(Value::as_str).map(str::to_owned),
+                name: id,
+            }
+        })
+        .collect()
+}
+
+/// A described name from one of the manifest's lists (`PERMISSIONS`, `HOOKS`).
+fn described(name: String, known: &[(&str, &str)]) -> PluginEntry {
+    let description = known
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, description)| lang::get(description));
+    PluginEntry {
+        name,
+        label: None,
+        description,
+    }
+}
+
+fn overview(plugin: &ExtensionPlugin) -> PluginOverview {
+    let check = |key, name: &str, state: &str| PluginCheck {
+        key,
+        label: lang::get(name),
+        value: label(state),
+        tone: tone(state),
     };
-    let mut details = vec![
-        Detail::text("Plugin ID", plugin.plugin_id.clone()),
-        Detail::text("Version", plugin.version.clone().unwrap_or_else(|| "-".to_owned())),
-        Detail::text(
-            "API Version",
-            plugin.api_version.clone().unwrap_or_else(|| "-".to_owned()),
+    let when = |at: Option<Timestamp>| at.map(|at| at.strftime("%b %-d, %Y %H:%M").to_string());
+    PluginOverview {
+        plugin_id: plugin.plugin_id.clone(),
+        version: plugin.version.clone(),
+        api_version: plugin.api_version.clone(),
+        enabled: plugin.enabled,
+        available: plugin.available,
+        checks: vec![
+            check("validation", "Validation", &plugin.validation_status),
+            check("trust", "Trust", &plugin.trust_state),
+            check("integrity", "Integrity", &plugin.integrity_status),
+            check("installation", "Installation", &plugin.installation_status),
+        ],
+        validation_errors: plugin
+            .validation_errors
+            .as_ref()
+            .and_then(Value::as_array)
+            .map(|errors| errors.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default(),
+        permissions: plugin
+            .permission_names()
+            .into_iter()
+            .map(|name| described(name, manifest::PERMISSIONS))
+            .collect(),
+        capabilities: plugin.capability_names(),
+        hooks: plugin
+            .hook_names()
+            .into_iter()
+            .map(|name| described(name, manifest::HOOKS))
+            .collect(),
+        actions: entries(plugin.action_definitions()),
+        endpoints: entries(
+            plugin
+                .api_endpoints
+                .as_ref()
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
         ),
-        Detail::badge(
-            "Validation",
-            label(&plugin.validation_status),
-            tone(&plugin.validation_status),
-        ),
-        Detail::badge("Trust", label(&plugin.trust_state), tone(&plugin.trust_state)),
-        Detail::badge(
-            "Integrity",
-            label(&plugin.integrity_status),
-            tone(&plugin.integrity_status),
-        ),
-        Detail::badge(
-            "Installation",
-            label(&plugin.installation_status),
-            tone(&plugin.installation_status),
-        ),
-        Detail::boolean("Enabled", plugin.enabled),
-        Detail::boolean("Available", plugin.available),
-        Detail::text(
-            "Permissions",
-            list(
-                plugin
-                    .permission_names()
-                    .iter()
-                    .map(|name| permission_description(name))
-                    .collect(),
-            ),
-        ),
-        Detail::text("Hooks", list(plugin.hook_names())),
-        Detail::text("Capabilities", list(plugin.capability_names())),
-        Detail::text("Source", label(&plugin.source_type)),
-        Detail::text("Path", plugin.path.clone().unwrap_or_else(|| "-".to_owned())),
-    ];
-    if let Some(reason) = plugin.trust_reason.clone().filter(|reason| !reason.is_empty()) {
-        details.push(Detail::text("Trust Reason", reason));
+        source: label(&plugin.source_type),
+        path: plugin.path.clone(),
+        repository: plugin.repository.clone().filter(|repository| !repository.is_empty()),
+        trust_reason: plugin.trust_reason.clone().filter(|reason| !reason.is_empty()),
+        trusted_at: when(plugin.trusted_at),
+        validated_at: when(plugin.last_validated_at),
+        verified_at: when(plugin.integrity_verified_at),
     }
-    let errors: Vec<String> = plugin
-        .validation_errors
-        .as_ref()
-        .and_then(Value::as_array)
-        .map(|errors| errors.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
-    if !errors.is_empty() {
-        details.push(Detail::text("Validation Errors", errors.join("\n")));
-    }
-    details
 }
 
 const RUN_SORTABLE: &[&str] = &["created_at", "status"];
@@ -395,7 +467,7 @@ pub async fn show(
         title: plugin.name.clone(),
         description: plugin.description.clone(),
         actions: header_actions(&plugin, user.id).await?,
-        details: details(&plugin),
+        overview: overview(&plugin),
         settings,
         table: runs(&plugin, query).await?,
     }
