@@ -44,7 +44,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/layouts/app-layout';
@@ -276,6 +276,15 @@ function StreamCard({
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                         <StatusPill active={active} />
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={__('Show Details')}
+                            title={__('Show Details')}
+                            onClick={() => onOpen(stream)}
+                        >
+                            <Info />
+                        </Button>
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button variant="ghost" size="icon-sm" aria-label={__('Actions')}>
@@ -283,10 +292,6 @@ function StreamCard({
                                 </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => onOpen(stream)}>
-                                    <Info />
-                                    {__('Show Details')}
-                                </DropdownMenuItem>
                                 <DropdownMenuItem onSelect={() => void copyText(stream.stream_id)}>
                                     <Copy />
                                     {__('Copy stream ID')}
@@ -345,7 +350,7 @@ function StreamCard({
     );
 }
 
-/** A label and its value, in the details sheet. */
+/** A label and its value, in the details dialog. */
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
     return (
         <div className="min-w-0">
@@ -355,20 +360,20 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
     );
 }
 
-/** A stream's clients, media, failover and IDs, in a sheet from the right. */
-function StreamSheet({ stream, hideUrls, onClose }: { stream: Stream | null; hideUrls: boolean; onClose: () => void }) {
+/** A stream's clients, media, failover and IDs, in a dialog. */
+function StreamDialog({ stream, hideUrls, onClose }: { stream: Stream | null; hideUrls: boolean; onClose: () => void }) {
     const media = stream?.media_info as Info | null;
     const output = stream?.output_media_info as Info | null;
     return (
-        <Sheet open={stream !== null} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent className="w-full gap-0 sm:max-w-2xl">
+        <Dialog open={stream !== null} onOpenChange={(open) => !open && onClose()}>
+            <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
                 {stream && (
                     <>
-                        <SheetHeader className="border-b">
-                            <SheetTitle className="truncate">{stream.title ?? __('Stream :id', { id: stream.stream_id.slice(-8) })}</SheetTitle>
-                            <SheetDescription className="truncate">{sourceLine(stream) || stream.stream_id}</SheetDescription>
-                        </SheetHeader>
-                        <Tabs defaultValue="overview" className="min-h-0 flex-1 overflow-y-auto p-4">
+                        <DialogHeader className="border-b p-6 pr-12">
+                            <DialogTitle className="truncate">{stream.title ?? __('Stream :id', { id: stream.stream_id.slice(-8) })}</DialogTitle>
+                            <DialogDescription className="truncate">{sourceLine(stream) || stream.stream_id}</DialogDescription>
+                        </DialogHeader>
+                        <Tabs defaultValue="overview" className="min-h-0 flex-1 overflow-y-auto p-6">
                             <TabsList>
                                 <TabsTrigger value="overview">{__('Overview')}</TabsTrigger>
                                 <TabsTrigger value="clients">{__('Clients (:count)', { count: stream.clients.length })}</TabsTrigger>
@@ -498,8 +503,8 @@ function StreamSheet({ stream, hideUrls, onClose }: { stream: Stream | null; hid
                         </Tabs>
                     </>
                 )}
-            </SheetContent>
-        </Sheet>
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -511,7 +516,7 @@ export default function Monitor({ monitor, privacy_mode }: Props) {
     const [openId, setOpenId] = useState<string | null>(null);
     const [refreshing, setRefreshing] = useState(false);
     const hideUrls = privacy_mode || !showUrls;
-    // The sheet follows its stream through refreshes, and closes once it ends
+    // The dialog follows its stream through refreshes, and closes once it ends
     const opened = monitor.streams.find((stream) => stream.stream_id === openId) ?? null;
 
     const refresh = useCallback(() => {
@@ -644,7 +649,7 @@ export default function Monitor({ monitor, privacy_mode }: Props) {
                 )}
             </div>
 
-            <StreamSheet stream={opened} hideUrls={hideUrls} onClose={() => setOpenId(null)} />
+            <StreamDialog stream={opened} hideUrls={hideUrls} onClose={() => setOpenId(null)} />
 
             <AlertDialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
                 <AlertDialogContent>
