@@ -79,6 +79,11 @@ jobs:
     name: CI Validation
     needs: [resolve]
     uses: ./.github/workflows/ci.yml
+    # CI's Security Scan reports cargo audit as a check run, which a called workflow may only do
+    # when its caller grants it
+    permissions:
+      contents: read
+      checks: write
     with:
       ref: ${{ needs.resolve.outputs.sha }}
     secrets: inherit
