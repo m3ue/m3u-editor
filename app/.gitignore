@@ -10,3 +10,5 @@ __pycache__/
 /node_modules
 /public/build
 /public/hot
+# The test fixtures are made-up playlists (the editor ignores *.m3u)
+!/tests/Fixtures/**/*.m3u

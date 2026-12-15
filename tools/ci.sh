@@ -86,7 +86,7 @@ test_job() {
     step "Tests: cargo test"
     local threads=()
     [[ -n "${TEST_THREADS:-}" ]] && threads=(-- --test-threads="${TEST_THREADS}")
-    (cd "${app_dir}" && cargo test ${profile_args[@]+"${profile_args[@]}"} --locked ${threads[@]+"${threads[@]}"}) || fail "Tests failed." test
+    (cd "${app_dir}" && cargo test ${profile_args[@]+"${profile_args[@]}"} --locked --no-fail-fast ${threads[@]+"${threads[@]}"}) || fail "Tests failed." test
 }
 
 docker_job() {

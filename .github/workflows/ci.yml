@@ -203,7 +203,7 @@ jobs:
           ENV
 
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
 
   build-check:
     name: Docker Build Validation
