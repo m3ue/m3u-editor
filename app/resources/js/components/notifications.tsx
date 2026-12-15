@@ -138,7 +138,7 @@ export function NotificationsBell() {
                         <Button variant="ghost" size="icon" className="relative" aria-label={__('Notifications')}>
                             <Bell />
                             {unread > 0 && (
-                                <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none font-semibold text-primary-foreground tabular-nums">
+                                <span className="pointer-events-none absolute top-0.5 left-[55%] flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none font-semibold text-primary-foreground tabular-nums ring-2 ring-background">
                                     {unread > 99 ? '99+' : unread}
                                 </span>
                             )}
