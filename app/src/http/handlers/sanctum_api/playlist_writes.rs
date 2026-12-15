@@ -88,7 +88,7 @@ pub(super) async fn sync_epg(request: Request, uuid: String) -> laravel::Result<
         Err(response) => return Ok(response),
     };
     let epg = match uuid.parse::<Uuid>() {
-        Ok(uuid) => Epg::query().filter(Epg::uuid.eq(uuid)).first().await?,
+        Ok(uuid) => Epg::query().filter(Epg::uuid_is(&uuid)).first().await?,
         Err(_) => None,
     };
     let Some(epg) = epg else {

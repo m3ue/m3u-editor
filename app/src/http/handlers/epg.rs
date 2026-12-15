@@ -7,7 +7,7 @@ use std::io::Write;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use futures_util::StreamExt;
-use laravel::db::{self, col};
+use laravel::db;
 use laravel::http::Streamed;
 use laravel::prelude::*;
 use laravel::storage::{self, Bytes};
@@ -49,7 +49,7 @@ async fn epg_file(uuid: String, request: Request) -> laravel::Result<Response> {
     };
     let row = db::table("epgs")
         .select(["name", "url", "uploads"])
-        .filter(col("uuid").eq(parsed))
+        .filter(crate::models::Epg::uuid_is(&parsed))
         .first::<(String, Option<String>, Option<String>)>()
         .await?;
     let Some((name, url, uploads)) = row else {

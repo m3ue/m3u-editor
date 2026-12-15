@@ -98,6 +98,13 @@ impl Epg {
         }
     }
 
+    /// `where('uuid', $uuid)`, compared as text: a new install's `epgs.uuid` is a `uuid`, but an
+    /// upgraded one may keep the `varchar` its old migrations made, which a `uuid` value can't
+    /// be compared with.
+    pub fn uuid_is(uuid: &Uuid) -> Condition {
+        db::expr(db::raw!("epgs.uuid::text")).eq(uuid.to_string())
+    }
+
     /// `scopeSchedulesDirectAccount()`: the SchedulesDirect EPGs that log in to one provider
     /// account, the same owner and username (case and whitespace folded). The builder has no
     /// `LOWER(TRIM())`, so the username match is a raw expression.

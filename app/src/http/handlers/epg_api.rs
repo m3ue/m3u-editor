@@ -225,7 +225,7 @@ struct EpgRow {
 async fn find_epg(uuid: &str) -> Result<Option<EpgRow>, laravel::Error> {
     let uuid = Uuid::try_parse(uuid).map_err(|error| laravel::Error::msg(error.to_string()))?;
     Ok(Epg::query()
-        .filter(Epg::uuid.eq(uuid))
+        .filter(Epg::uuid_is(&uuid))
         .first()
         .await?
         .map(|epg| EpgRow {

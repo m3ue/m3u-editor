@@ -110,7 +110,7 @@ async fn fetch(
 ) -> Result<Answer, SdError> {
     let not_found = || Answer::Json(404, json!({"error": "Image not found"}));
     let uuid = laravel::str::Uuid::try_parse(epg_uuid).map_err(|error| SdError::failed(error.to_string()))?;
-    let Some(epg) = Epg::query().filter(Epg::uuid.eq(uuid)).first().await? else {
+    let Some(epg) = Epg::query().filter(Epg::uuid_is(&uuid)).first().await? else {
         return Ok(Answer::Json(404, json!({"error": "EPG not found"})));
     };
     if epg.source_type.as_deref() != Some("schedules_direct") {

@@ -1,7 +1,7 @@
 //! An EPG cache rebuild's start (the editor's `GenerateEpgCache` job, now `StartEpgCache`): a
 //! merged EPG has no cache, a missing XMLTV file fails the cache, otherwise the cache is cleared
 //! and its build queued with the progress plan (a DVR-enabled playlist's channels on the EPG
-//! reserve the end of the bar for the DVR rows).
+//! reserve the end of the bar for the DVR rows), whichever type the EPG's uuid column has.
 
 use app::jobs::{GenerateEpgCache, StartEpgCache};
 use laravel::db::{self, Values, col};
@@ -195,5 +195,34 @@ async fn leaves_a_merged_epg_uncached(_app: Application) -> laravel::Result<()> 
 
     assert_eq!(state(&fixture).await?, ("completed".into(), false, 0.0, None));
     queue.assert_not_pushed::<GenerateEpgCache>();
+    Ok(())
+}
+
+/// An install upgraded from an old database may keep `epgs.uuid` as the `varchar` its
+/// migrations made (a new one's is a `uuid`), which a `uuid` value can't be compared with.
+#[laravel::test]
+async fn finds_an_epg_whose_uuid_column_is_text(_app: Application) -> laravel::Result<()> {
+    laravel::db::default_connection()?
+        .query(laravel::db::AssertSqlSafe(
+            "ALTER TABLE epgs ALTER COLUMN uuid TYPE varchar(255) USING uuid::text".to_owned(),
+        ))
+        .unprepared()
+        .await?;
+    let queue = queue::fake().only::<GenerateEpgCache>();
+    let file = xmltv(&laravel::str::uuid().to_string())?;
+    let fixture = fixture(Values::new().set("url", file.as_str())).await?;
+
+    StartEpgCache {
+        uuid: fixture.uuid.clone(),
+        notify: true,
+    }
+    .dispatch_sync()
+    .await?;
+
+    assert_eq!(
+        state(&fixture).await?,
+        ("processing".into(), false, 0.0, Some("cache".into()))
+    );
+    queue.assert_pushed::<GenerateEpgCache>();
     Ok(())
 }

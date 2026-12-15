@@ -90,7 +90,7 @@ impl StartEpgCache {
     async fn handle(self) -> laravel::Result<()> {
         let uuid = self.uuid.as_str();
         let epg = match uuid.parse::<laravel::str::Uuid>() {
-            Ok(parsed) => Epg::query().filter(Epg::uuid.eq(parsed)).first().await?,
+            Ok(parsed) => Epg::query().filter(Epg::uuid_is(&parsed)).first().await?,
             Err(_) => None,
         };
         let Some(epg) = epg else {
