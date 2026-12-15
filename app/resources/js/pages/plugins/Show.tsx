@@ -274,12 +274,12 @@ function About({ overview }: { overview: Overview }) {
                     {overview.repository && (
                         <Fact label={__('Repository')}>
                             <a
-                                href={overview.repository}
+                                href={`https://github.com/${overview.repository}`}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 text-primary hover:underline"
                             >
-                                <span className="break-all">{overview.repository.replace(/^https?:\/\//, '')}</span>
+                                <span className="break-all">{overview.repository}</span>
                                 <ExternalLink className="size-3 shrink-0" />
                             </a>
                         </Fact>
