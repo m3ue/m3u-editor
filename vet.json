@@ -306,8 +306,8 @@
             "hash": "tree-v2:6f013d251808abbe250faa2a847f14d89804ba137fc7e085495311bc6ebc1822"
         },
         "nesbot/carbon": {
-            "version": "3.15.1",
-            "hash": "tree-v2:dce1691f0cefaa988dadbbdb82d35233f00f0b728870e69080ef7320f1f6b1ac"
+            "version": "3.15.2",
+            "hash": "tree-v2:a09bebffca7e9d03540f43f4031a21b9ac851997a5c350449b9e862035979d21"
         },
         "nette/php-generator": {
             "version": "v4.2.4",
@@ -546,8 +546,8 @@
             "hash": "tree-v2:1a01cfff15b199181d731b2cdfbbc7fffbb29b6bb2525efed04df5f3035e41fb"
         },
         "symfony/clock": {
-            "version": "v8.1.9",
-            "hash": "tree-v2:d3f9e4a9eba34ef905fb6c186d00c8c9281b5b67474e4dbbb224a8705f0700cc"
+            "version": "v8.2.0",
+            "hash": "tree-v2:5d884145777d2b77f3ae4c6c0bcd874a3f9b436c6953f052e39bfda3d691a1ac"
         },
         "symfony/console": {
             "version": "v8.1.11",
@@ -614,8 +614,8 @@
             "hash": "tree-v2:cd506f4802cec64c0a39b6fa45cf9e22bffc84e674442ae93b6eaf936304ec5d"
         },
         "symfony/polyfill-mbstring": {
-            "version": "v1.43.3",
-            "hash": "tree-v2:6451cf784d23ed73f0e733735aedd4d89fd6be356b9d905ceb78107ff9c90a51"
+            "version": "v1.44.1",
+            "hash": "tree-v2:efe82e89977270ef445b82aab6ac03e47ae5a0da68268c7eb761c10834be18d5"
         },
         "symfony/polyfill-php80": {
             "version": "v1.43.0",
@@ -626,8 +626,8 @@
             "hash": "tree-v2:86094440199b4300834f3ac99d90da752f973a3e9a68cfb62df8f2520f189610"
         },
         "symfony/polyfill-php83": {
-            "version": "v1.43.0",
-            "hash": "tree-v2:d6cc98eac4a84a4ad1bffbf3b5ae52ce3716d8e8f8ef74b2a76172ce07545d9e"
+            "version": "v1.44.1",
+            "hash": "tree-v2:bd1ab226bffb4b7756e96cb4fd1cd390919f295c41e72daa824ed8581ead9685"
         },
         "symfony/polyfill-php84": {
             "version": "v1.43.0",
@@ -666,8 +666,8 @@
             "hash": "tree-v2:9d9f9666a7b757602ca92ee10b4950dff6553c7a4d45fefbda4e36eb0a850782"
         },
         "symfony/translation": {
-            "version": "v8.1.11",
-            "hash": "tree-v2:3f88e516b8a775a4bef8cce2fc043d844b235dc3ff8c11c16644fb51b4c7d936"
+            "version": "v8.1.14",
+            "hash": "tree-v2:f948815093825a1cbfac7d6070d5a3e7d66bd8097cfca66c1a415b51a8662ee0"
         },
         "symfony/translation-contracts": {
             "version": "v3.8.1",
