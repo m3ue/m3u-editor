@@ -3,6 +3,14 @@
 
 import { action as $action } from '../../../../../wayfinder';
 
+/** `GET|HEAD /dashboard/proxy`: `app::http::handlers::ui::dashboard::proxy` */
+export const proxy = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::dashboard::proxy',
+    methods: ['get', 'head'],
+    uri: '/dashboard/proxy',
+    segments: ['dashboard', 'proxy'],
+});
+
 /** `GET|HEAD /`: `app::http::handlers::ui::dashboard::show` */
 export const show = $action<void, ['get', 'head']>({
     handler: 'app::http::handlers::ui::dashboard::show',
@@ -11,4 +19,4 @@ export const show = $action<void, ['get', 'head']>({
     segments: [],
 });
 
-export default { show };
+export default { proxy, show };

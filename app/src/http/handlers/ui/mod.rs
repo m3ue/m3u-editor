@@ -47,6 +47,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(account::auth::hide_sign_in).group(|route| {
         route.middleware(Authenticate).group(|route| {
             route.get("/", dashboard::show);
+            route.get("/dashboard/proxy", dashboard::proxy);
             account::routes(route);
             admin::routes(route);
             resource::routes(route);

@@ -20,6 +20,7 @@ import {
     Tv,
     VideoOff,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import { DashboardCharts } from '@/components/dashboard-charts';
 import { SignalArtwork } from '@/components/signal-artwork';
@@ -177,8 +178,38 @@ function EditorTile({ editor }: { editor: EditorVersion }) {
     );
 }
 
+/** How often the proxy card checks the proxy again, while the page is visible. */
+const PROXY_POLL_MS = 10_000;
+
+/** The page's proxy status, kept current by polling `/dashboard/proxy` while the tab is visible. */
+function useLiveProxy(initial: ProxyStatus): ProxyStatus {
+    const [proxy, setProxy] = useState(initial);
+    useEffect(() => setProxy(initial), [initial]);
+    useEffect(() => {
+        let cancelled = false;
+        const check = () => {
+            if (document.visibilityState !== 'visible') {
+                return;
+            }
+            fetch('/dashboard/proxy', { headers: { Accept: 'application/json' } })
+                .then((response) => (response.ok ? response.json() : null))
+                .then((status: ProxyStatus | null) => !cancelled && status && setProxy(status))
+                .catch(() => undefined);
+        };
+        const timer = window.setInterval(check, PROXY_POLL_MS);
+        document.addEventListener('visibilitychange', check);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', check);
+        };
+    }, []);
+    return proxy;
+}
+
 /** The m3u-proxy: whether it answers, its version, what it's streaming now, and its monitor and settings. */
-function ProxyTile({ proxy }: { proxy: ProxyStatus }) {
+function ProxyTile({ proxy: initial }: { proxy: ProxyStatus }) {
+    const proxy = useLiveProxy(initial);
     return (
         <AppTile
             glow="linear-gradient(135deg, #22c55e 0%, #0ea5e9 100%)"

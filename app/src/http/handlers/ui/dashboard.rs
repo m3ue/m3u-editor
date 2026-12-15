@@ -209,6 +209,16 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
     .render())
 }
 
+/// The proxy card's state on its own, which the card polls so its streams and clients stay
+/// current (admins only, while the proxy integration is on).
+pub async fn proxy(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::http::Json<ProxyStatus>> {
+    laravel::abort_if(
+        !user.is_admin || !crate::xtream::features::proxy_integration_enabled(),
+        404,
+    )?;
+    Ok(laravel::http::Json(proxy_status().await))
+}
+
 /// The proxy card's state: its `/health`, and the latest version on GitHub.
 async fn proxy_status() -> ProxyStatus {
     let external = crate::config::editor().external_proxy_enabled();
