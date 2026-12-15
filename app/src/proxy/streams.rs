@@ -5,11 +5,9 @@
 
 use std::time::Duration;
 
-use hmac::{Hmac, KeyInit, Mac};
 use laravel::db::{self, col};
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
-use sha2::Sha256;
 
 use super::client;
 use super::playlist::{Pool, Streaming};
@@ -399,13 +397,7 @@ async fn remember_timeshift(key: Option<&str>, stream_id: &str, url: String) -> 
 /// `url()`.
 fn dvr_signed_url(root_url: &str, uuid: &str) -> String {
     let path = format!("/dvr/signed/{}/live.m3u8", crate::support::url::rawurlencode(uuid));
-    let key = laravel::config().app.key.clone().unwrap_or_default();
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes any key length");
-    mac.update(path.as_bytes());
-    format!(
-        "{root_url}{path}?signature={}",
-        hex::encode(mac.finalize().into_bytes())
-    )
+    format!("{root_url}{}", crate::support::url::signed_relative(&path))
 }
 
 /// `resolveChannelHeaderOverrides()`: a channel's `#EXTVLCOPT` / `#KODIPROP` user agent and

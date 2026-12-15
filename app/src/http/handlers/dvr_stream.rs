@@ -17,7 +17,6 @@ use super::media_proxy::serve_local_file;
 use crate::dvr::artwork;
 use crate::http::exceptions;
 use crate::http::response::php_json;
-use crate::http::signature::valid_relative;
 use crate::media::logo_cache;
 use crate::models::PlaylistAuth;
 use crate::support::settings::GeneralSettings;
@@ -216,7 +215,7 @@ async fn live(request: Request, username: String, password: String, uuid: String
 
 /// `DvrArtworkController`: the generated poster or backdrop for a channel logo.
 async fn serve_artwork(request: &Request, kind: &str, logo: &str) -> laravel::Result<Response> {
-    if !valid_relative(request, &[]) {
+    if !request.has_valid_relative_signature() {
         return Ok(exceptions::invalid_signature(request));
     }
     let Some(logo_url) = artwork::decode_logo_parameter(logo) else {
@@ -235,7 +234,7 @@ async fn serve_artwork(request: &Request, kind: &str, logo: &str) -> laravel::Re
 
 /// `signedStream()`.
 async fn signed_stream(request: Request, file: String) -> laravel::Result<Response> {
-    if !valid_relative(&request, &["client_id"]) {
+    if request.validate_relative_signature(&["client_id".to_owned()]).is_err() {
         return Ok(exceptions::invalid_signature(&request));
     }
     let uuid = uuid_of(&file);
@@ -251,7 +250,7 @@ async fn signed_stream(request: Request, file: String) -> laravel::Result<Respon
 
 /// `signedHlsPlaylist()`.
 async fn signed_live(request: Request, uuid: String) -> laravel::Result<Response> {
-    if !valid_relative(&request, &["client_id"]) {
+    if request.validate_relative_signature(&["client_id".to_owned()]).is_err() {
         return Ok(exceptions::invalid_signature(&request));
     }
     match find(&uuid, None, true).await? {

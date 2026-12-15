@@ -15,7 +15,6 @@ use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
 use crate::http::exceptions;
 use crate::http::response::php_json;
-use crate::http::signature::valid_relative;
 use crate::proxy::media_server::Integration;
 use crate::proxy::upstream::{aio_item_data, aiostreams_live_cache_key, php_base64_decode};
 use crate::support::{json as php, numbers, php_cache};
@@ -85,6 +84,12 @@ fn type_error(request: &Request, ignore: &[&str]) -> Response {
     } else {
         exceptions::invalid_signature(request)
     }
+}
+
+/// `ValidateSignature::relative($ignore)`.
+fn valid_relative(request: &Request, ignore: &[&str]) -> bool {
+    let ignore: Vec<String> = ignore.iter().map(|name| (*name).to_owned()).collect();
+    request.validate_relative_signature(&ignore).is_ok()
 }
 
 fn error(status: u16, message: &str) -> Response {

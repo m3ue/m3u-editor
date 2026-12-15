@@ -44,14 +44,10 @@ pub fn console_root() -> String {
     url
 }
 
-/// `URL::signedRoute($name, $parameters, absolute: false)` for a route's path: the path with
-/// its `signature`, the app key's HMAC of the path.
+/// `URL::signedRoute($name, $parameters, absolute: false)` for a route's path (and query): the
+/// path with its `signature`, or the path unsigned without an `APP_KEY` to sign with.
 pub fn signed_relative(path: &str) -> String {
-    use hmac::{Hmac, KeyInit, Mac};
-    let key = laravel::config().app.key.clone().unwrap_or_default();
-    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes any key length");
-    mac.update(path.as_bytes());
-    format!("{path}?signature={}", hex::encode(mac.finalize().into_bytes()))
+    laravel_http::url::sign_relative(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// `parse_url($url, PHP_URL_HOST)`.

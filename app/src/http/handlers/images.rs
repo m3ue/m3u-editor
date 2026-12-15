@@ -17,7 +17,6 @@ use serde_json::{Value, json};
 
 use crate::http::exceptions;
 use crate::http::response::{php_json, redirect};
-use crate::http::signature::valid_relative;
 use crate::media::logo_cache::{self, Cache, ImageProfile, MAX_IMAGE_BYTES};
 use crate::media::logos::Logos;
 use crate::models::Channel;
@@ -302,7 +301,7 @@ async fn media_server_image(
     item_id: String,
     image_type: String,
 ) -> laravel::Result<Response> {
-    if !valid_relative(&request, &[]) {
+    if !request.has_valid_relative_signature() {
         return Ok(exceptions::invalid_signature(&request));
     }
     let requested = query(&request).get("v").map_or(0, php::int);

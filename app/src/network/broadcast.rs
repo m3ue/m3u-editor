@@ -1151,20 +1151,15 @@ impl Broadcaster {
     /// `generateLocalMediaStreamUrl()` / `generateWebDavStreamUrl()`: the signed relative route
     /// behind `ProxyFacade::getBaseUrl()`.
     fn signed_media_url(&self, prefix: &str, integration_id: i64, item_id: &str) -> String {
-        use hmac::{Hmac, KeyInit, Mac};
         let version = crate::config::editor().media_server_url_version();
         let unsigned = format!(
             "/{prefix}/{integration_id}/stream/{}?v={version}",
             crate::media::server_sync::route_encode(item_id)
         );
-        let key = laravel::config().app.key.clone().unwrap_or_default();
-        let mut mac =
-            <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes any key length");
-        mac.update(unsigned.as_bytes());
         format!(
-            "{}{unsigned}&signature={}",
+            "{}{}",
             crate::media::server_sync::proxy_base_url(&self.settings),
-            hex::encode(mac.finalize().into_bytes())
+            crate::support::url::signed_relative(&unsigned)
         )
     }
 

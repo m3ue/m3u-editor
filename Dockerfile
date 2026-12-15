@@ -117,6 +117,8 @@ ENV CC_x86_64_unknown_linux_musl=musl-gcc \
 WORKDIR /build
 
 COPY app/Cargo.toml app/Cargo.lock app/build.rs ./
+# The framework fixes Cargo.toml patches in (app/patches/README.md)
+COPY app/patches ./patches
 COPY app/src ./src
 # Embedded in the binary: the UI's root view and the mail and error views (laravel::embed!,
 # include_str!), the schema (laravel::db::schema!), the version and links (config/editor.json)

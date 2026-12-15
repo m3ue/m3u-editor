@@ -2667,8 +2667,6 @@ dependencies = [
 [[package]]
 name = "laravel-rust-http"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74e9fed4dc8b07be611b0dc28ff542e0218ddd89e8b269eebd65b5ee9be5ddab"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3176,6 +3174,7 @@ dependencies = [
  "laravel-impersonate",
  "laravel-openapi",
  "laravel-rust",
+ "laravel-rust-http",
  "laravel-rust-wayfinder",
  "laravel-sanctum",
  "lettre",

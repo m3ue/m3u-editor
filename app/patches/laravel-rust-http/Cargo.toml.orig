@@ -1,0 +1,108 @@
+[package]
+name = "laravel-rust-http"
+description = "Internal crate of Laravel for Rust: requests and responses, routing, validation, sessions, views, authentication, and file storage. Depend on `laravel-rust` instead"
+# Every crate of the framework is the `laravel` library, so type names, log targets, and the paths in compiler errors
+# read `laravel::…` wherever the code lives.
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+readme.workspace = true
+
+[lib]
+name = "laravel"
+doc = false
+
+[features]
+database = ["laravel_core/database", "laravel_cache/database"]
+database-mysql = ["database", "laravel_core/database-mysql", "laravel_cache/database-mysql"]
+database-postgres = ["database", "laravel_core/database-postgres", "laravel_cache/database-postgres"]
+database-sqlite = ["database", "laravel_core/database-sqlite", "laravel_cache/database-sqlite"]
+inertia = ["dep:inertia-laravel-rust", "laravel_core/inertia"]
+minijinja = ["dep:minijinja"]
+opentelemetry = ["laravel_core/opentelemetry", "laravel_client/opentelemetry"]
+redis = ["dep:redis", "laravel_redis/redis", "laravel_cache/redis"]
+s3 = ["dep:aws-sdk-s3", "dep:aws-config", "dep:aws-smithy-http-client"]
+
+[dependencies]
+laravel_core.workspace = true
+laravel_redis.workspace = true
+laravel_cache.workspace = true
+laravel_client.workspace = true
+anyhow.workspace = true
+async-stream.workspace = true
+aws-config = { workspace = true, optional = true }
+aws-sdk-s3 = { workspace = true, optional = true }
+aws-smithy-http-client = { workspace = true, optional = true }
+cap-std.workspace = true
+axum.workspace = true
+backtrace.workspace = true
+base64.workspace = true
+bytes.workspace = true
+cookie.workspace = true
+deunicode.workspace = true
+email_address.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+idna.workspace = true
+indexmap.workspace = true
+infer.workspace = true
+inertia-laravel-rust = { workspace = true, optional = true, features = ["axum", "ssr"] }
+inventory.workspace = true
+ipnet.workspace = true
+jiff.workspace = true
+# The version Axum's router uses, so route conflicts are detected exactly as Axum would.
+matchit.workspace = true
+mime_guess.workspace = true
+multer.workspace = true
+minijinja = { workspace = true, optional = true }
+laravel-rust-macros.workspace = true
+laravel-rust-http-macros.workspace = true
+num-bigint.workspace = true
+percent-encoding.workspace = true
+redis = { workspace = true, optional = true }
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+sync_wrapper.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+url.workspace = true
+ulid.workspace = true
+uuid.workspace = true
+laravel-vite-rust.workspace = true
+
+[dev-dependencies]
+# The examples in this crate's docs use the whole framework, as an application does. `scripts/rustdoc` compiles them
+# against the facade.
+laravel_facade = { package = "laravel-rust", path = "../..", features = ["database-sqlite", "database-postgres", "database-mysql", "redis", "s3", "sqs", "ses", "opentelemetry"] }
+async-trait.workspace = true
+axum = { workspace = true, features = ["multipart"] }
+hex.workspace = true
+hmac.workspace = true
+rstest.workspace = true
+serde_urlencoded.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

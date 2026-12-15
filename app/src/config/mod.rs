@@ -79,17 +79,6 @@ fn env_flag(name: &str, default: bool) -> bool {
     })
 }
 
-/// `app.previous_keys` (`APP_PREVIOUS_KEYS`, comma separated, the empty ones dropped): the keys
-/// a rotated `APP_KEY` replaced, which still verify the signed URLs they made.
-pub(crate) fn previous_keys() -> Vec<String> {
-    std::env::var("APP_PREVIOUS_KEYS")
-        .unwrap_or_default()
-        .split(',')
-        .filter(|key| !key.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 /// `auth.auto_login` (`env('AUTO_LOGIN', false)`).
 pub(crate) fn auto_login() -> bool {
     env_flag("AUTO_LOGIN", false)

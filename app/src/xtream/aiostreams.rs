@@ -320,16 +320,9 @@ fn live_proxy_url(base_url: &str, integration_id: i64, token: &str) -> String {
 /// (`generateAioStreamsChannelProxyUrl()` and `generateAioStreamsEpisodeProxyUrl()` for
 /// `channel` and `episode`).
 pub(crate) fn media_proxy_url(base_url: &str, integration_id: i64, kind: &str, item: &str) -> String {
-    use hmac::{Hmac, KeyInit, Mac};
     let version = crate::config::editor().media_server_url_version();
     let unsigned = format!("/aiostreams-media/{integration_id}/{kind}/{item}/stream?v={version}");
-    let key = laravel::config().app.key.clone().unwrap_or_default();
-    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes any key length");
-    mac.update(unsigned.as_bytes());
-    format!(
-        "{base_url}{unsigned}&signature={}",
-        hex::encode(mac.finalize().into_bytes())
-    )
+    format!("{base_url}{}", crate::support::url::signed_relative(&unsigned))
 }
 
 /// `aioStreamsPlaybackExtension()`: the resolved URL's video extension, else `mkv`.
