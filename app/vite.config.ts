@@ -17,6 +17,8 @@ const mediabunnyCoderShim = {
 };
 
 export default defineConfig(({ isSsrBuild }) => ({
+    // The editor's .env is one level up, beside lang/ and public/ (the Laravel plugin reads APP_URL from it)
+    envDir: '..',
     lint: {
         ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
