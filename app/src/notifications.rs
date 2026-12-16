@@ -129,6 +129,9 @@ impl Notification {
     /// the notification's data with its id and type. A failed broadcast is only logged, as
     /// PHP's queued one never fails the job that sent it.
     pub async fn broadcast(&self, user_id: i64) -> &Self {
+        if self.suppressed().await {
+            return self;
+        }
         let mut payload = self.message(if self.persistent {
             json!("persistent")
         } else {
@@ -150,6 +153,9 @@ impl Notification {
 
     /// `->sendToDatabase($user)`: the `notifications` row the panel's bell lists.
     pub async fn send_to_database(&self, user_id: i64) -> laravel::Result<&Self> {
+        if self.suppressed().await {
+            return Ok(self);
+        }
         let timezone = GeneralSettings::load().await?.timezone();
         let now = app_time::to_second(app_time::now(&timezone));
         db::table("notifications")
@@ -165,6 +171,17 @@ impl Notification {
             )
             .await?;
         Ok(self)
+    }
+
+    /// The editor's `Notification` override: a success or info notification is dropped while
+    /// Settings' `suppress_success_notifications` is on.
+    async fn suppressed(&self) -> bool {
+        if !matches!(self.status, Some(Status::Success | Status::Info)) {
+            return false;
+        }
+        GeneralSettings::load()
+            .await
+            .is_ok_and(|settings| settings.bool("suppress_success_notifications", false))
     }
 
     /// `->broadcast($user)->sendToDatabase($user)`, the pair nearly every job sends, saved before

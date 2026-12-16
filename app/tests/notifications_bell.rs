@@ -107,3 +107,23 @@ async fn refusing_channels_that_arent_the_users(app: Application) -> laravel::Re
         .assert_forbidden();
     Ok(())
 }
+
+#[laravel::test]
+async fn suppressing_success_notifications_keeps_the_others(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    app::support::settings::GeneralSettings::save(vec![("suppress_success_notifications".into(), json!(true))]).await?;
+
+    Notification::success().title("Synced").send_to(alice.id).await?;
+    Notification::info().title("Started").send_to(alice.id).await?;
+    Notification::danger().title("Failed").send_to(alice.id).await?;
+    Notification::warning().title("Slow").send_to(alice.id).await?;
+
+    let mut titles: Vec<String> = db::table("notifications")
+        .select([db::raw!("data::json->>'title'").alias("title")])
+        .filter(col("notifiable_id").eq(alice.id))
+        .pluck("title")
+        .await?;
+    titles.sort();
+    assert_eq!(titles, ["Failed", "Slow"]);
+    Ok(())
+}
