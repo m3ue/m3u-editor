@@ -10,9 +10,8 @@ export default function MigrateProvider({ title, subheading, form, table }: Page
     return (
         <>
             <Head title={title} />
-            <PageHeader title={title} />
+            <PageHeader title={title} description={subheading} />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{subheading}</p>
                 <ResourceForm form={form} />
                 <div className="flex justify-end">
                     <HeaderActions actions={table.header_actions} />

@@ -10,13 +10,14 @@ export default function Index({ table }: PageProps<'stream-file-settings/Index'>
     return (
         <>
             <Head title={__('Stream File Settings')} />
-            <PageHeader title={__('Stream File Settings')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Stream File Settings')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    'Stream file settings define how .strm files are generated and organized. They can be assigned globally in Settings, to Groups/Categories, or directly to individual Series/VOD channels. Priority: Direct > Group/Category > Global.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'Stream file settings define how .strm files are generated and organized. They can be assigned globally in Settings, to Groups/Categories, or directly to individual Series/VOD channels. Priority: Direct > Group/Category > Global.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

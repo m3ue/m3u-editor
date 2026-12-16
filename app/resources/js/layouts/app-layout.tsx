@@ -1,6 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
-import { VenetianMask } from 'lucide-react';
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useState } from 'react';
+import { Info, VenetianMask } from 'lucide-react';
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AppFooter } from '@/components/app-footer';
@@ -14,6 +14,7 @@ import { isActive, isCurrent, navigation, type NavPage } from '@/components/navi
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { CopilotButton, CopilotProvider } from '@/components/copilot';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -132,13 +133,64 @@ function ImpersonationBanner() {
 }
 
 /** A page's header: its title, its sibling pages as tabs, and actions on the right. */
-export function PageHeader({ title, actions, breadcrumbs: crumbs }: { title: string; actions?: ReactNode; breadcrumbs?: Crumb[] }) {
+/** What a page is for (Filament's subheading), behind an info button beside its title: shown on hover, focus or a tap. */
+function PageInfo({ children }: { children: ReactNode }) {
+    const [open, setOpen] = useState(false);
+    const closing = useRef<number | undefined>(undefined);
+    const show = () => {
+        window.clearTimeout(closing.current);
+        setOpen(true);
+    };
+    const hide = () => {
+        window.clearTimeout(closing.current);
+        closing.current = window.setTimeout(() => setOpen(false), 150);
+    };
+    useEffect(() => () => window.clearTimeout(closing.current), []);
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="-ml-1 shrink-0 text-muted-foreground hover:text-foreground"
+                    aria-label={__('About this page')}
+                    onPointerEnter={(event) => event.pointerType === 'mouse' && show()}
+                    onPointerLeave={(event) => event.pointerType === 'mouse' && hide()}
+                >
+                    <Info />
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent
+                align="start"
+                className="w-80 text-sm leading-relaxed text-muted-foreground"
+                onPointerEnter={show}
+                onPointerLeave={hide}
+                onOpenAutoFocus={(event) => event.preventDefault()}
+            >
+                {children}
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+export function PageHeader({
+    title,
+    description,
+    actions,
+    breadcrumbs: crumbs,
+}: {
+    title: string;
+    description?: ReactNode;
+    actions?: ReactNode;
+    breadcrumbs?: Crumb[];
+}) {
     return (
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
             <PageTabs />
             <PageTitle title={title} crumbs={crumbs} />
+            {description ? <PageInfo>{description}</PageInfo> : null}
             <div className="ml-auto flex shrink-0 items-center gap-2">
                 {actions}
                 {actions && <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-center" />}

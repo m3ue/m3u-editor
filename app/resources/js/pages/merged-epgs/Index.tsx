@@ -10,11 +10,12 @@ export default function Index({ table }: PageProps<'merged-epgs/Index'>) {
     return (
         <>
             <Head title={__('Merged EPGs')} />
-            <PageHeader title={__('Merged EPGs')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Merged EPGs')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__('Combine multiple EPGs into one unified source for external players or EPG mapping.')}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__('Combine multiple EPGs into one unified source for external players or EPG mapping.')}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

@@ -10,13 +10,14 @@ export default function Index({ table }: PageProps<'stream-profiles/Index'>) {
     return (
         <>
             <Head title={__('Stream Profiles')} />
-            <PageHeader title={__('Stream Profiles')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Stream Profiles')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    'Stream profiles are used to define how streams are transcoded by the proxy. They can be assigned to playlists to enable transcoding for those playlists. If a playlist does not have a stream profile assigned, direct stream proxying will be used.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'Stream profiles are used to define how streams are transcoded by the proxy. They can be assigned to playlists to enable transcoding for those playlists. If a playlist does not have a stream profile assigned, direct stream proxying will be used.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

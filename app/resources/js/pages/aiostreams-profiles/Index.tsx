@@ -10,13 +10,14 @@ export default function Index({ table }: PageProps<'aiostreams-profiles/Index'>)
     return (
         <>
             <Head title={__('AIOStreams Profiles')} />
-            <PageHeader title={__('AIOStreams Profiles')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('AIOStreams Profiles')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    'Rules the AIOStreams matcher ranks and filters streams by. Pick a profile on an AIOStreams media server, or per title when rescanning.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'Rules the AIOStreams matcher ranks and filters streams by. Pick a profile on an AIOStreams media server, or per title when rescanning.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

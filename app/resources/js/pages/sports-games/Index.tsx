@@ -732,9 +732,8 @@ export default function Index({
     return (
         <>
             <Head title={__('Sports')} />
-            <PageHeader title={__('Sports')} />
+            <PageHeader title={__('Sports')} description={__('Scores and stats for each game, and the channels in this playlist showing it.')} />
             <div className="grid gap-5 p-4">
-                <p className="text-sm text-muted-foreground">{__('Scores and stats for each game, and the channels in this playlist showing it.')}</p>
                 <div className="grid gap-4 md:grid-cols-3">
                     <div className="grid content-start gap-1.5">
                         <div className="flex h-6 items-center justify-between gap-2">

@@ -32,6 +32,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get(&format!("{PATH}/resolve"), resolve);
     route.get(&format!("{PATH}/genres"), genres);
     route.get(&format!("{PATH}/browse"), browse);
+    route.get(&format!("{PATH}/providers"), providers);
     route.post(&format!("{PATH}/episodes"), episodes);
     route.post(&format!("{PATH}/releases"), releases);
     route.post(&format!("{PATH}/download"), download);
@@ -1084,8 +1085,22 @@ fn region(query: &BrowseQuery) -> String {
         .unwrap_or_else(|| "US".to_owned())
 }
 
-/// `fetchBrowseResults()`: a page of the picked genres' titles (any of them), marked against
-/// the servers' libraries, with the region's streaming services.
+/// The streaming services of a kind in a region, for the browse filters before they apply.
+pub async fn providers(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<BrowseQuery>,
+) -> laravel::Result<Json<Vec<Choice>>> {
+    access(&user)?;
+    let Some(client) = tmdb().await? else {
+        return Ok(Json(Vec::new()));
+    };
+    let kind = if query.r#type == "tv" { "tv" } else { "movie" };
+    Ok(Json(choices(client.watch_providers(kind, &region(&query)).await)))
+}
+
+/// `fetchBrowseResults()`: a page of the picked genres' titles (any of them, or every title of
+/// the kind when none is picked), marked against the servers' libraries, with the region's
+/// streaming services.
 pub async fn browse(
     Authenticated(user): Authenticated<User>,
     Query(query): Query<BrowseQuery>,
@@ -1109,13 +1124,11 @@ pub async fn browse(
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .collect();
-    if genres.is_empty() {
-        return Ok(empty());
+    // Without a genre, the kind's titles by the filters alone
+    let mut params = vec![("page", query.page.unwrap_or(1).max(1).to_string())];
+    if !genres.is_empty() {
+        params.push(("with_genres", genres.join(",")));
     }
-    let mut params = vec![
-        ("with_genres", genres.join(",")),
-        ("page", query.page.unwrap_or(1).max(1).to_string()),
-    ];
     params.extend(filter_params(&query, tv));
     let (results, total_pages) = client.discover_page(kind, &params).await;
     let library = library_tmdb_ids(&integrations(&user).await?).await;

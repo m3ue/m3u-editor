@@ -11,13 +11,14 @@ export default function HomeScreens({ table }: PageProps<'devices/HomeScreens'>)
     return (
         <>
             <Head title={__('Home Screens')} />
-            <PageHeader title={__('Home Screens')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Home Screens')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    "Lay out M3U TV's nav and Home for a playlist: the order of the sections, which show, and extra rows like a seasonal category or a sports league. Every login to the playlist gets it, Playlist Auths included. Playlists without one keep the app's own layout.",
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        "Lay out M3U TV's nav and Home for a playlist: the order of the sections, which show, and extra rows like a seasonal category or a sports league. Every login to the playlist gets it, Playlist Auths included. Playlists without one keep the app's own layout.",
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

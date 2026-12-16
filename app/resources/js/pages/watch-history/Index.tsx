@@ -10,9 +10,8 @@ export default function Index({ table }: PageProps<'watch-history/Index'>) {
     return (
         <>
             <Head title={__('Watch History')} />
-            <PageHeader title={__('Watch History')} />
+            <PageHeader title={__('Watch History')} description={__('Streams played through the proxy appear here once they start.')} />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{__('Streams played through the proxy appear here once they start.')}</p>
                 <DataTable table={table} />
             </div>
         </>

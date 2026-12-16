@@ -10,11 +10,12 @@ export default function Index({ table }: PageProps<'api-tokens/Index'>) {
     return (
         <>
             <Head title={__('API Tokens')} />
-            <PageHeader title={__('API Tokens')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('API Tokens')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__('Manage your API tokens. Tokens allow you to authenticate API requests for certain API actions.')}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__('Manage your API tokens. Tokens allow you to authenticate API requests for certain API actions.')}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

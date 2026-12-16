@@ -221,11 +221,11 @@ export default function DownloadQueue({ title, groups }: PageProps<'download-que
     return (
         <>
             <Head title={title} />
-            <PageHeader title={title} />
+            <PageHeader
+                title={title}
+                description={__('Live status of active downloads across all your Sonarr and Radarr servers. Refreshes every 10 seconds.')}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__('Live status of active downloads across all your Sonarr and Radarr servers. Refreshes every 10 seconds.')}
-                </p>
                 {sonarr.length === 0 && radarr.length === 0 ? (
                     <Card>
                         <CardContent className="flex flex-col items-center gap-2 py-10 text-center">

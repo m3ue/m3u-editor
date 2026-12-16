@@ -5,20 +5,15 @@ import { useEffect, useState } from 'react';
 import { EpgViewer } from '@/components/epg-viewer';
 import { HeaderActions } from '@/components/resource/action-button';
 import { CopyButton } from '@/components/resource/form-field';
-import { icons } from '@/components/resource/icons';
+import { StatCards } from '@/components/resource/stats';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
-
-/** A count with its thousands separators; anything else ("0/∞", "184 days") as it is. */
-function formatStat(value: string): string {
-    return /^-?\d+$/.test(value) ? Number(value).toLocaleString() : value;
-}
 
 type StatProps = PageProps<'playlists/Show'>['stats'];
 
@@ -52,23 +47,6 @@ function useLiveStreaming(initial: StatProps, url: string | null): StatProps {
         };
     }, [url]);
     return streaming;
-}
-
-/** A count tile: its label, value and the line below with its icon. */
-function StatCard({ stat }: { stat: PageProps<'playlists/Show'>['stats'][number] }) {
-    const Icon = icons[stat.icon];
-    return (
-        <Card>
-            <CardHeader>
-                <CardDescription>{stat.label}</CardDescription>
-                <CardTitle className="text-3xl tabular-nums">{formatStat(stat.value)}</CardTitle>
-                <CardDescription className="flex items-center gap-2">
-                    <Icon className="size-4" />
-                    {stat.description}
-                </CardDescription>
-            </CardHeader>
-        </Card>
-    );
 }
 
 /** A read-only value with a copy button, and a show/hide button when it's secret. */
@@ -124,11 +102,11 @@ export default function Show({
                             {[stats, streaming]
                                 .filter((row) => row.length > 0)
                                 .map((row, index) => (
-                                    <div key={index} className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-4">
-                                        {row.map((stat) => (
-                                            <StatCard key={stat.label} stat={stat} />
-                                        ))}
-                                    </div>
+                                    <StatCards
+                                        key={index}
+                                        stats={row}
+                                        className="sm:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] xl:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]"
+                                    />
                                 ))}
                         </div>
                     </TabsContent>

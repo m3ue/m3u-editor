@@ -10,13 +10,14 @@ export default function Index({ table }: PageProps<'aliases/Index'>) {
     return (
         <>
             <Head title={__('Playlist Aliases')} />
-            <PageHeader title={__('Playlist Aliases')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Playlist Aliases')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    'Create an alias of an existing playlist or custom playlist to use a different Xtream API credentials, while still using the same underlying Channel, VOD and Series configurations of the linked playlist.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'Create an alias of an existing playlist or custom playlist to use a different Xtream API credentials, while still using the same underlying Channel, VOD and Series configurations of the linked playlist.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

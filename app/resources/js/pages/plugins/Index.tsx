@@ -11,13 +11,14 @@ export default function Index({ actions, table }: PageProps<'plugins/Index'>) {
     return (
         <>
             <Head title={__('Plugins')} />
-            <PageHeader title={__('Plugins')} actions={<HeaderActions actions={actions} />} />
+            <PageHeader
+                title={__('Plugins')}
+                actions={<HeaderActions actions={actions} />}
+                description={__(
+                    'JavaScript plugins from the plugins directory. Review a plugin and its permissions, trust it, then enable it to run its actions and hooks.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'JavaScript plugins from the plugins directory. Review a plugin and its permissions, trust it, then enable it to run its actions and hooks.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

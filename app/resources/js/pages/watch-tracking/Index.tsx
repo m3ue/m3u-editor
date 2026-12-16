@@ -11,11 +11,12 @@ export default function Index({ table }: PageProps<'watch-tracking/Index'>) {
     return (
         <>
             <Head title={__('Watch Tracking')} />
-            <PageHeader title={__('Watch Tracking')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Watch Tracking')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__('Send watch progress from Playlist Auths to Trakt, SIMKL or MDBList, and import or export existing watch history.')}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__('Send watch progress from Playlist Auths to Trakt, SIMKL or MDBList, and import or export existing watch history.')}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

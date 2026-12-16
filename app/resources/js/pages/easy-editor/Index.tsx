@@ -31,9 +31,8 @@ export default function EasyEditor({
     return (
         <>
             <Head title={title} />
-            <PageHeader title={title} />
+            <PageHeader title={title} description={subheading} />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{subheading}</p>
                 <div className="grid max-w-xl gap-4 sm:grid-cols-2">
                     <div className="grid gap-2">
                         <Label>{__('Playlist')}</Label>

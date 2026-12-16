@@ -10,9 +10,12 @@ export default function Index({ table }: PageProps<'epg-maps/Index'>) {
     return (
         <>
             <Head title={__('EPG Maps')} />
-            <PageHeader title={__('EPG Maps')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('EPG Maps')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__('View the EPG channel mapping jobs and progress here.')}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{__('View the EPG channel mapping jobs and progress here.')}</p>
                 <DataTable table={table} />
             </div>
         </>

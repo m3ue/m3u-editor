@@ -11,13 +11,14 @@ export default function Index({ table }: PageProps<'bouquets/Index'>) {
     return (
         <>
             <Head title={__('Bouquets')} />
-            <PageHeader title={__('Bouquets')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Bouquets')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    "Create reusable selections of a playlist's groups, then assign them to playlist aliases. An alias delivers the union of its assigned bouquets and its own manual group selections.",
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        "Create reusable selections of a playlist's groups, then assign them to playlist aliases. An alias delivers the union of its assigned bouquets and its own manual group selections.",
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

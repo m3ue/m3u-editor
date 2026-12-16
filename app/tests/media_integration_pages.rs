@@ -28,19 +28,29 @@ async fn user(email: &str, permissions: Value) -> laravel::Result<User> {
 
 async fn arr(owner: &User, kind: &str) -> laravel::Result<i64> {
     db::table("arr_integrations")
-        .insert_get_id(
-            Values::new()
-                .set("name", format!("My {kind}"))
-                .set("type", kind)
-                .set("url", format!("http://{kind}.test"))
-                .set("api_key", crypt::encrypt_string("arr-key")?)
-                .set("user_id", owner.id)
-                .set("enabled", true)
-                .set("quality_profile_id", 1)
-                .set("root_folder_path", "/media"),
-            "id",
-        )
+        .insert_get_id(arr_values(owner, kind)?, "id")
         .await
+}
+
+/// A server with an id of its own: Request Content caches each server's library in the shared
+/// Redis by its id (`arr_library_tmdb_ids_{id}`), which every test database starts at 1.
+async fn arr_with_id(owner: &User, kind: &str, id: i64) -> laravel::Result<i64> {
+    app::support::php_cache::forget_many(&[format!("arr_library_tmdb_ids_{id}")]).await;
+    db::table("arr_integrations")
+        .insert_get_id(arr_values(owner, kind)?.set("id", id), "id")
+        .await
+}
+
+fn arr_values(owner: &User, kind: &str) -> laravel::Result<Values> {
+    Ok(Values::new()
+        .set("name", format!("My {kind}"))
+        .set("type", kind)
+        .set("url", format!("http://{kind}.test"))
+        .set("api_key", crypt::encrypt_string("arr-key")?)
+        .set("user_id", owner.id)
+        .set("enabled", true)
+        .set("quality_profile_id", 1)
+        .set("root_folder_path", "/media"))
 }
 
 #[laravel::test]
@@ -357,8 +367,8 @@ async fn content_is_searched_and_requested_across_servers(app: Application) -> l
 #[laravel::test]
 async fn request_content_browses_tmdb_and_resolves_titles_to_servers(app: Application) -> laravel::Result<()> {
     let alice = user("alice@example.com", json!(["use_integrations"])).await?;
-    let radarr = arr(&alice, "radarr").await?;
-    let sonarr = arr(&alice, "sonarr").await?;
+    let radarr = arr_with_id(&alice, "radarr", 9101).await?;
+    let sonarr = arr_with_id(&alice, "sonarr", 9102).await?;
     db::table("settings")
         .upsert(
             vec![
@@ -583,7 +593,7 @@ async fn the_detail_sheet_searches_downloads_and_requests_episodes(app: Applicat
 #[laravel::test]
 async fn request_content_browses_tmdb_by_genre_with_filters(app: Application) -> laravel::Result<()> {
     let alice = user("alice@example.com", json!(["use_integrations"])).await?;
-    arr(&alice, "radarr").await?;
+    arr_with_id(&alice, "radarr", 9201).await?;
     db::table("settings")
         .upsert(
             vec![
@@ -642,11 +652,23 @@ async fn request_content_browses_tmdb_by_genre_with_filters(app: Application) ->
             && url.contains("watch_region=GB")
     });
 
-    // No genre picked browses nothing
-    app.get(format!("{BASE}/browse?type=movie&genres="))
+    // A region's streaming services, before the filters apply
+    app.get(format!("{BASE}/providers?type=movie&region=CA"))
         .acting_as(&alice)
         .await
-        .assert_json_path("total_pages", 0);
+        .assert_json_path("0.name", "Netflix");
+
+    // No genre picked browses the kind by the filters alone
+    app.get(format!("{BASE}/browse?type=movie&genres=&sort=newest"))
+        .acting_as(&alice)
+        .await
+        .assert_json_path("total_pages", 3);
+    http.assert_sent(|request| {
+        let url = request.url();
+        url.contains("/discover/movie?")
+            && !url.contains("with_genres")
+            && url.contains("sort_by=primary_release_date.desc")
+    });
     Ok(())
 }
 

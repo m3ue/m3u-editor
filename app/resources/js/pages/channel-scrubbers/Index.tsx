@@ -11,13 +11,14 @@ export default function Index({ table }: PageProps<'channel-scrubbers/Index'>) {
     return (
         <>
             <Head title={__('Channel Scrubbers')} />
-            <PageHeader title={__('Channel Scrubbers')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Channel Scrubbers')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    'Scrubber tasks run after Playlist sync to check for dead URLs and automatically disable failing channels based on the configuration.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'Scrubber tasks run after Playlist sync to check for dead URLs and automatically disable failing channels based on the configuration.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

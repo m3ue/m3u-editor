@@ -15,9 +15,8 @@ export default function SystemHealth({ subheading, actions, sections }: PageProp
     return (
         <>
             <Head title={__('System Health')} />
-            <PageHeader title={__('System Health')} actions={<HeaderActions actions={actions} />} />
+            <PageHeader title={__('System Health')} actions={<HeaderActions actions={actions} />} description={subheading} />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{subheading}</p>
                 {sections.map((section) => {
                     const Icon = icons[section.icon];
                     return (

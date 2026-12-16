@@ -10,13 +10,14 @@ export default function Index({ table }: PageProps<'playlist-viewers/Index'>) {
     return (
         <>
             <Head title={__('Playlist Viewers')} />
-            <PageHeader title={__('Playlist Viewers')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Playlist Viewers')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    'Playlist viewers are used for in app viewing and M3U TV access. Viewers are created automatically via username used to access playlist or start playback.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'Playlist viewers are used for in app viewing and M3U TV access. Viewers are created automatically via username used to access playlist or start playback.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>

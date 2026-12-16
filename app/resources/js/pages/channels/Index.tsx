@@ -11,9 +11,8 @@ export default function Index({ subheading, table }: PageProps<'channels/Index'>
     return (
         <>
             <Head title={__('Channels')} />
-            <PageHeader title={__('Channels')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader title={__('Channels')} actions={<HeaderActions actions={table.header_actions} />} description={subheading} />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{subheading}</p>
                 <DataTable table={table} />
             </div>
         </>

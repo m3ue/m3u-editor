@@ -10,9 +10,12 @@ export default function Index({ table }: PageProps<'arr-integrations/Index'>) {
     return (
         <>
             <Head title={__('Sonarr & Radarr')} />
-            <PageHeader title={__('Sonarr & Radarr')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Sonarr & Radarr')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__('Add a Sonarr or Radarr server to enable content requesting.')}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{__('Add a Sonarr or Radarr server to enable content requesting.')}</p>
                 <DataTable table={table} />
             </div>
         </>

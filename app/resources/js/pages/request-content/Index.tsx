@@ -89,11 +89,13 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
     return (
         <>
             <Head title={__('Request Content')} />
-            <PageHeader title={title} />
+            <PageHeader
+                title={title}
+                description={__(
+                    'Search your Sonarr (TV) and Radarr (Movies) servers and submit download requests for content not already in your library.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__('Search your Sonarr (TV) and Radarr (Movies) servers and submit download requests for content not already in your library.')}
-                </p>
                 {servers === 0 ? (
                     <Card>
                         <CardContent className="flex flex-col items-start gap-3">

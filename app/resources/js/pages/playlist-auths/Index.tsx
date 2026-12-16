@@ -10,13 +10,14 @@ export default function Index({ table }: PageProps<'playlist-auths/Index'>) {
     return (
         <>
             <Head title={__('Playlist Auths')} />
-            <PageHeader title={__('Playlist Auths')} actions={<HeaderActions actions={table.header_actions} />} />
+            <PageHeader
+                title={__('Playlist Auths')}
+                actions={<HeaderActions actions={table.header_actions} />}
+                description={__(
+                    'Create credentials and assign them to your Playlist for simple authentication. They can also be used to access the Xtream API for the assigned Playlists.',
+                )}
+            />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__(
-                        'Create credentials and assign them to your Playlist for simple authentication. They can also be used to access the Xtream API for the assigned Playlists.',
-                    )}
-                </p>
                 <DataTable table={table} />
             </div>
         </>
