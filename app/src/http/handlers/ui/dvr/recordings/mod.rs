@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected};
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Icon, Row, Table, TableFilter, Tone, Variant, toast,
+    self, Action, Choice, Column, Icon, Row, Stat, Table, TableFilter, Tone, Variant, toast,
 };
 use crate::models::User;
 use crate::support::numbers::number_format;
@@ -226,7 +226,94 @@ pub(in crate::http::handlers::ui) async fn names(
 #[derive(Page)]
 #[page("dvr-recordings/Index")]
 pub struct Index {
+    stats: Vec<Stat>,
     table: Table,
+}
+
+#[derive(db::FromRow)]
+struct Totals {
+    scheduled: i64,
+    recording: i64,
+    post_processing: i64,
+    completed: i64,
+    storage_bytes: i64,
+    failed: i64,
+}
+
+/// The stat cards above the table, over every recording the user can see.
+async fn stats(user: &User, timezone: &TimeZone, date_format: &str) -> laravel::Result<Vec<Stat>> {
+    // Conditional aggregates, which the builder can't express, in one pass over the table
+    let mut query = db::table("dvr_recordings").select([
+        db::raw!("COUNT(CASE WHEN status = 'scheduled' THEN 1 END)").alias("scheduled"),
+        db::raw!("COUNT(CASE WHEN status = 'recording' THEN 1 END)").alias("recording"),
+        db::raw!("COUNT(CASE WHEN status = 'post_processing' THEN 1 END)").alias("post_processing"),
+        db::raw!("COUNT(CASE WHEN status = 'completed' THEN 1 END)").alias("completed"),
+        db::raw!("COALESCE(SUM(CASE WHEN status = 'completed' THEN file_size_bytes END), 0)::bigint")
+            .alias("storage_bytes"),
+        db::raw!("COUNT(CASE WHEN status = 'failed' THEN 1 END)").alias("failed"),
+    ]);
+    if !user.is_admin {
+        query = query.filter(col("user_id").eq(user.id));
+    }
+    let totals: Totals = query.first::<Totals>().await?.or_abort(500)?;
+    let next = visible(user)
+        .filter(Recording::status.eq("scheduled"))
+        .order_by(Recording::scheduled_start.asc())
+        .first()
+        .await?;
+    let count = |value: i64| number_format(value as f64, 0);
+    Ok(vec![
+        Stat {
+            label: lang::get("Upcoming"),
+            value: count(totals.scheduled),
+            description: match next {
+                Some(next) => lang::trans(
+                    "Next: :title at :date",
+                    &[
+                        ("title", &next.title),
+                        (
+                            "date",
+                            &php_date_format::format(
+                                &next.scheduled_start.to_zoned_datetime(timezone.clone()),
+                                date_format,
+                            ),
+                        ),
+                    ],
+                ),
+                None => lang::get("Nothing scheduled"),
+            },
+            icon: Icon::CalendarClock,
+        },
+        Stat {
+            label: lang::get("Recording Now"),
+            value: count(totals.recording),
+            description: if totals.post_processing > 0 {
+                lang::trans(":count post processing", &[("count", &count(totals.post_processing))])
+            } else {
+                lang::get("Nothing post processing")
+            },
+            icon: Icon::Video,
+        },
+        Stat {
+            label: lang::get("Library"),
+            value: count(totals.completed),
+            description: lang::trans(
+                "Using :size",
+                &[("size", &crate::support::numbers::file_size(totals.storage_bytes, 1))],
+            ),
+            icon: Icon::HardDrive,
+        },
+        Stat {
+            label: lang::get("Failed"),
+            value: count(totals.failed),
+            description: lang::get(if totals.failed > 0 {
+                "Filter by Failed status to review them"
+            } else {
+                "Nothing has failed"
+            }),
+            icon: Icon::TriangleAlert,
+        },
+    ])
 }
 
 /// The table's query, with its filters.
@@ -494,7 +581,8 @@ pub async fn index(
         filters,
         empty: "No DVR recordings".to_owned(),
     };
-    Ok(Index { table }.render())
+    let stats = stats(&user, &timezone, &date_format).await?;
+    Ok(Index { stats, table }.render())
 }
 
 /// A recording's actions on its page: those `offered`.

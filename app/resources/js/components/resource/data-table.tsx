@@ -99,18 +99,20 @@ function offers(row: Row, action: Action): boolean {
 }
 
 /** Reloads the rows every `table.poll` seconds while the page is in view (Filament's `poll()`). */
-function usePolling(table: Table) {
+function usePolling(table: Table, also: string[]) {
+    const extra = also.join(',');
     useEffect(() => {
         if (!table.poll) {
             return;
         }
         const timer = setInterval(() => {
             if (document.visibilityState === 'visible') {
-                router.reload({ only: [propName(table)] });
+                router.reload({ only: [propName(table), ...also] });
             }
         }, table.poll * 1000);
         return () => clearInterval(timer);
-    }, [table.poll]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [table.poll, extra]);
 }
 
 /** The row action a click on the row runs: the table's, else the row's view page, else its edit. */
@@ -151,10 +153,12 @@ type DataTableProps = {
      * the page header instead.
      */
     headerActions?: boolean;
+    /** Other page props the table's poll reloads with its rows (the stat cards above it). */
+    pollAlso?: string[];
 };
 
 /** A table, as `resource::Table` describes it: search, sortable columns, row and bulk actions, and pages. */
-export function DataTable({ table: given, name, reorder, dragOut = false, drop, headerActions = false }: DataTableProps) {
+export function DataTable({ table: given, name, reorder, dragOut = false, drop, headerActions = false, pollAlso = [] }: DataTableProps) {
     const table = useMemo<Table>(() => (name ? ({ ...given, name } as NamedTable) : given), [given, name]);
     const [selected, setSelected] = useState<string[]>([]);
     const [sorting, setSorting] = useState(false);
@@ -233,7 +237,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
             router.post(drop.replace('{key}', row.key), { key }, { preserveScroll: true });
         }
     };
-    usePolling(table);
+    usePolling(table, pollAlso);
 
     // Rows that left the page leave the selection
     useEffect(() => setSelected((current) => current.filter((key) => keys.includes(key))), [keys]);

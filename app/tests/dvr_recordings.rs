@@ -94,6 +94,12 @@ async fn recordings_are_listed_viewed_retried_and_deleted(app: Application) -> l
         .assert_ok()
         .assert_inertia()
         .component("dvr-recordings/Index")
+        // The stat cards: upcoming, recording now, the library and failed
+        .equals("stats.0.value", "1")
+        .equals("stats.1.value", "0")
+        .equals("stats.1.description", "Nothing post processing")
+        .equals("stats.2.value", "1")
+        .equals("stats.3.value", "1")
         .has_count("table.rows", 3)
         .equals("table.rows.0.cells.title", "Late Show")
         .equals("table.rows.0.cells.playlist", "Provider")

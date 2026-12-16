@@ -1412,6 +1412,7 @@ export type DvrRecordingRulesIndex = {
 
 /** The recordings. */
 export type DvrRecordingsIndex = {
+    stats: Array<Stat>;
     table: Table;
 };
 
