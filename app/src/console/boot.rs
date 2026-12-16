@@ -188,7 +188,8 @@ async fn reset_epg(epg: &Epg, now: Timestamp) -> laravel::Result<String> {
 }
 
 /// `app:cleanup-stale-files`: the playlist and EPG folders and files on the local disk whose
-/// playlist or EPG is gone (named by its UUID), keeping each one's uploaded file.
+/// playlist or EPG is gone (named by its UUID), keeping each one's uploaded file, and the
+/// playlist guides another version cached.
 #[command("app:cleanup-stale-files")]
 pub async fn cleanup_stale_files(
     /// Delete without asking.
@@ -224,6 +225,7 @@ pub async fn cleanup_stale_files(
         cleanup_directories(&disk.join(base), &playlists.uuids, dry_run, &mut counts, console);
     }
     cleanup_loose_files(&disk.join("playlist"), &playlists, dry_run, &mut counts, console);
+    cleanup_old_guides(&disk.join("playlist-epg-files"), dry_run, &mut counts, console);
 
     let epgs = known(
         Epg::query()
@@ -337,6 +339,26 @@ fn cleanup_loose_files(base: &Path, known: &Known, dry_run: bool, counts: &mut C
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
         if known.uuids.contains(&stem) || known.uploads.contains(&name) {
+            continue;
+        }
+        console.line(format!("  Removing file: {}", path.display()));
+        if !dry_run && let Err(error) = std::fs::remove_file(&path) {
+            tracing::warn!("Could not remove {}: {error}", path.display());
+        }
+        counts.files += 1;
+    }
+}
+
+/// The cached playlist guides another version wrote (without `epg::CACHE_VERSION` in their
+/// names), which this one never serves.
+fn cleanup_old_guides(base: &Path, dry_run: bool, counts: &mut Counts, console: &mut Console) {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !path.is_file() || crate::playlist::output::epg::is_current_cache_file(&name) {
             continue;
         }
         console.line(format!("  Removing file: {}", path.display()));

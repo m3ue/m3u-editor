@@ -962,6 +962,11 @@ pub(crate) fn local(at: DateTime, timezone: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
+/// Part of every cached guide's file name, so a guide cached by another version (the PHP app's,
+/// still fresh by its modified time after an upgrade, #1907) is never served. Change it when the
+/// guide's output changes; `app:cleanup-stale-files` deletes the files without it at boot.
+pub const CACHE_VERSION: &str = "v2";
+
 /// The cached guide's path on the `local` disk (`EpgCacheService::getPlaylistEpgCachePath()`).
 pub fn cache_path(playlist: &Playlist, compressed: bool) -> String {
     let table = match playlist.kind {
@@ -970,8 +975,19 @@ pub fn cache_path(playlist: &Playlist, compressed: bool) -> String {
         super::Kind::Merged => "merged_playlists",
         super::Kind::Alias => "playlist_aliases",
     };
+    cache_file(table, playlist.id, compressed)
+}
+
+fn cache_file(table: &str, id: i64, compressed: bool) -> String {
     let extension = if compressed { "xml.gz" } else { "xml" };
-    format!("playlist-epg-files/{table}-{}-epg.{extension}", playlist.id)
+    format!("playlist-epg-files/{table}-{id}-epg.{CACHE_VERSION}.{extension}")
+}
+
+/// Whether a file in `playlist-epg-files` is a guide this version caches and serves.
+pub fn is_current_cache_file(name: &str) -> bool {
+    [".xml", ".xml.gz"]
+        .iter()
+        .any(|extension| name.ends_with(&format!("-epg.{CACHE_VERSION}{extension}")))
 }
 
 /// `EpgCacheService::clearForChannelIds()`: deletes the cached EPG files of every playlist that
@@ -1082,10 +1098,8 @@ pub async fn bulk_delete_cache_files(tables: &[(&str, &[i64])]) -> laravel::Resu
     let disk = laravel::storage::disk("local")?;
     for (table, ids) in tables {
         for id in *ids {
-            for extension in ["xml", "xml.gz"] {
-                let _ = disk
-                    .delete(&format!("playlist-epg-files/{table}-{id}-epg.{extension}"))
-                    .await;
+            for compressed in [false, true] {
+                let _ = disk.delete(&cache_file(table, *id, compressed)).await;
             }
         }
     }

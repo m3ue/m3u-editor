@@ -184,7 +184,10 @@ async fn clears_the_cached_guides_only_when_games_change(_app: Application) -> l
         )
         .await?;
     let root = storage::disk_root("local").expect("the local disk");
-    let guide = root.join(format!("playlist-epg-files/playlists-{playlist_id}-epg.xml"));
+    let guide = root.join(format!(
+        "playlist-epg-files/playlists-{playlist_id}-epg.{}.xml",
+        app::playlist::output::epg::CACHE_VERSION
+    ));
     std::fs::create_dir_all(guide.parent().expect("the folder"))?;
     let refresh = |force| RefreshSportsAedProfile { profile_id, force };
 

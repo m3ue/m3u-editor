@@ -1,5 +1,6 @@
 //! What the container relies on at boot: `app:reset-sync-process` (the syncs a restart left
-//! stuck), `app:cleanup-stale-files` (the files of deleted playlists and EPGs), and the health
+//! stuck), `app:cleanup-stale-files` (the files of deleted playlists and EPGs, and the playlist
+//! guides another version cached), and the health
 //! check its HEALTHCHECK probes.
 
 use app::jobs::ProcessEpgImport;
@@ -125,6 +126,29 @@ async fn finds_the_files_of_deleted_playlists_and_epgs(app: Application) -> lara
     std::fs::remove_dir_all(base.join(&kept))?;
     std::fs::remove_dir_all(base.join(&stale))?;
     std::fs::remove_file(base.join("upload-kept.xml"))?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn finds_the_guides_another_version_cached(app: Application) -> laravel::Result<()> {
+    let base = storage::local_disk().join("playlist-epg-files");
+    std::fs::create_dir_all(&base)?;
+    // Ids no test database reaches, as the disk is shared with the tests running beside this one
+    let old = base.join("playlists-990001-epg.xml.gz");
+    let current = base.join(format!(
+        "playlists-990001-epg.{}.xml.gz",
+        app::playlist::output::epg::CACHE_VERSION
+    ));
+    std::fs::write(&old, "")?;
+    std::fs::write(&current, "")?;
+
+    let result = app.command("app:cleanup-stale-files --dry-run").await;
+    result.assert_successful();
+    result.assert_output_contains(&format!("Removing file: {}", old.display()));
+    result.assert_output_missing(&format!("Removing file: {}", current.display()));
+
+    std::fs::remove_file(old)?;
+    std::fs::remove_file(current)?;
     Ok(())
 }
 
