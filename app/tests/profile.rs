@@ -238,5 +238,20 @@ async fn the_user_menu_switches_the_language(app: Application) -> laravel::Resul
         .await
         .assert_inertia()
         .equals("locale", "de");
+
+    // The pages' own translated text follows the user's language, not the app's
+    let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-storage/lang");
+    std::fs::create_dir_all(&lang)?;
+    std::fs::write(lang.join("de.json"), r#"{"Download Queue": "Download-Warteschlange"}"#)?;
+    let admin = crate::user(
+        "admin@example.com",
+        Values::new().set("is_admin", true).set("locale", "de"),
+    )
+    .await?;
+    app.get("/download-queue")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("title", "Download-Warteschlange");
     Ok(())
 }

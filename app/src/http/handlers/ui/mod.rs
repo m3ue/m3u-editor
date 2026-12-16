@@ -45,30 +45,35 @@ pub fn routes(route: &mut Router) {
     );
     route.get("/build/{*path}", build::show);
     route.get("/lang/{file}", lang::show);
-    route.middleware(account::auth::hide_sign_in).group(|route| {
-        route.middleware(Authenticate).group(|route| {
-            route.get("/", dashboard::show);
-            route.get("/dashboard/proxy", dashboard::proxy);
-            route.get("/nav-badges", nav_badges::show);
-            account::routes(route);
-            admin::routes(route);
-            resource::routes(route);
-            content::routes(route);
-            tools::routes(route);
-            epg::routes(route);
-            dvr::routes(route);
-            playlists::routes(route);
-            player::routes(route);
-            media::routes(route);
-            proxy::routes(route);
-            settings::routes(route);
-            networks::routes(route);
-            devices::routes(route);
-            plugins::routes(route);
-            copilot::routes(route);
-            // make:resource adds domains above this line
+    // Signed in, the pages translate in the user's language
+    route
+        .middleware(account::profile::translate_in_user_locale)
+        .group(|route| {
+            route.middleware(account::auth::hide_sign_in).group(|route| {
+                route.middleware(Authenticate).group(|route| {
+                    route.get("/", dashboard::show);
+                    route.get("/dashboard/proxy", dashboard::proxy);
+                    route.get("/nav-badges", nav_badges::show);
+                    account::routes(route);
+                    admin::routes(route);
+                    resource::routes(route);
+                    content::routes(route);
+                    tools::routes(route);
+                    epg::routes(route);
+                    dvr::routes(route);
+                    playlists::routes(route);
+                    player::routes(route);
+                    media::routes(route);
+                    proxy::routes(route);
+                    settings::routes(route);
+                    networks::routes(route);
+                    devices::routes(route);
+                    plugins::routes(route);
+                    copilot::routes(route);
+                    // make:resource adds domains above this line
+                });
+            });
         });
-    });
     not_ported::routes(route);
 }
 

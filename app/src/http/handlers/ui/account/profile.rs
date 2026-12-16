@@ -1,7 +1,8 @@
 //! The signed-in user's profile (Filament's `EditProfile`): their name and email, their
 //! password, and two-factor authentication, which Fortify's routes save.
 
-use laravel::auth::Authenticated;
+use laravel::auth::{Auth, Authenticated};
+use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 use laravel_fortify::{Features, TwoFactorAuthenticatable};
 use laravel_rust_wayfinder::{Page, typescript};
@@ -65,4 +66,19 @@ pub async fn update_locale(
     })
     .await?;
     Ok(Redirect::back())
+}
+
+/// The signed-in user's requests translate in the language they picked (the client's
+/// translations follow it too), rather than the app locale.
+#[middleware]
+pub async fn translate_in_user_locale(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    let locale = auth
+        .user()
+        .await?
+        .and_then(|user| user.locale)
+        .filter(|locale| crate::support::lang::file(locale).is_some());
+    Ok(match locale {
+        Some(locale) => crate::support::lang::scope(locale, next.run(request)).await,
+        None => next.run(request).await,
+    })
 }

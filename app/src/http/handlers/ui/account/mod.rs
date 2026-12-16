@@ -6,7 +6,7 @@ pub(crate) mod auth;
 mod external_ip;
 mod notifications;
 pub(crate) mod oidc;
-mod profile;
+pub(super) mod profile;
 pub(super) mod table_preferences;
 
 use laravel::prelude::*;

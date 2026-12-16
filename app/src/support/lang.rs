@@ -1,22 +1,47 @@
 //! `__()` for the editor's JSON translations (`lang/{locale}.json`).
 //!
-//! A queued PHP job translates in the app locale (`APP_LOCALE`, `en` by default): the worker
-//! has no session to take the user's locale from. A key the locale's file doesn't have is its
-//! own text, as the English keys are the English strings.
+//! A UI request translates in the signed-in user's locale (`scope`, which the UI's routes run
+//! in), and everything else in the app locale (`APP_LOCALE`, `en` by default), as a queued PHP
+//! job did: the worker has no session to take the user's locale from. A key the locale's file
+//! doesn't have is its own text, as the English keys are the English strings.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
-/// The locale's lines, read once.
+tokio::task_local! {
+    /// The signed-in user's locale, for the request being answered.
+    static REQUEST_LOCALE: String;
+}
+
+/// Runs `future` (a UI request) translating in `locale`, the user's, which has a file.
+pub async fn scope<F: Future>(locale: String, future: F) -> F::Output {
+    REQUEST_LOCALE.scope(locale, future).await
+}
+
+/// The locale translations use now: the request's user's, else the app locale.
+fn current() -> String {
+    REQUEST_LOCALE
+        .try_with(|locale| locale.clone())
+        .unwrap_or_else(|_| locale())
+}
+
+/// The current locale's lines, each locale's file read once.
 fn lines() -> &'static HashMap<String, String> {
-    static LINES: OnceLock<HashMap<String, String>> = OnceLock::new();
-    LINES.get_or_init(|| {
-        std::fs::read_to_string(lang_path().join(format!("{}.json", locale())))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
-    })
+    static LINES: OnceLock<RwLock<HashMap<String, &'static HashMap<String, String>>>> = OnceLock::new();
+    let cache = LINES.get_or_init(Default::default);
+    let locale = current();
+    if let Some(lines) = cache.read().ok().and_then(|cache| cache.get(&locale).copied()) {
+        return lines;
+    }
+    let lines: HashMap<String, String> = std::fs::read_to_string(lang_path().join(format!("{locale}.json")))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut cache = cache.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A handful of locales at most (only those with a file), each kept for the process's life
+    cache.entry(locale).or_insert_with(|| Box::leak(Box::new(lines)))
 }
 
 /// `app()->getLocale()`: `APP_LOCALE`, else `en`.
@@ -27,8 +52,13 @@ pub fn locale() -> String {
         .unwrap_or_else(|| "en".into())
 }
 
-/// The editor's `lang_path()`: beside its `storage_path()`.
+/// The editor's `lang_path()`: beside its `storage_path()`, as the application configured it
+/// (the tests' storage is in their configuration, not the process's environment), else as
+/// `STORAGE_PATH` names it.
 fn lang_path() -> PathBuf {
+    if laravel::context::Context::current().is_some() {
+        return crate::support::version::base_path().join("lang");
+    }
     let storage = std::env::var("STORAGE_PATH")
         .ok()
         .filter(|path| !path.is_empty())
@@ -111,11 +141,7 @@ fn strip_condition(segment: &str) -> String {
 
 /// `MessageSelector::getPluralIndex()` for the editor's locales.
 fn plural_index(count: i64) -> usize {
-    let locale = std::env::var("APP_LOCALE")
-        .ok()
-        .filter(|locale| !locale.is_empty())
-        .unwrap_or_else(|| "en".into());
-    match locale.as_str() {
+    match current().as_str() {
         "zh_CN" | "zh" => 0,
         "fr" => usize::from(!(count == 0 || count == 1)),
         _ => usize::from(count != 1),
