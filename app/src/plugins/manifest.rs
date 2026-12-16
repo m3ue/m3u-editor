@@ -74,6 +74,7 @@ pub const FIELD_TYPES: &[&str] = &[
     "tags",
     "select",
     "model_select",
+    "cron",
 ];
 
 /// The models a `model_select` field may pick from, all scoped to the user's own records.

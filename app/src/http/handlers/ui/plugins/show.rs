@@ -72,6 +72,7 @@ async fn field(definition: &Value, user_id: i64) -> laravel::Result<Field> {
         ),
         "textarea" => Field::textarea(id, name),
         "tags" => Field::tags(id, name, &[]),
+        "cron" => Field::cron(id, name),
         "select" => options(
             definition
                 .get("options")

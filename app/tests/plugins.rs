@@ -590,7 +590,7 @@ fn managed_manifest(id: &str) -> Value {
         "permissions": ["db_read", "db_write", "yt_dlp", "scheduled_runs", "queue_jobs"],
         "settings": [
             {"id": "auto_refresh", "label": "Auto refresh", "type": "boolean", "default": false},
-            {"id": "refresh_cron", "label": "Refresh schedule", "type": "text", "default": "* * * * *"},
+            {"id": "refresh_cron", "label": "Refresh schedule", "type": "cron", "default": "* * * * *"},
         ],
         "schedules": [
             {"action": "refresh", "enabled_setting": "auto_refresh", "cron_setting": "refresh_cron"},
@@ -667,6 +667,18 @@ async fn a_plugin_manages_its_own_channels_guide_and_schedule(_app: Application)
         .value::<String>("name")
         .await?;
     assert_eq!(group.as_deref(), Some("YouTube Live"));
+
+    // A cron setting must be a cron expression
+    let fields = plugin.settings_fields();
+    let mut submitted = serde_json::Map::new();
+    submitted.insert("refresh_cron".to_owned(), json!("every minute"));
+    let errors = manager::validate_fields(&fields, &submitted, admin.id)
+        .await?
+        .unwrap_err();
+    assert_eq!(errors[0].0, "refresh_cron");
+    submitted.insert("refresh_cron".to_owned(), json!(" */5 * * * * "));
+    let saved = manager::validate_fields(&fields, &submitted, admin.id).await?.unwrap();
+    assert_eq!(saved["refresh_cron"], json!("*/5 * * * *"));
 
     // The schedule waits for its setting
     assert_eq!(manager::run_due_schedules().await?, 0);

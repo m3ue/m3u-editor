@@ -648,6 +648,24 @@ pub async fn validate_fields(
                 }
                 if multiple { json!(picked) } else { json!(picked.first()) }
             }
+            // The forms' `Cron` rule
+            "cron" => {
+                let expression = scalar(&given).unwrap_or_default().trim().to_owned();
+                match crate::support::cron::next_run(&expression, &laravel::time::tz::TimeZone::UTC) {
+                    crate::support::cron::NextRun::At(_) => Value::String(expression),
+                    crate::support::cron::NextRun::Invalid => {
+                        errors.push((id.to_owned(), "This field must be a valid CRON expression.".to_owned()));
+                        continue;
+                    }
+                    crate::support::cron::NextRun::Never => {
+                        errors.push((
+                            id.to_owned(),
+                            "This field is syntactically valid but never occurs on a calendar.".to_owned(),
+                        ));
+                        continue;
+                    }
+                }
+            }
             _ => Value::String(scalar(&given).unwrap_or_default()),
         };
         values.insert(id.to_owned(), value);
