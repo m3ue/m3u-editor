@@ -13,31 +13,28 @@ mod queue;
 pub use editor::editor;
 mod redis;
 
-/// The queue the worker works (`RUST_WORKER_QUEUE`, as the editor pushes to).
+/// The queue the app's jobs go on.
 pub(crate) fn queue_name() -> String {
-    std::env::var("RUST_WORKER_QUEUE").unwrap_or_else(|_| queue::DEFAULT_QUEUE.into())
+    queue::DEFAULT_QUEUE.into()
 }
 
-/// The queue AIOStreams resolves go on (`<RUST_WORKER_QUEUE>-aiostreams`, as the editor pushes
-/// them), worked apart so a burst of resolves (each throttled by the AIOStreams rate limit)
+/// The queue AIOStreams resolves go on (`rust-aiostreams`), worked apart so a burst of resolves (each throttled by the AIOStreams rate limit)
 /// can't hold up import and sync work.
 pub(crate) fn aiostreams_queue_name() -> String {
     format!("{}-aiostreams", queue_name())
 }
 
-/// The queue cached content downloads go on (`<RUST_WORKER_QUEUE>-cache`, as the editor pushes
-/// them).
+/// The queue cached content downloads go on (`rust-cache`).
 pub(crate) fn cache_queue_name() -> String {
     format!("{}-cache", queue_name())
 }
 
-/// The queue DVR post-processing and comskip go on (`<RUST_WORKER_QUEUE>-dvr`, as the editor
-/// pushes them), worked apart so an hour of comskip can't hold up import and sync work.
+/// The queue DVR post-processing and comskip go on (`rust-dvr`), worked apart so an hour of comskip can't hold up import and sync work.
 pub(crate) fn dvr_queue_name() -> String {
     format!("{}-dvr", queue_name())
 }
 
-/// The queue SchedulesDirect syncs go on (`<RUST_WORKER_QUEUE>-sd`), worked by one process so
+/// The queue SchedulesDirect syncs go on (`rust-sd`), worked by one process so
 /// only one sync talks to SchedulesDirect at a time (it blocks accounts that make concurrent
 /// requests for the same station and date).
 pub(crate) fn schedules_direct_queue_name() -> String {

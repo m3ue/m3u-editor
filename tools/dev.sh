@@ -7,17 +7,18 @@
 #   tools/dev.sh --schedule      also schedule:work
 #   tools/dev.sh --caddy         also tools/dev-caddy.sh
 #   tools/dev.sh --no-vite       without npm run dev (the UI loads public/build)
+#   tools/dev.sh --port=N        serve on port N (36402, where tools/dev-caddy.sh proxies)
+#   tools/dev.sh --bin=PATH      run this binary (default: the fastdev build)
 #
-# RUST_HTTP_PORT picks serve's port (36402, where tools/dev-caddy.sh proxies). Reverb listens
-# on the .env's REVERB_PORT (6005), or DEV_REVERB_PORT.
+# Reverb listens on the .env's REVERB_PORT (6005), or DEV_REVERB_PORT.
 # Needs only bash, which macOS ships (3.2 is enough). See docs/local-development.md.
 
 set -uo pipefail
 
 editor_dir="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="${editor_dir}/.env"
-worker_bin="${RUST_WORKER_BIN:-${editor_dir}/app/target/fastdev/m3ue-worker}"
-dev_rust="${editor_dir}/tools/dev-rust.sh"
+worker_bin="${editor_dir}/app/target/fastdev/m3ue-worker"
+http_port=36402
 
 with_schedule=false
 with_caddy=false
@@ -27,8 +28,10 @@ for argument in "$@"; do
         --schedule) with_schedule=true ;;
         --caddy) with_caddy=true ;;
         --no-vite) with_vite=false ;;
+        --port=*) http_port="${argument#--port=}" ;;
+        --bin=*) worker_bin="${argument#--bin=}" ;;
         -h | --help)
-            sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -37,6 +40,8 @@ for argument in "$@"; do
             ;;
     esac
 done
+
+dev_rust="${editor_dir}/tools/dev-rust.sh"
 
 [[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cd app && cargo build --profile fastdev)" >&2; exit 1; }
 
@@ -47,7 +52,6 @@ dotenv() {
     value="${value%\"}"
     printf '%s' "${value:-$2}"
 }
-http_port="${RUST_HTTP_PORT:-36402}"
 reverb_port="${DEV_REVERB_PORT:-$(dotenv REVERB_PORT 6005)}"
 
 # The processes, by position: name, color, whether it runs the worker binary, and its command
@@ -61,10 +65,10 @@ add() {
     rust+=("$3")
     commands+=("$4")
 }
-add serve 36 true "exec '${dev_rust}' serve --host 127.0.0.1 --port ${http_port}"
-add horizon 35 true "exec '${dev_rust}' app:horizon"
-add reverb 33 true "exec '${dev_rust}' reverb:start --host=127.0.0.1 --port=${reverb_port}"
-${with_schedule} && add schedule 34 true "exec '${dev_rust}' schedule:work"
+add serve 36 true "exec '${dev_rust}' --bin='${worker_bin}' serve --host 127.0.0.1 --port ${http_port}"
+add horizon 35 true "exec '${dev_rust}' --bin='${worker_bin}' app:horizon"
+add reverb 33 true "exec '${dev_rust}' --bin='${worker_bin}' reverb:start --host=127.0.0.1 --port=${reverb_port}"
+${with_schedule} && add schedule 34 true "exec '${dev_rust}' --bin='${worker_bin}' schedule:work"
 ${with_vite} && add vite 32 false "cd '${editor_dir}/app' && exec npm run dev"
 ${with_caddy} && add caddy 37 false "exec '${editor_dir}/tools/dev-caddy.sh'"
 

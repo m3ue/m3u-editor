@@ -8,15 +8,13 @@
 #
 # The fixed variables below are always set; the rest (app-env.list beside this script) are
 # passed only when they're set.
-#
-# RUST_WORKER_BIN and RUST_WORKER_DIR are only for running this script outside the image.
 
-worker_dir="${RUST_WORKER_DIR:-/opt/m3ue-worker}"
+worker_dir=/opt/m3ue-worker
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 # The binary, then each listed variable that's set, ahead of the command's own arguments
-set -- "${RUST_WORKER_BIN:-/usr/local/bin/m3ue-worker}" "$@"
+set -- /usr/local/bin/m3ue-worker "$@"
 for name in $(sed 's/#.*//' "${script_dir}/app-env.list"); do
     eval "is_set=\${${name}+set}"
     if [ "${is_set}" = set ]; then
@@ -46,9 +44,6 @@ exec env -i \
     REDIS_SERVER_PORT="${REDIS_SERVER_PORT:-36790}" \
     REDIS_PASSWORD="${REDIS_PASSWORD}" \
     REDIS_DB="${REDIS_DB:-0}" \
-    RUST_WORKER_QUEUE="${RUST_WORKER_QUEUE:-rust}" \
-    RUST_WORKER_MAX_PROCESSES="${RUST_WORKER_MAX_PROCESSES:-2}" \
-    RUST_WORKER_MEMORY="${RUST_WORKER_MEMORY:-512}" \
     APP_NAME="${APP_NAME:-M3U Editor}" \
     STORAGE_PATH=/var/www/html/storage \
     REVERB_APP_ID="${REVERB_APP_ID}" \

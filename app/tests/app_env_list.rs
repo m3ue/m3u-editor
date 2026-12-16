@@ -32,9 +32,6 @@ const FIXED: &[&str] = &[
     "REDIS_URL",
     "REVERB_APP_ID",
     "REVERB_APP_SECRET",
-    "RUST_WORKER_MAX_PROCESSES",
-    "RUST_WORKER_MEMORY",
-    "RUST_WORKER_QUEUE",
     "STORAGE_PATH",
 ];
 

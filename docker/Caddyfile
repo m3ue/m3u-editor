@@ -75,7 +75,8 @@
 		@static file {path}
 		file_server @static
 
-		reverse_proxy 127.0.0.1:{$RUST_HTTP_PORT:36402} {
+		# The app's HTTP server (docker/supervisord.conf starts it on this port)
+		reverse_proxy 127.0.0.1:36402 {
 			# Streams, playlists and EPGs go out as they're written
 			flush_interval -1
 		}

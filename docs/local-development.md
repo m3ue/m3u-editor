@@ -36,7 +36,7 @@ tools/dev-rust.sh migrate
 
 `tools/dev-rust.sh` runs the app with only the environment variables it reads, taken from your `.env`, as `docker/app.sh` does in the container. Both pass the names in `docker/app-env.list`: when the app reads a new variable, add it there (`cargo test --test app_env_list` fails until you do) and document it in `.env.example`.
 
-`tools/dev.sh` runs the usual set in one terminal: `serve` (on port 36402, or `RUST_HTTP_PORT`, where `tools/dev-caddy.sh` proxies), `app:horizon`, `reverb:start` (on your `.env`'s `REVERB_PORT`) and `npm run dev`, each line prefixed with its process's name. Ctrl+C stops them all. When `cargo build --profile fastdev` replaces the binary, it restarts the Rust processes on the new build by itself. `--schedule` adds `schedule:work`, `--caddy` adds `tools/dev-caddy.sh`, and `--no-vite` leaves Vite out.
+`tools/dev.sh` runs the usual set in one terminal: `serve` (on port 36402, where `tools/dev-caddy.sh` proxies; `--port=N` picks another), `app:horizon`, `reverb:start` (on your `.env`'s `REVERB_PORT`) and `npm run dev`, each line prefixed with its process's name. Ctrl+C stops them all. When `cargo build --profile fastdev` replaces the binary, it restarts the Rust processes on the new build by itself. `--schedule` adds `schedule:work`, `--caddy` adds `tools/dev-caddy.sh`, `--no-vite` leaves Vite out, and `--bin=PATH` runs another build (`tools/dev-rust.sh` takes it too, as its first argument).
 
 To run a process on its own, run it from the editor's folder:
 
@@ -69,7 +69,6 @@ The container's boot commands run the same way: `app:reset-sync-process`, `app:c
 | Variable | Default | |
 | --- | --- | --- |
 | `DEV_HTTP_PORT` | `8899` | where it listens |
-| `RUST_HTTP_PORT` | `36402` | the app's `serve` port |
 | `REVERB_PORT` | `6005` | Reverb's port |
 | `M3U_PROXY_DEV_TARGET` | `127.0.0.1:8085` | m3u-proxy's address |
 | `CADDY_BIN` | `caddy`, else `frankenphp` | the binary |

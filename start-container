@@ -77,10 +77,6 @@ export APP_PORT="${APP_PORT:-36400}" # Default 36400
 export XTREAM_PORT="${XTREAM_PORT:-36401}" # Default 36401
 export XTREAM_ONLY_ENABLED="${XTREAM_ONLY_ENABLED:-false}" # Default disabled
 
-# The app's HTTP server (internal: Caddy sends it every request it doesn't serve itself)
-export RUST_HTTP_PORT="${RUST_HTTP_PORT:-36402}" # Default 36402
-
-
 # Set proxy reverse proxy target and token based on mode
 if [ "${M3U_PROXY_INTEGRATION_ENABLED}" = "true" ] && [ "${M3U_PROXY_ENABLED}" = "true" ]; then
     # Embedded mode - proxy through Caddy to localhost

@@ -158,10 +158,10 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
             .queue([crate::config::queue_name()])
             .balance(Balance::Auto)
             .min_processes(1)
-            .max_processes(crate::config::env_number("RUST_WORKER_MAX_PROCESSES", 2))
+            .max_processes(crate::config::env_number("HORIZON_QUEUE_MAX_PROCESSES", 2))
             .balance_max_shift(1)
             .balance_cooldown(3)
-            .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+            .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
     )];
     supervisors.push((
         "rust-dvr-queue",
@@ -173,7 +173,7 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
             .max_processes(crate::config::env_number("HORIZON_DVR_MAX_PROCESSES", 4))
             .balance_max_shift(1)
             .balance_cooldown(3)
-            .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+            .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
     ));
     if crate::config::cached_content_enabled() {
         supervisors.push((
@@ -186,7 +186,7 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .max_processes(crate::config::env_number("HORIZON_CACHE_MAX_PROCESSES", 4))
                 .balance_max_shift(1)
                 .balance_cooldown(3)
-                .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
         ));
     }
     // The editor's `aiostreams-queue`: AIOStreams resolves, gone with `AIOSTREAMS_ENABLED` false
@@ -201,7 +201,7 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .max_processes(crate::config::env_number("HORIZON_AIOSTREAMS_MAX_PROCESSES", 2))
                 .balance_max_shift(1)
                 .balance_cooldown(3)
-                .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
         ));
     }
     // `m3u-editor-sd-queue`: SchedulesDirect syncs, one at a time unless raised
@@ -214,7 +214,7 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .balance(Balance::Simple)
                 .min_processes(1)
                 .max_processes(crate::config::env_number("HORIZON_SD_MAX_PROCESSES", 1))
-                .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
         ));
     }
     horizon.environment("*", supervisors);

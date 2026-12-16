@@ -8,14 +8,18 @@
 #   tools/dev-rust.sh schedule:work
 #   tools/dev-rust.sh reverb:start --host=127.0.0.1 --port=6005
 #
-# RUST_WORKER_BIN picks the binary (default: the fastdev build).
+# A leading --bin=PATH picks the binary (default: the fastdev build).
 # See docs/local-development.md.
 
 set -euo pipefail
 
 editor_dir="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="${editor_dir}/.env"
-worker_bin="${RUST_WORKER_BIN:-${editor_dir}/app/target/fastdev/m3ue-worker}"
+worker_bin="${editor_dir}/app/target/fastdev/m3ue-worker"
+if [[ "${1:-}" == --bin=* ]]; then
+    worker_bin="${1#--bin=}"
+    shift
+fi
 
 [[ -f "${env_file}" ]] || { echo "No .env in ${editor_dir}" >&2; exit 1; }
 [[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cd app && cargo build --profile fastdev)" >&2; exit 1; }
