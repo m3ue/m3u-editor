@@ -34,7 +34,7 @@ exec env -i \
     APP_ENV="${APP_ENV:-production}" \
     APP_KEY="${APP_KEY}" \
     LOG_CHANNEL=stderr \
-    LOG_LEVEL="${RUST_WORKER_LOG_LEVEL:-info}" \
+    LOG_LEVEL="${LOG_LEVEL:-info}" \
     APP_TIMEZONE="${APP_TIMEZONE:-${TZ:-UTC}}" \
     DB_HOST="${DB_HOST:-127.0.0.1}" \
     DB_PORT="${DB_PORT:-5432}" \
