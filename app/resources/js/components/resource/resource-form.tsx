@@ -133,11 +133,12 @@ export function ResourceForm({ form }: { form: Form }) {
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        // A file goes as multipart, which browsers only POST: the method rides along as `_method`
+        // A file goes as multipart, which browsers only POST: the method rides along as `_method`,
+        // first, as the framework reads only the fields before a multipart body's first file
         const uploading = Object.values(state.data).some((value) => value instanceof File);
         state.transform((data) => ({
-            ...payload(fields, data),
             ...(uploading && form.method !== 'post' ? { _method: form.method } : {}),
+            ...payload(fields, data),
         }));
         state.submit(uploading ? 'post' : form.method, form.url, {
             preserveScroll: true,
