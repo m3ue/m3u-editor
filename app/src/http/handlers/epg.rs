@@ -59,7 +59,9 @@ async fn epg_file(uuid: String, request: Request) -> laravel::Result<Response> {
     // `Epg::getFilePathAttribute()`
     let file_path = disk.join(format!("epg/{parsed}/epg.xml"));
     let url = url.filter(|url| !url.is_empty());
-    let path = match (url, uploads.filter(|uploads| !uploads.is_empty())) {
+    // The upload is stored JSON-encoded (cast to an array), or as a plain path
+    let uploads = crate::models::Playlist::decode_upload(uploads.as_deref());
+    let path = match (url, uploads) {
         (Some(url), _) if url.starts_with("http") => file_path,
         (_, Some(uploads)) if disk.join(&uploads).exists() => disk.join(uploads),
         (Some(url), _) => std::path::PathBuf::from(url),

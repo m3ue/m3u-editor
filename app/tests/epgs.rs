@@ -243,3 +243,33 @@ async fn reset_switch_and_delete(app: Application) -> laravel::Result<()> {
     assert_eq!(db::table("epg_maps").filter(col("epg_id").eq(guide)).count().await?, 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn an_uploaded_epg_downloads_its_file(app: Application) -> laravel::Result<()> {
+    let taylor = user("taylor@example.com").await?;
+    let xml = "<?xml version=\"1.0\"?><tv><channel id=\"uploaded.one\"/></tv>";
+    let disk = app::support::storage::local_disk();
+    std::fs::create_dir_all(disk.join("epgs"))?;
+    std::fs::write(disk.join("epgs/uploaded-guide.xml"), xml)?;
+    // The upload is stored as the PHP app cast it: the path, JSON-encoded
+    let id = epg(
+        &taylor,
+        "Uploaded Guide",
+        Values::new().set("uploads", "\"epgs/uploaded-guide.xml\""),
+    )
+    .await?;
+    let uuid: String = db::table("epgs")
+        .filter(col("id").eq(id))
+        .value::<laravel::str::Uuid>("uuid")
+        .await?
+        .map(|uuid| uuid.to_string())
+        .unwrap_or_default();
+
+    app.get(format!("/epgs/{uuid}/epg.xml"))
+        .await
+        .assert_ok()
+        .assert_header("content-type", "application/xml")
+        .assert_see(xml);
+    std::fs::remove_file(disk.join("epgs/uploaded-guide.xml"))?;
+    Ok(())
+}
