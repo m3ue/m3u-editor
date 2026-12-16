@@ -531,11 +531,11 @@ pub enum Method {
     Delete,
 }
 
-/// `m3u-proxy:register-webhook` without `--force`: the editor's webhook registered for the
-/// client and stream events unless the proxy already lists it. Returns whether it registered
-/// it; fails when the proxy refused (or couldn't be reached). The URL carries the proxy's
-/// token, so it's never logged.
-pub async fn register_webhook(webhook_url: &str) -> laravel::Result<bool> {
+/// `m3u-proxy:register-webhook`: the editor's webhook registered for the client and stream
+/// events unless the proxy already lists it, or, with `force`, removed and registered again.
+/// Returns whether it registered it; fails when the proxy refused (or couldn't be reached). The
+/// URL carries the proxy's token, so it's never logged.
+pub async fn register_webhook(webhook_url: &str, force: bool) -> laravel::Result<bool> {
     let Some(webhooks) = endpoint("/webhooks") else {
         return Err(laravel::Error::msg("No proxy base URL for /webhooks"));
     };
@@ -547,8 +547,17 @@ pub async fn register_webhook(webhook_url: &str) -> laravel::Result<bool> {
                 .iter()
                 .any(|webhook| webhook.get("url").and_then(Value::as_str) == Some(webhook_url))
         });
-        if registered {
+        if registered && !force {
             return Ok(false);
+        }
+        if registered {
+            // The proxy reads the URL from the query string (PHP sent it in the body, which the
+            // proxy ignored, so its forced runs added a copy each time)
+            let url = format!("{webhooks}?webhook_url={}", crate::support::url::urlencode(webhook_url));
+            let removed = request(client::delete(url), 5).await;
+            if !removed.is_ok_and(|response| response.successful()) {
+                tracing::warn!("Failed to remove the existing m3u-proxy webhook, registering it again anyway");
+            }
         }
     }
     let events = [
@@ -715,7 +724,7 @@ pub async fn check_webhook(webhook_url: Option<&str>) -> WebhookCheck {
             ));
         }
         // `Artisan::call('m3u-proxy:register-webhook')`, whose failure is only logged
-        if let Err(error) = register_webhook(webhook_url).await {
+        if let Err(error) = register_webhook(webhook_url, false).await {
             tracing::warn!("Failed to register the m3u-proxy webhook: {error}");
         }
         registered_once = true;

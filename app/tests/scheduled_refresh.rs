@@ -508,10 +508,10 @@ async fn every_xtream_profile_is_refreshed_in_one_job(_app: Application) -> lara
 }
 
 #[laravel::test]
-async fn the_proxy_webhook_is_registered_once(_app: Application) -> laravel::Result<()> {
+async fn the_proxy_webhook_is_registered_once_unless_forced(_app: Application) -> laravel::Result<()> {
     let url = "http://resolver.test/api/m3u-proxy/webhooks";
     let http = laravel::http::client::fake().with("*/webhooks*", serde_json::json!({"webhooks": []}));
-    assert!(app::proxy::client::register_webhook(url).await?);
+    assert!(app::proxy::client::register_webhook(url, false).await?);
     http.assert_sent(|request| {
         let body = request.data();
         request.method() == "POST"
@@ -521,7 +521,19 @@ async fn the_proxy_webhook_is_registered_once(_app: Application) -> laravel::Res
     drop(http);
 
     let http = laravel::http::client::fake().with("*/webhooks*", serde_json::json!({"webhooks": [{"url": url}]}));
-    assert!(!app::proxy::client::register_webhook(url).await?);
+    assert!(!app::proxy::client::register_webhook(url, false).await?);
     http.assert_not_sent(|request| request.method() == "POST");
+    drop(http);
+
+    // `--force` removes the listed webhook and registers it again
+    let http = laravel::http::client::fake().with("*/webhooks*", serde_json::json!({"webhooks": [{"url": url}]}));
+    assert!(app::proxy::client::register_webhook(url, true).await?);
+    http.assert_sent(|request| {
+        request.method() == "DELETE"
+            && request
+                .url()
+                .ends_with(&format!("?webhook_url={}", app::support::url::urlencode(url)))
+    });
+    http.assert_sent(|request| request.method() == "POST" && request.data()["url"] == url);
     Ok(())
 }

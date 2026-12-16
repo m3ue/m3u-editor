@@ -338,7 +338,7 @@ async fn resolve_pending_aiostreams() -> laravel::Result<()> {
 async fn register_proxy_webhook() -> laravel::Result<()> {
     let settings = GeneralSettings::load().await?;
     if let Some(url) = crate::proxy::streams::webhook_url(&settings) {
-        crate::proxy::client::register_webhook(&url).await?;
+        crate::proxy::client::register_webhook(&url, false).await?;
     }
     Ok(())
 }

@@ -12,4 +12,5 @@ mod pg_trgm;
 mod playlist_import;
 mod playlist_rules;
 mod plugins;
+mod proxy;
 mod schedule;
