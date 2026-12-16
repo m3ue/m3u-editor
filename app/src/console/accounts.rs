@@ -1,5 +1,6 @@
 //! The commands that get a user back into their account: `app:reset-password` and
-//! `app:disable-mfa`, run in the container with `m3ue` when no one can sign in.
+//! `app:disable-mfa`, run in the container with `m3ue` when no one can sign in, and
+//! `app:create-default-admin`, the first administrator the container makes at boot.
 
 use laravel::console::{Choice, Console, command};
 use laravel::db::{self, Values, col};
@@ -48,6 +49,30 @@ pub async fn disable_mfa(console: &mut Console) -> laravel::Result<()> {
         "Two-factor authentication disabled for \"{}\" ({}).",
         user.name, user.email
     ));
+    Ok(())
+}
+
+/// The first administrator of a new install, as PHP's `create_admin_user` and
+/// `add_is_admin_to_users_table` migrations made it: `admin` (`admin@test.com`, password
+/// `admin`). Only while there are no users, so it never touches an install in use.
+#[command("app:create-default-admin")]
+pub async fn create_default_admin(console: &mut Console) -> laravel::Result<()> {
+    if User::query().exists().await? {
+        return Ok(());
+    }
+    let password = laravel::hash::make("admin").await?;
+    db::table("users")
+        .insert(
+            Values::new()
+                .set("name", "admin")
+                .set("email", "admin@test.com")
+                .set("password", password.as_str())
+                .set("is_admin", true)
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+        )
+        .await?;
+    console.info("Created the default administrator \"admin\" (admin@test.com, password \"admin\").");
     Ok(())
 }
 

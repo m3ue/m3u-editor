@@ -55,7 +55,7 @@ For UI work, run `npm run dev` in `app/` instead of `npm run build`: it writes `
 
 After a Rust change, rebuild (`cargo build --profile fastdev`). `tools/dev.sh` restarts its Rust processes on the new build; processes you started yourself need restarting (`serve`, plus `app:horizon` if job code changed and `schedule:work` if the schedule did).
 
-The container's boot commands run the same way: `app:reset-sync-process`, `app:cleanup-stale-files`, `app:update-check` and, on an external database, `app:configure-pg-trgm`. Thirty seconds after start, `m3u-proxy:register-webhook --force` registers the editor's webhook with m3u-proxy (`docker/supervisord.conf`'s `proxy-webhook`), which the schedule keeps registered.
+The container's boot commands run the same way: `app:create-default-admin` (the first administrator, `admin` / `admin`, while there are no users), `app:reset-sync-process`, `app:cleanup-stale-files`, `app:update-check` and, on an external database, `app:configure-pg-trgm`. Thirty seconds after start, `m3u-proxy:register-webhook --force` registers the editor's webhook with m3u-proxy (`docker/supervisord.conf`'s `proxy-webhook`), which the schedule keeps registered.
 
 ### Serving the app (`tools/dev-caddy.sh`)
 

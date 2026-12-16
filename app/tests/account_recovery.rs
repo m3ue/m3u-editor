@@ -1,5 +1,5 @@
 //! Getting a user back into their account from the container: `app:reset-password` and
-//! `app:disable-mfa`.
+//! `app:disable-mfa`, and a new install's first administrator, `app:create-default-admin`.
 
 use laravel::db::{self, Values, col};
 use laravel::testing::prelude::*;
@@ -67,5 +67,28 @@ async fn disables_the_only_users_two_factor_authentication(app: Application) -> 
         }),
     )
     .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_install_gets_the_default_administrator_once(app: Application) -> laravel::Result<()> {
+    app.command("app:create-default-admin").await.assert_successful();
+    let admin: i64 = db::table("users")
+        .filter(col("name").eq("admin"))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    app.assert_database_has(
+        "users",
+        json!({ "id": admin, "email": "admin@test.com", "is_admin": true }),
+    )
+    .await;
+    assert!(laravel::hash::check("admin", password_hash(admin).await?).await);
+
+    // Never again once there are users
+    db::table("users").filter(col("id").eq(admin)).delete().await?;
+    user("alice@example.com").await?;
+    app.command("app:create-default-admin").await.assert_successful();
+    app.assert_database_missing("users", json!({ "name": "admin" })).await;
     Ok(())
 }

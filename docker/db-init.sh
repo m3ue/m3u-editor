@@ -107,6 +107,9 @@ if [ "${SQLITE_MIGRATE:-false}" = "true" ] && [ "${DB_CONNECTION:-sqlite}" = "pg
     echo "[db-init] SQLite import complete."
 fi
 
+# A new install's first administrator (admin / admin), only while there are no users
+/bin/sh /var/www/html/docker/app.sh app:create-default-admin
+
 # pg_upgrade (pg-cluster.sh) copies data but not planner statistics; rebuild
 # them now rather than leaving the new cluster to guess query plans until
 # autovacuum eventually catches up. Set once by pg_cluster_prepare for the
