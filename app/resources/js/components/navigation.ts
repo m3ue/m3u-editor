@@ -290,8 +290,8 @@ export const navigation: NavSection[] = [
                 icon: FileClock,
                 tabs: [
                     { title: 'Debug Logs', href: '/log-viewer', icon: ScrollText, ported: true },
-                    { title: 'Job Monitor', href: '/queue-monitor/queue-monitors', icon: Activity, ported: true },
                     { title: 'Release Logs', href: '/release-logs', icon: Rocket, ported: true },
+                    { title: 'Job Monitor', href: '/queue-monitor/queue-monitors', icon: Activity, ported: true },
                 ],
             },
             { title: 'System Health', href: '/system-health', icon: HeartPulse, ported: true },
