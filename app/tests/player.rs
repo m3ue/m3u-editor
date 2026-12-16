@@ -69,6 +69,17 @@ async fn a_play_action_opens_only_the_users_own_streams(app: Application) -> lar
             url.contains("/live/") && url.ends_with("?proxy=true&player=true")
         });
 
+    // A display name with a space is percent-encoded in the path, as the stream route decodes it
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("name", "Owner QA"))
+        .await?;
+    app.get(format!("/player/items/channel/{news}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path_where("url", |url: String| url.starts_with("/live/Owner%20QA/"));
+
     app.get(format!("/player/items/channel/{news}"))
         .acting_as(&bob)
         .await

@@ -78,8 +78,8 @@ pub fn channel_url(
     let kind = if stream.is_vod { "movie" } else { "live" };
     let path = format!(
         "/{kind}/{}/{}/{}.{format}",
-        url::urlencode(username),
-        url::urlencode(password),
+        url::rawurlencode(username),
+        url::rawurlencode(password),
         stream.id
     );
     (format!("{}?proxy=true&player=true", path.trim_end_matches('.')), format)
@@ -266,8 +266,8 @@ pub async fn episode(id: i64, user_id: i64, settings: &GeneralSettings) -> larav
     let (username, password) = owner_credentials(episode.user_id, &playlist).await?;
     let path = format!(
         "/series/{}/{}/{}.{format}",
-        url::urlencode(&username),
-        url::urlencode(&password),
+        url::rawurlencode(&username),
+        url::rawurlencode(&password),
         episode.id
     );
     let title = episode.title.clone().unwrap_or_default();
