@@ -432,7 +432,7 @@ pub(super) async fn table(server: &MediaServerIntegration, query: &TableQuery) -
                     .status_summary
                     .clone()
                     .filter(|summary| !summary.is_empty())
-                    .unwrap_or_else(|| headline(&mapping.status)),
+                    .unwrap_or_else(|| crate::support::strings::headline(&mapping.status)),
             )
             .cell(
                 "last_applied_revision",
@@ -1918,22 +1918,6 @@ pub(in crate::http::handlers::ui::media) fn routes(route: &mut Router) {
     route.delete(&format!("{base}/{{mapping}}"), destroy);
     route.post(&format!("{base}/{{mapping}}/flags"), flags);
     route.post(&format!("{base}/{{mapping}}/reconcile"), reconcile);
-}
-
-/// `Str::headline()` for a status: its words capitalized.
-fn headline(value: &str) -> String {
-    value
-        .split(['_', '-', ' '])
-        .filter(|word| !word.is_empty())
-        .map(|word| {
-            let mut characters = word.chars();
-            characters
-                .next()
-                .map(|first| first.to_uppercase().chain(characters).collect::<String>())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// PHP's `rawurldecode()`.

@@ -168,7 +168,11 @@ options: Array<Choice>,
  * An icon cell's icon and color for each of its values (Filament's `IconColumn` with
  * `icon()` and `color()`).
  */
-icons: { [key in string]: StateIcon }, };
+icons: { [key in string]: StateIcon }, 
+/**
+ * An image cell's height in pixels (Filament's `ImageColumn::height()`), else 40.
+ */
+image_height: number | null, };
 
 /**
  * How a column's cells look.
@@ -477,7 +481,7 @@ export type HealthSection = { title: string, description: string | null, icon: I
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "hand" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "minus" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "star" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "hand" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "minus" | "pencil" | "play" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "star" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -1056,7 +1060,11 @@ export type TimelinePhase = { phase: string, label: string,
 /**
  * `completed`, `running`, `failed`, `skipped` or `pending`.
  */
-status: string, duration: string | null, };
+status: string, duration: string | null, 
+/**
+ * How long it took, for its share of the run's time.
+ */
+seconds: number | null, };
 
 /**
  * A badge's color.
@@ -1667,12 +1675,12 @@ export type PlaylistsSyncList = {
     table: Table;
 };
 
-/** A run's page: its summary and phase timeline. */
+/** A run's page: its summary cards and phase timeline. */
 export type PlaylistsSyncRun = {
     title: string;
     breadcrumbs: Array<Crumb>;
     actions: Array<Action>;
-    details: Array<Detail>;
+    stats: Array<Stat>;
     timeline: Array<TimelinePhase>;
     /** Still running, so the page reloads itself. */
     running: boolean;
@@ -1964,6 +1972,8 @@ export type SharedData = {
     nav_layout: NavLayout | null;
     /** The AI Copilot's chat, while the user may use it (`null` otherwise). */
     copilot: CopilotProps | null;
+    /** The sidebar entries' counts by `href`, only those with something going on. */
+    nav_badges: { [key in string]: number };
 };
 
 /** Each page's props, by the page's component. */

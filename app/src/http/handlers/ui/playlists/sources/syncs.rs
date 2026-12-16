@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::find;
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected};
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Crumb, Detail, Field, Icon, Row, SummaryFact, Table, TableFilter, TableQuery,
+    self, Action, Choice, Column, Crumb, Detail, Field, Icon, Row, Stat, SummaryFact, Table, TableFilter, TableQuery,
     TableTab, Tone, Variant, toast,
 };
 use crate::models::{Playlist, PlaylistSyncStatus, PlaylistSyncStatusLog, SyncRun, SyncRunPhase, User};
@@ -42,14 +42,14 @@ pub struct SyncList {
     table: Table,
 }
 
-/// A run's page: its summary and phase timeline.
+/// A run's page: its summary cards and phase timeline.
 #[derive(Page)]
 #[page("playlists/SyncRun")]
 pub struct RunPage {
     title: String,
     breadcrumbs: Vec<Crumb>,
     actions: Vec<Action>,
-    details: Vec<Detail>,
+    stats: Vec<Stat>,
     timeline: Vec<TimelinePhase>,
     /// Still running, so the page reloads itself.
     running: bool,
@@ -75,6 +75,8 @@ pub struct TimelinePhase {
     /// `completed`, `running`, `failed`, `skipped` or `pending`.
     status: String,
     duration: Option<String>,
+    /// How long it took, for its share of the run's time.
+    seconds: Option<u64>,
 }
 
 /// The editor's date format and timezone.
@@ -125,13 +127,6 @@ fn run_tones() -> [(&'static str, Tone); 5] {
     ]
 }
 
-fn run_tone(status: &str) -> Tone {
-    run_tones()
-        .into_iter()
-        .find(|(value, _)| *value == status)
-        .map_or(Tone::Info, |(_, tone)| tone)
-}
-
 /// `phaseLabel()`.
 fn phase_label(phase: Option<&str>) -> String {
     match phase {
@@ -157,17 +152,17 @@ fn timeline(run: &SyncRun) -> Vec<TimelinePhase> {
         .into_iter()
         .map(|phase| {
             let marked = run.phase_marked_at(phase).and_then(wall_clock);
-            let duration = match (marked, previous) {
-                (Some(marked), Some(previous)) => {
-                    let seconds = marked.duration_since(previous).as_secs().max(0);
-                    Some(if seconds >= 60 {
-                        format!("{}m {}s", seconds / 60, seconds % 60)
-                    } else {
-                        format!("{seconds}s")
-                    })
-                }
+            let seconds = match (marked, previous) {
+                (Some(marked), Some(previous)) => Some(marked.duration_since(previous).as_secs().max(0).unsigned_abs()),
                 _ => None,
             };
+            let duration = seconds.map(|seconds| {
+                if seconds >= 60 {
+                    format!("{}m {}s", seconds / 60, seconds % 60)
+                } else {
+                    format!("{seconds}s")
+                }
+            });
             if marked.is_some() {
                 previous = marked;
             }
@@ -181,9 +176,78 @@ fn timeline(run: &SyncRun) -> Vec<TimelinePhase> {
                 label: lang::get(phase.label()),
                 status,
                 duration,
+                seconds,
             }
         })
         .collect()
+}
+
+/// What started a run, in words.
+fn trigger_label(trigger: &str) -> String {
+    match trigger {
+        "manual_refresh" | "filament_refresh" => lang::get("Manual"),
+        "scheduled_refresh" => lang::get("Scheduled"),
+        "playlist_created" => lang::get("Source Created"),
+        "api_refresh" => lang::get("API"),
+        other => crate::support::strings::headline(other),
+    }
+}
+
+/// The run's summary cards: its status, duration, phases and trigger.
+fn run_stats(run: &SyncRun, phases: &[TimelinePhase], format: &str, timezone: &TimeZone) -> Vec<Stat> {
+    let status_icon = match run.status.as_str() {
+        "completed" => Icon::CircleCheck,
+        "failed" => Icon::CircleX,
+        "running" => Icon::RefreshCw,
+        "cancelled" => Icon::CircleMinus,
+        _ => Icon::Clock,
+    };
+    let status_note = run
+        .progress_message
+        .clone()
+        .filter(|message| !message.is_empty() && matches!(run.status.as_str(), "running" | "failed"))
+        .unwrap_or_else(|| {
+            lang::trans(
+                "Current phase: :phase",
+                &[("phase", &phase_label(run.current_phase.as_deref()))],
+            )
+        });
+    let done = phases.iter().filter(|phase| phase.status == "completed").count();
+    let skipped = phases.iter().filter(|phase| phase.status == "skipped").count();
+    let finished = match run.finished_at {
+        Some(_) => lang::trans("Finished :date", &[("date", &date(run.finished_at, format))]),
+        None => String::new(),
+    };
+    vec![
+        Stat {
+            label: lang::get("Status"),
+            value: lang::get(&crate::support::strings::headline(&run.status)),
+            description: status_note,
+            icon: status_icon,
+        },
+        Stat {
+            label: lang::get("Duration"),
+            value: duration(run_seconds(run, timezone)),
+            description: finished,
+            icon: Icon::Clock,
+        },
+        Stat {
+            label: lang::get("Phases"),
+            value: format!("{done} / {}", phases.len()),
+            description: if skipped > 0 {
+                lang::trans(":count skipped", &[("count", &skipped)])
+            } else {
+                lang::get("Completed")
+            },
+            icon: Icon::Layers,
+        },
+        Stat {
+            label: lang::get("Trigger"),
+            value: trigger_label(&run.trigger),
+            description: lang::trans("Started :date", &[("date", &date(run.started_at, format))]),
+            icon: Icon::Zap,
+        },
+    ]
 }
 
 /// The source the sync pages belong to, in their breadcrumbs.
@@ -231,7 +295,7 @@ pub async fn runs(
         .map(|run| {
             Row::new(run.id.to_string())
                 .cell("created_at", date(run.created_at, &format))
-                .cell("trigger", run.trigger.clone())
+                .cell("trigger", trigger_label(&run.trigger))
                 .cell("status", run.status.clone())
                 .cell("current_phase", phase_label(run.current_phase.as_deref()))
                 .cell("duration", duration(run_seconds(run, &timezone)))
@@ -307,6 +371,7 @@ pub async fn run(
     let run = find_run(&playlist, run_id).await?;
     let (format, timezone) = dates().await?;
     let base = format!("/playlists/{}/sync-runs", playlist.id);
+    let phases = timeline(&run);
     Ok(RunPage {
         title: date(run.created_at, &format),
         breadcrumbs: vec![
@@ -323,15 +388,8 @@ pub async fn run(
                 "Delete",
             ),
         ],
-        details: vec![
-            Detail::badge("Trigger", run.trigger.clone(), Tone::Gray),
-            Detail::badge("Status", run.status.clone(), run_tone(&run.status)),
-            Detail::text("Duration", duration(run_seconds(&run, &timezone))),
-            Detail::text("Current Phase", phase_label(run.current_phase.as_deref())),
-            Detail::text("Started", date(run.started_at, &format)),
-            Detail::text("Finished", date(run.finished_at, &format)),
-        ],
-        timeline: timeline(&run),
+        stats: run_stats(&run, &phases, &format, &timezone),
+        timeline: phases,
         running: run.is_running(),
     }
     .render())

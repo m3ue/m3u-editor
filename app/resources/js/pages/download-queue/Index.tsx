@@ -1,17 +1,19 @@
 import { Head, router } from '@inertiajs/react';
-import { AlertCircle, Check, ChevronDown, Download, Film, Tv, X } from 'lucide-react';
+import { AlertCircle, Check, Download, Film, Plus, Tv, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { HeaderIconButton } from '@/components/resource/action-button';
 import { tones } from '@/components/resource/data-table';
+import { StatCards } from '@/components/resource/stats';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PageHeader } from '@/layouts/app-layout';
 import { __, trans_choice } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type PageProps, type QueueGroup, type QueueItem, type Tone } from '@/wayfinder/pages';
+import { type PageProps, type QueueGroup, type QueueItem, type Stat, type Tone } from '@/wayfinder/pages';
 
 const POLL_SECONDS = 10;
 
@@ -142,67 +144,87 @@ function Item({ item }: { item: QueueItem }) {
     );
 }
 
-/** An integration's card, collapsed or not as the user left it. */
+/** An integration's card: its name and kind, how many items it has, and its queue. */
 function Group({ group }: { group: QueueGroup }) {
-    const key = `queue-group-${group.id}`;
-    const [open, setOpen] = useState(() => localStorage.getItem(key) !== 'collapsed');
-    const toggle = (next: boolean) => {
-        setOpen(next);
-        localStorage.setItem(key, next ? 'open' : 'collapsed');
-    };
+    const Icon = group.type === 'sonarr' ? Tv : Film;
 
     return (
         <Card className="gap-3 py-4">
-            <Collapsible open={open} onOpenChange={toggle}>
-                <CardHeader className="px-4">
-                    <div className="flex items-center justify-between gap-2">
-                        <CollapsibleTrigger className="group flex min-w-0 items-center gap-2 text-left">
+            <CardHeader className="px-4">
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                            <Icon className="size-4" />
+                        </span>
+                        <span className="grid min-w-0">
                             <CardTitle className="truncate">{group.name}</CardTitle>
-                            <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=closed]:-rotate-90" />
-                        </CollapsibleTrigger>
-                        {group.error ? (
-                            <Badge variant="secondary" className={tones.danger}>
-                                <AlertCircle />
-                                {__('Unreachable')}
-                            </Badge>
-                        ) : (
-                            <Badge variant="secondary">{trans_choice(':count item|:count items', group.items.length)}</Badge>
-                        )}
+                            <span className="text-xs text-muted-foreground">{group.type === 'sonarr' ? 'Sonarr' : 'Radarr'}</span>
+                        </span>
                     </div>
-                </CardHeader>
-                <CollapsibleContent>
-                    {!group.error && (
-                        <CardContent className="px-4 pt-3">
-                            {group.items.length > 0 ? (
-                                <div className="divide-y">
-                                    {group.items.map((item, index) => (
-                                        <Item key={`${item.source}-${item.event_id ?? item.media_request_id ?? index}`} item={item} />
-                                    ))}
-                                </div>
-                            ) : (
-                                <p className="text-center text-xs text-muted-foreground">{__('Queue is empty')}</p>
-                            )}
-                        </CardContent>
+                    {group.error ? (
+                        <Badge variant="secondary" className={tones.danger}>
+                            <AlertCircle />
+                            {__('Unreachable')}
+                        </Badge>
+                    ) : (
+                        <Badge variant="secondary">{trans_choice(':count item|:count items', group.items.length)}</Badge>
                     )}
-                </CollapsibleContent>
-            </Collapsible>
+                </div>
+            </CardHeader>
+            {!group.error && (
+                <CardContent className="px-4 pt-3">
+                    {group.items.length > 0 ? (
+                        <div className="divide-y">
+                            {group.items.map((item, index) => (
+                                <Item key={`${item.source}-${item.event_id ?? item.media_request_id ?? index}`} item={item} />
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="flex flex-col items-center gap-2 py-6 text-center text-muted-foreground">
+                            <Download className="size-6 opacity-60" />
+                            <p className="text-xs">{__('Queue is empty')}</p>
+                        </div>
+                    )}
+                </CardContent>
+            )}
         </Card>
     );
 }
 
-function Column({ title, icon, groups }: { title: string; icon: React.ReactNode; groups: QueueGroup[] }) {
+/** The servers' cards, two across on wide screens when there's more than one. */
+function Groups({ groups }: { groups: QueueGroup[] }) {
     return (
-        <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-2">
-                {icon}
-                <h2 className="text-base font-semibold">{title}</h2>
-            </div>
+        <div className={cn('grid grid-cols-1 items-start gap-4', groups.length > 1 && 'lg:grid-cols-2')}>
             {groups.map((group) => (
                 <Group key={group.id} group={group} />
             ))}
         </div>
     );
 }
+
+const ACTIVE = ['grabbing', 'downloading', 'importing'];
+const WAITING = ['queued', 'paused', 'import_pending', 'monitored'];
+const TROUBLE = ['failed', 'error', 'manual_required'];
+
+/** The queue at a glance: what's moving, waiting, awaiting approval and needing a look. */
+function queueStats(groups: QueueGroup[]): Stat[] {
+    const items = groups.flatMap((group) => group.items);
+    const counting = (statuses: string[]) => String(items.filter((item) => statuses.includes(item.status.toLowerCase())).length);
+    const unreachable = groups.filter((group) => group.error).length;
+    return [
+        { label: __('Downloading'), value: counting(ACTIVE), description: __('Downloading or importing'), icon: 'download' },
+        { label: __('Queued'), value: counting(WAITING), description: __('Waiting to download'), icon: 'clock' },
+        { label: __('Pending Approval'), value: counting(['pending_approval']), description: __('Requests to review'), icon: 'hand' },
+        {
+            label: __('Needs Attention'),
+            value: String(Number(counting(TROUBLE)) + unreachable),
+            description: __('Failed or unreachable'),
+            icon: 'triangle-alert',
+        },
+    ];
+}
+
+const TAB_KEY = 'download-queue-tab';
 
 export default function DownloadQueue({ title, groups }: PageProps<'download-queue/Index'>) {
     useEffect(() => {
@@ -213,10 +235,20 @@ export default function DownloadQueue({ title, groups }: PageProps<'download-que
         }, POLL_SECONDS * 1000);
         return () => clearInterval(timer);
     }, []);
+    const [tab, setTab] = useState(() => localStorage.getItem(TAB_KEY) ?? 'all');
+    const pick = (next: string) => {
+        setTab(next);
+        localStorage.setItem(TAB_KEY, next);
+    };
 
     const sonarr = groups.filter((group) => group.type === 'sonarr');
     const radarr = groups.filter((group) => group.type === 'radarr');
-    const sideBySide = sonarr.length > 0 && radarr.length > 0;
+    const tabs = [
+        { name: 'all', label: __('All'), groups: [...sonarr, ...radarr] },
+        { name: 'tv', label: __('TV Shows'), groups: sonarr },
+        { name: 'movies', label: __('Movies'), groups: radarr },
+    ];
+    const itemCount = (list: QueueGroup[]) => list.reduce((sum, group) => sum + group.items.length, 0);
 
     return (
         <>
@@ -224,6 +256,11 @@ export default function DownloadQueue({ title, groups }: PageProps<'download-que
             <PageHeader
                 title={title}
                 description={__('Live status of active downloads across all your Sonarr and Radarr servers. Refreshes every 10 seconds.')}
+                actions={
+                    <HeaderIconButton label={__('Request Content')} href="/media-server-integrations/request-content" variant="default">
+                        <Plus />
+                    </HeaderIconButton>
+                }
             />
             <div className="grid gap-4 p-4">
                 {sonarr.length === 0 && radarr.length === 0 ? (
@@ -237,10 +274,28 @@ export default function DownloadQueue({ title, groups }: PageProps<'download-que
                         </CardContent>
                     </Card>
                 ) : (
-                    <div className={cn('grid grid-cols-1 gap-6', sideBySide && 'lg:grid-cols-2')}>
-                        {sonarr.length > 0 && <Column title={__('Sonarr - TV Shows')} icon={<Tv className="size-5" />} groups={sonarr} />}
-                        {radarr.length > 0 && <Column title={__('Radarr - Movies')} icon={<Film className="size-5" />} groups={radarr} />}
-                    </div>
+                    <>
+                        <StatCards stats={queueStats(groups)} />
+                        {sonarr.length > 0 && radarr.length > 0 ? (
+                            <Tabs value={tabs.some((each) => each.name === tab) ? tab : 'all'} onValueChange={pick} className="gap-4">
+                                <TabsList className="self-center">
+                                    {tabs.map((each) => (
+                                        <TabsTrigger key={each.name} value={each.name} className="h-8 flex-none">
+                                            {each.label}
+                                            <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">{itemCount(each.groups).toLocaleString()}</Badge>
+                                        </TabsTrigger>
+                                    ))}
+                                </TabsList>
+                                {tabs.map((each) => (
+                                    <TabsContent key={each.name} value={each.name}>
+                                        <Groups groups={each.groups} />
+                                    </TabsContent>
+                                ))}
+                            </Tabs>
+                        ) : (
+                            <Groups groups={groups} />
+                        )}
+                    </>
                 )}
             </div>
         </>

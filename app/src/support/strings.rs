@@ -78,6 +78,22 @@ pub fn strip_tags(value: &str) -> String {
     result
 }
 
+/// `Str::headline()` for a snake, kebab or spaced value: its words capitalized.
+pub fn headline(value: &str) -> String {
+    value
+        .split(['_', '-', ' '])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut characters = word.chars();
+            characters
+                .next()
+                .map(|first| first.to_uppercase().chain(characters).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `$value ?: ''` for a string that may be falsy.
 pub fn or_empty(value: &str) -> &str {
     if falsy(value) { "" } else { value }

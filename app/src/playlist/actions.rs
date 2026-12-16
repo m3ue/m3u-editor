@@ -119,7 +119,7 @@ async fn start_processing(
 /// "Sync and Process" (`ProcessPlaylists`): a media server playlist's library sync, else the
 /// playlist's import.
 pub async fn process(playlist: &Playlist, now: Timestamp) -> laravel::Result<Processing> {
-    process_as(playlist, true, "filament_refresh", now).await
+    process_as(playlist, true, "manual_refresh", now).await
 }
 
 /// [`process`], with the import's `force` and the sync run's `trigger` (the API's sync).
