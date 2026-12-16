@@ -23,7 +23,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
     let mut values = BTreeMap::new();
     for (name, default) in [
         ("copilot_enabled", json!(false)),
-        ("copilot_mgmt_enabled", json!(false)),
         ("copilot_provider", Value::Null),
         ("copilot_model", Value::Null),
         ("copilot_api_key", Value::Null),
@@ -84,9 +83,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                     vec![
                         Field::toggle("copilot_enabled", "Enable AI Copilot")
                             .help("When enabled and configured, the AI Copilot assistant will appear in the top navigation bar."),
-                        Field::toggle("copilot_mgmt_enabled", "Enable AI Copilot Management")
-                            .help("Enables audit log, custom rate limits, conversation history, and other management features for the AI Copilot assistant.")
-                            .visible_when("copilot_enabled"),
                     ],
                 )
                 .description("Save and refresh the page to apply changes. Once enabled, look for the ✨ icon in the top bar."),
@@ -191,7 +187,6 @@ pub struct QuickAction {
 #[validate(anyone)]
 pub struct CopilotForm {
     copilot_enabled: Sometimes<bool>,
-    copilot_mgmt_enabled: Sometimes<bool>,
     #[validate(one_of("openai", "anthropic", "gemini", "ollama"), label = "Provider")]
     copilot_provider: Sometimes<Option<String>>,
     copilot_model: Sometimes<Option<String>>,
@@ -240,7 +235,6 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
 
     let mut changes = Changes::default();
     changes.put("copilot_enabled", &input.copilot_enabled);
-    changes.put("copilot_mgmt_enabled", &input.copilot_mgmt_enabled);
     changes.put("copilot_provider", &input.copilot_provider);
     changes.put("copilot_model", &input.copilot_model);
     // A blank key keeps the saved one (`dehydrated(filled($state))`)

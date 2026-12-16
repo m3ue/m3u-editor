@@ -63,9 +63,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
 
     let mut values = BTreeMap::new();
     for (name, default) in [
-        ("navigation_position", json!("left")),
         ("content_width", json!(crate::http::handlers::ui::DEFAULT_CONTENT_WIDTH)),
-        ("show_breadcrumbs", json!(true)),
         ("show_queue_indicator", json!(true)),
         ("output_wan_address", json!(false)),
         ("privacy_mode", json!(false)),
@@ -134,11 +132,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                 FormSection::new(
                     Some("Layout"),
                     vec![
-                        Field::select("navigation_position", "Navigation position", options(&[("left", "Left"), ("top", "Top")]))
-                            .help("Choose the position of primary navigation"),
                         Field::select("content_width", "Max width of the page content", options(CONTENT_WIDTHS))
                             .help("How wide every page's content may grow on large screens"),
-                        Field::toggle("show_breadcrumbs", "Show breadcrumbs").help("Show breadcrumbs under the page titles"),
                     ],
                 )
                 .columns(2),
@@ -278,14 +273,11 @@ impl ValidationRule for ValidDateFormat {
 #[laravel::input]
 #[validate(anyone)]
 pub struct GeneralForm {
-    #[validate(one_of("left", "top"), label = "Navigation position")]
-    navigation_position: Sometimes<Option<String>>,
     #[validate(
         one_of("screen-md", "screen-lg", "screen-xl", "screen-2xl", "full"),
         label = "Max width of the page content"
     )]
     content_width: Sometimes<Option<String>>,
-    show_breadcrumbs: Sometimes<bool>,
     show_queue_indicator: Sometimes<bool>,
     output_wan_address: Sometimes<bool>,
     privacy_mode: Sometimes<bool>,
@@ -305,9 +297,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<GeneralForm>)
     admin(&user)?;
     let editor = crate::config::editor();
     let mut changes = Changes::default();
-    changes.put("navigation_position", &input.navigation_position);
     changes.put("content_width", &input.content_width);
-    changes.put("show_breadcrumbs", &input.show_breadcrumbs);
     changes.put("show_queue_indicator", &input.show_queue_indicator);
     changes.put("privacy_mode", &input.privacy_mode);
     changes.put("suppress_success_notifications", &input.suppress_success_notifications);
