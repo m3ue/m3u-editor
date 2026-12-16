@@ -45,26 +45,12 @@ impl Environment {
 
     /// `PlaylistFacade::mediaFlowProxyEnabled()` and the rewrite setting.
     pub fn media_flow_rewrite(&self) -> bool {
-        self.settings.value("mediaflow_proxy_url").is_some()
-            && self.settings.bool("mediaflow_proxy_rewrite_stream_urls", false)
+        super::mediaflow::enabled(&self.settings) && self.settings.bool("mediaflow_proxy_rewrite_stream_urls", false)
     }
 
     /// `buildMediaFlowStreamUrl()`.
     pub fn media_flow_url(&self, stream_url: &str) -> String {
-        let mut proxy = self
-            .settings
-            .string("mediaflow_proxy_url")
-            .unwrap_or_default()
-            .trim_end_matches('/')
-            .to_owned();
-        if let Some(port) = self
-            .settings
-            .string("mediaflow_proxy_port")
-            .filter(|port| php_truthy(port))
-        {
-            proxy.push(':');
-            proxy.push_str(&port);
-        }
+        let proxy = super::mediaflow::proxy_base(&self.settings);
         let endpoint = if php_url::path(stream_url).unwrap_or("").ends_with(".m3u8") {
             "/proxy/hls/manifest.m3u8"
         } else {

@@ -1,11 +1,12 @@
 import { Head } from '@inertiajs/react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, ShieldAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { EpgViewer } from '@/components/epg-viewer';
 import { HeaderActions } from '@/components/resource/action-button';
 import { CopyButton } from '@/components/resource/form-field';
 import { StatCards } from '@/components/resource/stats';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -74,6 +75,19 @@ function CopyField({ label, value, secret = false }: { label: string; value: str
     );
 }
 
+/** One Xtream API login through MediaFlow Proxy: its name over its username and password. */
+function MediaFlowLogin({ login }: { login: { name: string; username: string; password: string } }) {
+    return (
+        <div className="grid gap-2">
+            <p className="text-sm font-medium">{login.name}</p>
+            <div className="grid gap-4 md:grid-cols-2">
+                <CopyField label={__('Username')} value={login.username} />
+                <CopyField label={__('Password')} value={login.password} secret />
+            </div>
+        </div>
+    );
+}
+
 /** A playlist's view page (Sources, Merged and Custom Playlists, and Aliases, which have no counts): its counts, links, Xtream API login and guide. */
 export default function Show({
     title,
@@ -83,6 +97,7 @@ export default function Show({
     streaming_url,
     links,
     xtream,
+    mediaflow,
     viewer,
 }: PageProps<'playlists/Show'>) {
     const streaming = useLiveStreaming(initialStreaming, streaming_url ?? null);
@@ -96,6 +111,7 @@ export default function Show({
                         {stats.length > 0 && <TabsTrigger value="details">{__('Details')}</TabsTrigger>}
                         <TabsTrigger value="links">{__('Links')}</TabsTrigger>
                         {xtream && <TabsTrigger value="xtream">{__('Xtream API')}</TabsTrigger>}
+                        {mediaflow && <TabsTrigger value="mediaflow">{__('MediaFlow Proxy')}</TabsTrigger>}
                     </TabsList>
                     <TabsContent value="details">
                         <div className="grid gap-4">
@@ -128,6 +144,49 @@ export default function Show({
                                     <CopyField label={__('Password')} value={xtream.password} secret />
                                 </CardContent>
                             </Card>
+                        </TabsContent>
+                    )}
+                    {mediaflow && (
+                        <TabsContent value="mediaflow">
+                            <div className="grid gap-4">
+                                {!mediaflow.enabled && (
+                                    <Alert variant="destructive">
+                                        <ShieldAlert />
+                                        <AlertDescription>
+                                            {__(
+                                                'MediaFlow Proxy access is disabled because Xtream API output is disabled for this playlist. Enable it in the playlist settings to allow access.',
+                                            )}
+                                        </AlertDescription>
+                                    </Alert>
+                                )}
+                                <Card>
+                                    <CardContent className="grid gap-4 md:grid-cols-2">
+                                        <CopyField label={__('M3U URL')} value={mediaflow.m3u} />
+                                        <CopyField label={__('EPG URL')} value={mediaflow.epg} />
+                                    </CardContent>
+                                </Card>
+                                <Card>
+                                    <CardContent className="grid gap-4">
+                                        <p className="text-sm text-muted-foreground">
+                                            {__('Use these logins in any Xtream API player to stream through MediaFlow Proxy.')}
+                                        </p>
+                                        <CopyField label={__('Server')} value={mediaflow.server} />
+                                        {mediaflow.default ? (
+                                            <MediaFlowLogin login={mediaflow.default} />
+                                        ) : (
+                                            <p className="text-sm text-muted-foreground">
+                                                {__('The default login is disabled for this playlist. Use one of its Playlist Auths to log in.')}
+                                            </p>
+                                        )}
+                                        {mediaflow.auths.map((login, index) => (
+                                            <MediaFlowLogin key={index} login={login} />
+                                        ))}
+                                    </CardContent>
+                                </Card>
+                                <p className="text-center text-sm text-muted-foreground">
+                                    {__('Clear the MediaFlow Proxy settings to turn it off.')}
+                                </p>
+                            </div>
                         </TabsContent>
                     )}
                 </Tabs>

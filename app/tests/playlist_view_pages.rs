@@ -213,3 +213,79 @@ async fn series_and_vod_have_view_pages(app: Application) -> laravel::Result<()>
         .assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn a_playlist_shows_its_mediaflow_proxy_links_while_one_is_set_up(app: Application) -> laravel::Result<()> {
+    use app::support::hash::base64_encode;
+    use app::support::url::urlencode;
+
+    let alice = user("alice@example.com").await?;
+    let source = playlist("playlists", &alice, "Provider").await?;
+    db::table("playlists")
+        .filter(col("id").eq(source))
+        .update(Values::new().set("user_agent", "VLC/3"))
+        .await?;
+    let auth = insert(
+        "playlist_auths",
+        Values::new()
+            .set("name", "Living room")
+            .set("username", "tv")
+            .set("password", "pw")
+            .set("user_id", alice.id),
+    )
+    .await?;
+    db::table("authenticatables")
+        .insert(
+            Values::new()
+                .set("playlist_auth_id", auth)
+                .set("authenticatable_type", "playlist")
+                .set("authenticatable_id", source),
+        )
+        .await?;
+
+    let page = app
+        .get(format!("/playlists/{source}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(page.prop("mediaflow").cloned(), Some(json!(null)));
+
+    app::support::settings::GeneralSettings::save(vec![
+        ("mediaflow_proxy_url".into(), json!("http://mediaflow.test/")),
+        ("mediaflow_proxy_password".into(), json!("mf-secret")),
+        ("mediaflow_proxy_playlist_user_agent".into(), json!(true)),
+    ])
+    .await?;
+    let page = app
+        .get(format!("/playlists/{source}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let root = page
+        .prop("xtream.url")
+        .and_then(|url| url.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let uuid = uuid("playlists", source).await?;
+    let login = |username: &str| base64_encode(format!("{root}:{username}:mf-secret").as_bytes());
+    assert_eq!(
+        page.prop("mediaflow").cloned(),
+        Some(json!({
+            "enabled": true,
+            "m3u": format!(
+                "http://mediaflow.test/proxy/hls/manifest.m3u8?d={}&h_user-agent=VLC%2F3&api_password=mf-secret",
+                urlencode(&format!("{root}/{uuid}/playlist.m3u?username=tv&password=pw"))
+            ),
+            "epg": format!(
+                "http://mediaflow.test/proxy/epg?d={}&api_password=mf-secret",
+                urlencode(&format!("{root}/{uuid}/epg.xml"))
+            ),
+            "server": "http://mediaflow.test",
+            "default": { "name": "Default Authentication", "username": login("alice@example.com"), "password": uuid },
+            "auths": [{ "name": "Living room", "username": login("tv"), "password": "pw" }],
+        }))
+    );
+    Ok(())
+}

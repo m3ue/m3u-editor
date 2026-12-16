@@ -75,6 +75,15 @@ pub async fn resolve(
 
 /// The enabled Playlist Auths assigned to the playlist (`playlistAuths()->where('enabled', true)`).
 async fn enabled_auths(playlist: &Playlist) -> laravel::Result<Vec<PlaylistAuth>> {
+    Ok(assigned_auths(playlist)
+        .await?
+        .into_iter()
+        .filter(|assigned| assigned.enabled == Some(true))
+        .collect())
+}
+
+/// Every Playlist Auth assigned to the playlist (`playlistAuths`), in id order.
+pub async fn assigned_auths(playlist: &Playlist) -> laravel::Result<Vec<PlaylistAuth>> {
     let ids: Vec<i64> = db::table("authenticatables")
         .filter(col("authenticatable_id").eq(playlist.id) & col("authenticatable_type").eq(playlist.kind.morph()))
         .pluck("playlist_auth_id")
@@ -83,7 +92,8 @@ async fn enabled_auths(playlist: &Playlist) -> laravel::Result<Vec<PlaylistAuth>
         return Ok(Vec::new());
     }
     PlaylistAuth::query()
-        .filter(PlaylistAuth::id.is_in(ids) & PlaylistAuth::enabled.eq(true))
+        .filter(PlaylistAuth::id.is_in(ids))
+        .order_by(PlaylistAuth::id.asc())
         .get()
         .await
 }

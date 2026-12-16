@@ -624,6 +624,24 @@ links: Array<[string, string]>,
 cast_list: Array<CastMember>, };
 
 /**
+ * The playlist through MediaFlow Proxy: its links, and the Xtream API logins encoded for it.
+ */
+export type MediaFlow = { 
+/**
+ * Whether the playlist's Xtream API answers, which the proxy's access goes through.
+ */
+enabled: boolean, m3u: string, epg: string, server: string, 
+/**
+ * The default login, or `None` while it's disabled.
+ */
+default: MediaFlowLogin | null, auths: Array<MediaFlowLogin>, };
+
+/**
+ * One Xtream API login through the proxy.
+ */
+export type MediaFlowLogin = { name: string, username: string, password: string, };
+
+/**
  * How many of a merged EPG's source EPGs there are, and how many are cached.
  */
 export type MergedSources = { total: number, cached: number, };
@@ -1637,6 +1655,7 @@ export type PlaylistsShow = {
     streaming_url: string | null;
     links: Array<PlaylistLink>;
     xtream: XtreamLogin | null;
+    mediaflow: MediaFlow | null;
     viewer: PlaylistViewer;
 };
 

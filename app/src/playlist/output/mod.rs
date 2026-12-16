@@ -7,6 +7,7 @@ pub mod auth;
 pub mod channels;
 pub mod epg;
 pub mod m3u;
+pub mod mediaflow;
 pub mod numbering;
 pub mod series;
 pub mod urls;
