@@ -148,8 +148,12 @@ pub async fn show(
     }
     Ok(Run {
         title: name.to_string(),
-        breadcrumbs: vec![Crumb::new(plugin.name.clone(), format!("{PATH}/{}", plugin.id))],
-        back: format!("{PATH}/{}", plugin.id),
+        // Its plugin's Runs tab, where the run was opened from.
+        breadcrumbs: vec![Crumb::new(
+            plugin.name.clone(),
+            format!("{PATH}/{}?view=runs", plugin.id),
+        )],
+        back: format!("{PATH}/{}?view=runs", plugin.id),
         actions,
         details,
         payload: pretty(run.payload.as_ref()),

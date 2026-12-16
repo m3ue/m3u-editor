@@ -50,7 +50,9 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
         setView(value);
         const next = new URL(window.location.href);
         next.searchParams.set('view', value);
-        window.history.replaceState(window.history.state, '', next);
+        // A client-side replace, so the page Inertia keeps in history names the tab too: going back
+        // to this page (from a run opened on its Runs tab) reopens that tab.
+        router.replace({ url: next.pathname + next.search + next.hash, preserveState: true, preserveScroll: true });
     };
 
     return (
