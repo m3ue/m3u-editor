@@ -310,8 +310,8 @@
             "hash": "tree-v2:a09bebffca7e9d03540f43f4031a21b9ac851997a5c350449b9e862035979d21"
         },
         "nette/php-generator": {
-            "version": "v4.2.4",
-            "hash": "tree-v2:70a6e785287fb18d21a9dbb0e14ff740d1b7d1c96a5c41f4ddc2837852ad3959"
+            "version": "v4.2.5",
+            "hash": "tree-v2:36b3e24c44a4dc84aaaaf6c11c55d6a7f0bc974af7f1a65ce0cb62ba86da484f"
         },
         "nette/schema": {
             "version": "v1.4.0",
