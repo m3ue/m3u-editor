@@ -119,6 +119,11 @@ run_compose() {
 			echo "-- Couldn't read m3u-proxy's latest commit; its cached clone may be stale (use --no-cache)" >&2
 		fi
 	fi
+	# BUILD_JOBS=2 ./rebuild.sh caps the Rust compile's parallel jobs (the Dockerfile
+	# defaults to 4), for a Docker host short of memory.
+	if [ -n "${BUILD_JOBS:-}" ]; then
+		build_args+=(--build-arg "BUILD_JOBS=${BUILD_JOBS}")
+	fi
 	docker compose --env-file "$ENV_FILE" -f "$file" build "${build_args[@]}"
 	docker compose --env-file "$ENV_FILE" -f "$file" up --remove-orphans
 }
