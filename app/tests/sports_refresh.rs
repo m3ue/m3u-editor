@@ -15,6 +15,11 @@ use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::tz::TimeZone;
 use serde_json::json;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+/// The profiles' ids: every test database numbers its rows from 1, and the unique job locks and
+/// cache keys named by them are in the Redis the tests running beside each other share.
+static PROFILE_IDS: AtomicI64 = AtomicI64::new(8101);
 
 struct Fixture {
     user_id: i64,
@@ -46,6 +51,7 @@ impl Fixture {
         let id: i64 = db::table("aed_profiles")
             .insert_get_id(
                 Values::new()
+                    .set("id", PROFILE_IDS.fetch_add(1, Ordering::Relaxed))
                     .set("name", "Sports")
                     .set("user_id", self.user_id)
                     .set("sports_matching", true)
