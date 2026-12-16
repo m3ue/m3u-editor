@@ -490,11 +490,18 @@ fn now_next(programmes: &[Value], timezone: &TimeZone, now: Timestamp) -> Option
 }
 
 fn channel_title(channel: &Channel) -> Option<String> {
-    channel
-        .name_custom
-        .clone()
-        .or_else(|| channel.name.clone())
-        .or_else(|| channel.title.clone())
+    // An M3U entry without `tvg-name` saves an empty name (#1909)
+    first_filled([&channel.name_custom, &channel.name, &channel.title])
+}
+
+/// The first value that isn't blank.
+fn first_filled<const N: usize>(values: [&Option<String>; N]) -> Option<String> {
+    values
+        .into_iter()
+        .flatten()
+        .map(|value| value.trim())
+        .find(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 /// `PlaylistUrlService::getChannelUrl()` without a playlist: a custom channel without a URL
@@ -636,7 +643,7 @@ async fn stream_row(
         }
         (Some("episode"), Some(id)) => {
             if let Some(episode) = lookups.episodes.get(&id) {
-                row.title = episode.title.clone();
+                row.title = episode.title.clone().filter(|title| !title.trim().is_empty());
                 row.logo = Some(logos.episode_logo_url(episode).await?);
             }
         }
@@ -968,7 +975,7 @@ pub(super) fn routes(route: &mut Router) {
 mod tests {
     use serde_json::json;
 
-    use super::{filled, progress};
+    use super::{filled, first_filled, progress};
 
     #[test]
     fn drops_empty_media_info_values() {
@@ -979,6 +986,15 @@ mod tests {
             ("fps", info.get("fps")),
         ]);
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn titles_a_channel_by_its_first_name_that_isnt_blank() {
+        let title = Some("Owner Indigo Studio".to_owned());
+        assert_eq!(first_filled([&None, &Some(String::new()), &title]), title);
+        let name = Some("Indigo".to_owned());
+        assert_eq!(first_filled([&Some("  ".to_owned()), &name, &title]), name);
+        assert_eq!(first_filled([&None, &None, &None]), None);
     }
 
     #[test]

@@ -223,7 +223,7 @@ function StreamCard({
                         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                             <button type="button" onClick={() => onOpen(stream)} className="min-w-0 max-w-full text-left">
                                 <h3 className="truncate font-semibold hover:underline">
-                                    {stream.title ?? __('Stream :id', { id: stream.stream_id.slice(-8) })}
+                                    {stream.title || __('Stream :id', { id: stream.stream_id.slice(-8) })}
                                 </h3>
                             </button>
                             <div className="flex flex-wrap items-center gap-1 [&_[data-slot=badge]]:h-5 [&_[data-slot=badge]]:px-1.5 [&_[data-slot=badge]]:text-[10px] [&_[data-slot=badge]_svg]:size-3">
@@ -370,7 +370,7 @@ function StreamDialog({ stream, hideUrls, onClose }: { stream: Stream | null; hi
                 {stream && (
                     <>
                         <DialogHeader className="border-b p-6 pr-12">
-                            <DialogTitle className="truncate">{stream.title ?? __('Stream :id', { id: stream.stream_id.slice(-8) })}</DialogTitle>
+                            <DialogTitle className="truncate">{stream.title || __('Stream :id', { id: stream.stream_id.slice(-8) })}</DialogTitle>
                             <DialogDescription className="truncate">{sourceLine(stream) || stream.stream_id}</DialogDescription>
                         </DialogHeader>
                         <Tabs defaultValue="overview" className="min-h-0 flex-1 overflow-y-auto p-6">
