@@ -226,3 +226,30 @@ async fn drops_the_completion_after_a_reset(app: Application) -> laravel::Result
     std::fs::remove_file(file)?;
     Ok(())
 }
+
+#[laravel::test]
+async fn refuses_a_first_guide_that_isnt_xmltv(_app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
+    let fixture = fixture(Values::new()).await?;
+    let file = |body: &str| -> laravel::Result<PathBuf> {
+        let path = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
+        std::fs::write(&path, body)?;
+        Ok(path)
+    };
+
+    // A 200 with a body that isn't XMLTV fails even with no channels to keep (#1908)
+    let not_xmltv = file("not XMLTV")?;
+    let error = import::import(fixture.epg_id, Some(not_xmltv.clone()), &TimeZone::UTC)
+        .await
+        .expect_err("not XMLTV");
+    assert!(error.to_string().contains("isn't valid XMLTV"), "{error}");
+    assert!(!error.to_string().contains("existing EPG data was kept"), "{error}");
+    std::fs::remove_file(not_xmltv)?;
+
+    // A well-formed guide without channels still imports
+    let empty = file(r#"<?xml version="1.0"?><tv generator-info-name="empty"></tv>"#)?;
+    let imported = import::import(fixture.epg_id, Some(empty.clone()), &TimeZone::UTC).await?;
+    assert_eq!(imported.channels, 0);
+    std::fs::remove_file(empty)?;
+    Ok(())
+}

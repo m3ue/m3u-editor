@@ -55,10 +55,18 @@ pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> 
         ));
     }
 
-    if !feed.read_to_end && has_existing_channels {
-        let detail = feed.error.as_deref().unwrap_or("unknown error");
+    // Not XMLTV at all (an error page, a truncated file) fails even a first import, rather than
+    // completing with nothing and publishing the body as the guide (#1908); a well-formed
+    // `<tv>` without channels still completes
+    if !feed.read_to_end {
+        let detail = feed.error.as_deref().unwrap_or("no closing </tv> element");
+        let kept = if has_existing_channels {
+            " The existing EPG data was kept."
+        } else {
+            ""
+        };
         return Err(laravel::Error::msg(format!(
-            "The EPG file ended early or is malformed ({detail}). The existing EPG data was kept."
+            "The EPG file ended early or isn't valid XMLTV ({detail}).{kept}"
         )));
     }
 
