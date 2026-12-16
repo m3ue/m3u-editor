@@ -38,13 +38,15 @@ export function AuthCard({ title, description, children }: { title: string; desc
 }
 
 /**
- * Enter in a text field submits, as a form's implicit submission should. Password manager
+ * Enter in a field submits, as a form's implicit submission should. Password manager
  * extensions that overlay the fields can swallow the browser's own, so it's asked for here
- * (`requestSubmit()` still checks the required fields first).
+ * (`requestSubmit()` still checks the required fields first). A checkbox counts too: the
+ * shadcn one is a button, which ignores Enter.
  */
 export function submitOnEnter(event: KeyboardEvent<HTMLFormElement>) {
     const target = event.target;
-    if (event.key === 'Enter' && target instanceof HTMLInputElement && target.type !== 'checkbox') {
+    const isField = target instanceof HTMLInputElement || (target instanceof HTMLElement && target.getAttribute('role') === 'checkbox');
+    if (event.key === 'Enter' && isField) {
         event.preventDefault();
         event.currentTarget.requestSubmit();
     }

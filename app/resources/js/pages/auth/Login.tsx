@@ -51,7 +51,7 @@ export default function Login({ action, oidc }: PageProps<'auth/Login'>) {
                                 {errors.password && <FieldError>{errors.password}</FieldError>}
                             </Field>
                             <Field orientation="horizontal">
-                                <Checkbox id="remember" name="remember" value="1" />
+                                <Checkbox id="remember" name="remember" value="1" defaultChecked />
                                 <FieldLabel htmlFor="remember" className="font-normal">
                                     {__('Remember me')}
                                 </FieldLabel>
