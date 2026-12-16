@@ -61,6 +61,10 @@ const NOT_VARIABLES: &[&str] = &[
     "VARIABLE_NAME",
 ];
 
+/// Read by the framework rather than the app's own code, so the scan below can't find them: the
+/// OIDC sign-in's client (`laravel::auth::social`, `{PROVIDER}_CLIENT_ID` and `_SECRET`).
+const READ_BY_THE_FRAMEWORK: &[&str] = &["OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"];
+
 #[test]
 fn every_variable_the_app_reads_reaches_it_in_the_container() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -72,7 +76,11 @@ fn every_variable_the_app_reads_reaches_it_in_the_container() {
         .collect();
 
     let shaped = Regex::new(r#""([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)""#).unwrap();
-    let mut missing = BTreeSet::new();
+    let mut missing: BTreeSet<String> = READ_BY_THE_FRAMEWORK
+        .iter()
+        .filter(|name| !listed.contains(**name))
+        .map(|name| (*name).to_owned())
+        .collect();
     for file in rust_files(&root.join("src")) {
         // The test environment the test harness sets for itself
         if file.ends_with("src/testing.rs") {
