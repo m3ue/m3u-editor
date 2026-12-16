@@ -223,9 +223,9 @@ fn resolved_url(data: &Value) -> Option<&str> {
 // --- Movies ---
 
 #[laravel::test]
-async fn resolves_the_top_candidates_into_a_hidden_failover_chain(_app: Application) -> laravel::Result<()> {
+async fn resolves_the_top_candidates_into_a_hidden_failover_chain(app: Application) -> laravel::Result<()> {
     let fixture = fixture().await?;
-    let _http = client::fake().with(
+    let http = client::fake().with(
         "https://aiostreams.test/abc/stream/movie/tt1234567.json*",
         streams(&[
             ("Movie.720p", "https://example.com/720p.mkv"),
@@ -265,6 +265,21 @@ async fn resolves_the_top_candidates_into_a_hidden_failover_chain(_app: Applicat
     assert!(hidden);
     let enabled: bool = column("channels", clones[0], "enabled").await?;
     assert!(!enabled);
+    drop(http);
+
+    // A provider error answers as an error, not as playable media
+    let _http = client::fake().with(
+        "https://example.com/*",
+        client::response().status(404).body("Not Found"),
+    );
+    let path = &url[url.find("/aiostreams-media/").unwrap_or_default()..];
+    let response = app.get(path).await;
+    response.assert_status(404);
+    assert!(
+        response
+            .header("content-type")
+            .is_some_and(|value| value.contains("json"))
+    );
     Ok(())
 }
 

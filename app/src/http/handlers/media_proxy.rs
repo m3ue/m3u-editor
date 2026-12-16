@@ -559,7 +559,8 @@ fn stream_content_type(upstream: &str, from_url: &str) -> String {
     }
 }
 
-/// `proxyResolvedUrl()`: one upstream GET, its status (200 or 206) and headers relayed.
+/// `proxyResolvedUrl()`: one upstream GET, its status (200 or 206) and headers relayed. An
+/// upstream error answers with its status, not as playable media.
 async fn proxy_resolved(request: &Request, resolved: Option<String>) -> Response {
     let Some(url) = resolved.filter(|url| {
         crate::support::php_url::is_valid(url)
@@ -582,7 +583,15 @@ async fn proxy_resolved(request: &Request, resolved: Option<String>) -> Response
             return php_json(502, &json!({ "error": "Failed to reach the resolved upstream URL" }));
         }
     };
-    let status = match upstream.status().as_u16() {
+    let upstream_status = upstream.status().as_u16();
+    if upstream_status >= 400 {
+        tracing::warn!("AIOStreams media: the resolved upstream URL answered HTTP {upstream_status}");
+        return php_json(
+            upstream_status,
+            &json!({ "error": format!("The resolved upstream URL answered HTTP {upstream_status}") }),
+        );
+    }
+    let status = match upstream_status {
         206 => StatusCode::PARTIAL_CONTENT,
         _ => StatusCode::OK,
     };
