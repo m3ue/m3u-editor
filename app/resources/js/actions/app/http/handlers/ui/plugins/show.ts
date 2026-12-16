@@ -11,12 +11,28 @@ export const block = $action<{ record: $Value } | [record: $Value] | $Value, ['p
     segments: ['plugins', ['', { name: 'record' }], 'block'],
 });
 
+/** `POST /plugins/{record}/check-updates`: `app::http::handlers::ui::plugins::show::check_updates` */
+export const checkUpdates = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::plugins::show::check_updates',
+    methods: ['post'],
+    uri: '/plugins/{record}/check-updates',
+    segments: ['plugins', ['', { name: 'record' }], 'check-updates'],
+});
+
 /** `PUT /plugins/{record}/enabled`: `app::http::handlers::ui::plugins::show::enabled` */
 export const enabled = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::handlers::ui::plugins::show::enabled',
     methods: ['put'],
     uri: '/plugins/{record}/enabled',
     segments: ['plugins', ['', { name: 'record' }], 'enabled'],
+});
+
+/** `POST /plugins/{record}/install`: `app::http::handlers::ui::plugins::show::install` */
+export const install = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::plugins::show::install',
+    methods: ['post'],
+    uri: '/plugins/{record}/install',
+    segments: ['plugins', ['', { name: 'record' }], 'install'],
 });
 
 /** `POST /plugins/{record}/actions/{action}`: `app::http::handlers::ui::plugins::show::run_action` */
@@ -59,4 +75,4 @@ export const verify = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['plugins', ['', { name: 'record' }], 'verify'],
 });
 
-export default { block, enabled, runAction, saveSettings, show, trust, verify };
+export default { block, checkUpdates, enabled, install, runAction, saveSettings, show, trust, verify };

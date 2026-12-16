@@ -51,6 +51,14 @@ export const genres = $action<void, ['get', 'head']>({
     segments: ['media-server-integrations', 'request-content', 'genres'],
 });
 
+/** `GET|HEAD /media-server-integrations/request-content/providers`: `app::http::handlers::ui::media::request_content::providers` */
+export const providers = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::request_content::providers',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/request-content/providers',
+    segments: ['media-server-integrations', 'request-content', 'providers'],
+});
+
 /** `POST /media-server-integrations/request-content/releases`: `app::http::handlers::ui::media::request_content::releases` */
 export const releases = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::media::request_content::releases',
@@ -99,4 +107,4 @@ export const show = $action<void, ['get', 'head']>({
     segments: ['media-server-integrations', 'request-content'],
 });
 
-export default { automaticSearch, browse, discover, download, episodes, genres, releases, request, requestEpisode, resolve, search, show };
+export default { automaticSearch, browse, discover, download, episodes, genres, providers, releases, request, requestEpisode, resolve, search, show };
