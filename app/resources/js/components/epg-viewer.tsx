@@ -1,8 +1,9 @@
 import { router } from '@inertiajs/react';
-import { ArrowDownWideNarrow, Calendar, ChevronLeft, ChevronRight, Clock, ListOrdered, Pencil, Play, Search, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Calendar, ChevronLeft, ChevronRight, CircleAlert, Clock, ListOrdered, Pencil, Play, Search, X } from 'lucide-react';
 import { type FormEvent, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { openPlayer, playFrom } from '@/components/player/store';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
@@ -477,7 +478,10 @@ export function EpgViewer({ viewer }: { viewer: Viewer }) {
             </div>
 
             {error ? (
-                <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">{error}</div>
+                <Alert variant="destructive">
+                    <CircleAlert />
+                    <AlertDescription>{error}</AlertDescription>
+                </Alert>
             ) : (
                 <div className="relative flex flex-col overflow-hidden rounded-lg border bg-card" style={{ height: isMobile ? 500 : 600 }}>
                     {(loadingMore || loading) && (

@@ -19,6 +19,7 @@ import { createContext, type KeyboardEvent, type ReactNode, useCallback, useCont
 import { toast } from 'sonner';
 
 import { Markdown } from '@/components/markdown';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -347,10 +348,10 @@ function CopilotSheet({
                                 </div>
                             )}
                             {error && (
-                                <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
-                                    <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                                    <span className="min-w-0 break-words">{error}</span>
-                                </div>
+                                <Alert variant="destructive">
+                                    <CircleAlert />
+                                    <AlertDescription className="min-w-0 break-words">{error}</AlertDescription>
+                                </Alert>
                             )}
                             <div ref={bottom} />
                         </div>

@@ -6,9 +6,16 @@ const alertVariants = cva(
     "group/alert relative grid w-full gap-0.5 rounded-lg border px-4 py-3 text-left text-sm has-data-[slot=alert-action]:relative has-data-[slot=alert-action]:pr-18 has-[>svg]:grid-cols-[auto_1fr] has-[>svg]:gap-x-2.5 *:[svg]:row-span-2 *:[svg]:translate-y-0.5 *:[svg]:text-current *:[svg:not([class*='size-'])]:size-4",
     {
         variants: {
+            // The tones are the toasts' rich colors (`--notice-*` in app.css), so a notice reads as one
             variant: {
                 default: 'bg-card text-card-foreground',
-                destructive: 'bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current',
+                info: 'border-(--notice-info-border) bg-(--notice-info-bg) text-(--notice-info-text) *:data-[slot=alert-description]:text-current/90',
+                success:
+                    'border-(--notice-success-border) bg-(--notice-success-bg) text-(--notice-success-text) *:data-[slot=alert-description]:text-current/90',
+                warning:
+                    'border-(--notice-warning-border) bg-(--notice-warning-bg) text-(--notice-warning-text) *:data-[slot=alert-description]:text-current/90',
+                destructive:
+                    'border-(--notice-error-border) bg-(--notice-error-bg) text-(--notice-error-text) *:data-[slot=alert-description]:text-current/90',
             },
         },
         defaultVariants: {

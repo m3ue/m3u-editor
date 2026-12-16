@@ -542,10 +542,10 @@ function ShowSheet({
                             <div className="grid gap-3">
                                 <h3 className="text-sm font-semibold">{__('Record Series')}</h3>
                                 {show.has_series_rule ? (
-                                    <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-200">
-                                        <CheckCircle2 className="size-4 shrink-0" />
-                                        {__('Series rule already exists for this show.')}
-                                    </div>
+                                    <Alert variant="success">
+                                        <CheckCircle2 />
+                                        <AlertDescription>{__('Series rule already exists for this show.')}</AlertDescription>
+                                    </Alert>
                                 ) : (
                                     <Button className="w-full" onClick={() => record('record-series', { title: show.title, defaults: true })}>
                                         {__('Record Series (defaults)')}
@@ -773,7 +773,7 @@ export function BrowseShows({ state: props }: { state: BrowseState }) {
         <Base.Provider value={base}>
             <div className="grid gap-4">
                 {timezone_not_set && (
-                    <Alert className="border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                    <Alert variant="warning">
                         <TriangleAlert />
                         <AlertTitle>{__('Timezone not configured')}</AlertTitle>
                         <AlertDescription>
@@ -786,7 +786,7 @@ export function BrowseShows({ state: props }: { state: BrowseState }) {
                         </AlertDescription>
                     </Alert>
                 )}
-                <Alert>
+                <Alert variant="info">
                     <Search />
                     <AlertDescription>
                         {__(

@@ -1,5 +1,5 @@
 import { SummaryCard } from '@/components/resource/summary-card';
-import { Check, CircleHelp, Copy, ExternalLink, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
+import { Check, CircleCheck, CircleHelp, Copy, ExternalLink, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -594,10 +594,11 @@ export function FormField({
     }
 
     if (field.input.type === 'callout') {
-        const warning = field.input.tone === 'warning' || field.input.tone === 'danger';
-        const Icon = warning ? TriangleAlert : Info;
+        const tone = field.input.tone;
+        const variant = tone === 'danger' ? 'destructive' : tone === 'info' || tone === 'success' || tone === 'warning' ? tone : 'default';
+        const Icon = tone === 'warning' || tone === 'danger' ? TriangleAlert : tone === 'success' ? CircleCheck : Info;
         return (
-            <Alert className={cn(warning && 'border-amber-500/50 bg-amber-500/5 text-amber-700 dark:text-amber-400')}>
+            <Alert variant={variant}>
                 <Icon />
                 {field.input.title && <AlertTitle>{__(field.input.title)}</AlertTitle>}
                 <AlertDescription className="whitespace-pre-line">

@@ -124,6 +124,20 @@
     /* The spotlight cards' hover: a lighter touch on white, where the primary glow reads heavy */
     --spotlight-fill: 6%;
     --spotlight-edge: 45%;
+
+    /* The notices' tones (Alert's variants), the toasts' rich colors (sonner's styles.css) */
+    --notice-info-bg: hsl(208, 100%, 97%);
+    --notice-info-border: hsl(221, 91%, 93%);
+    --notice-info-text: hsl(210, 92%, 45%);
+    --notice-success-bg: hsl(143, 85%, 96%);
+    --notice-success-border: hsl(145, 92%, 87%);
+    --notice-success-text: hsl(140, 100%, 27%);
+    --notice-warning-bg: hsl(49, 100%, 97%);
+    --notice-warning-border: hsl(49, 91%, 84%);
+    --notice-warning-text: hsl(31, 92%, 45%);
+    --notice-error-bg: hsl(359, 100%, 97%);
+    --notice-error-border: hsl(359, 100%, 94%);
+    --notice-error-text: hsl(360, 100%, 45%);
 }
 
 .dark {
@@ -171,6 +185,19 @@
 
     --spotlight-fill: 14%;
     --spotlight-edge: 85%;
+
+    --notice-info-bg: hsl(215, 100%, 6%);
+    --notice-info-border: hsl(223, 43%, 17%);
+    --notice-info-text: hsl(216, 87%, 65%);
+    --notice-success-bg: hsl(150, 100%, 6%);
+    --notice-success-border: hsl(147, 100%, 12%);
+    --notice-success-text: hsl(150, 86%, 65%);
+    --notice-warning-bg: hsl(64, 100%, 6%);
+    --notice-warning-border: hsl(60, 100%, 9%);
+    --notice-warning-text: hsl(46, 87%, 65%);
+    --notice-error-bg: hsl(358, 76%, 10%);
+    --notice-error-border: hsl(357, 89%, 16%);
+    --notice-error-text: hsl(358, 100%, 81%);
 }
 
 @layer base {
