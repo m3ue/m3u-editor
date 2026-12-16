@@ -112,31 +112,9 @@ ENV CC_x86_64_unknown_linux_musl=musl-gcc \
 
 WORKDIR /build
 
-# The release profile's single codegen unit compiles the app as one LLVM job, which needs more
-# memory than a typical Docker host gives a build. Sixteen units build in parallel instead, much
-# faster, at a small cost in run-time speed. BUILD_JOBS caps how many compile at once (one
-# per CPU by default; each holds its share of the app in memory), for a host short of memory.
-ARG CARGO_CODEGEN_UNITS=16
-# (Not named CARGO_BUILD_JOBS: a build arg is in the environment, which cargo reads too.)
-ARG BUILD_JOBS=
-ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_CODEGEN_UNITS}
-
-# The dependencies first, in a layer of their own: it's rebuilt only when Cargo.toml, Cargo.lock
-# or the patched framework crates change, so the CI layer cache keeps it between releases and a
-# release compiles just the app. (A cache mount wouldn't do: CI's runners start with it empty.)
-# Placeholder sources stand in for the app's; their build is deleted, so the app always rebuilds.
 COPY app/Cargo.toml app/Cargo.lock app/build.rs ./
 # The framework fixes Cargo.toml patches in (app/patches/README.md)
 COPY app/patches ./patches
-RUN target="$(uname -m)-unknown-linux-musl" && \
-    mkdir -p src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs && \
-    cargo build --release --locked --target "${target}" ${BUILD_JOBS:+--jobs "${BUILD_JOBS}"} && \
-    rm -rf src "target/${target}/release/m3ue-worker"* \
-        "target/${target}/release/.fingerprint/m3ue-worker-"* \
-        "target/${target}/release/build/m3ue-worker-"* \
-        "target/${target}/release/deps/app-"* "target/${target}/release/deps/libapp-"* \
-        "target/${target}/release/deps/m3ue_worker-"*
-
 COPY app/src ./src
 # Embedded in the binary: the UI's root view and the mail and error views (laravel::embed!,
 # include_str!), the schema (laravel::db::schema!), the version and links (config/editor.json)
@@ -146,14 +124,20 @@ COPY app/database ./database
 COPY app/config ./config
 COPY app/stubs ./stubs
 
-# COPY keeps the sources' original timestamps, which are older than the
-# placeholder build above, so Cargo would think the app is up to date.
-# Touching them makes it compile the real app.
-RUN target="$(uname -m)-unknown-linux-musl" && \
-    find src -name '*.rs' -exec touch {} + && \
+# The release profile's single codegen unit compiles the app as one LLVM job, which needs more
+# memory than a typical Docker host gives a build. Sixteen units build in parallel instead, much
+# faster, at a small cost in run-time speed. BUILD_JOBS caps how many compile at once (one
+# per CPU by default; each holds its share of the app in memory), for a host short of memory.
+ARG CARGO_CODEGEN_UNITS=16
+# (Not named CARGO_BUILD_JOBS: a build arg is in the environment, which cargo reads too.)
+ARG BUILD_JOBS=
+ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_CODEGEN_UNITS}
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    target="$(uname -m)-unknown-linux-musl" && \
     cargo build --release --locked --target "${target}" ${BUILD_JOBS:+--jobs "${BUILD_JOBS}"} && \
-    cp "target/${target}/release/m3ue-worker" /usr/local/bin/m3ue-worker && \
-    rm -rf target
+    cp "target/${target}/release/m3ue-worker" /usr/local/bin/m3ue-worker
 
 ########################################
 # Stage 4: UI builder - the app's Inertia, React and shadcn/ui frontend (app/resources/js)
