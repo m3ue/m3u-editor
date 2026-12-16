@@ -1,5 +1,5 @@
-//! Debug Logs: the log files under `LOG_DIR` (admins only), parsed, filtered and paged, with
-//! Download and Clear log.
+//! Debug Logs: the log files under `LOG_DIR` (the PHP app's and the app's own, which it writes
+//! there as it runs; admins only), parsed, filtered and paged, with Download and Clear log.
 
 use app::models::User;
 use laravel::db::{self, Values, col};
@@ -48,25 +48,35 @@ async fn debug_logs_lists_filters_and_clears_entries(app: Application) -> larave
     let bob = user("bob@example.com", false).await?;
 
     app.get("/log-viewer").acting_as(&bob).await.assert_forbidden();
-    app.get("/log-viewer")
+    // The PHP app's file, and the app's own daily file (JSON lines) it writes as it runs
+    let response = app.get("/log-viewer").acting_as(&admin).await;
+    let page = response.assert_ok().assert_inertia();
+    page.component("log-viewer/Index");
+    let files: Vec<String> = serde_json::from_value(page.page().props["files"].clone()).unwrap_or_default();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files.contains(&"laravel-2026-12-12.log".to_owned()));
+    assert!(
+        files
+            .iter()
+            .any(|name| name.starts_with("laravel.") && name.ends_with(".log"))
+    );
+    app.get("/log-viewer?file=laravel-2026-12-12.log")
         .acting_as(&admin)
         .await
         .assert_ok()
         .assert_inertia()
-        .component("log-viewer/Index")
-        .has_count("files", 1)
         .equals("file", "laravel-2026-12-12.log")
         .equals("total", 3)
         .equals("entries.0.message", "Done")
         .equals("entries.2.context", "{\"playlist\":1}")
         .has_count("actions", 2);
-    app.get("/log-viewer?level=error&search=job.php")
+    app.get("/log-viewer?file=laravel-2026-12-12.log&level=error&search=job.php")
         .acting_as(&admin)
         .await
         .assert_inertia()
         .equals("total", 1)
         .equals("entries.0.stack", "#0 /app/Job.php(10)");
-    app.get("/log-viewer?per_page=25&page=2")
+    app.get("/log-viewer?file=laravel-2026-12-12.log&per_page=25&page=2")
         .acting_as(&admin)
         .await
         .assert_inertia()
@@ -92,8 +102,6 @@ async fn debug_logs_lists_filters_and_clears_entries(app: Application) -> larave
         .assert_redirect();
     assert_eq!(std::fs::read_to_string(&log)?, "");
 
-    std::fs::remove_file(&log)?;
-    std::fs::remove_file(dir.join("laravel.log"))?;
-    std::fs::remove_dir(&dir)?;
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

@@ -53,10 +53,19 @@ pub fn version() -> String {
 /// The editor's `base_path()`: `EDITOR_BASE_PATH`, else the directory above its `storage`
 /// directory.
 pub fn base_path() -> PathBuf {
-    if let Some(base) = crate::config::editor().editor_base_path {
+    base_path_in(&laravel::config())
+}
+
+/// [`base_path`] in a configuration (one still being built, in `app.rs`).
+pub fn base_path_in(config: &laravel::config::Config) -> PathBuf {
+    if let Some(base) = config
+        .section::<crate::config::editor::Editor>()
+        .editor_base_path
+        .clone()
+    {
         return PathBuf::from(base);
     }
-    let disk = super::storage::local_disk();
+    let disk = super::storage::local_disk_in(config);
     disk.ancestors()
         .nth(3)
         .map_or_else(|| PathBuf::from("/var/www/html"), Path::to_path_buf)

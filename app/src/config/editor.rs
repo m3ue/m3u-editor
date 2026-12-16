@@ -738,10 +738,13 @@ impl Editor {
 
     /// `config('app.log.dir')`: `LOG_DIR`, else the editor's `storage/logs`.
     pub fn log_dir(&self) -> std::path::PathBuf {
-        Self::env_value(self.log_dir.as_deref()).map_or_else(
-            || crate::support::version::base_path().join("storage/logs"),
-            std::path::PathBuf::from,
-        )
+        self.log_dir_under(&crate::support::version::base_path())
+    }
+
+    /// [`log_dir`](Self::log_dir) under the editor's base path, for a configuration still being
+    /// built (`app.rs`'s daily log channel).
+    pub fn log_dir_under(&self, base: &std::path::Path) -> std::path::PathBuf {
+        Self::env_value(self.log_dir.as_deref()).map_or_else(|| base.join("storage/logs"), std::path::PathBuf::from)
     }
 
     /// `config('app.network_broadcast_enabled')`: off unless set true.

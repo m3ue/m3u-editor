@@ -64,6 +64,19 @@ pub fn configure() -> ApplicationBuilder {
             // Sanctum's settings (`config/sanctum.php`), which the API Tokens page creates tokens
             // with; its provider isn't registered, since the editor doesn't use its guard or routes
             config.discover("laravel_sanctum", env);
+            // Besides the channels `LOG_CHANNEL` lists (stderr, which the container's logs
+            // collect), every line goes to a daily file in the editor's log directory, as the PHP
+            // app's did, in JSON lines that Debug Logs reads
+            let base = crate::support::version::base_path_in(config);
+            config.logging.path = config.section::<crate::config::editor::Editor>().log_dir_under(&base);
+            config
+                .logging
+                .channels
+                .retain(|channel| channel.destination != laravel::config::logging::Destination::Daily);
+            config
+                .logging
+                .channels
+                .push(laravel::config::logging::LogChannel::daily().format(laravel::config::logging::LogFormat::Json));
         })
         .with_auth(|auth, config| {
             auth.session::<model::Users<User>>();

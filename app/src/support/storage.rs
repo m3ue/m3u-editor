@@ -2,11 +2,17 @@
 
 use std::path::PathBuf;
 
+use laravel::config::Config;
 use laravel::config::filesystems::DiskConfig;
 
 /// The `local` disk's root, for code that needs a real path (SQLite stores, native readers).
 pub fn local_disk() -> PathBuf {
-    match laravel::config().filesystems.disks.get("local") {
+    local_disk_in(&laravel::config())
+}
+
+/// [`local_disk`] in a configuration (one still being built, in `app.rs`).
+pub fn local_disk_in(config: &Config) -> PathBuf {
+    match config.filesystems.disks.get("local") {
         Some(DiskConfig::Local(disk)) => disk.root.clone(),
         _ => PathBuf::from(crate::config::filesystems::DEFAULT_STORAGE_PATH)
             .join("app")
