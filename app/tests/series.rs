@@ -8,6 +8,7 @@ use app::jobs::{
     Unmerge,
 };
 use app::models::User;
+use app::support::php_cache::CacheLock;
 use laravel::db::{self, Values, col};
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -724,7 +725,12 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
         .assert_redirect();
     queue.assert_pushed::<ProbeVodStreams>();
 
-    // Rescan drops the manual pick and resolves the AIOStreams episode again
+    // Rescan drops the manual pick and resolves the AIOStreams episode again. The resolve's
+    // unique lock lives in the shared Redis, where another test may hold it for the same id.
+    CacheLock::force_release(&format!(
+        "laravel_unique_job:App\\Jobs\\ResolveAioStreamsEpisode:resolve-aio-episode-{first}"
+    ))
+    .await;
     app.post(format!("/episodes/{first}/rescan"))
         .acting_as(&alice)
         .await
