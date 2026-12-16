@@ -211,8 +211,21 @@ pub async fn callback(auth: Auth<User>, session: Session) -> laravel::Result<Red
                 })
                 .await?;
             }
-            // Only the email syncs: the name is the Xtream API username
-            update!(user { email: email.clone() }).await?;
+            // Only the email syncs: the name is the Xtream API username. An email another account
+            // holds stays put, rather than failing the sign-in on the unique index.
+            let taken = User::query()
+                .filter(col("email").eq(&email))
+                .filter(col("id").ne(user.id))
+                .exists()
+                .await?;
+            if taken {
+                tracing::warn!(
+                    user_id = user.id,
+                    "OIDC email not synced: another account already uses it"
+                );
+            } else {
+                update!(user { email: email.clone() }).await?;
+            }
             users::stamp(user.id, false).await?;
             user
         }

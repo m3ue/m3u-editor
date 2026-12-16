@@ -182,6 +182,19 @@ async fn oidc_sign_in(app: &Application) -> laravel::Result<()> {
     );
     drop(social);
 
+    // A linked identity whose email another account holds signs in, keeping its own email
+    let social = social::fake().with(
+        "oidc",
+        social::User::fake("subject-3").verified_email("linked@example.com"),
+    );
+    app.get("/auth/oidc/callback")
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated_as(&created);
+    let kept = oidc_user("subject-3").await?.or_abort(404)?;
+    assert_eq!(kept.email, "new.person@example.com");
+    drop(social);
+
     // Unless auto-create is off
     set("OIDC_AUTO_CREATE_USERS", "false");
     let social = social::fake().with(
