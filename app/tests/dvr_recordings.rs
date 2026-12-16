@@ -131,11 +131,19 @@ async fn recordings_are_listed_viewed_retried_and_deleted(app: Application) -> l
     assert_eq!((status.as_str(), error), ("post_processing", None));
     queue.assert_pushed_where::<PostProcessDvrRecording>(|job| job.recording_id == failed);
 
+    // One that hasn't started is cancelled outright, with nothing to post-process
     app.post(format!("/dvr-recordings/{scheduled}/cancel"))
         .acting_as(&bob)
         .await
         .assert_redirect();
-    queue.assert_pushed_where::<StopDvrRecording>(|job| job.recording_id == scheduled);
+    queue.assert_not_pushed::<StopDvrRecording>();
+    let (status, cancelled): (String, bool) = db::table("dvr_recordings")
+        .select(["status", "user_cancelled"])
+        .filter(col("id").eq(scheduled))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((status.as_str(), cancelled), ("cancelled", true));
 
     // NFOs only for a recording with a file
     app.post("/dvr-recordings/nfo")

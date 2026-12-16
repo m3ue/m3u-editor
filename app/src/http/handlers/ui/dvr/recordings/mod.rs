@@ -581,9 +581,24 @@ pub async fn retry(Authenticated(user): Authenticated<User>, Params(id): Params<
     Ok(Redirect::back())
 }
 
-/// `CancelDvrRecordings`: `StopDvrRecording` queued.
+/// `CancelDvrRecordings`: `StopDvrRecording` queued for a recording underway, so what it
+/// captured is post-processed. One that hasn't started is cancelled outright, as the Xtream
+/// API cancels it, rather than post-processed into a failure with no footage (#1913).
 pub async fn cancel(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let recording = find(&user, id).await?;
+    if recording.status == "scheduled"
+        && let Some(target) = crate::dvr::actions::Target::find(recording.id).await?
+    {
+        let settings = GeneralSettings::load().await?;
+        let clock = crate::dvr::actions::Clock {
+            now: app_time::instant(),
+            timezone: settings.timezone(),
+            settings: &settings,
+        };
+        crate::dvr::actions::cancel(&clock, &target).await?;
+        toast("success", "Recording cancelled", None)?;
+        return Ok(Redirect::back());
+    }
     crate::jobs::StopDvrRecording::queue(recording.id).await?;
     toast("success", "Recording cancellation queued", None)?;
     Ok(Redirect::back())
