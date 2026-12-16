@@ -13,6 +13,7 @@ pub(crate) mod dvr;
 mod epg;
 mod lang;
 pub(crate) mod media;
+mod nav_badges;
 pub(crate) mod networks;
 mod not_ported;
 mod player;
@@ -48,6 +49,7 @@ pub fn routes(route: &mut Router) {
         route.middleware(Authenticate).group(|route| {
             route.get("/", dashboard::show);
             route.get("/dashboard/proxy", dashboard::proxy);
+            route.get("/nav-badges", nav_badges::show);
             account::routes(route);
             admin::routes(route);
             resource::routes(route);
@@ -129,6 +131,8 @@ pub struct Shared {
     nav_layout: Option<settings::navigation::NavLayout>,
     /// The AI Copilot's chat, while the user may use it (`null` otherwise).
     copilot: Option<copilot::CopilotProps>,
+    /// The sidebar entries' counts by `href`, only those with something going on.
+    nav_badges: std::collections::BTreeMap<String, u64>,
 }
 
 /// Settings > General's content width when none is saved: wide enough for the tables.
@@ -185,6 +189,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             copilot: match (&user, &settings) {
                 (Some(user), Some(settings)) => copilot::props(user, settings),
                 _ => None,
+            },
+            nav_badges: match &user {
+                Some(user) => nav_badges::for_user(user).await?,
+                None => Default::default(),
             },
         }
         .into_props())

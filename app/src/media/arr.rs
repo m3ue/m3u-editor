@@ -780,6 +780,17 @@ impl<'a> Arr<'a> {
                 .collect(),
         ))
     }
+
+    /// How many items the download queue holds (`/queue/status`'s `totalCount`), the cheap
+    /// count the sidebar's badge shows: `None` when the server answered with an error status.
+    pub async fn queue_count(&self) -> laravel::Result<Option<u64>> {
+        let response = self.base()?.get("/queue/status").timeout(5.seconds()).send().await?;
+        if !response.status().is_success() {
+            return Ok(None);
+        }
+        let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
+        Ok(body.get("totalCount").and_then(Value::as_u64))
+    }
 }
 
 /// The poster Arrs call `fanart`: its remote URL.

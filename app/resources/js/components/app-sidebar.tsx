@@ -3,6 +3,7 @@ import { ChevronRight, type LucideIcon, Search } from 'lucide-react';
 import { useState } from 'react';
 
 import { CommandMenu } from '@/components/command-menu';
+import { NavBadgesProvider, useNavBadge } from '@/components/nav-badges';
 import { NavLink } from '@/components/nav-link';
 import { isActive, isCurrent, type NavItem, type NavPage, type NavSection, visibleNavigation } from '@/components/navigation';
 import { UserMenu } from '@/components/user-menu';
@@ -28,6 +29,7 @@ import {
     SidebarGroupLabel,
     SidebarHeader,
     SidebarMenu,
+    SidebarMenuBadge,
     SidebarMenuButton,
     SidebarMenuItem,
     SidebarRail,
@@ -42,44 +44,46 @@ export function AppSidebar() {
     const [searching, setSearching] = useState(false);
 
     return (
-        <Sidebar collapsible="icon" variant="inset">
-            <SidebarHeader>
-                <SidebarMenu>
-                    <SidebarMenuItem>
-                        <SidebarMenuButton size="lg" asChild>
-                            <NavLink href="/">
-                                <img src="/logo.svg" alt="" className="size-8 shrink-0" />
-                                <span className="truncate font-semibold">{props.name}</span>
-                            </NavLink>
-                        </SidebarMenuButton>
-                    </SidebarMenuItem>
-                </SidebarMenu>
-                <SidebarMenu>
-                    <SidebarMenuItem>
-                        <SidebarMenuButton
-                            tooltip={__('Search')}
-                            onClick={() => setSearching(true)}
-                            className="border bg-background text-muted-foreground shadow-xs group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none"
-                        >
-                            <Search />
-                            <span>{__('Search')}</span>
-                            <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">{isMac ? '⌘K' : 'Ctrl K'}</Kbd>
-                        </SidebarMenuButton>
-                    </SidebarMenuItem>
-                </SidebarMenu>
-            </SidebarHeader>
-            <SidebarContent>
-                {visibleNavigation(props.user?.is_admin ?? false, props.auto_login, props.nav_layout).map((section) => (
-                    <NavSectionGroup key={section.title ?? ''} section={section} url={url} />
-                ))}
-            </SidebarContent>
-            <SidebarFooter>
-                <WanAddress />
-                <UserMenu />
-            </SidebarFooter>
-            <SidebarRail />
-            <CommandMenu open={searching} onOpenChange={setSearching} />
-        </Sidebar>
+        <NavBadgesProvider>
+            <Sidebar collapsible="icon" variant="inset">
+                <SidebarHeader>
+                    <SidebarMenu>
+                        <SidebarMenuItem>
+                            <SidebarMenuButton size="lg" asChild>
+                                <NavLink href="/">
+                                    <img src="/logo.svg" alt="" className="size-8 shrink-0" />
+                                    <span className="truncate font-semibold">{props.name}</span>
+                                </NavLink>
+                            </SidebarMenuButton>
+                        </SidebarMenuItem>
+                    </SidebarMenu>
+                    <SidebarMenu>
+                        <SidebarMenuItem>
+                            <SidebarMenuButton
+                                tooltip={__('Search')}
+                                onClick={() => setSearching(true)}
+                                className="border bg-background text-muted-foreground shadow-xs group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none"
+                            >
+                                <Search />
+                                <span>{__('Search')}</span>
+                                <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">{isMac ? '⌘K' : 'Ctrl K'}</Kbd>
+                            </SidebarMenuButton>
+                        </SidebarMenuItem>
+                    </SidebarMenu>
+                </SidebarHeader>
+                <SidebarContent>
+                    {visibleNavigation(props.user?.is_admin ?? false, props.auto_login, props.nav_layout).map((section) => (
+                        <NavSectionGroup key={section.title ?? ''} section={section} url={url} />
+                    ))}
+                </SidebarContent>
+                <SidebarFooter>
+                    <WanAddress />
+                    <UserMenu />
+                </SidebarFooter>
+                <SidebarRail />
+                <CommandMenu open={searching} onOpenChange={setSearching} />
+            </Sidebar>
+        </NavBadgesProvider>
     );
 }
 
@@ -206,6 +210,7 @@ function FlyoutLink({ page, icon: Icon, url }: { page: NavPage; icon?: LucideIco
 }
 
 function NavEntry({ item, url }: { item: NavItem; url: string }) {
+    const count = useNavBadge(item.href);
     return (
         <SidebarMenuItem>
             <SidebarMenuButton asChild isActive={isActive(url, item)} tooltip={__(item.title)}>
@@ -214,6 +219,7 @@ function NavEntry({ item, url }: { item: NavItem; url: string }) {
                     <span>{__(item.title)}</span>
                 </NavLink>
             </SidebarMenuButton>
+            {count ? <SidebarMenuBadge className="rounded-full bg-primary/15 text-primary">{count.toLocaleString()}</SidebarMenuBadge> : null}
         </SidebarMenuItem>
     );
 }
