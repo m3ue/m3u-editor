@@ -467,9 +467,9 @@ function TableTabs({ table }: { table: Table }) {
             <Tabs value={active} onValueChange={pick} className="hidden min-w-0 sm:flex">
                 <div
                     ref={scroller}
-                    className="relative w-fit max-w-full min-w-0 self-center overflow-x-auto rounded-lg bg-muted p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    className="relative w-fit max-w-full min-w-0 self-center overflow-x-auto rounded-lg bg-muted p-[3px] dark:bg-muted/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                    <TabsList className="w-max justify-start rounded-none bg-transparent p-0">
+                    <TabsList className="w-max justify-start rounded-none bg-transparent p-0 dark:bg-transparent">
                         {table.tabs.map((tab) => {
                             const Icon = tab.icon ? icons[tab.icon] : null;
                             return (
@@ -776,7 +776,15 @@ function CellContent({ column, row }: { column: Column; row: Row }) {
             return <StateIcon className={cn('size-5', iconTones[state.tone])} aria-label={String(value)} />;
         }
         case 'image':
-            return <img src={String(value)} alt="" loading="lazy" className="h-10 w-auto max-w-24 rounded object-contain" />;
+            return (
+                <img
+                    src={String(value)}
+                    alt=""
+                    loading="lazy"
+                    style={{ height: column.image_height ?? 40 }}
+                    className="w-auto max-w-24 rounded object-contain"
+                />
+            );
         default:
             return String(value);
     }

@@ -501,7 +501,7 @@ fn columns() -> Vec<Column> {
     let cells = format!("{PATH}/{{key}}/cells");
     let flags = format!("{PATH}/{{key}}/flags");
     vec![
-        Column::image("cover", "Cover"),
+        Column::image("cover", "Cover").image_height(super::vods::POSTER_HEIGHT),
         Column::text("name", "Name").sortable(),
         Column::badge("dvr_source", "Source").colors(&[("DVR", Tone::Danger)]),
         Column::text_input("sort", "Sort Order", &cells).sortable().toggleable(),

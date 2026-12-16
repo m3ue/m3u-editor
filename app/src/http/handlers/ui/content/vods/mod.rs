@@ -597,12 +597,15 @@ async fn table_in(
     })
 }
 
+/// The poster's height in the Movies table.
+pub(in crate::http::handlers::ui) const POSTER_HEIGHT: u16 = 96;
+
 fn columns(proxy_column: bool) -> Vec<Column> {
     let cells = format!("{PATH}/{{key}}/cells");
     let flags = format!("{PATH}/{{key}}/flags");
     let yes_no = |icon: Icon| [("yes", icon, Tone::Success), ("no", Icon::CircleMinus, Tone::Gray)];
     let mut columns = vec![
-        Column::image("logo", "Logo").toggleable(),
+        Column::image("logo", "Logo").image_height(POSTER_HEIGHT).toggleable(),
         Column::text("info", "Info").sortable().toggleable(),
         Column::badge("dvr_source", "Source")
             .colors(&[("DVR", Tone::Danger)])

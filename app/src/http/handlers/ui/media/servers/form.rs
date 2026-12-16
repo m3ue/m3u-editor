@@ -185,7 +185,7 @@ fn header_actions(server: &MediaServerIntegration) -> Vec<Action> {
     let key = server.id.to_string();
     let mut actions = Vec::new();
     if server.kind == "aiostreams" && server.enabled {
-        actions.push(Action::visit("browse", "Browse Catalog", format!("{PATH}/{key}/browse")).icon(Icon::CirclePlay));
+        actions.push(Action::visit("browse", "Browse Catalog", format!("{PATH}/{key}/browse")).icon(Icon::Play));
     }
     let mut offered = header_offered(server);
     offered.retain(|name| *name != "browse" && *name != "edit");

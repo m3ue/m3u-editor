@@ -190,7 +190,7 @@ async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Resu
                 continue;
             }
             let mut action =
-                Action::post(id, text(&definition, "label", id), format!("{base}/actions/{id}")).icon(Icon::CirclePlay);
+                Action::post(id, text(&definition, "label", id), format!("{base}/actions/{id}")).icon(Icon::Play);
             let fields = definition
                 .get("fields")
                 .and_then(Value::as_array)
@@ -221,7 +221,7 @@ async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Resu
     } else if ready(plugin) {
         actions.push(
             Action::put("enable", "Enable", format!("{base}/enabled"))
-                .icon(Icon::CirclePlay)
+                .icon(Icon::Play)
                 .variant(Variant::Default)
                 .field(Field::hidden("enabled", Value::Bool(true))),
         );

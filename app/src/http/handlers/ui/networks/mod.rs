@@ -306,9 +306,11 @@ pub(super) fn start_action(url: &str, network: &NetworkRow, now: DateTime) -> Ac
         ),
         None => base.to_owned(),
     };
-    Action::post("start", "Start Broadcast", url)
-        .icon(Icon::CirclePlay)
-        .confirm("Start Broadcasting", Some(&description), "Confirm")
+    Action::post("start", "Start Broadcast", url).icon(Icon::Play).confirm(
+        "Start Broadcasting",
+        Some(&description),
+        "Confirm",
+    )
 }
 
 pub(super) fn stop_action(url: &str) -> Action {
@@ -589,7 +591,7 @@ pub async fn index(
                     "Confirm",
                 ),
             Action::post("start", "Start Broadcast", "/networks/start")
-                .icon(Icon::CirclePlay)
+                .icon(Icon::Play)
                 .confirm(
                     "Start Broadcasting",
                     Some("Start broadcasting for the selected networks."),

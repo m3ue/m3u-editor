@@ -69,7 +69,7 @@ pub async fn custom_playlist_action(
         ("original", format!("Use Original Item {group}")),
     ];
     Ok(Action::post("add_to_custom_playlist", "Add to Custom Playlist", url)
-        .icon(Icon::CirclePlay)
+        .icon(Icon::Play)
         .confirm(
             "Add to Custom Playlist",
             Some(if bulk {

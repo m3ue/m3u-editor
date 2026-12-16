@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { ArrowDownWideNarrow, Calendar, ChevronLeft, ChevronRight, CirclePlay, Clock, ListOrdered, Pencil, Search, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Calendar, ChevronLeft, ChevronRight, Clock, ListOrdered, Pencil, Play, Search, X } from 'lucide-react';
 import { type FormEvent, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { openPlayer, playFrom } from '@/components/player/store';
@@ -577,7 +577,7 @@ export function EpgViewer({ viewer }: { viewer: Viewer }) {
                                                     title={__('Play Channel')}
                                                     onClick={() => playChannel(id, channel)}
                                                 >
-                                                    <CirclePlay />
+                                                    <Play />
                                                 </Button>
                                             )}
                                             {viewer.channel_url && channel.database_id && !isMobile && (

@@ -436,7 +436,7 @@ async fn edit_tabs(
                 ],
             )],
         )
-        .icon(Icon::CirclePlay),
+        .icon(Icon::Play),
         FormTab::new(
             "broadcast",
             "Broadcast Settings",

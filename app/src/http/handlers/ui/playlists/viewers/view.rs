@@ -78,9 +78,9 @@ pub struct ProgressQuery {
 const TABS: [(&str, &str, Icon); 5] = [
     ("live", "Live TV", Icon::Tv),
     ("vod", "VOD", Icon::Film),
-    ("episode", "Series", Icon::CirclePlay),
+    ("episode", "Series", Icon::Play),
     ("dvr_recording", "DVR", Icon::Database),
-    ("aiostreams", "AIOStreams", Icon::CirclePlay),
+    ("aiostreams", "AIOStreams", Icon::Play),
 ];
 
 /// `isUnlinked()`: a movie or episode added for a title the playlist doesn't have.

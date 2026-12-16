@@ -213,7 +213,7 @@ pub async fn index(
                 .icon(Icon::FileText)
                 .icon_only(),
             Action::post("run", "Run Now", "/channel-scrubbers/{key}/run")
-                .icon(Icon::CirclePlay)
+                .icon(Icon::Play)
                 .icon_only()
                 .confirm(
                     "Run Now",
@@ -240,7 +240,7 @@ pub async fn index(
         ],
         bulk_actions: vec![
             Action::post("run", "Run Now", "/channel-scrubbers/run")
-                .icon(Icon::CirclePlay)
+                .icon(Icon::Play)
                 .confirm(
                     "Run Now",
                     Some("Run the selected scrubbers now? This will not modify the \"Recurring\" setting."),

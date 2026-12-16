@@ -156,7 +156,7 @@ pub async fn index(
                 trigram,
             ),
             Action::post("run", "Run Now", "/epg-maps/{key}/run")
-                .icon(Icon::CirclePlay)
+                .icon(Icon::Play)
                 .icon_only()
                 .confirm(
                     "Run Now",
@@ -179,7 +179,7 @@ pub async fn index(
         ],
         bulk_actions: vec![
             Action::post("run", "Run Now", "/epg-maps/run")
-                .icon(Icon::CirclePlay)
+                .icon(Icon::Play)
                 .confirm(
                     "Run Now",
                     Some(

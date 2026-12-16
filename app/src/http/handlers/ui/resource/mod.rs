@@ -171,6 +171,8 @@ pub struct Column {
     /// An icon cell's icon and color for each of its values (Filament's `IconColumn` with
     /// `icon()` and `color()`).
     pub icons: BTreeMap<String, StateIcon>,
+    /// An image cell's height in pixels (Filament's `ImageColumn::height()`), else 40.
+    pub image_height: Option<u16>,
 }
 
 /// An icon cell's look for one value.
@@ -240,6 +242,7 @@ impl Column {
             url: None,
             options: Vec::new(),
             icons: BTreeMap::new(),
+            image_height: None,
         }
     }
 
@@ -294,6 +297,12 @@ impl Column {
         let mut column = Self::new(name, label, ColumnKind::TextInput);
         column.url = Some(url.into());
         column
+    }
+
+    /// An image cell's height in pixels (Filament's `ImageColumn::height()`).
+    pub fn image_height(mut self, pixels: u16) -> Self {
+        self.image_height = Some(pixels);
+        self
     }
 
     pub fn toggleable(mut self) -> Self {
@@ -726,7 +735,6 @@ pub enum Icon {
     CircleCheck,
     CircleHelp,
     CircleMinus,
-    CirclePlay,
     CircleStop,
     CircleX,
     ClipboardCopy,
@@ -764,6 +772,7 @@ pub enum Icon {
     MessageSquare,
     Minus,
     Pencil,
+    Play,
     Plus,
     QrCode,
     RefreshCw,
@@ -827,9 +836,7 @@ impl Action {
     /// (`/player/items/{kind}/{key}`), as the panel's Play actions dispatched
     /// `openFloatingStream`.
     pub fn play(name: &str, label: &str, url: impl Into<String>) -> Self {
-        let mut action = Self::new(name, label, url, Method::Get)
-            .icon(Icon::CirclePlay)
-            .icon_only();
+        let mut action = Self::new(name, label, url, Method::Get).icon(Icon::Play).icon_only();
         action.play = true;
         action
     }

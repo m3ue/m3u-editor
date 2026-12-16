@@ -423,7 +423,7 @@ pub(super) fn row_menu() -> Vec<Action> {
         Action::post("refresh_libraries", "Refresh Libraries", format!("{one}/refresh-libraries"))
             .icon(Icon::RefreshCw),
         Action::visit("view_playlist", "View Playlist", "/playlists/{key}").icon(Icon::Eye),
-        Action::visit("browse", "Browse Catalog", format!("{one}/browse")).icon(Icon::CirclePlay),
+        Action::visit("browse", "Browse Catalog", format!("{one}/browse")).icon(Icon::Play),
         Action::post("cleanup_duplicates", "Cleanup Duplicates", format!("{one}/cleanup-duplicates"))
             .icon(Icon::Trash2)
             .confirm(

@@ -4,10 +4,10 @@ import {
     Calendar,
     ChevronLeft,
     ChevronRight,
-    CirclePlay,
     Flag,
     Monitor,
     MonitorOff,
+    Play,
     RefreshCw,
     Scale,
     ShieldCheck,
@@ -388,7 +388,7 @@ function GameSheet({
                                                                 title={__('Play Channel')}
                                                                 onClick={() => playFrom(`/player/items/channel/${channel.id}`)}
                                                             >
-                                                                <CirclePlay />
+                                                                <Play />
                                                             </Button>
                                                         </div>
                                                     );

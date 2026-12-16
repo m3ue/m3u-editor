@@ -381,7 +381,7 @@ pub(super) async fn table(network: &NetworkRow, query: &TableQuery) -> laravel::
         );
         header_actions.push(
             Action::post("add_episodes", "Add Episodes", format!("{base}/episodes"))
-                .icon(Icon::CirclePlay)
+                .icon(Icon::Play)
                 .confirm("Add Episodes", None, "Submit")
                 .field(
                     Field::table_select(
