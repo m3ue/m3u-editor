@@ -32,6 +32,7 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
 - Run the integration tests: `cargo test --release --test <name>`. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`. Tests that reach Redis use its database 15 on the `.env.testing` server (`REDIS_SERVER_PORT`).
 - Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`
+- Format the UI: `npm run format` (Vite+'s `vp fmt`, configured in `vite.config.ts`; CI runs `npm run format:check`, and the pre-commit hook in `.vite-hooks/pre-commit`, installed by `npx vp hooks enable`, formats staged files)
 - Build: `cargo build --release`
 - Parity: `PARITY_MODE=check parity/parity.sh <suite>` checks a job's output against the recorded PHP goldens (`parity/README.md`).
 - Run what CI runs before pushing: `tools/ci.sh` (one directory up; `lint`, `security`, `ui`, `test`, `docker`).

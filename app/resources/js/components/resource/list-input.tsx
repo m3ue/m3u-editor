@@ -83,11 +83,7 @@ export function ListInput({
                         endDrag();
                     }}
                     onDragEnd={endDrag}
-                    className={cn(
-                        'rounded-md',
-                        dragging === index && 'opacity-50',
-                        over === index && dragging !== index && 'ring-2 ring-primary',
-                    )}
+                    className={cn('rounded-md', dragging === index && 'opacity-50', over === index && dragging !== index && 'ring-2 ring-primary')}
                 >
                     <InputGroup>
                         <InputGroupAddon align="inline-start">
@@ -115,12 +111,7 @@ export function ListInput({
                                     onRun={() => onAction(itemAction, item, index)}
                                 />
                             )}
-                            <InputGroupButton
-                                size="icon-xs"
-                                aria-label={__('Move up')}
-                                disabled={index === 0}
-                                onClick={() => move(index, index - 1)}
-                            >
+                            <InputGroupButton size="icon-xs" aria-label={__('Move up')} disabled={index === 0} onClick={() => move(index, index - 1)}>
                                 <ArrowUp />
                             </InputGroupButton>
                             <InputGroupButton
@@ -143,13 +134,7 @@ export function ListInput({
                 </div>
             ))}
             <div>
-                <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={full}
-                    onClick={() => onChange([...value, ''])}
-                >
+                <Button type="button" variant="outline" size="sm" disabled={full} onClick={() => onChange([...value, ''])}>
                     <Plus />
                     {__(addLabel)}
                 </Button>

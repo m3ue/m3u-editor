@@ -9,7 +9,7 @@
 # Jobs:
 #   lint      config/dev.php matches app/config/editor.json, cargo fmt --check, clippy
 #   security  npm audit and cargo audit (cargo install cargo-audit --locked)
-#   ui        the TypeScript check and the Vite build
+#   ui        the frontend format check (npm run format:check), the TypeScript check and the Vite build
 #   test      the Rust tests, against the PostgreSQL and Redis that app/.env.testing names
 #             (see docs/local-development.md). CI raises its test server's
 #             max_locks_per_transaction to 256; on a server that still has the default, set
@@ -71,6 +71,8 @@ security() {
 
 ui() {
     need npm "Install Node.js 24." ui || return
+    step "UI: format check"
+    (cd "${app_dir}" && npm run format:check) || fail "Some frontend files aren't formatted: run npm run format in app/." ui
     step "UI: type check"
     (cd "${app_dir}" && npm run types:check) || fail "The TypeScript check failed." ui
     step "UI: build"

@@ -114,76 +114,72 @@ export function SearchSelect({
 
     return (
         <div className="grid gap-2">
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-                <Button
-                    id={id}
-                    type="button"
-                    variant="outline"
-                    role="combobox"
-                    aria-expanded={open}
-                    className="h-auto min-h-9 w-full justify-between px-2 py-1.5 font-normal"
-                >
-                    <span className="flex flex-wrap gap-1">
-                        {value.length === 0 && (
-                            <span className="px-1 text-muted-foreground">{placeholder ?? __('Select an option')}</span>
-                        )}
-                        {value.map((item) => (
-                            <Badge key={item} variant="secondary" className="gap-1">
-                                {labelOf(item)}
-                                <span
-                                    role="button"
-                                    tabIndex={0}
-                                    aria-label={`${__('Remove')} ${labelOf(item)}`}
-                                    className="rounded-sm opacity-70 hover:opacity-100"
-                                    onPointerDown={(event) => event.preventDefault()}
-                                    onClick={(event) => {
-                                        event.stopPropagation();
-                                        onChange(value.filter((other) => other !== item));
-                                    }}
-                                    onKeyDown={(event) => {
-                                        if (event.key === 'Enter' || event.key === ' ') {
-                                            event.preventDefault();
+            <Popover open={open} onOpenChange={setOpen}>
+                <PopoverTrigger asChild>
+                    <Button
+                        id={id}
+                        type="button"
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={open}
+                        className="h-auto min-h-9 w-full justify-between px-2 py-1.5 font-normal"
+                    >
+                        <span className="flex flex-wrap gap-1">
+                            {value.length === 0 && <span className="px-1 text-muted-foreground">{placeholder ?? __('Select an option')}</span>}
+                            {value.map((item) => (
+                                <Badge key={item} variant="secondary" className="gap-1">
+                                    {labelOf(item)}
+                                    <span
+                                        role="button"
+                                        tabIndex={0}
+                                        aria-label={`${__('Remove')} ${labelOf(item)}`}
+                                        className="rounded-sm opacity-70 hover:opacity-100"
+                                        onPointerDown={(event) => event.preventDefault()}
+                                        onClick={(event) => {
                                             event.stopPropagation();
                                             onChange(value.filter((other) => other !== item));
-                                        }
-                                    }}
-                                >
-                                    <X className="size-3" />
-                                </span>
-                            </Badge>
-                        ))}
-                    </span>
-                    <ChevronsUpDown className="shrink-0 opacity-50" />
-                </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
-                <Command shouldFilter={false}>
-                    <CommandInput placeholder={__('Search')} value={term} onValueChange={setTerm} />
-                    <CommandList>
-                        {loading ? (
-                            <div className="flex justify-center py-4">
-                                <Spinner />
-                            </div>
-                        ) : (
-                            <CommandEmpty>
-                                {term.trim() === ''
-                                    ? __('Start typing to search.')
-                                    : __('No options match your search.')}
-                            </CommandEmpty>
-                        )}
-                        <CommandGroup>
-                            {results.map((choice) => (
-                                <CommandItem key={choice.value} value={choice.value} onSelect={() => toggle(choice)}>
-                                    <Check className={cn(value.includes(choice.value) ? 'opacity-100' : 'opacity-0')} />
-                                    {choice.label}
-                                </CommandItem>
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter' || event.key === ' ') {
+                                                event.preventDefault();
+                                                event.stopPropagation();
+                                                onChange(value.filter((other) => other !== item));
+                                            }
+                                        }}
+                                    >
+                                        <X className="size-3" />
+                                    </span>
+                                </Badge>
                             ))}
-                        </CommandGroup>
-                    </CommandList>
-                </Command>
-            </PopoverContent>
-        </Popover>
+                        </span>
+                        <ChevronsUpDown className="shrink-0 opacity-50" />
+                    </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
+                    <Command shouldFilter={false}>
+                        <CommandInput placeholder={__('Search')} value={term} onValueChange={setTerm} />
+                        <CommandList>
+                            {loading ? (
+                                <div className="flex justify-center py-4">
+                                    <Spinner />
+                                </div>
+                            ) : (
+                                <CommandEmpty>
+                                    {term.trim() === '' ? __('Start typing to search.') : __('No options match your search.')}
+                                </CommandEmpty>
+                            )}
+                            <CommandGroup>
+                                {results.map((choice) => (
+                                    <CommandItem key={choice.value} value={choice.value} onSelect={() => toggle(choice)}>
+                                        <Check className={cn(value.includes(choice.value) ? 'opacity-100' : 'opacity-0')} />
+                                        {choice.label}
+                                    </CommandItem>
+                                ))}
+                            </CommandGroup>
+                        </CommandList>
+                    </Command>
+                </PopoverContent>
+            </Popover>
             {reorderable && value.length > 1 && (
                 <ol className="grid gap-1 rounded-md border p-1 text-sm">
                     {value.map((item, index) => (

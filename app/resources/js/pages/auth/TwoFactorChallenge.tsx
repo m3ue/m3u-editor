@@ -14,11 +14,7 @@ export default function TwoFactorChallenge() {
     return (
         <AuthCard
             title={__('Two-factor authentication')}
-            description={
-                recovery
-                    ? __('Enter one of your emergency recovery codes.')
-                    : __('Enter the code from your authenticator app.')
-            }
+            description={recovery ? __('Enter one of your emergency recovery codes.') : __('Enter the code from your authenticator app.')}
         >
             <Head title={__('Two-factor authentication')} />
             <Form action="/two-factor-challenge" method="post" resetOnError onKeyDown={submitOnEnter}>
@@ -27,14 +23,7 @@ export default function TwoFactorChallenge() {
                         {recovery ? (
                             <Field data-invalid={!!errors.recovery_code}>
                                 <FieldLabel htmlFor="recovery_code">{__('Recovery code')}</FieldLabel>
-                                <Input
-                                    key="recovery_code"
-                                    id="recovery_code"
-                                    name="recovery_code"
-                                    autoComplete="one-time-code"
-                                    required
-                                    autoFocus
-                                />
+                                <Input key="recovery_code" id="recovery_code" name="recovery_code" autoComplete="one-time-code" required autoFocus />
                                 {errors.recovery_code && <FieldError>{errors.recovery_code}</FieldError>}
                             </Field>
                         ) : (

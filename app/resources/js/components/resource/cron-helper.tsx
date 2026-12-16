@@ -27,15 +27,7 @@ async function fetchSchedule(expression: string): Promise<Schedule> {
  * The cron helper (`CronHelperAction`): a "Helper" button that opens a panel to build an
  * expression from presets, read it in words, preview its next runs, and apply it to the field.
  */
-export function CronHelper({
-    value,
-    presets,
-    onApply,
-}: {
-    value: string;
-    presets: Choice[];
-    onApply: (expression: string) => void;
-}) {
+export function CronHelper({ value, presets, onApply }: { value: string; presets: Choice[]; onApply: (expression: string) => void }) {
     const [open, setOpen] = useState(false);
     const [expression, setExpression] = useState(value);
     const [description, setDescription] = useState('');
@@ -84,9 +76,7 @@ export function CronHelper({
                 <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
                     <SheetHeader>
                         <SheetTitle>{__('Cron Schedule Helper')}</SheetTitle>
-                        <SheetDescription>
-                            {__('Build and preview your cron schedule before applying it.')}
-                        </SheetDescription>
+                        <SheetDescription>{__('Build and preview your cron schedule before applying it.')}</SheetDescription>
                     </SheetHeader>
                     <FieldGroup className="px-4">
                         <Field>
@@ -108,9 +98,7 @@ export function CronHelper({
                                     setPreview(null);
                                 }}
                             />
-                            <FieldDescription>
-                                {description || __('Format: minute  hour  day  month  weekday')}
-                            </FieldDescription>
+                            <FieldDescription>{description || __('Format: minute  hour  day  month  weekday')}</FieldDescription>
                         </Field>
                         <Field>
                             <FieldLabel htmlFor="cron-helper-preset">{__('Common presets')}</FieldLabel>
@@ -142,9 +130,7 @@ export function CronHelper({
                         {preview && !preview.valid && (
                             <Alert variant="destructive">
                                 <AlertTitle>{__('Invalid Expression')}</AlertTitle>
-                                <AlertDescription>
-                                    {__('The cron expression is not valid. Please check the syntax and try again.')}
-                                </AlertDescription>
+                                <AlertDescription>{__('The cron expression is not valid. Please check the syntax and try again.')}</AlertDescription>
                             </Alert>
                         )}
                         {preview?.valid && (
@@ -161,9 +147,7 @@ export function CronHelper({
                                         <TableBody>
                                             {preview.runs.map((run, index) => (
                                                 <TableRow key={run}>
-                                                    <TableCell>
-                                                        {index === 0 ? __('Next run') : `#${index + 1}`}
-                                                    </TableCell>
+                                                    <TableCell>{index === 0 ? __('Next run') : `#${index + 1}`}</TableCell>
                                                     <TableCell>{run}</TableCell>
                                                 </TableRow>
                                             ))}

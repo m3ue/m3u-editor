@@ -1,0 +1,5 @@
+#!/bin/sh
+# Formats the staged frontend files (the staged block in vite.config.ts). Git runs hooks from the
+# repository root, and the app (its package.json and vite.config.ts) is in app/
+cd "$(git rev-parse --show-toplevel)/app" || exit 1
+vp staged

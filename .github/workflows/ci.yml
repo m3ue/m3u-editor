@@ -129,6 +129,9 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Format check
+        run: npm run format:check
+
       - name: Type check
         run: npm run types:check
 

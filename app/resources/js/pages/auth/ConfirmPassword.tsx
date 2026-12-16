@@ -16,14 +16,7 @@ export default function ConfirmPassword() {
                     <FieldGroup>
                         <Field data-invalid={!!errors.password}>
                             <FieldLabel htmlFor="password">{__('Password')}</FieldLabel>
-                            <Input
-                                id="password"
-                                name="password"
-                                type="password"
-                                autoComplete="current-password"
-                                required
-                                autoFocus
-                            />
+                            <Input id="password" name="password" type="password" autoComplete="current-password" required autoFocus />
                             {errors.password && <FieldError>{errors.password}</FieldError>}
                         </Field>
                         <Button type="submit" disabled={processing} className="w-full">

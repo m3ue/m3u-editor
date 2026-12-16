@@ -12,3 +12,4 @@ __pycache__/
 /public/hot
 # The test fixtures are made-up playlists (the editor ignores *.m3u)
 !/tests/Fixtures/**/*.m3u
+/.vite-hooks/_

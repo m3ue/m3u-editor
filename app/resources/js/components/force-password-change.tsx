@@ -26,9 +26,7 @@ export function ForcePasswordChange() {
                         <>
                             <DialogHeader>
                                 <DialogTitle>{__('Change your password')}</DialogTitle>
-                                <DialogDescription>
-                                    {__('You must choose a new password before continuing.')}
-                                </DialogDescription>
+                                <DialogDescription>{__('You must choose a new password before continuing.')}</DialogDescription>
                             </DialogHeader>
                             <PasswordFields errors={errors} />
                             <Button type="submit" disabled={processing}>

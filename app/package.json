@@ -4,7 +4,9 @@
     "scripts": {
         "dev": "vp dev",
         "build": "vp build",
-        "types:check": "tsc --noEmit"
+        "types:check": "tsc --noEmit",
+        "format": "vp fmt resources vite.config.ts",
+        "format:check": "vp fmt resources vite.config.ts --check"
     },
     "dependencies": {
         "@inertiajs/react": "^3.11.0",

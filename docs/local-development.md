@@ -25,6 +25,7 @@ From the editor's folder:
 cp .env.example .env            # set the DB_* and REDIS_* values, and APP_KEY (base64:$(openssl rand -base64 32))
 cd app
 npm install && npm run build    # the UI's assets (app/public/build)
+npx vp hooks enable             # the pre-commit hook, which formats the staged UI files
 cargo build --profile fastdev   # app/target/fastdev/m3ue-worker
 cd ..
 tools/dev-rust.sh migrate
@@ -89,7 +90,10 @@ cargo clippy --profile fastdev --all-targets -- -D warnings
 cargo test --profile fastdev --lib                 # unit tests (filter: --lib epg)
 cargo test --profile fastdev --test <name>         # one integration test file (tests/<name>.rs)
 npm run types:check                                # the UI's TypeScript
+npm run format                                     # format the UI (CI runs npm run format:check)
 ```
+
+The UI is formatted by Vite+'s formatter (`vp fmt`, Oxfmt, configured in `vite.config.ts`'s `fmt`), and the pre-commit hook (`app/.vite-hooks/pre-commit`, installed by `npx vp hooks enable`) formats the staged files with `vp staged`. `vp hooks enable` skips a clone whose `core.hooksPath` is already set: unset it first (`git config --unset core.hooksPath`) if nothing else uses it.
 
 The integration tests need a PostgreSQL user that can create databases, and Redis, both set in `app/.env.testing`:
 

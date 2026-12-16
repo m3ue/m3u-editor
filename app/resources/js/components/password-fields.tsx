@@ -13,13 +13,7 @@ export function PasswordFields({ errors }: { errors: Record<string, string | und
             </Field>
             <Field>
                 <FieldLabel htmlFor="password_confirmation">{__('Confirm new password')}</FieldLabel>
-                <Input
-                    id="password_confirmation"
-                    name="password_confirmation"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                />
+                <Input id="password_confirmation" name="password_confirmation" type="password" autoComplete="new-password" required />
             </Field>
         </FieldGroup>
     );

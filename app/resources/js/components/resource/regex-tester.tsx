@@ -72,9 +72,7 @@ export function RegexTesterPanel({
     const runTest = async () => {
         setLoading(true);
         try {
-            setTested(
-                await getJson<Tested>(testRoute.url({ query: { pattern, flags: tester.flags, replacement, samples } })),
-            );
+            setTested(await getJson<Tested>(testRoute.url({ query: { pattern, flags: tester.flags, replacement, samples } })));
         } finally {
             setLoading(false);
         }
@@ -105,9 +103,7 @@ export function RegexTesterPanel({
                     <SheetHeader>
                         <SheetTitle>{__('Regex Tester')}</SheetTitle>
                         <SheetDescription>
-                            {__(
-                                'Enter a pattern and sample values to preview matches and replacements before applying.',
-                            )}
+                            {__('Enter a pattern and sample values to preview matches and replacements before applying.')}
                         </SheetDescription>
                     </SheetHeader>
                     <FieldGroup className="px-4">
@@ -120,12 +116,9 @@ export function RegexTesterPanel({
                                 onChange={(event) => setPattern(event.target.value)}
                             />
                             <FieldDescription>
-                                {__(
-                                    'Do not include delimiters (e.g. write pattern, not /pattern/). Flags used: :flags.',
-                                    {
-                                        flags: tester.flags,
-                                    },
-                                )}
+                                {__('Do not include delimiters (e.g. write pattern, not /pattern/). Flags used: :flags.', {
+                                    flags: tester.flags,
+                                })}
                             </FieldDescription>
                         </Field>
                         <Field>
@@ -141,13 +134,7 @@ export function RegexTesterPanel({
                             <div className="flex items-center justify-between gap-2">
                                 <FieldLabel htmlFor="regex-tester-samples">{__('Sample data')}</FieldLabel>
                                 {samplesContext && (
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="xs"
-                                        className="h-auto px-1"
-                                        onClick={loadSamples}
-                                    >
+                                    <Button type="button" variant="ghost" size="xs" className="h-auto px-1" onClick={loadSamples}>
                                         <Download />
                                         {__('Load samples')}
                                     </Button>
@@ -195,17 +182,13 @@ export function RegexTesterPanel({
                                         <TableBody>
                                             {tested.results.map((row, index) => (
                                                 <TableRow key={index}>
-                                                    <TableCell className="font-mono text-xs whitespace-normal break-all">
-                                                        {row.input}
-                                                    </TableCell>
+                                                    <TableCell className="font-mono text-xs whitespace-normal break-all">{row.input}</TableCell>
                                                     <TableCell>
                                                         <Badge variant={row.matches ? 'default' : 'secondary'}>
                                                             {row.matches ? __('Match') : __('No match')}
                                                         </Badge>
                                                     </TableCell>
-                                                    <TableCell className="font-mono text-xs whitespace-normal break-all">
-                                                        {row.output}
-                                                    </TableCell>
+                                                    <TableCell className="font-mono text-xs whitespace-normal break-all">{row.output}</TableCell>
                                                 </TableRow>
                                             ))}
                                         </TableBody>

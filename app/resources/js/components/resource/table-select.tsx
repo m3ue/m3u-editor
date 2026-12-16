@@ -4,14 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
@@ -198,18 +191,10 @@ function TableSelectDialog({
         setPicked((current) => (current.includes(item) ? current.filter((value) => value !== item) : [...current, item]));
     const togglePage = () =>
         setPicked((current) =>
-            allOnPage
-                ? current.filter((item) => !pageValues.includes(item))
-                : [...current, ...pageValues.filter((item) => !current.includes(item))],
+            allOnPage ? current.filter((item) => !pageValues.includes(item)) : [...current, ...pageValues.filter((item) => !current.includes(item))],
         );
     const sortBy = (column: string) => {
-        setSort((current) =>
-            current?.column !== column
-                ? { column, descending: false }
-                : current.descending
-                  ? null
-                  : { column, descending: true },
-        );
+        setSort((current) => (current?.column !== column ? { column, descending: false } : current.descending ? null : { column, descending: true }));
         setPage(1);
     };
 
@@ -218,21 +203,14 @@ function TableSelectDialog({
             <DialogContent className="flex max-h-[90svh] flex-col gap-4 sm:max-w-3xl">
                 <DialogHeader>
                     <DialogTitle>{__(heading)}</DialogTitle>
-                    <DialogDescription>
-                        {__(':count selected', { count: picked.length.toLocaleString() })}
-                    </DialogDescription>
+                    <DialogDescription>{__(':count selected', { count: picked.length.toLocaleString() })}</DialogDescription>
                 </DialogHeader>
                 <div className="flex flex-wrap items-center gap-2">
                     <InputGroup className="min-w-48 flex-1">
                         <InputGroupAddon>
                             <Search />
                         </InputGroupAddon>
-                        <InputGroupInput
-                            value={search}
-                            placeholder={__('Search')}
-                            onChange={(event) => setSearch(event.target.value)}
-                            autoFocus
-                        />
+                        <InputGroupInput value={search} placeholder={__('Search')} onChange={(event) => setSearch(event.target.value)} autoFocus />
                         {loading && (
                             <InputGroupAddon align="inline-end">
                                 <Spinner />
@@ -272,13 +250,7 @@ function TableSelectDialog({
                                 {columns.map((column) => (
                                     <TableHead key={column.name}>
                                         {column.sortable ? (
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                className="-ml-2 h-8"
-                                                onClick={() => sortBy(column.name)}
-                                            >
+                                            <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8" onClick={() => sortBy(column.name)}>
                                                 {__(column.label)}
                                                 {sort?.column !== column.name ? (
                                                     <ArrowUpDown className="opacity-50" />
@@ -319,10 +291,7 @@ function TableSelectDialog({
                             ))}
                             {!loading && rows.length === 0 && (
                                 <TableRow className="hover:bg-transparent">
-                                    <TableCell
-                                        colSpan={columns.length + 1}
-                                        className="py-8 text-center text-muted-foreground"
-                                    >
+                                    <TableCell colSpan={columns.length + 1} className="py-8 text-center text-muted-foreground">
                                         {__('No results found')}
                                     </TableCell>
                                 </TableRow>
@@ -388,12 +357,7 @@ function TableSelectDialog({
                     </Button>
                     <Button
                         type="button"
-                        onClick={() =>
-                            onConfirm(
-                                picked,
-                                Object.fromEntries(picked.map((item) => [item, seen[item] ?? labelOf(item)])),
-                            )
-                        }
+                        onClick={() => onConfirm(picked, Object.fromEntries(picked.map((item) => [item, seen[item] ?? labelOf(item)])))}
                     >
                         {__('Confirm selection')}
                     </Button>

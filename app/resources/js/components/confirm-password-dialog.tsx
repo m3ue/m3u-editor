@@ -1,14 +1,7 @@
 import { type FormEvent, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
@@ -47,15 +40,7 @@ export function useConfirmedPassword() {
     return { confirming, dialog };
 }
 
-function ConfirmPasswordDialog({
-    open,
-    onCancel,
-    onConfirmed,
-}: {
-    open: boolean;
-    onCancel: () => void;
-    onConfirmed: () => void;
-}) {
+function ConfirmPasswordDialog({ open, onCancel, onConfirmed }: { open: boolean; onCancel: () => void; onConfirmed: () => void }) {
     const [password, setPassword] = useState('');
     const [error, setError] = useState<string | null>(null);
     const [processing, setProcessing] = useState(false);
