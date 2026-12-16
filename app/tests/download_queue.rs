@@ -145,6 +145,26 @@ async fn the_queue_merges_events_live_items_and_requests(app: Application) -> la
         .equals("groups.0.items.2.media_request_id", request);
     drop(http);
 
+    // A queue that can't be read says nothing about what left it: the server shows unreachable
+    // with what the webhooks recorded, and nothing is marked completed
+    let http = client::fake().with("*queue*", client::response().status(503));
+    let response = app
+        .get("/download-queue")
+        .acting_as(&bob)
+        .with_cookies_from(&response)
+        .await;
+    response
+        .assert_ok()
+        .assert_inertia()
+        .equals("groups.0.error", true)
+        .equals("groups.0.items.0.title", "Webhook Show");
+    let snapshots: u64 = db::table("arr_queue_events")
+        .filter(col("event_type").eq("CompletedSnapshot"))
+        .count()
+        .await?;
+    assert_eq!(snapshots, 0);
+    drop(http);
+
     // The orphan left the queue: it's recorded as completed
     let _http = client::fake().with("*queue*", queue(json!([])));
     let response = app

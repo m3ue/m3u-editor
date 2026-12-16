@@ -171,7 +171,7 @@ function Group({ group }: { group: QueueGroup }) {
                     )}
                 </div>
             </CardHeader>
-            {!group.error && (
+            {(!group.error || group.items.length > 0) && (
                 <CardContent className="px-4 pt-3">
                     {group.items.length > 0 ? (
                         <div className="divide-y">

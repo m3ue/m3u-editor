@@ -176,8 +176,14 @@ pub async fn load(
             .filter_map(|event| event.download_id.clone().filter(|id| !id.is_empty()))
             .collect();
 
-        // Live orphans that vanished since the last poll, kept as completed snapshots
-        for orphan in previous.get(&integration.id).into_iter().flatten() {
+        // Live orphans that vanished since the last poll, kept as completed snapshots. A queue
+        // that couldn't be read says nothing about what left it
+        for orphan in previous
+            .get(&integration.id)
+            .into_iter()
+            .flatten()
+            .filter(|_| !live_error)
+        {
             if live_by_download_id.contains_key(&orphan.download_id) || webhook_tracked.contains(&orphan.download_id) {
                 continue;
             }
@@ -294,6 +300,10 @@ pub async fn load(
                 can_dismiss: false,
             });
         }
+        // An unreadable queue keeps the last poll's orphans for the next one to compare
+        if live_error {
+            remembered = previous.get(&integration.id).cloned().unwrap_or_default();
+        }
         orphans.insert(integration.id, remembered);
 
         for request in pending
@@ -335,7 +345,7 @@ pub async fn load(
             name: integration.name.clone().unwrap_or_default(),
             r#type: integration.r#type.clone().unwrap_or_default(),
             items,
-            error: live_error && events.is_empty(),
+            error: live_error,
         });
     }
     Ok((groups, orphans))
