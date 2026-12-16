@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runs an M3U Editor command in the running container, with the settings the app's own
+# processes start with (start-container saves them as the container starts):
+#
+#   docker exec -it m3u-editor m3ue app:reset-password
+#   docker exec m3u-editor m3ue list
+env_file=/run/m3ue/env
+if [ ! -r "${env_file}" ]; then
+    echo "The container hasn't finished starting yet (no ${env_file}). Try again in a moment." >&2
+    exit 1
+fi
+. "${env_file}"
+exec /bin/sh /var/www/html/docker/app.sh "$@"

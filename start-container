@@ -440,6 +440,11 @@ if [ "${ENABLE_POSTGRES}" = "true" ]; then
   fi
 fi
 
+# The environment the app's processes start with, for `m3ue` (docker/m3ue) to run commands
+# in. Only root may read it, as it holds the generated secrets.
+mkdir -p /run/m3ue
+(umask 077 && export -p > /run/m3ue/env)
+
 # If passed custom commands, execute them, else run supervisord
 if [ $# -gt 0 ]; then
     if [ "$SUPERVISOR_USER" = "root" ]; then

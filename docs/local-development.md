@@ -137,6 +137,13 @@ To build with the monorepo's own m3u-proxy, build from the monorepo's root:
 docker build -f m3u-editor/Dockerfile --build-arg M3U_PROXY_LOCAL_DIR=m3u-proxy -t m3u-editor:local ..
 ```
 
+In a running container, `m3ue` runs the app's commands with the settings its own processes use (`docker/m3ue`, over the environment `start-container` saves to `/run/m3ue/env`). Running `m3ue-worker` directly misses that environment:
+
+```sh
+docker exec -it m3u-editor m3ue app:reset-password
+docker exec m3u-editor m3ue list
+```
+
 ## Not ported yet
 
 The app replaced a Laravel (PHP) app with a Filament panel. What it doesn't have yet:

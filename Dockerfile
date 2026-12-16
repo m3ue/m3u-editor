@@ -258,8 +258,9 @@ COPY --chown=${WWWUSER}:${WWWGROUP} ./docker/redis.conf /etc/redis/redis.tmpl
 COPY --chown=root:root ./docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY --chown=root:root ./docker/Caddyfile /etc/caddy/Caddyfile
 
-# Copy container startup script
+# Copy container startup script, and `m3ue`, which runs the app's commands in the container
 COPY --chmod=755 start-container /usr/local/bin/start-container
+COPY --chmod=755 docker/m3ue /usr/local/bin/m3ue
 
 # Copy m3u-proxy from builder stage
 COPY --from=proxy_builder --chown=${WWWUSER}:${WWWGROUP} /opt/m3u-proxy /opt/m3u-proxy
