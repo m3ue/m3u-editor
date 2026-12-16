@@ -1,7 +1,7 @@
 import { Link } from '@inertiajs/react';
 import { History } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -29,9 +29,35 @@ const syncConfig = {
     failed: { label: 'Failed', color: 'var(--destructive)' },
 } satisfies ChartConfig;
 
-const titlesConfig = {
-    minutes: { label: 'Watched', theme: { light: '#8b5cf6', dark: 'var(--chart-2)' } },
-} satisfies ChartConfig;
+/**
+ * The most watched titles, ranked: each title on its own line (cut short with an ellipsis, the whole
+ * of it on hover) above a bar of its share of the top title's minutes, so a long title or a short bar
+ * never squeezes the text. Light mode takes the stat cards' violet, dark mode the theme's gray.
+ */
+function TopTitles({ titles }: { titles: Charts['top_titles'] }) {
+    const most = Math.max(...titles.map((title) => title.minutes), 1);
+
+    return (
+        <ol className="grid gap-3">
+            {titles.map((title) => (
+                <li key={title.title} className="grid gap-1.5">
+                    <div className="flex items-baseline justify-between gap-3 text-sm">
+                        <span className="min-w-0 truncate" title={title.title}>
+                            {title.title}
+                        </span>
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{duration(title.minutes)}</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-muted">
+                        <div
+                            className="h-full rounded-full bg-[#8b5cf6] dark:bg-(--chart-2)"
+                            style={{ width: `${Math.max((title.minutes / most) * 100, 2)}%` }}
+                        />
+                    </div>
+                </li>
+            ))}
+        </ol>
+    );
+}
 
 /** A chart's series with their labels in the user's language. */
 function translated<T extends ChartConfig>(config: T): T {
@@ -178,32 +204,7 @@ export function DashboardCharts({ charts }: { charts: Charts }) {
                                     {__('Nothing watched through the proxy yet.')}
                                 </div>
                             ) : (
-                                <ChartContainer config={translated(titlesConfig)} className="aspect-auto h-48 w-full">
-                                    <BarChart data={charts.top_titles} layout="vertical" margin={{ left: 0, right: 48 }}>
-                                        <XAxis type="number" dataKey="minutes" hide />
-                                        <YAxis type="category" dataKey="title" hide />
-                                        <ChartTooltip
-                                            cursor={false}
-                                            content={
-                                                <ChartTooltipContent
-                                                    hideIndicator
-                                                    formatter={(value) => <span className="font-mono tabular-nums">{duration(Number(value))}</span>}
-                                                />
-                                            }
-                                        />
-                                        <Bar dataKey="minutes" fill="var(--color-minutes)" radius={4}>
-                                            <LabelList dataKey="title" position="insideLeft" offset={8} className="fill-background" fontSize={12} />
-                                            <LabelList
-                                                dataKey="minutes"
-                                                position="right"
-                                                offset={8}
-                                                className="fill-foreground"
-                                                fontSize={12}
-                                                formatter={(value: unknown) => duration(Number(value))}
-                                            />
-                                        </Bar>
-                                    </BarChart>
-                                </ChartContainer>
+                                <TopTitles titles={charts.top_titles} />
                             )}
                         </CardContent>
                     </Card>
