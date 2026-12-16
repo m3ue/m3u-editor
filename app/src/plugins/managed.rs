@@ -140,9 +140,6 @@ impl Host {
         };
         let playlist_id = int(args, "playlist_id").filter(|id| *id > 0);
         let custom_playlist_id = int(args, "custom_playlist_id").filter(|id| *id > 0);
-        if playlist_id.is_none() && custom_playlist_id.is_none() {
-            return Err("channels.create needs a [playlist_id] or [custom_playlist_id].".to_owned());
-        }
         if let Some(id) = playlist_id {
             self.owned_table_id("playlists", id).await?;
         }
@@ -465,6 +462,18 @@ impl Host {
             return Err("epg.deleteChannel needs the channel's [id].".to_owned());
         };
         self.owned_epg_channel(id).await?;
+        // Kept while a channel other than the plugin's own maps to it (`removeEpgChannel()`)
+        let user = self.user()?;
+        let mapped = db::table("channels")
+            .filter(col("epg_channel_id").eq(id))
+            .filter(db::expr(db::raw!("coalesce(channels.info->>'plugin', '')")).ne(self.plugin_id.as_str()))
+            .filter(col("user_id").eq(user))
+            .exists()
+            .await
+            .map_err(failed)?;
+        if mapped {
+            return Ok(json!({"deleted": false, "dry_run": self.dry_run}));
+        }
         if self.dry_run {
             return Ok(json!({"deleted": false, "dry_run": true}));
         }
