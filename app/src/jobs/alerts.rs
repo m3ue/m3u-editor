@@ -30,30 +30,43 @@ impl SendChatAlert {
 pub async fn send_chat(chat: &Chat, message: &str) -> laravel::Result<()> {
     match chat {
         Chat::Discord { webhook_url } => {
-            // `DiscordAlert::parseNewline()` turns a literal `\n` into a line break. The job
-            // doesn't check the answer (`Http::post()` without `throw()`).
+            // `DiscordAlert::parseNewline()` turns a literal `\n` into a line break
             let content = message.replace("\\n", "\n");
-            let _ = client::post(webhook_url)
+            let response = client::post(webhook_url)
                 .timeout(30.seconds())
                 .json(json!({"content": content, "tts": false}))
-                .await;
+                .await?;
+            delivered(&response)
         }
         Chat::Slack { webhook_url } => {
-            client::post(webhook_url)
+            let response = client::post(webhook_url)
                 .timeout(30.seconds())
                 .json(json!({"type": "mrkdwn", "text": message}))
                 .await?;
+            delivered(&response)
         }
         Chat::Telegram { bot_token, chat_id } => {
             // Plain text (no parse mode), so forwarded log content can't break Telegram's
             // Markdown entity parsing
-            client::post(format!("https://api.telegram.org/bot{bot_token}/sendMessage"))
+            let response = client::post(format!("https://api.telegram.org/bot{bot_token}/sendMessage"))
                 .timeout(30.seconds())
                 .form([("text", message), ("chat_id", chat_id.as_str())])
                 .await?;
+            delivered(&response)
         }
     }
-    Ok(())
+}
+
+/// An alert counts as sent only when the service accepted it (PHP never checked, so a test
+/// reported success on any answer, #1912).
+fn delivered(response: &client::Response) -> laravel::Result<()> {
+    if response.successful() {
+        return Ok(());
+    }
+    Err(laravel::Error::msg(format!(
+        "The alert was not accepted (HTTP {})",
+        response.status()
+    )))
 }
 
 /// `SendAlertEmail::handle()`: the alert mailed to `recipients`, while SMTP is set up.

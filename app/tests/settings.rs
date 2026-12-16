@@ -856,6 +856,10 @@ async fn admins_edit_the_copilot_settings(app: Application) -> laravel::Result<(
 async fn admins_edit_the_alert_settings(app: Application) -> laravel::Result<()> {
     let admin = user("admin@example.com", true).await?;
     let _http = laravel::http::client::fake()
+        .with(
+            "https://hooks.slack.example.test/services/down",
+            laravel::http::client::response().status(503),
+        )
         .with("https://hooks.slack.example.test/*", json!({}))
         .prevent_stray_requests();
 
@@ -901,6 +905,19 @@ async fn admins_edit_the_alert_settings(app: Application) -> laravel::Result<()>
         .await
         .assert_inertia()
         .flash("toast.message", "Test Alert Sent");
+    // A webhook that refuses the alert fails the test
+    let response = app
+        .post("/settings/alerts/test-slack")
+        .acting_as(&admin)
+        .from("/settings/alerts")
+        .json(json!({"slack_webhook_url": "https://hooks.slack.example.test/services/down"}))
+        .await;
+    app.get("/settings/alerts")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Failed to Send Alert");
     // No SMTP server set up (the default is a placeholder host)
     setting("smtp_host", json!(""), false).await?;
     let response = app
