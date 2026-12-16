@@ -9,7 +9,9 @@ use app::jobs::{
 };
 use app::media::aiostreams_candidates::stream_key;
 use app::support::php_cache::CacheLock;
-use laravel::db::{self, Values, col};
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use laravel::db::{self, AssertSqlSafe, Values, col};
 use laravel::http::client;
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -21,7 +23,20 @@ struct Fixture {
     integration_id: i64,
 }
 
+/// Where each test's channel and episode ids start: every test database numbers its rows from
+/// 1, and the resolve jobs' unique locks, named by those ids, are in the Redis the tests running
+/// beside each other share, so a lock one test holds would drop another's push.
+static FIRST_IDS: AtomicI64 = AtomicI64::new(0);
+
 async fn fixture() -> laravel::Result<Fixture> {
+    let first = 100_000 + FIRST_IDS.fetch_add(1, Ordering::Relaxed) * 1_000;
+    // Sequences have no query builder form
+    db::default_connection()?
+        .query(AssertSqlSafe(format!(
+            "SELECT setval('channels_id_seq', {first}), setval('episodes_id_seq', {first})"
+        )))
+        .unprepared()
+        .await?;
     let user_id: i64 = db::table("users")
         .insert_get_id(
             Values::new()
