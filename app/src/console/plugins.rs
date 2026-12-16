@@ -1,5 +1,6 @@
-//! The plugin commands: `plugins:sync-official`, which the container runs at boot, and
-//! `plugins:check-updates`, which the schedule runs every `PLUGIN_UPDATE_CHECK_FREQUENCY` hours.
+//! The plugin commands: `plugins:sync-official`, which the container runs at boot,
+//! `plugins:check-updates`, which the schedule runs every `PLUGIN_UPDATE_CHECK_FREQUENCY` hours,
+//! and `plugins:run-scheduled`, which it runs every minute.
 
 use laravel::console::{Console, command};
 
@@ -26,6 +27,16 @@ pub async fn check_updates(console: &mut Console) -> laravel::Result<()> {
     console.info(format!("{updates} plugin update(s) available."));
     for repository in failed {
         console.warn(format!("Couldn't check {repository} for updates."));
+    }
+    Ok(())
+}
+
+/// `plugins:run-scheduled`: queues the plugins' schedules that are due this minute.
+#[command("plugins:run-scheduled")]
+pub async fn run_scheduled(console: &mut Console) -> laravel::Result<()> {
+    let queued = manager::run_due_schedules().await?;
+    if queued > 0 {
+        console.info(format!("Queued {queued} scheduled plugin run(s)."));
     }
     Ok(())
 }

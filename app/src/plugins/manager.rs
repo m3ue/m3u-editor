@@ -728,6 +728,88 @@ pub async fn queue_run(
     Ok(id)
 }
 
+/// `plugins:run-scheduled` (every minute): queues each due schedule of every runnable plugin
+/// with the `scheduled` capability. A schedule is due when its toggle setting is on (or it has
+/// none) and its cron, the setting's or the manifest's, matches this minute. It's skipped while
+/// a run of its action is still pending or running, so a slow check never piles up. The run
+/// acts for the admin who trusted the plugin, whose records its settings pick from.
+pub async fn run_due_schedules() -> laravel::Result<usize> {
+    if !crate::config::editor().plugins_enabled() {
+        return Ok(0);
+    }
+    let timezone = crate::support::settings::GeneralSettings::load().await?.timezone();
+    let now = crate::support::app_time::instant();
+    let plugins = ExtensionPlugin::query()
+        .filter(ExtensionPlugin::enabled.eq(true))
+        .get()
+        .await?;
+    let mut queued = 0;
+    for plugin in plugins.iter().filter(|plugin| {
+        plugin.can_run()
+            && plugin.capability_names().iter().any(|name| name == "scheduled")
+            && plugin.permission_names().iter().any(|name| name == "scheduled_runs")
+    }) {
+        let Some(path) = plugin.path.as_deref() else {
+            continue;
+        };
+        let checked = manifest::check(Path::new(path));
+        if !checked.valid() {
+            continue;
+        }
+        let settings = settings_for(plugin);
+        for schedule in checked.list("schedules").as_array().into_iter().flatten() {
+            let Some(action) = schedule.get("action").and_then(Value::as_str) else {
+                continue;
+            };
+            let enabled = schedule
+                .get("enabled_setting")
+                .and_then(Value::as_str)
+                .is_none_or(|setting| settings.get(setting).is_some_and(truthy));
+            let cron = schedule
+                .get("cron_setting")
+                .and_then(Value::as_str)
+                .and_then(|setting| settings.get(setting))
+                .and_then(Value::as_str)
+                .filter(|cron| !cron.trim().is_empty())
+                .or_else(|| schedule.get("cron").and_then(Value::as_str));
+            if !enabled || !cron.is_some_and(|cron| crate::support::cron::is_due(cron, &timezone, now)) {
+                continue;
+            }
+            let busy = ExtensionPluginRun::query()
+                .filter(ExtensionPluginRun::extension_plugin_id.eq(plugin.id))
+                .filter(ExtensionPluginRun::action.eq(action))
+                .filter(ExtensionPluginRun::status.is_in(vec!["pending", "running"]))
+                .exists()
+                .await?;
+            if busy {
+                continue;
+            }
+            queue_run(
+                plugin,
+                Kind::Action(action.to_owned()),
+                json!({"source": "schedule"}),
+                "schedule",
+                false,
+                plugin.trusted_by_user_id,
+            )
+            .await?;
+            queued += 1;
+        }
+    }
+    Ok(queued)
+}
+
+/// A setting's value read as on: `true`, a nonzero number, or a string other than `""`,
+/// `"0"` and `"false"`.
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(text) => !matches!(text.trim(), "" | "0" | "false"),
+        _ => false,
+    }
+}
+
 /// `PluginHookDispatcher::dispatch()`: queues a run of every enabled plugin that subscribes to
 /// `hook`, for `user_id` (the owner the hook fired for). Hook runs are dry runs unless asked.
 pub async fn dispatch_hook(hook: &str, user_id: i64, payload: Value, options: &Value) -> laravel::Result<()> {

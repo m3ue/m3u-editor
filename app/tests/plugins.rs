@@ -529,3 +529,195 @@ async fn a_plugin_keeps_files_in_its_own_folder(_app: Application) -> laravel::R
     assert!(summary.unwrap_or_default().contains("filesystem_write"));
     Ok(())
 }
+
+/// A YouTubearr-like plugin: a guide of its own, the channels it made, and a scheduled refresh.
+const MANAGED_SCRIPT: &str = r#"
+export function runAction(action, payload, ctx) {
+    if (action === 'refresh') {
+        return ctx.success(`scheduled ${payload.source}`);
+    }
+    if (action === 'cleanup') {
+        const ids = ctx.channels.listOwned().map((channel) => channel.id);
+        ctx.channels.deleteOwned(ids);
+        ctx.epg.delete();
+        return ctx.success(`removed ${ids.length}`);
+    }
+    const epg = ctx.epg.ensure('YouTubearr');
+    const again = ctx.epg.ensure('YouTubearr');
+    const guide = ctx.epg.upsertChannel({ channel_id: 'yt.nasa', display_name: 'NASA Live' });
+    const channel = ctx.channels.create({
+        title: 'NASA Live',
+        url: 'https://www.youtube.com/watch?v=abcdefghijk',
+        playlist_id: Number(payload.playlist_id),
+        group: 'YouTube Live',
+        channel: 5,
+        epg_channel_id: guide.id,
+    });
+    ctx.channels.updateOwned(channel.id, { title: 'NASA TV', sort: 7 });
+    let foreign = 'refused';
+    try {
+        ctx.channels.updateOwned(Number(payload.other_id), { title: 'Taken' });
+        foreign = 'updated';
+    } catch (error) {
+        foreign = 'refused';
+    }
+    let lookup = 'refused';
+    try {
+        ctx.youtube.metadata('https://example.com/watch?v=abcdefghijk');
+        lookup = 'looked up';
+    } catch (error) {
+        lookup = String(error.message);
+    }
+    ctx.epg.writeXmltv('<?xml version="1.0"?><tv><channel id="yt.nasa"/></tv>', { channels: 1, programmes: 0 });
+    const owned = ctx.channels.listOwned();
+    return ctx.success(`${epg.created} ${again.created} ${owned.length} ${owned[0].title} ${foreign}`, { lookup });
+}
+
+export function runHook(hook, payload, ctx) {
+    return ctx.success('none');
+}
+"#;
+
+fn managed_manifest(id: &str) -> Value {
+    json!({
+        "id": id,
+        "name": "YouTubearr",
+        "version": "2.0.0",
+        "api_version": "2.0.0",
+        "description": "YouTube live channels.",
+        "entrypoint": "plugin.js",
+        "capabilities": ["scheduled"],
+        "permissions": ["db_read", "db_write", "yt_dlp", "scheduled_runs", "queue_jobs"],
+        "settings": [
+            {"id": "auto_refresh", "label": "Auto refresh", "type": "boolean", "default": false},
+            {"id": "refresh_cron", "label": "Refresh schedule", "type": "text", "default": "* * * * *"},
+        ],
+        "schedules": [
+            {"action": "refresh", "enabled_setting": "auto_refresh", "cron_setting": "refresh_cron"},
+        ],
+        "actions": [
+            {"id": "build", "label": "Build", "fields": [
+                {"id": "playlist_id", "label": "Playlist", "type": "number"},
+                {"id": "other_id", "label": "Other", "type": "number"},
+            ]},
+            {"id": "refresh", "label": "Refresh", "fields": []},
+            {"id": "cleanup", "label": "Clean up", "fields": []},
+        ],
+    })
+}
+
+#[laravel::test]
+async fn a_plugin_manages_its_own_channels_guide_and_schedule(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let other = channel(&admin, playlist, "ESPN", None, false).await?;
+
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("youtubearr");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        serde_json::to_string_pretty(&managed_manifest("youtubearr")).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("plugin.js"), MANAGED_SCRIPT).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    assert_eq!(plugin.validation_status, "valid", "{:?}", plugin.validation_errors);
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("build".to_owned()),
+        json!({"playlist_id": playlist, "other_id": other}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    // The guide made once, its channel renamed, and a channel it didn't make left alone
+    assert_eq!(summary.as_deref(), Some("true false 1 NASA TV refused"));
+    let result = app::models::ExtensionPluginRun::query()
+        .filter(app::models::ExtensionPluginRun::id.eq(id))
+        .first()
+        .await?
+        .and_then(|run| run.result)
+        .unwrap_or_default();
+    assert!(result.to_string().contains("https YouTube URLs"), "{result}");
+    let epg_status = db::table("epgs")
+        .filter(col("url").eq("https://youtubearr.local/epg"))
+        .value::<String>("status")
+        .await?;
+    assert_eq!(epg_status.as_deref(), Some("completed"));
+    let group = db::table("groups")
+        .filter(col("playlist_id").eq(playlist))
+        .value::<String>("name")
+        .await?;
+    assert_eq!(group.as_deref(), Some("YouTube Live"));
+
+    // The schedule waits for its setting
+    assert_eq!(manager::run_due_schedules().await?, 0);
+    let mut settings = serde_json::Map::new();
+    settings.insert("auto_refresh".to_owned(), json!(true));
+    settings.insert("refresh_cron".to_owned(), json!("* * * * *"));
+    manager::save_settings(&plugin, settings).await?;
+    assert_eq!(manager::run_due_schedules().await?, 1);
+    // A run still pending isn't queued twice
+    assert_eq!(manager::run_due_schedules().await?, 0);
+    let scheduled = latest_run().await?;
+    manager::execute(scheduled).await?;
+    let (status, summary, _) = run(scheduled).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("scheduled schedule"));
+
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("cleanup".to_owned()),
+        json!({}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("removed 1"));
+    assert!(
+        !db::table("epgs")
+            .filter(col("url").eq("https://youtubearr.local/epg"))
+            .exists()
+            .await?
+    );
+    assert!(db::table("channels").filter(col("id").eq(other)).exists().await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_schedule_must_name_a_declared_action(_app: Application) -> laravel::Result<()> {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("badschedule");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bad = managed_manifest("badschedule");
+    bad["schedules"] = json!([{"action": "missing", "cron": "not a cron"}]);
+    std::fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(&bad).unwrap()).unwrap();
+    std::fs::write(dir.join("plugin.js"), MANAGED_SCRIPT).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    assert_eq!(plugin.validation_status, "invalid");
+    let errors = plugin.validation_errors.clone().unwrap_or_default().to_string();
+    assert!(errors.contains("missing"), "{errors}");
+    Ok(())
+}

@@ -79,6 +79,13 @@ fn schedule(schedule: &mut Schedule) {
         .without_overlapping_for(30.minutes())
         .when(plugin_update_check_due);
 
+    // `plugins:run-scheduled`: the plugins' own schedules (each checks its cron every minute)
+    schedule
+        .command("plugins:run-scheduled")
+        .every_minute()
+        .without_overlapping_for(5.minutes())
+        .when(plugins_enabled);
+
     // `app:close-abandoned-stream-history`: end the watch history sessions the proxy never
     // reported closed (a single indexed query; nothing to do while tracking is off)
     schedule
@@ -369,6 +376,10 @@ async fn clean_up_cached_content_orphans() -> laravel::Result<()> {
 
 async fn sweep_arr_cache_failback() -> laravel::Result<()> {
     crate::media::arr_failback::sweep().await
+}
+
+async fn plugins_enabled() -> bool {
+    crate::config::editor().plugins_enabled()
 }
 
 /// `cron("0 */{$hours} * * *")`, while plugins and their update check are on.

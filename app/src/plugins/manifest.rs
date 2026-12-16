@@ -35,7 +35,7 @@ pub const CAPABILITIES: &[&str] = &[
 ];
 
 /// The capabilities this host doesn't run yet, refused so a plugin isn't trusted for them.
-const UNSUPPORTED_CAPABILITIES: &[&str] = &["scheduled", "api_endpoints"];
+const UNSUPPORTED_CAPABILITIES: &[&str] = &["api_endpoints"];
 
 /// `config('plugins.hooks')`, with what each fires after.
 pub const HOOKS: &[(&str, &str)] = &[
@@ -60,6 +60,7 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("hook_subscriptions", "Receive host lifecycle hook invocations"),
     ("scheduled_runs", "Run scheduled plugin actions"),
     ("api_endpoints", "Expose HTTP endpoints that any Xtream login can call"),
+    ("yt_dlp", "Look up YouTube videos and channels with yt-dlp"),
 ];
 
 /// The settings and action field types this host draws (`config('plugins.field_types')`,
@@ -82,6 +83,7 @@ pub const SELECTABLE_MODELS: &[(&str, &str)] = &[
     ("App\\Models\\MergedPlaylist", "merged_playlists"),
     ("App\\Models\\Epg", "epgs"),
     ("App\\Models\\Group", "groups"),
+    ("App\\Models\\StreamProfile", "stream_profiles"),
 ];
 
 /// The table a `model_select` field's model reads.
@@ -257,6 +259,10 @@ pub fn check(path: &Path) -> Checked {
         check_fields(&format!("actions.{index}.fields"), action.get("fields"), errors);
     }
     check_fields("settings", data.get("settings"), errors);
+    check_schedules(data, &capabilities, &action_ids, errors);
+    if capabilities.iter().any(|capability| capability == "scheduled") && !has("scheduled_runs") {
+        errors.push("Plugins with the [scheduled] capability must declare [scheduled_runs].".to_owned());
+    }
 
     match data.get("entrypoint").and_then(Value::as_str) {
         Some(entrypoint) if !entrypoint.ends_with(".js") && !entrypoint.ends_with(".mjs") => {
@@ -275,6 +281,61 @@ pub fn check(path: &Path) -> Checked {
         _ => {}
     }
     checked
+}
+
+/// The `schedules` a `scheduled` plugin declares (`ScheduledPluginInterface::scheduledActions()`,
+/// as data the host reads, so nothing runs to ask): each queues one of the plugin's actions
+/// when its `cron` (or the setting `cron_setting` names) is due, while the toggle
+/// `enabled_setting` names is on.
+fn check_schedules(data: &Value, capabilities: &[String], action_ids: &BTreeSet<String>, errors: &mut Vec<String>) {
+    let scheduled = capabilities.iter().any(|capability| capability == "scheduled");
+    let schedules = data
+        .get("schedules")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if scheduled && schedules.is_empty() {
+        errors.push("Plugins with the [scheduled] capability must list their [schedules].".to_owned());
+    }
+    if !scheduled && !schedules.is_empty() {
+        errors.push("Plugins listing [schedules] must declare the [scheduled] capability.".to_owned());
+    }
+    let settings = setting_ids(data.get("settings"));
+    for (index, schedule) in schedules.iter().enumerate() {
+        match schedule.get("action").and_then(Value::as_str) {
+            Some(action) if action_ids.contains(action) => {}
+            Some(action) => errors.push(format!("schedules.{index} names an unknown action [{action}]")),
+            None => errors.push(format!("schedules.{index} requires [action]")),
+        }
+        for key in ["enabled_setting", "cron_setting"] {
+            if let Some(setting) = schedule.get(key).and_then(Value::as_str)
+                && !settings.contains(setting)
+            {
+                errors.push(format!("schedules.{index}.{key} names an unknown setting [{setting}]"));
+            }
+        }
+        let cron = schedule.get("cron").and_then(Value::as_str);
+        if schedule.get("cron_setting").is_none() && cron.is_none() {
+            errors.push(format!("schedules.{index} requires [cron] or [cron_setting]"));
+        }
+        if let Some(cron) = cron
+            && cronexpr::parse_crontab(&format!("{} UTC", cron.trim())).is_err()
+        {
+            errors.push(format!("schedules.{index}.cron [{cron}] isn't a cron expression"));
+        }
+    }
+}
+
+/// Every settings field's id, sections' included.
+fn setting_ids(fields: Option<&Value>) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    for field in fields.and_then(Value::as_array).into_iter().flatten() {
+        if let Some(id) = field.get("id").and_then(Value::as_str) {
+            ids.insert(id.to_owned());
+        }
+        ids.extend(setting_ids(field.get("fields")));
+    }
+    ids
 }
 
 /// A relative path that doesn't climb out of its directory.

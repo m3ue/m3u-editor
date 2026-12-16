@@ -103,6 +103,25 @@
                 list: (filter = {}) => call('channels.list', filter),
                 update: (id, fields) => call('channels.update', { id, fields }),
                 updateMany: (rows) => call('channels.updateMany', { rows }),
+                /** The channels this plugin made (marked with its id in their info). */
+                listOwned: () => call('channels.listOwned', {}),
+                create: (fields) => call('channels.create', fields),
+                updateOwned: (id, fields) => call('channels.updateOwned', { id, fields }),
+                deleteOwned: (ids) => call('channels.deleteOwned', { ids }),
+            }),
+
+            /** The plugin's own EPG (one per user), its channels and its XMLTV file. */
+            epg: Object.freeze({
+                ensure: (name) => call('epg.ensure', { name }),
+                upsertChannel: (channel) => call('epg.upsertChannel', channel),
+                deleteChannel: (id) => call('epg.deleteChannel', { id }),
+                writeXmltv: (xml, counts = {}) => call('epg.writeXmltv', { xml: text(xml), ...counts }),
+                delete: () => call('epg.delete', {}),
+            }),
+
+            /** yt-dlp's metadata for a YouTube URL, or null when it couldn't say. */
+            youtube: Object.freeze({
+                metadata: (url, options = {}) => call('youtube.metadata', { ...options, url }),
             }),
         });
 

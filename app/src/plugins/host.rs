@@ -14,7 +14,7 @@ use crate::models::{Channel, ExtensionPluginRun, Playlist};
 const MAX_LIST: i64 = 5000;
 
 /// The largest file a plugin may write (`ctx.files.write`).
-const MAX_FILE_BYTES: usize = 20_000_000;
+pub(super) const MAX_FILE_BYTES: usize = 20_000_000;
 
 /// The channel columns a plugin reads.
 const READABLE: &[&str] = &[
@@ -86,7 +86,7 @@ pub struct Host {
     pub dry_run: bool,
 }
 
-type Answer = Result<Value, String>;
+pub(super) type Answer = Result<Value, String>;
 
 impl Host {
     fn require(&self, permission: &str) -> Result<(), String> {
@@ -97,7 +97,7 @@ impl Host {
         }
     }
 
-    fn user(&self) -> Result<i64, String> {
+    pub(super) fn user(&self) -> Result<i64, String> {
         self.user_id
             .ok_or_else(|| "This run has no user, so it can't read or change records.".to_owned())
     }
@@ -163,6 +163,46 @@ impl Host {
                 self.require("db_write")?;
                 let rows = args.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
                 self.update_channels(rows).await
+            }
+            "channels.listOwned" => {
+                self.require("db_read")?;
+                self.list_owned_channels().await
+            }
+            "channels.create" => {
+                self.require("db_write")?;
+                self.create_channel(&args).await
+            }
+            "channels.updateOwned" => {
+                self.require("db_write")?;
+                self.update_owned_channel(&args).await
+            }
+            "channels.deleteOwned" => {
+                self.require("db_write")?;
+                self.delete_owned_channels(&args).await
+            }
+            "epg.ensure" => {
+                self.require("db_write")?;
+                self.ensure_epg(&args).await
+            }
+            "epg.upsertChannel" => {
+                self.require("db_write")?;
+                self.upsert_epg_channel(&args).await
+            }
+            "epg.deleteChannel" => {
+                self.require("db_write")?;
+                self.delete_epg_channel(&args).await
+            }
+            "epg.writeXmltv" => {
+                self.require("db_write")?;
+                self.write_xmltv(&args).await
+            }
+            "epg.delete" => {
+                self.require("db_write")?;
+                self.delete_epg().await
+            }
+            "youtube.metadata" => {
+                self.require("yt_dlp")?;
+                self.youtube_metadata(&args).await
             }
             "files.read" => {
                 self.require("filesystem_read")?;
