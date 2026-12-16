@@ -1,3 +1,4 @@
+mod accounts;
 mod boot;
 mod dvr_nfos;
 mod epg_cache;

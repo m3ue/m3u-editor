@@ -1,0 +1,71 @@
+//! Getting a user back into their account from the container: `app:reset-password` and
+//! `app:disable-mfa`.
+
+use laravel::db::{self, Values, col};
+use laravel::testing::prelude::*;
+
+async fn user(email: &str) -> laravel::Result<i64> {
+    let password = laravel::hash::make("old-password").await?;
+    db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", password.as_str())
+                .set("must_change_password", true)
+                .set("two_factor_secret", "encrypted-secret")
+                .set("two_factor_recovery_codes", "encrypted-codes")
+                .set("two_factor_confirmed_at", laravel::now()),
+            "id",
+        )
+        .await
+}
+
+async fn password_hash(id: i64) -> laravel::Result<String> {
+    db::table("users")
+        .filter(col("id").eq(id))
+        .value("password")
+        .await?
+        .or_abort(404)
+}
+
+#[laravel::test]
+async fn resets_the_picked_users_password(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+
+    app.command("app:reset-password")
+        .expects_choice("Select a user to reset the password for:", bob)
+        .expects_password("Enter the new password", "new-password")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Password reset for \"bob@example.com\"");
+
+    assert!(laravel::hash::check("new-password", password_hash(bob).await?).await);
+    assert!(laravel::hash::check("old-password", password_hash(alice).await?).await);
+    app.assert_database_has("users", json!({ "id": bob, "must_change_password": false }))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn disables_the_only_users_two_factor_authentication(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+
+    app.command("app:disable-mfa")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Two-factor authentication disabled for \"alice@example.com\"");
+
+    app.assert_database_has(
+        "users",
+        json!({
+            "id": alice,
+            "two_factor_secret": null,
+            "two_factor_recovery_codes": null,
+            "two_factor_confirmed_at": null,
+        }),
+    )
+    .await;
+    Ok(())
+}
