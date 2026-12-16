@@ -105,7 +105,7 @@ function sampleStats(): array
 // ── ProbeStreamsChunk: recording outcomes ──────────────────────────────────
 
 it('records a failed probe so the probe failed filter and incremental runs can see it', function () {
-    $channel = probeVod($this->playlist, ['url' => 'http://provider.test/movie-fail.mkv']);
+    $channel = probeVod($this->playlist, ['url' => 'http://8.8.8.8/movie-fail.mkv']);
 
     (new ProbeStreamsChunk(channelIds: [$channel->id]))->handle();
 
@@ -115,7 +115,7 @@ it('records a failed probe so the probe failed filter and incremental runs can s
 });
 
 it('stores stream stats on a successful probe', function () {
-    $channel = probeVod($this->playlist, ['url' => 'http://provider.test/movie-ok.mkv']);
+    $channel = probeVod($this->playlist, ['url' => 'http://8.8.8.8/movie-ok.mkv']);
 
     (new ProbeStreamsChunk(channelIds: [$channel->id]))->handle();
 
@@ -127,7 +127,7 @@ it('stores stream stats on a successful probe', function () {
 it('keeps last known good stats when a re-probe fails', function () {
     $probedAt = now()->subDays(3)->startOfSecond();
     $channel = probeVod($this->playlist, [
-        'url' => 'http://provider.test/movie-fail.mkv',
+        'url' => 'http://8.8.8.8/movie-fail.mkv',
         'stream_stats' => sampleStats(),
         'stream_stats_probed_at' => $probedAt,
     ]);
@@ -144,13 +144,13 @@ it('replaces inferred episode stats with its own measurement or failure', functi
     $season = probeSeason($this->playlist, $series, 1);
     $source = probeEpisode($this->playlist, $series, $season, 1, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()]);
     $ok = probeEpisode($this->playlist, $series, $season, 2, [
-        'url' => 'http://provider.test/s01e02-ok.mkv',
+        'url' => 'http://8.8.8.8/s01e02-ok.mkv',
         'stream_stats' => sampleStats(),
         'stream_stats_probed_at' => now(),
         'stream_stats_inferred_from_id' => $source->id,
     ]);
     $failing = probeEpisode($this->playlist, $series, $season, 3, [
-        'url' => 'http://provider.test/s01e03-fail.mkv',
+        'url' => 'http://8.8.8.8/s01e03-fail.mkv',
         'stream_stats' => sampleStats(),
         'stream_stats_probed_at' => now(),
         'stream_stats_inferred_from_id' => $source->id,
@@ -170,7 +170,7 @@ it('replaces inferred episode stats with its own measurement or failure', functi
 it('shares a sampled episode measurement with its siblings without overwriting real measurements', function () {
     $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id]);
     $season = probeSeason($this->playlist, $series, 1);
-    $sample = probeEpisode($this->playlist, $series, $season, 1, ['url' => 'http://provider.test/s01e01-ok.mkv']);
+    $sample = probeEpisode($this->playlist, $series, $season, 1, ['url' => 'http://8.8.8.8/s01e01-ok.mkv']);
     $unprobed = probeEpisode($this->playlist, $series, $season, 2);
     $measured = probeEpisode($this->playlist, $series, $season, 3, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()]);
 
@@ -191,7 +191,7 @@ it('shares a sampled episode measurement with its siblings without overwriting r
 
 it('stops a run once the failure threshold trips, leaving the rest unprobed', function () {
     $channels = collect(range(1, ProbeCircuitBreaker::MIN_SAMPLE + 5))
-        ->map(fn () => probeVod($this->playlist, ['url' => 'http://provider.test/movie-fail.mkv']));
+        ->map(fn () => probeVod($this->playlist, ['url' => 'http://8.8.8.8/movie-fail.mkv']));
 
     (new ProbeStreamsChunk(
         channelIds: $channels->pluck('id')->all(),
@@ -207,7 +207,7 @@ it('stops a run once the failure threshold trips, leaving the rest unprobed', fu
 it('does not count retries of known failures toward the breaker', function () {
     $channels = collect(range(1, ProbeCircuitBreaker::MIN_SAMPLE + 5))
         ->map(fn () => probeVod($this->playlist, [
-            'url' => 'http://provider.test/movie-fail.mkv',
+            'url' => 'http://8.8.8.8/movie-fail.mkv',
             'stream_stats_probed_at' => now()->subDays(30),
         ]));
 
@@ -513,7 +513,7 @@ it('does not let a measured special stand in for a whole series', function () {
 
 it('skips a chunk entirely once its run breaker has tripped', function () {
     Cache::put('probe-run:tripped-run:tripped', true);
-    $channel = probeVod($this->playlist, ['url' => 'http://provider.test/movie-ok.mkv']);
+    $channel = probeVod($this->playlist, ['url' => 'http://8.8.8.8/movie-ok.mkv']);
 
     (new ProbeStreamsChunk(
         channelIds: [$channel->id],
