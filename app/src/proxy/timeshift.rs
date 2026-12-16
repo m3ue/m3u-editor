@@ -54,8 +54,9 @@ pub fn timeshift_url(
                 SECONDS.replacen(&cleaned, 1, "").into_owned()
             }
         };
-        // `Carbon::createFromFormat('Y-m-d:H-i', ...)`: the seconds it doesn't parse are now's
-        let start = parse_stamp(&stamp, app_timezone, now)?;
+        // The start is on the minute. PHP's `Carbon::createFromFormat('Y-m-d:H-i', ...)` took
+        // now's seconds, so the same request sent a different start each time (#1911)
+        let start = parse_stamp(&stamp, app_timezone)?;
         let start_epoch = start.as_second();
         let provider_stamp = start
             .to_zoned_datetime(provider_tz.clone())
@@ -100,19 +101,18 @@ pub fn timeshift_url(
     )
 }
 
-fn parse_stamp(stamp: &str, timezone: &TimeZone, now: Timestamp) -> Option<Timestamp> {
+fn parse_stamp(stamp: &str, timezone: &TimeZone) -> Option<Timestamp> {
     static STAMP: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(\d{4})-(\d{1,2})-(\d{1,2}):(\d{1,2})-(\d{1,2})$").unwrap());
     let m = STAMP.captures(stamp)?;
     let part = |index: usize| m[index].parse::<i32>().ok();
-    let seconds = now.to_zoned_datetime(timezone.clone()).second();
     let local = DateTime::new(
         i16::try_from(part(1)?).ok()?,
         i8::try_from(part(2)?).ok()?,
         i8::try_from(part(3)?).ok()?,
         i8::try_from(part(4)?).ok()?,
         i8::try_from(part(5)?).ok()?,
-        seconds,
+        0,
         0,
     )
     .ok()?;
@@ -311,5 +311,11 @@ mod tests {
             xtream_timeshift_url("http://h/live/u/p/9.ts", 30, "2025-12-01:12-00").as_deref(),
             Some("http://h/timeshift/u/p/30/2025-12-01:12-00/9.ts")
         );
+    }
+
+    #[test]
+    fn a_timeshift_stamp_starts_on_its_minute() {
+        let start = parse_stamp("2025-09-13:09-12", &TimeZone::UTC).map(|start| start.as_second());
+        assert_eq!(start, Some(1_757_754_720));
     }
 }
