@@ -562,8 +562,8 @@
             "hash": "tree-v2:680d30446f1fdca218bb1250727533bff5e6e0124249b581e3ba54e37bf5fe72"
         },
         "symfony/error-handler": {
-            "version": "v8.1.10",
-            "hash": "tree-v2:914d501e6067d5e4f7499d5ebbb6f99de1fa7391f2e9fef6214cda595edfd976"
+            "version": "v8.1.15",
+            "hash": "tree-v2:1bdc2ec0247597fb51fadf58c6b9621071a69e5d999696100706c315a827d360"
         },
         "symfony/event-dispatcher": {
             "version": "v8.1.5",
@@ -578,24 +578,24 @@
             "hash": "tree-v2:2e397f0139c07726cb4019ea6ce6c26cc7fb9b5232635e7e65e0ca4270be232a"
         },
         "symfony/html-sanitizer": {
-            "version": "v8.1.12",
-            "hash": "tree-v2:0109e4c8daeff4e0b73ceaec0babe8927d3aab8f1a6b0d2a55765cd64007fd45"
+            "version": "v8.1.15",
+            "hash": "tree-v2:b249351cb3694e3d6fab21ea5297295787601f06dd4c5fc8ea2129f8bbe86b98"
         },
         "symfony/http-foundation": {
-            "version": "v8.1.12",
-            "hash": "tree-v2:0c68701b993e39ca2a3c77a9e761ea296e125e77a92e81c1715c7091b79df637"
+            "version": "v8.1.15",
+            "hash": "tree-v2:46e4ebf541581beaea65ff9b4c39b82d4d369553a0a50a7629cfc9989ea8bde0"
         },
         "symfony/http-kernel": {
-            "version": "v8.1.12",
-            "hash": "tree-v2:703764d24ce6af8c63b2d176a5ce1079741b0122a8f339a08a16c1d11ee55b5d"
+            "version": "v8.1.15",
+            "hash": "tree-v2:a851cdaf5fb3f5b8704732c4727ba38457f09609f382f23325a040a39ba955e8"
         },
         "symfony/mailer": {
-            "version": "v8.1.12",
-            "hash": "tree-v2:276dee2e9e2465237814ef89ccb140462181725ddb35c06f5876942ff94a1dd4"
+            "version": "v8.1.15",
+            "hash": "tree-v2:bdcdb1c0e5841a427400761cca9ca75ab44b7d529167eef9a419b3472fac7466"
         },
         "symfony/mime": {
-            "version": "v8.1.10",
-            "hash": "tree-v2:f334f867543b396c4c81a227ac4d55634c75345d7b93eeb51971e13888a7f32d"
+            "version": "v8.1.15",
+            "hash": "tree-v2:ee68d91128c0e110670b6954567efb949c9c8cba5f81e4761186e5ec25be3328"
         },
         "symfony/polyfill-ctype": {
             "version": "v1.37.0",
@@ -654,8 +654,8 @@
             "hash": "tree-v2:cddfd9154ad642312b83da86af1e1fea3a6b0319445321212c0d02ae1c3e3b78"
         },
         "symfony/routing": {
-            "version": "v8.1.12",
-            "hash": "tree-v2:8fbdb3a403f026978046ab169bf91dac914e6f62b976d3cdb5f533627e93b4c9"
+            "version": "v8.1.15",
+            "hash": "tree-v2:386260871b18f28a935ef32cc27ed8d6b2fc55b1b1af2513b7525dc4393a1a86"
         },
         "symfony/service-contracts": {
             "version": "v3.8.1",
@@ -690,8 +690,8 @@
             "hash": "tree-v2:a43d80c97900d51673a1a2e3753e6f6e96845cd489b3c4189f3f182835e45b05"
         },
         "vlucas/phpdotenv": {
-            "version": "v5.8.0",
-            "hash": "tree-v2:f9f6094c78824174f8b7a8a3ae944646c0d2faa064d3ace3bc7c67b7df4c9be1"
+            "version": "v5.8.1",
+            "hash": "tree-v2:a1a6567366974ce4f5656c99da3cf7abe9069224f4068ee1f186b50b0f6d4989"
         },
         "voku/portable-ascii": {
             "version": "2.1.1",
@@ -702,8 +702,8 @@
             "hash": "tree-v2:aa65b3a45cf470bce1718a3889f777a6bb027853be88dda50282b10cf63ca6e2"
         },
         "wnx/laravel-backup-restore": {
-            "version": "v2.1.0",
-            "hash": "tree-v2:207567a28b423793b810ce8a488f01a79e024c2bb1caa94f88029dbde67b83c4"
+            "version": "v2.1.1",
+            "hash": "tree-v2:624a760b151020d31878c31a9d9a6dbe13f39c89446af8396a06d4798e54afc1"
         }
     },
     "require-dev": {

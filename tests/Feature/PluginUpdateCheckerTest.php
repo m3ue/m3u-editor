@@ -9,6 +9,10 @@ use Illuminate\Support\Str;
 beforeEach(function () {
     config()->set('plugins.update_check.enabled', true);
     config()->set('plugins.update_check.github_token', null);
+
+    // Unfaked GitHub calls (e.g. the release plugin.json lookup) must never hit the network.
+    Http::preventStrayRequests();
+    Http::allowStrayRequests(['https://example.com/*']);
 });
 
 /**
@@ -464,4 +468,85 @@ it('keeps owner/repo format unchanged in manifest', function () {
     ], '/tmp/test-passthrough');
 
     expect($manifest->repository)->toBe('owner/repo');
+});
+
+it('ignores a release whose plugin.json targets a newer plugin API', function () {
+    config()->set('plugins.api_version', '1.0.0');
+
+    $plugin = createPluginForUpdateTests('Newer Api Release', [
+        'version' => '1.0.0',
+        'repository' => 'test-owner/newer-api',
+        'latest_version' => '2.0.0',
+        'latest_release_url' => 'https://example.com/stale.zip',
+    ]);
+
+    Http::fake([
+        'api.github.com/repos/test-owner/newer-api/releases/latest' => Http::response(
+            fakeGitHubRelease('v2.0.0', [
+                ['name' => 'plugin.zip', 'browser_download_url' => 'https://example.com/plugin.zip'],
+            ]),
+            200,
+        ),
+        'api.github.com/repos/test-owner/newer-api/contents/plugin.json?ref=v2.0.0' => Http::response(
+            json_encode(['id' => 'newer-api', 'api_version' => '2.0.0']),
+            200,
+        ),
+    ]);
+
+    $result = app(PluginUpdateChecker::class)->check($plugin);
+
+    expect($result['update_available'])->toBeFalse();
+    expect($result['latest'])->toBeNull();
+    expect($result['error'])->toBeNull();
+
+    $plugin->refresh();
+    expect($plugin->latest_version)->toBeNull();
+    expect($plugin->latest_release_url)->toBeNull();
+    expect($plugin->hasUpdateAvailable())->toBeFalse();
+    expect($plugin->last_update_check_at)->not->toBeNull();
+});
+
+it('offers a release whose plugin.json matches the host plugin API', function () {
+    config()->set('plugins.api_version', '1.0.0');
+
+    $plugin = createPluginForUpdateTests('Matching Api Release', [
+        'version' => '1.0.0',
+        'repository' => 'test-owner/matching-api',
+    ]);
+
+    Http::fake([
+        'api.github.com/repos/test-owner/matching-api/releases/latest' => Http::response(
+            fakeGitHubRelease('v1.1.0'),
+            200,
+        ),
+        'api.github.com/repos/test-owner/matching-api/contents/plugin.json?ref=v1.1.0' => Http::response(
+            json_encode(['id' => 'matching-api', 'api_version' => '1.0.0']),
+            200,
+        ),
+    ]);
+
+    $result = app(PluginUpdateChecker::class)->check($plugin);
+
+    expect($result['update_available'])->toBeTrue();
+    expect($result['latest'])->toBe('1.1.0');
+});
+
+it('still offers a release when its plugin.json cannot be read', function () {
+    $plugin = createPluginForUpdateTests('Unreadable Manifest', [
+        'version' => '1.0.0',
+        'repository' => 'test-owner/unreadable-manifest',
+    ]);
+
+    Http::fake([
+        'api.github.com/repos/test-owner/unreadable-manifest/releases/latest' => Http::response(
+            fakeGitHubRelease('v1.1.0'),
+            200,
+        ),
+        'api.github.com/repos/test-owner/unreadable-manifest/contents/*' => Http::response(['message' => 'Not Found'], 404),
+    ]);
+
+    $result = app(PluginUpdateChecker::class)->check($plugin);
+
+    expect($result['update_available'])->toBeTrue();
+    expect($result['latest'])->toBe('1.1.0');
 });

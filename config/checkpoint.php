@@ -97,6 +97,9 @@ return [
             'symfony/http-foundation',
             'symfony/http-kernel',
             'symfony/mime',
+            // v8.1.15 was the security patch for CVE-2026-149630 ("{exception}" in
+            // exception messages logging the whole exception); diff reviewed in Vet
+            'symfony/error-handler',
             // v8.1.11 was the security patch for CVE-2026-118517, CVE-2026-118516
             // and GHSA-hwfg-qwvh-2wfx (sanitizer host bypass, route host matching, YAML DoS)
             'symfony/html-sanitizer',
@@ -128,6 +131,9 @@ return [
             // laravel/framework requires league/commonmark
             'league/commonmark',
             // ── Application-specific packages ────────────────────────────────
+            // v2.1.1 was the security patch for GHSA-7x3j-cp2v-qfch (PsqlMetaCommandScanner
+            // bypass letting a crafted PostgreSQL dump run OS commands); diff reviewed in Vet
+            'wnx/laravel-backup-restore',
             'dedoc/scramble',
             'stechstudio/filament-impersonate',
             // dev-master dep — always "fresh", false-positive by design
