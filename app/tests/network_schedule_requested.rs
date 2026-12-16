@@ -9,10 +9,12 @@ use laravel::testing::prelude::*;
 use serde_json::Value;
 
 async fn network(broadcasting: bool) -> laravel::Result<Network> {
-    network_with(broadcasting, "sequential").await
+    network_with(broadcasting, "sequential", None).await
 }
 
-async fn network_with(broadcasting: bool, schedule_type: &str) -> laravel::Result<Network> {
+/// A network, with an id of its own when given: the job locks `network-schedule:{id}` in the
+/// shared Redis, and every test database numbers its networks from 1.
+async fn network_with(broadcasting: bool, schedule_type: &str, id: Option<i64>) -> laravel::Result<Network> {
     let user_id: i64 = db::table("users")
         .insert_get_id(
             Values::new()
@@ -27,6 +29,9 @@ async fn network_with(broadcasting: bool, schedule_type: &str) -> laravel::Resul
         .set("uuid", laravel::str::uuid())
         .set("user_id", user_id)
         .set("schedule_type", schedule_type);
+    if let Some(id) = id {
+        values = values.set("id", id);
+    }
     if broadcasting {
         values = values
             .set(
@@ -97,7 +102,7 @@ async fn notifications(user_id: i64) -> laravel::Result<Vec<(String, String)>> {
 async fn notifies_the_owner_and_restarts_the_broadcast_once_generated(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<ControlNetworkBroadcast>();
     // A manual schedule generates nothing, deterministically
-    let network = network_with(true, "manual").await?;
+    let network = network_with(true, "manual", Some(7101)).await?;
 
     GenerateNetworkSchedule::requested(&network, true)
         .dispatch_sync()
@@ -117,7 +122,7 @@ async fn notifies_the_owner_and_restarts_the_broadcast_once_generated(_app: Appl
 #[laravel::test]
 async fn a_quiet_regeneration_notifies_nobody(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<ControlNetworkBroadcast>();
-    let network = network_with(true, "manual").await?;
+    let network = network_with(true, "manual", Some(7102)).await?;
 
     GenerateNetworkSchedule::requested_quietly(network.id)
         .dispatch_sync()
