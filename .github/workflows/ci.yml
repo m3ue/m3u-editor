@@ -145,9 +145,11 @@ jobs:
     defaults:
       run:
         working-directory: app
+    # The official images from Amazon ECR Public's mirror: Docker Hub rate-limits the anonymous
+    # pulls GitHub's shared runners make, which failed the job before a test ran
     services:
       postgres:
-        image: postgres:17-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: root
@@ -160,7 +162,7 @@ jobs:
         ports:
           - 5433:5432
       redis:
-        image: redis:alpine
+        image: public.ecr.aws/docker/library/redis:alpine
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
