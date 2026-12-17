@@ -22,7 +22,8 @@ pub struct SyncPlexDvr {
 #[job(name = "media-server.plex-dvr-sync", tries = 3, timeout = 125.minutes(), unique_for = 2.minutes())]
 impl SyncPlexDvr {
     fn unique_id(&self) -> String {
-        self.integration_id.map_or_else(|| "all".to_owned(), |id| id.to_string())
+        self.integration_id
+            .map_or_else(|| "all".to_owned(), |id| id.to_string())
     }
 
     async fn handle(self) -> laravel::Result<()> {
