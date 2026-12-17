@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 
 use laravel::db::{self, Builder, Condition, Selection, Values, col};
-use laravel::model::update;
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
@@ -666,22 +665,35 @@ async fn update_series_rule(context: &Context, playlist: &Playlist, setting_ids:
     rule.series_mode = saving.series_mode;
     rule.normalized_title = saving.normalized_title;
     rule.series_key = saving.series_key;
-    // Eloquent saves only a changed model (and only then touches updated_at)
-    if rule != original {
-        update!(DvrRecordingRule::query().filter(DvrRecordingRule::id.eq(rule.id)) {
-            channel_id: rule.channel_id,
-            match_mode: rule.match_mode.clone(),
-            series_mode: rule.series_mode.clone(),
-            new_only: rule.new_only,
-            keep_last: rule.keep_last,
-            priority: rule.priority,
-            start_early_seconds: rule.start_early_seconds,
-            end_late_seconds: rule.end_late_seconds,
-            normalized_title: rule.normalized_title.clone(),
-            series_key: rule.series_key.clone(),
-            updated_at: Some(app_time::to_second(context.wall_clock())),
-        })
-        .await?;
+    // Eloquent saves only a changed model's dirty columns (and only then touches updated_at), so
+    // a concurrent edit of another field isn't written back over (#1925)
+    let mut values = Values::new();
+    let mut dirty = false;
+    macro_rules! dirty {
+        ($($field:ident),+) => {$(
+            if rule.$field != original.$field {
+                values = values.set(stringify!($field), rule.$field.clone());
+                dirty = true;
+            }
+        )+};
+    }
+    dirty!(
+        channel_id,
+        match_mode,
+        series_mode,
+        new_only,
+        keep_last,
+        priority,
+        start_early_seconds,
+        end_late_seconds,
+        normalized_title,
+        series_key
+    );
+    if dirty {
+        DvrRecordingRule::query()
+            .filter(DvrRecordingRule::id.eq(rule.id))
+            .update_values(values.set("updated_at", app_time::to_second(context.wall_clock())))
+            .await?;
     }
     Ok(Reply::ok(json!({ "success": true, "rule_id": rule.id })))
 }
