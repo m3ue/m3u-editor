@@ -23,7 +23,7 @@ import {
 import { useEffect, useState } from 'react';
 
 import { DashboardCharts } from '@/components/dashboard-charts';
-import { SignalFlow } from '@/components/signal-flow';
+import { SignalFlow, signalHalo } from '@/components/signal-flow';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/layouts/app-layout';
@@ -57,12 +57,15 @@ export default function Dashboard({ stats, charts, attention, editor, proxy, tv 
             <Head title={__('Dashboard')} />
             <PageHeader title={__('Dashboard')} />
             <div className="grid gap-6 p-4 md:p-6">
-                <div className="relative isolate overflow-hidden rounded-2xl border bg-(--artwork-bg)">
-                    <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_50%,var(--artwork-tint)_0%,transparent_75%)]" />
-                    <SignalFlow className="opacity-60" />
+                <div className="relative isolate overflow-hidden rounded-2xl border bg-card shadow-sm dark:shadow-none">
+                    <SignalFlow className="opacity-90" />
                     <div className="relative flex min-h-18 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-6 py-4 text-foreground dark:text-white">
-                        <h2 className="text-xl font-semibold tracking-tight">{greeting(user?.name ?? '')}</h2>
-                        {attention && <Attention items={attention} />}
+                        <h2 className={cn('text-xl font-semibold tracking-tight', signalHalo)}>{greeting(user?.name ?? '')}</h2>
+                        {attention && (
+                            <div className={signalHalo}>
+                                <Attention items={attention} />
+                            </div>
+                        )}
                     </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

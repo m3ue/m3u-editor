@@ -1,8 +1,9 @@
 import { type KeyboardEvent, type ReactNode } from 'react';
 
-import { SignalArtwork } from '@/components/signal-artwork';
+import { SignalFlow, signalHalo } from '@/components/signal-flow';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { __ } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 
 /**
  * A guest page (sign-in, the two-factor challenge): the artwork beside its card on a wide screen,
@@ -11,9 +12,9 @@ import { __ } from '@/lib/i18n';
 export function AuthCard({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
     return (
         <div className="relative grid min-h-svh lg:grid-cols-[1.15fr_1fr]">
-            <div className="absolute inset-0 lg:relative lg:m-3 lg:overflow-hidden lg:rounded-3xl">
-                <SignalArtwork />
-                <div className="absolute bottom-8 left-8 hidden max-w-sm text-foreground lg:block dark:text-white">
+            <div className="absolute inset-0 overflow-hidden bg-card lg:relative lg:m-3 lg:rounded-3xl lg:border lg:shadow-sm lg:dark:shadow-none">
+                <SignalFlow variant="hero" />
+                <div className={cn('absolute bottom-8 left-8 hidden max-w-sm text-foreground lg:block dark:text-white', signalHalo, 'absolute')}>
                     <div className="flex items-center gap-3">
                         <img src="/logo.svg" alt="" className="size-10" />
                         <span className="text-2xl font-semibold tracking-tight">{__('M3U Editor')}</span>
