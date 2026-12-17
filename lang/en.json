@@ -4057,7 +4057,7 @@
     "English, Spanish, French, etc.": "English, Spanish, French, etc.",
     "Enhanced Xtream API output is disabled. Please enable that in the \"General\" settings tab to use the TV app.": "Enhanced Xtream API output is disabled. Please enable that in the \"General\" settings tab to use the TV app.",
     "Enhanced output enabled": "Enhanced output enabled",
-    "Enhanced stability for live MPEG-TS streams with PVR clients like Kodi and HDHomeRun (only used when not using transcoding profiles).": "Enhanced stability for live MPEG-TS streams with PVR clients like Kodi and HDHomeRun (only used when not using transcoding profiles).",
+    "Enhanced stability for direct (non-transcoded) live MPEG-TS streams with PVR clients like Kodi and HDHomeRun. Has no effect on streams that use a transcoding profile.": "Enhanced stability for direct (non-transcoded) live MPEG-TS streams with PVR clients like Kodi and HDHomeRun. Has no effect on streams that use a transcoding profile.",
     "Enrich AIOStreams movie and series details with data from TMDB.": "Enrich AIOStreams movie and series details with data from TMDB.",
     "Enrich metadata with TMDB": "Enrich metadata with TMDB",
     "Enter 0 to use to use provider defined value. This value is also used when generating the Xtream API user info response.": "Enter 0 to use to use provider defined value. This value is also used when generating the Xtream API user info response.",

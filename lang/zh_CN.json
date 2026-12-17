@@ -3041,7 +3041,7 @@
     "English, Spanish, French, etc.": "英语、西班牙语、法语等",
     "Enhanced Xtream API output is disabled. Please enable that in the \"General\" settings tab to use the TV app.": "增强版 Xtream API 输出已禁用。请在“常规”设置选项卡中启用该功能以使用 TV 应用。",
     "Enhanced output enabled": "增强输出已启用",
-    "Enhanced stability for live MPEG-TS streams with PVR clients like Kodi and HDHomeRun (only used when not using transcoding profiles).": "增强使用 Kodi 和 HDHomeRun 等 PVR 客户端的实时 MPEG-TS 流稳定性（仅在不使用转码配置文件时生效）。",
+    "Enhanced stability for direct (non-transcoded) live MPEG-TS streams with PVR clients like Kodi and HDHomeRun. Has no effect on streams that use a transcoding profile.": "增强使用 Kodi 和 HDHomeRun 等 PVR 客户端的直连（未转码）实时 MPEG-TS 流稳定性。对使用转码配置文件的流无效。",
     "Enrich AIOStreams movie and series details with data from TMDB.": "使用 TMDB 的数据丰富 AIOStreams 电影和剧集详情。",
     "Enrich metadata with TMDB": "使用 TMDB 丰富元数据",
     "Enter 0 to use to use provider defined value. This value is also used when generating the Xtream API user info response.": "输入 0 以使用提供商定义的值。生成 Xtream API 用户信息响应时也会使用该值。",

@@ -158,7 +158,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                     .help("Maximum proxy streams allowed. Applies regardless of Provider Profiles - set to 0 for unlimited. When Provider Profiles are enabled, this is the authoritative proxy-level limit while provider limits control routing."),
                 toggle("strict_live_ts", "Enable Strict Live TS Handling")
                     .link("Learn More", "https://m3ue.sparkison.dev/docs/proxy/strict-live-ts")
-                    .help("Enhanced stability for live MPEG-TS streams with PVR clients like Kodi and HDHomeRun (only used when not using transcoding profiles)."),
+                    .help("Enhanced stability for direct (non-transcoded) live MPEG-TS streams with PVR clients like Kodi and HDHomeRun. Has no effect on streams that use a transcoding profile."),
                 toggle("use_sticky_session", "Enable Sticky Session Handler")
                     .link("Learn More", "https://m3ue.sparkison.dev/docs/proxy/sticky-sessions")
                     .help("Lock clients to specific backend origins after redirects to prevent playback loops when load balancers bounce between origins. Disable if your provider doesn't use load balancing."),

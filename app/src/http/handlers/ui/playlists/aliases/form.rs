@@ -413,7 +413,7 @@ async fn output_tab(user: &User) -> laravel::Result<FormTab> {
                     .help("Number of streams available for this provider. If set to a value other than 0, will prevent any streams from starting if the number of active streams exceeds this value."),
                 toggle("strict_live_ts", "Enable Strict Live TS Handling")
                     .link("Learn More", "https://m3ue.sparkison.dev/docs/proxy/strict-live-ts")
-                    .help("Enhanced stability for live MPEG-TS streams with PVR clients like Kodi and HDHomeRun (only used when not using transcoding profiles)."),
+                    .help("Enhanced stability for direct (non-transcoded) live MPEG-TS streams with PVR clients like Kodi and HDHomeRun. Has no effect on streams that use a transcoding profile."),
                 toggle("use_sticky_session", "Enable Sticky Session Handler")
                     .link("Learn More", "https://m3ue.sparkison.dev/docs/proxy/sticky-sessions")
                     .help("Lock clients to specific backend origins after redirects to prevent playback loops when load balancers bounce between origins. Disable if your provider doesn't use load balancing."),
