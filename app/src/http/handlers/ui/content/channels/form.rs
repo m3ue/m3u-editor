@@ -767,11 +767,11 @@ pub struct ChannelForm {
     catchup_source: Sometimes<Option<String>>,
     catchup_channel_id: Sometimes<Vec<String>>,
     enable_proxy: Sometimes<bool>,
-    #[validate(one_of("0", "1"), label = "Normalize live MPEG-TS output")]
+    #[validate(one_of(["0", "1"]), label = "Normalize live MPEG-TS output")]
     normalize_live_output: Sometimes<Option<String>>,
     stream_profile_id: Sometimes<Option<String>>,
     epg_channel_id: Sometimes<Vec<String>>,
-    #[validate(required, one_of("channel", "epg"), label = "Preferred Icon")]
+    #[validate(required, one_of(["channel", "epg"]), label = "Preferred Icon")]
     logo_type: Sometimes<String>,
     tvg_shift: Sometimes<Option<String>>,
     aed_profile_id: Sometimes<Option<String>>,

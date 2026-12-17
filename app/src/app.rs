@@ -53,6 +53,10 @@ pub fn configure() -> ApplicationBuilder {
                 );
                 config.broadcasting.default = "reverb".into();
             }
+            // The framework's cache (unique jobs' locks, the counts and lookups it keeps) is in
+            // Redis, which the UI and the Horizon workers share. The framework's default,
+            // `memory`, is each process's own (the tests keep it, `testing::configure()`).
+            config.cache.default = "redis".into();
             // Every email goes through Settings > SMTP, from its sender (`SmtpMailService::apply()`).
             config.mail.add_mailer("smtp", MailerConfig::custom("smtp"));
             config.mail.default = "smtp".into();

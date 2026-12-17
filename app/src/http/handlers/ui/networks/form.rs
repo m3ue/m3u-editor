@@ -690,9 +690,9 @@ pub struct NetworkForm {
     logo: Sometimes<Option<String>>,
     #[validate(max_length(255), label = "Group Name")]
     group_name: Sometimes<Option<String>>,
-    #[validate(required, one_of("sequential", "shuffle", "manual"), label = "Schedule Type")]
+    #[validate(required, one_of(["sequential", "shuffle", "manual"]), label = "Schedule Type")]
     schedule_type: Sometimes<String>,
-    #[validate(one_of("per_day", "weekly", "one_shot"), label = "Recurrence Mode")]
+    #[validate(one_of(["per_day", "weekly", "one_shot"]), label = "Recurrence Mode")]
     manual_schedule_recurrence: Sometimes<Option<String>>,
     #[validate(min_value(0), max_value(3600), label = "Gap Between Programmes")]
     schedule_gap_seconds: Sometimes<Option<i64>>,
@@ -703,20 +703,20 @@ pub struct NetworkForm {
     broadcast_on_demand: Sometimes<bool>,
     broadcast_schedule_enabled: Sometimes<bool>,
     broadcast_scheduled_start: Sometimes<Option<String>>,
-    #[validate(one_of("hls", "mpegts"), label = "Output Format")]
+    #[validate(one_of(["hls", "mpegts"]), label = "Output Format")]
     output_format: Sometimes<Option<String>>,
     #[validate(min_value(2), max_value(30), label = "Segment Duration")]
     segment_duration: Sometimes<Option<i64>>,
     #[validate(min_value(1), max_value(30), label = "Schedule Window")]
     schedule_window_days: Sometimes<Option<i64>>,
     auto_regenerate_schedule: Sometimes<bool>,
-    #[validate(one_of("direct", "server", "local"), label = "Transcode Mode")]
+    #[validate(one_of(["direct", "server", "local"]), label = "Transcode Mode")]
     transcode_mode: Sometimes<Option<String>>,
     #[validate(min_value(0), label = "Video Bitrate")]
     video_bitrate: Sometimes<Option<i64>>,
     #[validate(min_value(0), max_value(32767), label = "Audio Bitrate")]
     audio_bitrate: Sometimes<Option<i64>>,
-    #[validate(one_of("3840x2160", "1920x1080", "1280x720", "854x480"), label = "Resolution")]
+    #[validate(one_of(["3840x2160", "1920x1080", "1280x720", "854x480"]), label = "Resolution")]
     video_resolution: Sometimes<Option<String>>,
     #[validate(max_length(255), label = "Video Codec")]
     video_codec: Sometimes<Option<String>>,
@@ -724,7 +724,7 @@ pub struct NetworkForm {
     audio_codec: Sometimes<Option<String>>,
     #[validate(max_length(255), label = "Encoder Preset")]
     transcode_preset: Sometimes<Option<String>>,
-    #[validate(one_of("none", "cuda", "vaapi"), label = "Hardware Acceleration")]
+    #[validate(one_of(["none", "cuda", "vaapi"]), label = "Hardware Acceleration")]
     hwaccel: Sometimes<Option<String>>,
     #[validate(max_length(255), label = "Preferred Audio Language")]
     preferred_audio_track: Sometimes<Option<String>>,

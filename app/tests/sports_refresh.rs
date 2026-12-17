@@ -6,7 +6,7 @@
 use app::jobs::RefreshSportsAedProfile;
 use app::sports::Sports;
 use app::sports::refresh::Refresher;
-use app::support::php_cache::{self, CacheLock};
+use app::support::php_cache;
 use app::support::settings::GeneralSettings;
 use app::support::{app_time, storage};
 use laravel::db::{self, Json, Values, col};
@@ -17,8 +17,8 @@ use laravel::time::tz::TimeZone;
 use serde_json::json;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-/// The profiles' ids: every test database numbers its rows from 1, and the unique job locks and
-/// cache keys named by them are in the Redis the tests running beside each other share.
+/// The profiles' ids: every test database numbers its rows from 1, and the cache keys named by
+/// them are in the Redis the tests running beside each other share.
 static PROFILE_IDS: AtomicI64 = AtomicI64::new(8101);
 
 struct Fixture {
@@ -65,10 +65,6 @@ impl Fixture {
             format!("sports:aed:fingerprint:{id}"),
             format!("sports:aed:missing-teams:{id}"),
         ])
-        .await;
-        CacheLock::force_release(&format!(
-            "laravel_unique_job:App\\Jobs\\RefreshSportsAedProfile:sports_aed_refresh_{id}"
-        ))
         .await;
         Ok(id)
     }

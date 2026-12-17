@@ -195,7 +195,12 @@ impl LaravelCloud {
         }
     }
 
-    pub fn presign(&self, path: &str, expires: SystemTime, upload: bool) -> Result<super::web::SignedRequest> {
+    pub(super) fn presign(
+        &self,
+        path: &str,
+        expires: SystemTime,
+        operation: super::web::Operation<'_>,
+    ) -> Result<super::web::SignedRequest> {
         let now = SystemTime::now();
         let seconds = expires
             .duration_since(now)
@@ -207,16 +212,20 @@ impl LaravelCloud {
                 "Laravel Cloud can't sign a URL that lasts more than seven days",
             ));
         }
-        let method = if upload { Method::PUT } else { Method::GET };
-        let url = self.presigned_url(&method, path, now, seconds)?;
-        Ok(super::web::SignedRequest {
-            url,
-            method,
-            headers: HeaderMap::new(),
-        })
-    }
-
-    fn presigned_url(&self, method: &Method, path: &str, now: SystemTime, seconds: u64) -> Result<String> {
+        let method = operation.method();
+        let mut url = self.url(&self.path(path), "")?;
+        let mut headers = BTreeMap::from([("host".to_owned(), host(&url))]);
+        let mut required = HeaderMap::new();
+        if let super::web::Operation::Upload(Some(value)) = operation {
+            required.insert(header::CONTENT_TYPE, HeaderValue::try_from(value)?);
+            let canonical = value
+                .split(' ')
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            headers.insert("content-type".into(), canonical);
+        }
+        let names = signed_header_names(&headers);
         let date = amz_date(now)?;
         let scope = scope(&date, &self.config.region);
         let credential = format!("{}/{scope}", self.config.credentials.access_key);
@@ -226,23 +235,27 @@ impl LaravelCloud {
             ("X-Amz-Credential", credential.as_str()),
             ("X-Amz-Date", date.as_str()),
             ("X-Amz-Expires", expires.as_str()),
-            ("X-Amz-SignedHeaders", "host"),
+            ("X-Amz-SignedHeaders", names.as_str()),
         ];
         if let Some(token) = &self.config.credentials.session_token {
             query.push(("X-Amz-Security-Token", token));
         }
-        let url = self.url(&self.path(path), &canonical_query(&query))?;
-        let headers = BTreeMap::from([("host".to_owned(), host(&url))]);
+        query.extend(operation.response_parameters());
+        url.set_query(Some(&canonical_query(&query)));
         let (_, signature) = sign(
             &self.config.credentials.secret_key,
             &self.config.region,
             &date,
-            method,
+            &method,
             &url,
             &headers,
             "UNSIGNED-PAYLOAD",
         );
-        Ok(format!("{url}&X-Amz-Signature={signature}"))
+        Ok(super::web::SignedRequest {
+            url: format!("{url}&X-Amz-Signature={signature}"),
+            method,
+            headers: required,
+        })
     }
 }
 
@@ -444,6 +457,10 @@ fn scope(date: &str, region: &str) -> String {
     format!("{}/{region}/s3/aws4_request", &date[..8])
 }
 
+fn signed_header_names(headers: &BTreeMap<String, String>) -> String {
+    headers.keys().map(String::as_str).collect::<Vec<_>>().join(";")
+}
+
 /// Signs a request with AWS Signature Version 4. `headers` holds every signed header, including
 /// `host`, by lowercase name. Returns the signed header names and the signature.
 fn sign(
@@ -456,7 +473,7 @@ fn sign(
     payload: &str,
 ) -> (String, String) {
     let scope = scope(date, region);
-    let names = headers.keys().map(String::as_str).collect::<Vec<_>>().join(";");
+    let names = signed_header_names(headers);
     let mut canonical = format!("{method}\n{}\n{}\n", url.path(), url.query().unwrap_or_default());
     for (name, value) in headers {
         let _ = writeln!(canonical, "{name}:{value}");

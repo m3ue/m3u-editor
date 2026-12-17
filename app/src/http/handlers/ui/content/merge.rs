@@ -91,14 +91,14 @@ pub struct GroupPriority {
 pub struct PriorityAttribute {
     #[validate(
         required,
-        one_of(
+        one_of([
             "playlist_priority",
             "group_priority",
             "catchup_support",
             "resolution",
             "codec",
             "keyword_match"
-        ),
+        ]),
         label = "Attribute"
     )]
     pub(crate) attribute: Option<String>,
@@ -377,7 +377,7 @@ pub struct MergeForm {
     playlist_id: String,
     #[validate(required, min_items(1), label = "Failover Sources")]
     failover_playlists: Vec<FailoverPlaylist>,
-    #[validate(one_of("stream_id", "tmdb_id"))]
+    #[validate(one_of(["stream_id", "tmdb_id"]))]
     merge_key: Option<String>,
     #[serde(default)]
     by_resolution: bool,
@@ -391,7 +391,7 @@ pub struct MergeForm {
     exclude_disabled_groups: bool,
     #[serde(default)]
     fallback_name_matching_enabled: bool,
-    #[validate(one_of("normalized_name", "alias_rules", "normalized_name_and_alias_rules"))]
+    #[validate(one_of(["normalized_name", "alias_rules", "normalized_name_and_alias_rules"]))]
     fallback_name_matching_mode: Option<String>,
     #[serde(default)]
     fallback_alias_rules: Vec<AliasGroup>,

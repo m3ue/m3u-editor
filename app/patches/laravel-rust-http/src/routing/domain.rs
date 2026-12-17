@@ -44,19 +44,17 @@ impl Domain {
     }
 
     pub(super) fn captures(&self, host: &str) -> Option<Vec<(String, String)>> {
-        let host: Vec<_> = host.split('.').collect();
-        if host.len() != self.labels.len() {
-            return None;
-        }
+        let mut labels = host.split('.');
         let mut params = Vec::new();
-        for (label, value) in self.labels.iter().zip(host) {
+        for label in &self.labels {
+            let value = labels.next()?;
             match label {
                 Label::Literal(label) if label.eq_ignore_ascii_case(value) => {}
                 Label::Parameter(name) if is_label(value) => params.push((name.clone(), value.to_ascii_lowercase())),
                 _ => return None,
             }
         }
-        Some(params)
+        labels.next().is_none().then_some(params)
     }
 
     /// The host with the parameters filled in.

@@ -150,14 +150,14 @@ async fn processing(playlist: &CombinedPlaylist) -> laravel::Result<(Vec<FormTab
 #[laravel::input]
 pub struct ProcessingConfig {
     enabled: Option<bool>,
-    #[validate(required, one_of("sort_alpha", "recount"), label = "Action")]
+    #[validate(required, one_of(["sort_alpha", "recount"]), label = "Action")]
     action: Option<String>,
-    #[validate(required, one_of("all", "live", "vod"), label = "Target")]
+    #[validate(required, one_of(["all", "live", "vod"]), label = "Target")]
     r#type: Option<String>,
     groups: Option<Vec<String>>,
-    #[validate(one_of("title", "name", "stream_id", "channel"), label = "Sort By")]
+    #[validate(one_of(["title", "name", "stream_id", "channel"]), label = "Sort By")]
     column: Option<String>,
-    #[validate(one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: Option<String>,
     #[validate(min_value(0), label = "Start Number")]
     start: Option<i64>,

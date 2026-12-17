@@ -599,7 +599,7 @@ async fn provider_hosts_mismatch(url: Option<&str>, playlist_id: Option<i64>) ->
 pub struct EpgForm {
     #[validate(required, max_length(255), label = "Name")]
     name: Sometimes<String>,
-    #[validate(one_of("url", "schedules_direct"), label = "EPG type")]
+    #[validate(one_of(["url", "schedules_direct"]), label = "EPG type")]
     source_type: Sometimes<String>,
     #[validate(required, label = "Username")]
     sd_username: Sometimes<String>,

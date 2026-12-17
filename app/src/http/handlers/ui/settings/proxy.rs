@@ -387,7 +387,7 @@ pub struct ProxyForm {
     silence_failover_threshold: Sometimes<Option<i64>>,
     silence_monitoring_grace_period: Sometimes<Option<f64>>,
     proxy_normalize_live_output: Sometimes<bool>,
-    #[validate(required, one_of("cpu", "vaapi", "qsv"), label = "Live normalization encoder")]
+    #[validate(required, one_of(["cpu", "vaapi", "qsv"]), label = "Live normalization encoder")]
     proxy_normalization_encoder: Sometimes<String>,
     proxy_track_watch_history: Sometimes<bool>,
     #[validate(required, min_value(0), max_value(3650), label = "Keep history for")]

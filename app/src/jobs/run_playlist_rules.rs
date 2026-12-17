@@ -535,8 +535,16 @@ pub struct MatchPlaylistMediaSources {
     pub context: Value,
 }
 
-#[job(name = "playlist.media-source-match", timeout = 15.minutes(), retry_for = 30.minutes(), max_errors = 1)]
+// Deduplicated in two, as `MatchMediaServerSources` is: unique per playlist and sync run (or
+// ad hoc), so a pipeline run's phase job is never dropped for an ad-hoc rebuild's lock (which
+// would strand the SyncRun at this phase), while the lock below serializes the rebuilds
+#[job(name = "playlist.media-source-match", timeout = 15.minutes(), retry_for = 30.minutes(), max_errors = 1, unique_for = 30.minutes())]
 impl MatchPlaylistMediaSources {
+    fn unique_id(&self) -> String {
+        let run = sync_run_id(&self.context).map_or_else(|| "adhoc".to_owned(), |id| id.to_string());
+        format!("{}:{run}", self.playlist_id)
+    }
+
     async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
         // One rebuild per playlist (`WithoutOverlapping`): a colliding run waits its turn
         let Some(lock) = RedisLock::acquire(format!("media-source-match:{}", self.playlist_id), 15 * 60).await? else {

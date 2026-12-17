@@ -6,7 +6,6 @@ use app::dvr::recording::Recording;
 use app::dvr::scheduler::Scheduler;
 use app::dvr::tick;
 use app::jobs::{DvrDeepScan, StartDvrRecording, StopDvrRecording};
-use app::support::php_cache::CacheLock;
 use app::support::settings::GeneralSettings;
 use laravel::db::{self, Values, col};
 use laravel::http::client;
@@ -101,7 +100,7 @@ impl Fixture {
     }
 
     /// Recording `n` of this fixture, on its channel, with this status and window (minutes
-    /// from now), its locks free.
+    /// from now).
     async fn recording(
         &self,
         n: i64,
@@ -110,8 +109,6 @@ impl Fixture {
         values: impl FnOnce(Values) -> Values,
     ) -> laravel::Result<i64> {
         let id = self.base_id + n;
-        CacheLock::force_release(&format!("dvr.start:{id}")).await;
-        CacheLock::force_release(&format!("laravel_unique_job:App\\Jobs\\StopDvrRecording:{id}")).await;
         db::table("dvr_recordings")
             .insert(values(
                 Values::new()
@@ -310,7 +307,12 @@ async fn ticks_start_what_is_due_within_capacity_highest_priority_first(_app: Ap
 
     run_tick().await?;
 
-    assert_eq!(started(&queue).len(), 1);
+    // Only this setting's: the fresh fake forgets the first part's start, still scheduled
+    let ours = started(&queue)
+        .into_iter()
+        .filter(|(id, _)| (fixture.base_id..fixture.base_id + 100).contains(id))
+        .count();
+    assert_eq!(ours, 1);
     Ok(())
 }
 
@@ -389,7 +391,6 @@ async fn ticks_resume_recordings_the_proxy_lost(_app: Application) -> laravel::R
     assert_eq!(started(&queue), vec![(lost, true)]);
 
     // Still running on the proxy: left alone
-    CacheLock::force_release(&format!("dvr.start:{lost}")).await;
     let queue = queue::fake();
     let _http = client::fake().with("/broadcast", json!({"broadcasts": [{"network_id": "lost-net"}]}));
     run_tick().await?;

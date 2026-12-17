@@ -6,8 +6,7 @@ use subtle::ConstantTimeEq;
 use super::{Session, session_cookie};
 use crate::cookie::{decrypt_value, to_header};
 use crate::error::{Result, abort_with};
-use crate::http::input::InputValue;
-use crate::http::request::BodyKind;
+use crate::http::request::{BodyKind, within_body_timeout};
 use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
@@ -32,7 +31,7 @@ pub struct TokenMismatch;
 /// says it comes from the same origin, with `Sec-Fetch-Site: same-origin`. Otherwise, the request
 /// must carry the session's CSRF token in one of three places: a `_token` field, an
 /// `X-CSRF-TOKEN` header, or the `X-XSRF-TOKEN` header that JavaScript clients, including
-/// Inertia, send from the `XSRF-TOKEN` cookie. The middleware sets that cookie on every response.
+/// Inertia, send from the `XSRF-TOKEN` cookie. Precognition responses leave that cookie unchanged.
 ///
 /// `PreventRequestForgery` reads the session, so it must run after
 /// [`StartSession`](super::StartSession), as it does in the `web` group. Without a session, it
@@ -110,7 +109,8 @@ impl PreventRequestForgery {
     }
 
     async fn tokens_match(request: &mut Request, session: &Session) -> Result<bool> {
-        let token = Self::token(request).await?;
+        let timeout = *request.shared_config().server.body_timeout;
+        let token = within_body_timeout(timeout, Self::token(request)).await?;
 
         Ok(token.is_some_and(|token| bool::from(token.as_bytes().ct_eq(session.token().as_bytes()))))
     }
@@ -120,7 +120,7 @@ impl PreventRequestForgery {
         let is_unread_multipart = request.has_unread_multipart();
 
         let field = if is_unread_multipart {
-            request.peek_field("_token").await
+            request.peek_field("_token").await?
         } else {
             if may_read_body && request.body_kind() != BodyKind::Other {
                 request.load_input().await?;
@@ -165,11 +165,12 @@ impl Middleware for PreventRequestForgery {
             return Err(TokenMismatch.into());
         }
 
+        let refresh_cookie = !self.origin_only && !request.is_precognitive();
         let config = request.shared_config();
         let mut response = next.run(request).await;
 
         // JavaScript reads this non-HttpOnly cookie and sends its token back in X-XSRF-TOKEN...
-        if !self.origin_only {
+        if refresh_cookie {
             let cookie = session_cookie(&config, XSRF_COOKIE, session.token())
                 .http_only(false)
                 .build();
@@ -184,7 +185,7 @@ impl Middleware for PreventRequestForgery {
 }
 
 fn input_token(request: &Request) -> Option<String> {
-    request.input("_token").and_then(InputValue::as_str).map(str::to_owned)
+    request.top_level_string("_token")
 }
 
 fn xsrf_token(request: &Request) -> Result<Option<String>> {

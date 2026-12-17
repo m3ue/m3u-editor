@@ -114,7 +114,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
 #[validate(anyone)]
 pub struct CacheForm {
     enable_cache: Sometimes<bool>,
-    #[validate(one_of("automatic", "never-expire", "manual"), label = "Cache retention mode")]
+    #[validate(one_of(["automatic", "never-expire", "manual"]), label = "Cache retention mode")]
     cache_retention_mode: Sometimes<Option<String>>,
     default_share_cache_across_playlists: Sometimes<bool>,
 }

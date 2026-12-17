@@ -234,13 +234,14 @@ where
         } else {
             let (parts, body) = request.into_parts();
             let owned = Arc::new(parts.clone());
-            if !self.reuse_outer {
-                crate::context::Context::with_current(|ctx| {
-                    if let Some(req) = ctx.request() {
-                        req.set_boundary_snapshot(Arc::clone(&owned));
+            crate::context::Context::with_current(|ctx| {
+                if let Some(req) = ctx.request() {
+                    if !self.reuse_outer && req.set_boundary_snapshot(Arc::clone(&owned)) {
+                        return;
                     }
-                });
-            }
+                    req.set_referer(parts.headers.get(header::REFERER).and_then(|value| value.to_str().ok()));
+                }
+            });
             (axum::extract::Request::from_parts(parts, body), Snapshot::Owned(owned))
         };
 

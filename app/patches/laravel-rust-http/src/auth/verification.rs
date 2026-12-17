@@ -89,6 +89,28 @@ pub(crate) fn verified_of<U: 'static>() -> Option<fn(&dyn Any) -> bool> {
     registered::<U>().map(|registered| registered.verified)
 }
 
+/// Whether the user has verified their email address. A user whose type doesn't derive
+/// [`MustVerifyEmail`] counts as verified, as [`RequireVerifiedEmail`](super::RequireVerifiedEmail)
+/// counts them.
+///
+/// Call it where the user type is generic, such as in a package. With a concrete user type, call
+/// [`MustVerifyEmail::has_verified_email`] instead.
+///
+/// ```
+/// use laravel::auth::{self, Authenticatable};
+///
+/// fn greeting<U: Authenticatable>(user: &U) -> &'static str {
+///     if auth::has_verified_email(user) {
+///         "Welcome back!"
+///     } else {
+///         "Please verify your email address."
+///     }
+/// }
+/// ```
+pub fn has_verified_email<U: Authenticatable>(user: &U) -> bool {
+    registered::<U>().is_none_or(|registered| (registered.verified)(user))
+}
+
 /// Returns a function that records on a user of type `U` that they verified their email now, or
 /// `None` when `U` doesn't derive [`MustVerifyEmail`].
 pub fn verify_of<U: 'static>() -> Option<fn(&mut dyn Any)> {

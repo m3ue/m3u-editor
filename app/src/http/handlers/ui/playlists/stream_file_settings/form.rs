@@ -492,21 +492,21 @@ pub async fn edit(
 pub struct SettingForm {
     #[validate(required, max_length(255), label = "Profile Name")]
     name: String,
-    #[validate(one_of("series", "vod"), label = "Type")]
+    #[validate(one_of(["series", "vod"]), label = "Type")]
     r#type: Option<String>,
     #[validate(max_length(255), label = "Description")]
     description: Option<String>,
     enabled: Sometimes<bool>,
-    #[validate(one_of("proxy", "original"), label = "URL Type")]
+    #[validate(one_of(["proxy", "original"]), label = "URL Type")]
     url_type: Sometimes<Option<String>>,
     #[validate(max_length(255), LocalDirectory, label = "Sync Location")]
     location: Sometimes<Option<String>>,
     path_structure: Sometimes<Vec<String>>,
     folder_metadata: Sometimes<Vec<String>>,
     filename_metadata: Sometimes<Vec<String>>,
-    #[validate(one_of("square", "curly"), label = "TMDB ID format")]
+    #[validate(one_of(["square", "curly"]), label = "TMDB ID format")]
     tmdb_id_format: Sometimes<Option<String>>,
-    #[validate(one_of("episodes", "series", "both"), label = "Apply TMDB ID to")]
+    #[validate(one_of(["episodes", "series", "both"]), label = "Apply TMDB ID to")]
     tmdb_id_apply_to: Sometimes<Option<String>>,
     trash_guide_naming_enabled: Sometimes<bool>,
     trash_movie_components: Sometimes<Vec<String>>,
@@ -514,7 +514,7 @@ pub struct SettingForm {
     group_versions: Sometimes<bool>,
     clean_special_chars: Sometimes<bool>,
     remove_consecutive_chars: Sometimes<bool>,
-    #[validate(one_of("space", "dash", "underscore", "period", "remove"), label = "Replace with")]
+    #[validate(one_of(["space", "dash", "underscore", "period", "remove"]), label = "Replace with")]
     replace_char: Sometimes<Option<String>>,
     name_filter_enabled: Sometimes<bool>,
     name_filter_patterns: Sometimes<Vec<String>>,

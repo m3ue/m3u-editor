@@ -119,7 +119,7 @@ pub struct CustomPlaylistForm {
     pub keys: Vec<String>,
     #[validate(required, label = "Custom Playlist")]
     playlist: String,
-    #[validate(one_of("select", "create", "original"))]
+    #[validate(one_of(["select", "create", "original"]))]
     mode: Option<String>,
     category: Option<String>,
     new_category: Option<String>,

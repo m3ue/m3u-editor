@@ -416,7 +416,7 @@ pub struct AuthForm {
     stop_oldest_on_limit: Sometimes<bool>,
     assigned_playlist: Sometimes<Option<String>>,
     proxy_enabled: Sometimes<bool>,
-    #[validate(one_of("all", "selected", "none"), label = "Transcoding Profile Access")]
+    #[validate(one_of(["all", "selected", "none"]), label = "Transcoding Profile Access")]
     proxy_profile_access: Sometimes<Option<String>>,
     proxy_stream_profile_ids: Sometimes<Vec<String>>,
     request_enabled: Sometimes<bool>,

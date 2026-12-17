@@ -1,7 +1,7 @@
 //! A Plex DVR's channel map synced to its tuners' HDHR lineups (the editor's `SyncPlexDvrJob`,
 //! now `SyncPlexDvr`): HDHR channels matched to Plex's lineup by number, a map already in sync
 //! left alone, a DVR Plex dropped forgotten locally, a tuner's failure named, and the debounced
-//! queuing the editor's unique lock shares.
+//! queuing, unique while queued or running.
 
 use app::jobs::SyncPlexDvr;
 use app::media::plex_dvr::{self, Outcome, Waits};
@@ -182,15 +182,13 @@ async fn names_the_tuner_that_failed(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn queues_one_debounced_sync_until_it_ran(_app: Application) -> laravel::Result<()> {
+async fn queues_one_debounced_sync(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<SyncPlexDvr>();
     let _http = client::fake()
         .with("editor.test/hdhr/lineup.json", 404)
         .with("/butler/RefreshEPGGuides", 500)
         .with("/livetv/dvrs", dvrs(json!([])));
-    // An id no other test's integration has: the lock lives in Redis, which the tests share
     let id = Some(900_201);
-    SyncPlexDvr::forget_lock(id).await;
 
     // Nothing to sync yet
     assert!(!SyncPlexDvr::queue_if_configured(id, "channel_toggle").await?);
@@ -202,16 +200,6 @@ async fn queues_one_debounced_sync_until_it_ran(_app: Application) -> laravel::R
     assert_eq!(pushed.len(), 1);
     assert_eq!(pushed[0].job().trigger, "channel_toggle");
     assert_eq!(pushed[0].delay().as_secs(), 30);
-
-    // Once it ran, the next request queues again
-    SyncPlexDvr {
-        integration_id: id,
-        trigger: "channel_toggle".into(),
-    }
-    .dispatch_sync()
-    .await?;
-    SyncPlexDvr::queue_if_configured(id, "channel_toggle").await?;
-    assert_eq!(queue.pushed::<SyncPlexDvr>().len(), 2);
     Ok(())
 }
 

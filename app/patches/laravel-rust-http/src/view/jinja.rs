@@ -10,7 +10,7 @@ use minijinja::{AutoEscape, Environment, ErrorKind, Output, State, UndefinedBeha
 
 use super::{DataLayers, Engine, Format, Html, Template, TemplateError, ViewFinder};
 use crate::error::Result;
-use crate::html::escape;
+use crate::html::{escape, write_escaped};
 use crate::session::Session;
 
 pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
@@ -231,6 +231,7 @@ impl Engine for MiniJinja {
             Value::from_serialize(layers.view),
             error_context(&layers),
             Value::from(markup),
+            Value::from_iter(template.values.iter().cloned()),
         ]);
 
         let failed = |error: minijinja::Error| template_error(error, template, &prepared.environment);
@@ -439,7 +440,7 @@ fn format(output: &mut Output<'_>, state: &State<'_, '_>, value: &Value) -> Resu
         return minijinja::escape_formatter(output, state, value);
     }
     match value.as_str() {
-        Some(text) => Ok(output.write_str(&escape(text))?),
+        Some(text) => Ok(write_escaped(text, output)?),
         None => minijinja::escape_formatter(output, state, value),
     }
 }
@@ -525,6 +526,7 @@ fn hidden_helpers<'e>(
                 .iter()
                 .any(|layer| layer.contains_key(*name))
                 || layers.markup.iter().any(|(markup, _)| markup == name)
+                || template.values.iter().any(|(value, _)| value == name)
         })
         .collect();
     hidden.sort_unstable();

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use laravel::auth::Authenticated;
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
-use laravel::validation::{Field as InputField, InputValue, Message, RuleError, Sometimes, ValidationRule};
+use laravel::validation::{Field as InputField, Message, RuleError, Sometimes, ValidationRule};
 use serde_json::{Value, json};
 
 use super::{Changes, ENV_HINT, SettingsPage, admin, hidden_pages, stored};
@@ -233,11 +233,12 @@ pub struct MaxImageWidth;
 impl ValidationRule for MaxImageWidth {
     async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
         let max = max_width();
-        let width = match field.value {
-            Some(InputValue::Number(number)) => number.as_f64(),
-            Some(InputValue::String(text)) => text.trim().parse().ok(),
-            _ => None,
-        };
+        let width = field.value.and_then(|value| {
+            value
+                .as_number()
+                .and_then(|number| number.as_f64())
+                .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+        });
         match width {
             Some(width) if width > max as f64 => Err(field.reject(
                 Message::new("The :attribute field must not be greater than :max.").with("max", max.to_string()),

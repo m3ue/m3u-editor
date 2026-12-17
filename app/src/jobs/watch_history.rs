@@ -9,21 +9,7 @@ use crate::models::{PlaylistAuth, ViewerWatchProgress, WatchHistoryIntegration};
 use crate::notifications::{Notification, existing_user};
 use crate::support::app_time;
 use crate::support::lang;
-use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
-
-fn push_lock(integration_id: i64, progress_id: i64) -> String {
-    format!("laravel_unique_job:App\\Jobs\\PushWatchHistoryProgress:{integration_id}:{progress_id}")
-}
-
-fn sync_lock(integration_id: i64, playlist_auth_id: i64) -> String {
-    format!("laravel_unique_job:App\\Jobs\\SyncWatchHistoryIntegration:{integration_id}:{playlist_auth_id}")
-}
-
-/// `$uniqueFor`: the lock is kept across a long film's worth of releases.
-const PUSH_UNIQUE_SECONDS: u64 = 21600;
-
-const SYNC_UNIQUE_SECONDS: u64 = 1800;
 
 /// `WatchHistoryIntegration::pushing()`: enabled, pushing progress and signed in.
 fn pushing() -> laravel::db::Builder<WatchHistoryIntegration> {
@@ -75,20 +61,19 @@ pub struct PushWatchHistoryProgress {
     pub progress_id: i64,
 }
 
-// Releasing to wait out playback counts as an attempt, so the job is bound by time
-#[job(name = "watch-history.push-progress", retry_for = 12.hours(), max_errors = 1)]
+// Releasing to wait out playback counts as an attempt, so the job is bound by time. Unique
+// per integration and progress (`$uniqueFor`), the lock kept across a long film's worth of
+// releases
+#[job(name = "watch-history.push-progress", retry_for = 12.hours(), max_errors = 1, unique_for = 6.hours())]
 impl PushWatchHistoryProgress {
-    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
-        let step = self.step().await;
-        match step {
-            Ok(Some(delay)) => attempt.release(delay.seconds()),
-            _ => CacheLock::force_release(&push_lock(self.integration_id, self.progress_id)).await,
-        }
-        step.map(|_| ())
+    fn unique_id(&self) -> String {
+        format!("{}:{}", self.integration_id, self.progress_id)
     }
 
-    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
-        CacheLock::force_release(&push_lock(self.integration_id, self.progress_id)).await;
+    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
+        if let Some(delay) = self.step().await? {
+            attempt.release(delay.seconds());
+        }
         Ok(())
     }
 }
@@ -96,18 +81,13 @@ impl PushWatchHistoryProgress {
 impl PushWatchHistoryProgress {
     /// Queued a quiet period from now, unless the pair already has one queued.
     pub async fn queue(integration_id: i64, progress_id: i64) -> laravel::Result<()> {
-        if CacheLock::try_acquire(&push_lock(integration_id, progress_id), PUSH_UNIQUE_SECONDS)
-            .await
-            .is_some()
-        {
-            Self {
-                integration_id,
-                progress_id,
-            }
-            .dispatch()
-            .delay(QUIET_SECONDS.seconds())
-            .await?;
+        Self {
+            integration_id,
+            progress_id,
         }
+        .dispatch()
+        .delay(QUIET_SECONDS.seconds())
+        .await?;
         Ok(())
     }
 
@@ -174,29 +154,21 @@ pub struct SyncWatchHistoryIntegration {
     pub mode: String,
 }
 
-#[job(name = "watch-history.sync", tries = 1, timeout = 30.minutes())]
+// Unique per integration and viewer: a sync queued or running covers this one
+#[job(name = "watch-history.sync", tries = 1, timeout = 30.minutes(), unique_for = 30.minutes())]
 impl SyncWatchHistoryIntegration {
-    async fn handle(self) -> laravel::Result<()> {
-        let result = self.run().await;
-        CacheLock::force_release(&sync_lock(self.integration_id, self.playlist_auth_id)).await;
-        result
+    fn unique_id(&self) -> String {
+        format!("{}:{}", self.integration_id, self.playlist_auth_id)
     }
 
-    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
-        CacheLock::force_release(&sync_lock(self.integration_id, self.playlist_auth_id)).await;
-        Ok(())
+    async fn handle(self) -> laravel::Result<()> {
+        self.run().await
     }
 }
 
 impl SyncWatchHistoryIntegration {
     /// Queued unless one is already queued or running for the pair.
-    pub async fn queue(integration_id: i64, playlist_auth_id: i64, mode: &str) -> laravel::Result<bool> {
-        if CacheLock::try_acquire(&sync_lock(integration_id, playlist_auth_id), SYNC_UNIQUE_SECONDS)
-            .await
-            .is_none()
-        {
-            return Ok(false);
-        }
+    pub async fn queue(integration_id: i64, playlist_auth_id: i64, mode: &str) -> laravel::Result<()> {
         Self {
             integration_id,
             playlist_auth_id,
@@ -204,7 +176,7 @@ impl SyncWatchHistoryIntegration {
         }
         .dispatch()
         .await?;
-        Ok(true)
+        Ok(())
     }
 
     pub async fn run(&self) -> laravel::Result<()> {

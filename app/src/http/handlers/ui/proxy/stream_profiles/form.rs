@@ -425,7 +425,7 @@ pub struct ProfileForm {
     description: Option<String>,
     #[validate(
         required,
-        one_of("ffmpeg", "streamlink", "ytdlp", "adaptive"),
+        one_of(["ffmpeg", "streamlink", "ytdlp", "adaptive"]),
         label = "Stream Backend"
     )]
     backend: String,
@@ -436,7 +436,7 @@ pub struct ProfileForm {
     max_connections: Sometimes<Option<i64>>,
     #[validate(
         required,
-        one_of("mp4", "mov", "mkv", "webm", "ts", "mpeg", "m3u8", "mpd", "flv", "ogg", "mp3"),
+        one_of(["mp4", "mov", "mkv", "webm", "ts", "mpeg", "m3u8", "mpd", "flv", "ogg", "mp3"]),
         label = "Stream Format"
     )]
     format: Sometimes<String>,

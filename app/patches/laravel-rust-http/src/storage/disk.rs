@@ -1,4 +1,4 @@
-use std::{fmt, pin::Pin, sync::Arc, time::SystemTime};
+use std::{fmt, path::PathBuf, pin::Pin, sync::Arc, time::SystemTime};
 
 use bytes::{Bytes, BytesMut};
 use futures_util::future::BoxFuture;
@@ -440,6 +440,42 @@ impl Disk {
         crate::error::returned_here(async move { Ok(!self.exists(path).await?) })
     }
 
+    /// The filesystem path of `path` on a local disk, for a tool that needs a real file, such as
+    /// an image library or a command-line program. An empty `path` is the disk's root. Returns
+    /// `None` for a disk that isn't local, such as an S3 bucket. A read-through disk gives its
+    /// primary's path, even for a file that so far exists only on its fallback. The file and its
+    /// parent directories don't have to exist yet.
+    ///
+    /// ```no_run
+    /// # fn example() -> laravel::Result<()> {
+    /// use laravel::storage;
+    ///
+    /// if let Some(path) = storage::disk("local")?.path("imports/orders.csv")? {
+    ///     // Hand `path` to a program that reads files...
+    /// #   let _ = path;
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`InvalidPath`](super::InvalidPath) for an invalid path.
+    #[track_caller]
+    pub fn path(&self, path: &str) -> Result<Option<PathBuf>> {
+        let path = normalize(path, true)?;
+
+        Ok(match self.write_store() {
+            Store::Local(local) => Some(if path.is_empty() {
+                local.root.clone()
+            } else {
+                local.root.join(path)
+            }),
+            #[cfg(feature = "s3")]
+            Store::S3(_) => None,
+            Store::LaravelCloud(_) => None,
+        })
+    }
+
     /// Returns a file's size in bytes, from [`metadata`](Self::metadata).
     ///
     /// # Errors
@@ -855,7 +891,7 @@ impl Disk {
                         || fallback.deletes_destination(path, other, destination).await?)
                 }
                 Backend::Store(store) => {
-                    if path == destination && store.same_backend(other).await? {
+                    if store.same_location(path, other, destination).await? {
                         return Ok(true);
                     }
                     if !self.exists(path).await? {
@@ -925,7 +961,7 @@ impl Store {
         let location = match self {
             Self::Local(local) => local.root.join(path).display().to_string(),
             #[cfg(feature = "s3")]
-            Self::S3(s3) => format!("s3://{}/{path}", s3.config.bucket),
+            Self::S3(s3) => format!("s3://{}/{}", s3.config.bucket, s3.key(path)),
             Self::LaravelCloud(cloud) => format!("laravel-cloud://{}/{path}", cloud.config.bucket),
         };
 
@@ -968,12 +1004,13 @@ impl Store {
         }
     }
 
-    async fn same_backend(&self, other: &Store) -> Result<bool> {
+    async fn same_location(&self, path: &str, other: &Store, destination: &str) -> Result<bool> {
         match (self, other) {
-            (Self::Local(a), Self::Local(b)) => a.same_root(b).await,
             #[cfg(feature = "s3")]
             // Different endpoints and signing regions may still address the same bucket...
-            (Self::S3(a), Self::S3(b)) => Ok(a.config.bucket == b.config.bucket),
+            (Self::S3(a), Self::S3(b)) => Ok(a.config.bucket == b.config.bucket && a.key(path) == b.key(destination)),
+            _ if path != destination => Ok(false),
+            (Self::Local(a), Self::Local(b)) => a.same_root(b).await,
             (Self::LaravelCloud(a), Self::LaravelCloud(b)) => {
                 Ok(a.config.bucket == b.config.bucket && a.config.endpoint == b.config.endpoint)
             }
@@ -982,7 +1019,7 @@ impl Store {
     }
 
     async fn same_object(&self, path: &str, other: &Store, destination: &str) -> Result<bool> {
-        if path == destination && self.same_backend(other).await? {
+        if self.same_location(path, other, destination).await? {
             return Ok(true);
         }
         match (self, other) {

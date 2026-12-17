@@ -18,7 +18,7 @@ Consult the installed framework docs (locate via `node .agents/skills/writing-la
 
 - Laravel discovers `#[job]`, `#[workflow]`, `#[listener]`, `#[command]`, and `#[schedule::tasks]` automatically across your crate, **only** in modules that Rust compiles. Always declare new modules in `src/lib.rs` and submodules in `mod.rs`—if you forget a `mod` line, Rust skips the file without a warning and nothing in it runs.
 - Store owned values or IDs (never borrowed references) in job, workflow, and event structs. Derive `Queueable` on jobs and workflows, and `Event` on events.
-- When using database-backed queues or workflows, add migrations using `laravel::queue::tables!()` or `laravel::workflow::tables!()` (new applications do not include workflow tables by default).
+- For database-backed queues, run the starter's existing `create_jobs_table` migration. For database-backed workflows, add a migration with `laravel::workflow::tables!()`.
 - In workflows, keep `handle` deterministic across replays: wrap every side effect or non-deterministic read inside `run.step("name", ...)` and suspend with `run.sleep(...)` or waits—never block a worker thread with `tokio::time::sleep`.
 - Keep scheduled callbacks in `src/console/mod.rs` thin: dispatch a job or call an action function so the underlying logic can be tested directly without running `schedule:run`.
 - Remember that tests route all jobs to the `sync` connection by default unless faked with `let queue = queue::fake();`.

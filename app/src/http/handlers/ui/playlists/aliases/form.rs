@@ -646,7 +646,7 @@ pub struct AliasForm {
     uuid: Sometimes<String>,
     #[validate(
         required,
-        one_of("playlist", "custom_playlist", "merged_playlist"),
+        one_of(["playlist", "custom_playlist", "merged_playlist"]),
         label = "Playlist type"
     )]
     source_type: Sometimes<String>,
@@ -657,7 +657,7 @@ pub struct AliasForm {
     #[validate(max_length(255), UrlSafeCredential, label = "Password")]
     password: Sometimes<Option<String>>,
     expires_at: Sometimes<Option<String>>,
-    #[validate(one_of("disabled", "uuid", "custom"), label = "Default login")]
+    #[validate(one_of(["disabled", "uuid", "custom"]), label = "Default login")]
     default_auth_mode: Sometimes<String>,
     #[validate(min_length(4), UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,

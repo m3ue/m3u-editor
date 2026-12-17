@@ -226,7 +226,7 @@ pub struct NewUser {
     #[validate(required, email, max_length(255), unique(User::email))]
     email: String,
     #[serde(default)]
-    #[validate(each(one_of(
+    #[validate(each(one_of([
         "use_proxy",
         "use_integrations",
         "use_tools",
@@ -235,7 +235,7 @@ pub struct NewUser {
         "view_release_logs",
         "use_ai_copilot",
         "use_dvr"
-    )))]
+    ])))]
     permissions: Vec<String>,
     #[serde(default)]
     must_change_password: bool,
@@ -276,7 +276,7 @@ pub struct UpdatedUser {
     #[validate(required, email, max_length(255), unique(User::email, ignore = route("record")))]
     email: String,
     #[serde(default)]
-    #[validate(each(one_of(
+    #[validate(each(one_of([
         "use_proxy",
         "use_integrations",
         "use_tools",
@@ -285,7 +285,7 @@ pub struct UpdatedUser {
         "view_release_logs",
         "use_ai_copilot",
         "use_dvr"
-    )))]
+    ])))]
     permissions: Vec<String>,
     #[serde(default)]
     must_change_password: bool,
@@ -352,7 +352,7 @@ pub struct Notify {
     #[validate(required, max_length(255))]
     message: String,
     #[serde(rename = "type")]
-    #[validate(required, one_of("info", "success", "warning", "danger"))]
+    #[validate(required, one_of(["info", "success", "warning", "danger"]))]
     kind: String,
     #[serde(default)]
     notify_self: bool,

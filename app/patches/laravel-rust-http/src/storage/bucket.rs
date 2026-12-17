@@ -92,7 +92,7 @@ pub(super) trait Bucket: Clone + Send + Sync + 'static {
     fn read_range(&self, key: &str, range: Option<&str>) -> impl Future<Output = Result<ReadFile>> + Send {
         async move {
             let mut selected = None;
-            if let Some(range) = range {
+            if range.is_some() {
                 let head = self.head(key).await?;
                 let size = head.metadata.size;
                 match super::web::byte_range(range, size) {

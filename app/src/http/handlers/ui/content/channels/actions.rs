@@ -498,7 +498,7 @@ pub async fn recount(user: Authenticated<User>, Valid(input): Valid<RecountForm>
 pub struct LogoTypeForm {
     #[validate(required)]
     keys: Vec<String>,
-    #[validate(required, one_of("channel", "epg"), label = "Preferred Icon")]
+    #[validate(required, one_of(["channel", "epg"]), label = "Preferred Icon")]
     logo_type: Option<String>,
 }
 

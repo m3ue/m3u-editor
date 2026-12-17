@@ -3,13 +3,7 @@ use laravel::queue::{Queueable, job};
 use crate::models::User;
 use crate::notifications::Notification;
 use crate::support::lang;
-use crate::support::php_cache::CacheLock;
 use crate::support::system_health;
-
-/// `DeletePostgresRollbackCopies`' `WithoutOverlapping('delete-postgres-rollback-copies')`,
-/// without a release: a second click while a large copy is still going is dropped.
-const OVERLAP_LOCK: &str =
-    "laravel-queue-overlap:system.delete-postgres-rollback-copies:delete-postgres-rollback-copies";
 
 /// `DeletePostgresRollbackCopies`: removes the PostgreSQL clusters `pg-cluster.sh` kept for
 /// rollback after a major upgrade (System Health's "Delete PostgreSQL rollback copy"), then
@@ -27,14 +21,12 @@ fn limit(message: &str) -> String {
 #[derive(Queueable)]
 pub struct DeletePostgresRollbackCopies {}
 
-#[job(name = "system.delete-postgres-rollback-copies", tries = 1, timeout = 60.minutes())]
+// `WithoutOverlapping('delete-postgres-rollback-copies')` without a release: a second click
+// while a large copy is still going is dropped
+#[job(name = "system.delete-postgres-rollback-copies", tries = 1, timeout = 60.minutes(), unique_for = 60.minutes())]
 impl DeletePostgresRollbackCopies {
     async fn handle(self) -> laravel::Result<()> {
-        let Some(lock) = CacheLock::try_acquire(OVERLAP_LOCK, 3600).await else {
-            return Ok(());
-        };
         let deleted = system_health::delete_retained_copies().await;
-        lock.release().await;
 
         let admin = User::query()
             .filter(User::is_admin.eq(true))

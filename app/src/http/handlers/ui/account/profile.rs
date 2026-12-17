@@ -51,7 +51,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
 #[laravel::input]
 #[validate(anyone)]
 pub struct LocaleInput {
-    #[validate(required, one_of("en", "fr", "de", "es", "zh_CN"), label = "Language")]
+    #[validate(required, one_of(["en", "fr", "de", "es", "zh_CN"]), label = "Language")]
     locale: String,
 }
 

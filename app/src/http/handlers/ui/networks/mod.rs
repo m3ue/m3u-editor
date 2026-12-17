@@ -717,7 +717,7 @@ pub async fn flags(
 #[laravel::input]
 #[validate(anyone)]
 pub struct GenerateForm {
-    #[validate(one_of("continue", "reset"))]
+    #[validate(one_of(["continue", "reset"]))]
     mode: Option<String>,
 }
 

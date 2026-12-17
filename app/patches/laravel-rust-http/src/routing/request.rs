@@ -11,12 +11,13 @@ use crate::str::Str;
 
 impl Request {
     /// Whether the client expects a JSON response. That's the case when the request is for a
-    /// route in the `api` group, when the client asked for JSON, or when it made an
+    /// route in the `api` group, during live validation, when the client asked for JSON, or when it made an
     /// `XMLHttpRequest` that prefers no type in particular, such as with `Accept: */*`.
     pub fn expects_json(&self) -> bool {
-        if self
-            .current_route()
-            .is_some_and(|route| route.group() == Some(Group::Api))
+        if self.is_precognitive()
+            || self
+                .current_route()
+                .is_some_and(|route| route.group() == Some(Group::Api))
         {
             return true;
         }
@@ -131,6 +132,28 @@ impl Request {
                 )
             }
         })
+    }
+
+    /// Finds the record using [`RouteModel::PARAMETER`]. For `#[model]` types, the parameter
+    /// is the struct's name in snake case, such as `{blog_post}` for `BlogPost`.
+    /// Use [`model`](Self::model) to name a different parameter.
+    ///
+    /// ```no_run
+    /// # use laravel::{http::Request, routing::RouteModel};
+    /// # async fn example<Post: RouteModel>(request: &Request) -> laravel::Result<()> {
+    /// let post: Post = request.bound().await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`model`](Self::model) does for [`RouteModel::PARAMETER`].
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
+    pub async fn bound<T: RouteModel>(&self) -> Result<T> {
+        self.model(T::PARAMETER).await
     }
 
     /// The record that a route parameter names, found with its

@@ -144,7 +144,7 @@ macro_rules! display_route_param {
 display_route_param!(
     str, String, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
 );
-display_route_param!(uuid::Uuid, ulid::Ulid);
+display_route_param!(uuid::Uuid, crate::str::Ulid);
 
 impl<T: RouteParam + ?Sized> RouteParam for &T {
     fn to_route_param(&self) -> String {

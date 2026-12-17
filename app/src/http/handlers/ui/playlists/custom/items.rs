@@ -381,9 +381,9 @@ pub async fn recount(
 pub struct SortForm {
     #[validate(required)]
     keys: Vec<String>,
-    #[validate(required, one_of("title", "name", "stream_id", "channel"), label = "Sort By")]
+    #[validate(required, one_of(["title", "name", "stream_id", "channel"]), label = "Sort By")]
     column: Option<String>,
-    #[validate(required, one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: Option<String>,
 }
 

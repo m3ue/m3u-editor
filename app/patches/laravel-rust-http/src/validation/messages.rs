@@ -153,13 +153,15 @@ pub(super) fn display_name(path: &str) -> String {
 }
 
 pub(super) fn display_value(value: &InputValue) -> String {
-    match value {
-        InputValue::Null => "empty".to_owned(),
-        InputValue::Array(_) | InputValue::Object(_) => "array".to_owned(),
-        InputValue::String(value) => value.clone(),
-        InputValue::Bool(value) => value.to_string(),
-        InputValue::File(file) => file.client_name().to_owned(),
-        InputValue::Number(number) => number.as_i64().map_or_else(
+    use crate::http::input::InputKind;
+
+    match value.kind() {
+        InputKind::Null => "empty".to_owned(),
+        InputKind::Array(_) | InputKind::Object(_) => "array".to_owned(),
+        InputKind::String(value) => value.to_owned(),
+        InputKind::Bool(value) => value.to_string(),
+        InputKind::File(file) => file.client_name().to_owned(),
+        InputKind::Number(number) => number.as_i64().map_or_else(
             || {
                 float_text(
                     number

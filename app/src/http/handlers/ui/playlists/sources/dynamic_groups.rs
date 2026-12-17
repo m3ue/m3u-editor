@@ -316,7 +316,7 @@ pub(in crate::http::handlers::ui) fn card(rule: &Map<String, Value>) -> Map<Stri
 #[validate(authenticated)]
 pub struct DynamicGroupRule {
     enabled: Option<bool>,
-    #[validate(required, one_of("vod", "series"), label = "Content Type")]
+    #[validate(required, one_of(["vod", "series"]), label = "Content Type")]
     r#type: Option<String>,
     #[validate(required, label = "Source")]
     source: Option<String>,
@@ -325,9 +325,9 @@ pub struct DynamicGroupRule {
     provider_id: Option<String>,
     #[validate(max_length(2), label = "Region")]
     region: Option<String>,
-    #[validate(one_of("day", "week"), label = "Time Window")]
+    #[validate(one_of(["day", "week"]), label = "Time Window")]
     time_window: Option<String>,
-    #[validate(one_of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), label = "Pages to Fetch")]
+    #[validate(one_of(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]), label = "Pages to Fetch")]
     pages: Option<String>,
     #[validate(required, label = "Category Name")]
     name: Option<String>,

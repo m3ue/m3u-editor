@@ -187,7 +187,7 @@ pub struct QuickAction {
 #[validate(anyone)]
 pub struct CopilotForm {
     copilot_enabled: Sometimes<bool>,
-    #[validate(one_of("openai", "anthropic", "gemini", "ollama"), label = "Provider")]
+    #[validate(one_of(["openai", "anthropic", "gemini", "ollama"]), label = "Provider")]
     copilot_provider: Sometimes<Option<String>>,
     copilot_model: Sometimes<Option<String>>,
     copilot_api_key: Sometimes<Option<String>>,

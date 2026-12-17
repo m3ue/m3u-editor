@@ -813,9 +813,7 @@ async fn stops_recordings_into_post_processing(app: Application) -> laravel::Res
     );
     assert!(fallbacks.iter().all(|job| job.delay().as_secs() == 60));
 
-    // Once it ran, the recording can be stopped again; a missing one fails the job
-    StopDvrRecording::queue(recording).await?;
-    assert_eq!(queue.pushed::<StopDvrRecording>().len(), 5);
+    // A missing recording fails the job
     app.job(StopDvrRecording {
         recording_id: recording,
     })

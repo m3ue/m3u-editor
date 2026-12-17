@@ -2,7 +2,8 @@ use std::convert::Infallible;
 use std::fmt;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 
 use axum::body::{Body, Bytes};
@@ -10,13 +11,12 @@ use bytes::BytesMut;
 use futures_util::StreamExt;
 use http::StatusCode;
 use http_body::Body as _;
-use serde_json::{Map, Value};
 use tempfile::TempPath;
 use tokio::io::AsyncWriteExt;
 
-use super::input;
+use super::input::{self, InputObject};
 use super::middleware::limits;
-use super::request::{BodyKind, is_over_limit};
+use super::request::{BodyKind, body_timed_out, is_over_limit, is_timed_out};
 use crate::error::{Error, Result};
 use crate::http::client::Attachment;
 
@@ -199,7 +199,7 @@ impl PendingStore<'_> {
 }
 
 /// Only [`Request::validate`](crate::http::Request::validate) and the extractors that call it can
-/// decode a file, directly from an [`InputValue::File`](super::input::InputValue::File) node.
+/// decode a file, directly from an [`InputValue`](super::input::InputValue) file node.
 impl<'de> serde::Deserialize<'de> for UploadedFile {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         struct FileVisitor;
@@ -259,25 +259,47 @@ fn take_decoding_file() -> Option<UploadedFile> {
 
 const SNIFFED: usize = 8192;
 
-/// Read a `multipart/form-data` body. Its text fields become input, as a form's fields do, up to
-/// `text_limit` bytes together, and its files are written to temporary files with their parsed
-/// bracket-notation path segments.
+// Cap each multipart part's header block so an attacker cannot bypass `LimitBody` with a
+// multi-megabyte part header (`X-Junk: ...`) or field name before `multer` yields the field.
+const MAX_PART_HEADERS: u64 = 16 * 1024;
+
+// Slack above `max_input_vars + max_file_uploads` for unnamed or empty file-input parts so normal
+// forms still hit the specific `SERVER_MAX_INPUT_VARS` / `SERVER_MAX_FILE_UPLOADS` errors first,
+// while preventing unbounded empty/unnamed parts from bypassing the part count limit.
+const EXTRA_PART_SLACK: usize = 64;
+
+/// Read a `multipart/form-data` body. Its text fields (including field names and upload metadata)
+/// become input, as a form's fields do, up to `text_limit` bytes together, and its files are
+/// written to temporary files with their parsed bracket-notation path segments.
 pub async fn read(
     body: Body,
     content_type: &str,
     limit: usize,
     text_limit: usize,
     server: &crate::config::server::Server,
-) -> Result<(Map<String, Value>, Vec<(Vec<String>, UploadedFile)>, usize)> {
+) -> Result<(InputObject, Vec<(Vec<String>, UploadedFile)>, usize)> {
     let boundary = multer::parse_boundary(content_type)
         .map_err(|error| crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}")))?;
-    let stream = http_body_util::BodyExt::into_data_stream(http_body_util::Limited::new(body, limit));
-    let mut multipart = multer::Multipart::new(stream, boundary);
+    let wire_bytes = Arc::new(AtomicUsize::new(0));
+    let counted_bytes = Arc::clone(&wire_bytes);
+    let stream =
+        http_body_util::BodyExt::into_data_stream(http_body_util::Limited::new(body, limit)).inspect(move |chunk| {
+            if let Ok(bytes) = chunk {
+                counted_bytes.fetch_add(bytes.len(), Ordering::Relaxed);
+            }
+        });
+    let max_parts = server
+        .max_input_vars
+        .saturating_add(server.max_file_uploads)
+        .saturating_add(EXTRA_PART_SLACK);
+    let constraints = multer::Constraints::new()
+        .size_limit(multer::SizeLimit::new().per_header(MAX_PART_HEADERS))
+        .max_fields(max_parts);
+    let mut multipart = multer::Multipart::with_constraints(stream, boundary, constraints);
 
     let mut fields = Vec::new();
     let mut files: Vec<(Vec<String>, UploadedFile)> = Vec::new();
-    let mut read = 0;
-    let mut text_read = 0;
+    let mut text_read = 0usize;
 
     while let Some(mut field) = multipart
         .next_field()
@@ -292,15 +314,18 @@ pub async fn read(
             if fields.len() >= server.max_input_vars {
                 return Err(input::too_many_fields(server.max_input_vars));
             }
+            text_read = text_read.saturating_add(name.len());
+            if text_read > text_limit {
+                return Err(limits::text_fields_too_large(text_limit));
+            }
             let mut text = Vec::new();
             while let Some(chunk) = next_chunk(&mut field, limit).await? {
-                text_read += chunk.len();
+                text_read = text_read.saturating_add(chunk.len());
                 if text_read > text_limit {
                     return Err(limits::text_fields_too_large(text_limit));
                 }
                 text.extend_from_slice(&chunk);
             }
-            read += text.len();
             fields.push((name, String::from_utf8_lossy(&text).into_owned()));
             continue;
         };
@@ -323,12 +348,20 @@ pub async fn read(
             )));
         }
 
+        let meta_len = name
+            .len()
+            .saturating_add(client_name.len())
+            .saturating_add(field.content_type().map_or(0, |ct| ct.as_ref().len()));
+        text_read = text_read.saturating_add(meta_len);
+        if text_read > text_limit {
+            return Err(limits::text_fields_too_large(text_limit));
+        }
+
         let file = store(field, first_chunk, client_name, limit).await?;
-        read += file.0.size as usize;
         files.push((segments, file));
     }
 
-    Ok((input::parse_pairs(fields), files, read))
+    Ok((input::parse_pairs(fields), files, wire_bytes.load(Ordering::Relaxed)))
 }
 
 async fn store(
@@ -379,9 +412,16 @@ async fn next_chunk(field: &mut multer::Field<'_>, limit: usize) -> Result<Optio
 
 fn multipart_error(error: &multer::Error, limit: usize) -> Error {
     let too_large = matches!(error, multer::Error::StreamReadFailed(source) if is_over_limit(&***source));
+    let timed_out = matches!(error, multer::Error::StreamReadFailed(source) if is_timed_out(&***source));
 
     if too_large {
         limits::too_large(BodyKind::Multipart, limit)
+    } else if timed_out {
+        body_timed_out()
+    } else if let multer::Error::HeaderSizeExceeded { limit, .. } = error {
+        limits::post_too_large(format!("a multipart part header is larger than {limit} bytes"))
+    } else if let multer::Error::TooManyFields { limit } = error {
+        limits::post_too_large(format!("the multipart body has more than {limit} parts"))
     } else {
         crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}"))
     }
@@ -389,29 +429,19 @@ fn multipart_error(error: &multer::Error, limit: usize) -> Error {
 
 const PEEKED: usize = 64 * 1024;
 
-/// A text field of a multipart body, such as `_method` or `_token`, when the field comes before
-/// any file. Reading the field doesn't consume the body. The returned body replays the bytes
-/// already read, followed by the rest. That way, middleware writes no files, and the route reads
-/// the upload once, under its own limit, even through an extractor that streams it.
-///
-/// One parser reads the body as it arrives, so each byte is parsed once, however the client
-/// splits the body into chunks.
-pub async fn peek_field(body: Body, content_type: &str, name: &str) -> (Option<String>, Body) {
+pub async fn peek_field(body: Body, content_type: &str, name: &str) -> Result<(Option<String>, Body)> {
     let Ok(boundary) = multer::parse_boundary(content_type) else {
-        return (None, body);
+        return Ok((None, body));
     };
 
-    let peeking = Arc::new(Mutex::new(Peeking {
+    let mut peeking = Peeking {
         body,
         read: BytesMut::new(),
         failed: None,
-    }));
+    };
 
     let value = {
-        let source = Arc::clone(&peeking);
-        let stream = futures_util::stream::poll_fn(move |cx| {
-            source.lock().unwrap_or_else(PoisonError::into_inner).poll_next(cx)
-        });
+        let stream = futures_util::stream::poll_fn(|cx| peeking.poll_next(cx));
         let mut multipart = multer::Multipart::new(stream, boundary);
 
         loop {
@@ -429,16 +459,16 @@ pub async fn peek_field(body: Body, content_type: &str, name: &str) -> (Option<S
         }
     };
 
-    let mut peeking = peeking.lock().unwrap_or_else(PoisonError::into_inner);
-    let read = std::mem::take(&mut peeking.read).freeze();
-    let failed = peeking.failed.take();
-    let rest = std::mem::take(&mut peeking.body);
+    let Peeking { body, read, failed } = peeking;
+    if failed.as_ref().is_some_and(|error| is_timed_out(error)) {
+        return Err(body_timed_out());
+    }
 
-    let replayed = futures_util::stream::iter((!read.is_empty()).then_some(Ok(read)))
+    let replayed = futures_util::stream::iter((!read.is_empty()).then_some(Ok(read.freeze())))
         .chain(futures_util::stream::iter(failed.map(Err)))
-        .chain(rest.into_data_stream());
+        .chain(body.into_data_stream());
 
-    (value, Body::from_stream(replayed))
+    Ok((value, Body::from_stream(replayed)))
 }
 
 struct Peeking {
@@ -540,7 +570,8 @@ mod tests {
             peek_field(in_pieces(&form, 1), CONTENT_TYPE, "_method"),
         )
         .await
-        .expect("each byte is parsed once, not once for every byte after it");
+        .expect("each byte is parsed once, not once for every byte after it")
+        .unwrap();
 
         assert_eq!(method.as_deref(), Some("PUT"));
         assert_eq!(replayed(body).await, form);
@@ -571,7 +602,7 @@ mod tests {
         .expect("each byte is scanned once, not once for every piece after it")
         .expect("the form is valid");
 
-        assert_eq!(body["_method"], "PUT");
+        assert_eq!(body["_method"].as_str(), Some("PUT"));
         assert_eq!(files.len(), 1);
     }
 
@@ -579,9 +610,40 @@ mod tests {
     async fn only_so_much_is_read_looking_for_the_method() {
         let form = form(PEEKED + 1);
 
-        let (method, body) = peek_field(in_pieces(&form, 1024), CONTENT_TYPE, "_method").await;
+        let (method, body) = peek_field(in_pieces(&form, 1024), CONTENT_TYPE, "_method")
+            .await
+            .unwrap();
 
         assert_eq!(method, None);
         assert_eq!(replayed(body).await, form);
+    }
+
+    #[tokio::test]
+    async fn a_body_timeout_while_peeking_fails_with_408() {
+        let chunks: Vec<std::result::Result<Bytes, crate::http::request::BodyTimedOut>> =
+            vec![Err(crate::http::request::BodyTimedOut)];
+        let body = Body::from_stream(futures_util::stream::iter(chunks));
+
+        let error = peek_field(body, CONTENT_TYPE, "_method").await.unwrap_err();
+
+        assert_eq!(error.status(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn other_stream_errors_while_peeking_are_left_for_the_next_reader() {
+        let start = "--b\r\nContent-Disposition: form-data; name=\"bio\"\r\n\r\nhello";
+        let chunks = vec![Ok(Bytes::from(start)), Err(std::io::Error::other("reset"))];
+
+        let (method, mut body) = peek_field(
+            Body::from_stream(futures_util::stream::iter(chunks)),
+            CONTENT_TYPE,
+            "_method",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(method, None);
+        assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), start);
+        assert!(body.frame().await.unwrap().is_err());
     }
 }

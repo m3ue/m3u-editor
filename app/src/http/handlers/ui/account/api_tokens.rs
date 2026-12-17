@@ -180,7 +180,7 @@ pub async fn index(
 pub struct TokenForm {
     #[validate(required, max_length(255), label = "Token Name")]
     name: String,
-    #[validate(required, each(one_of("create", "view", "update", "delete")), label = "Permissions")]
+    #[validate(required, each(one_of(["create", "view", "update", "delete"])), label = "Permissions")]
     abilities: Vec<String>,
     expires_at: Option<String>,
 }

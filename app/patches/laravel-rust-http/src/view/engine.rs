@@ -89,6 +89,8 @@ pub struct Template<'a> {
     pub(super) request: &'a Map<String, Value>,
     pub(super) data: &'a Map<String, Value>,
     pub(super) markup: &'a [(String, Html)],
+    #[cfg(feature = "minijinja")]
+    pub(super) values: &'a [(String, minijinja::Value)],
     pub(super) old_input: Option<&'a Map<String, Value>>,
     pub(super) block: Option<&'a str>,
     pub(super) format: Format,

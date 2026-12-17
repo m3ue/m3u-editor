@@ -692,11 +692,11 @@ pub struct BouquetForm {
     #[validate(required, max_length(255), label = "Name")]
     name: Sometimes<String>,
     description: Sometimes<Option<String>>,
-    #[validate(required, one_of("allow", "block"), label = "Bouquet type")]
+    #[validate(required, one_of(["allow", "block"]), label = "Bouquet type")]
     kind: Sometimes<String>,
     #[validate(
         required,
-        one_of("playlist", "custom_playlist", "merged_playlist"),
+        one_of(["playlist", "custom_playlist", "merged_playlist"]),
         label = "Playlist type"
     )]
     target_type: Sometimes<String>,

@@ -1,6 +1,7 @@
-use std::any::type_name;
+use std::any::{TypeId, type_name};
 use std::future::Future;
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 use axum::extract::FromRequestParts;
 use http::request::Parts;
@@ -57,20 +58,28 @@ pub trait RouteModel: Clone + Send + Sync + 'static {
     fn find(key: Self::Key) -> impl Future<Output = Result<Option<Self>>> + Send;
 
     /// The record that `param` names, among the records owned by `parents`, which are the
-    /// parameters before it. By default, this parses the key and calls [`find`](Self::find).
+    /// parameters before it. By default, this parses the key and calls [`find`](Self::find), and
+    /// fails with a `500` when the route names a custom field or scopes the binding to a parent.
     /// `#[model]` narrows the search by the model's relationships, and finds the record by the
     /// field the route names, as `{post:slug}` does.
     #[doc(hidden)]
     fn __find_in_route<'a>(
         param: &'a __Parameter,
-        _parents: &'a [__Parameter],
+        parents: &'a [__Parameter],
     ) -> impl Future<Output = Result<Option<Self>>> + Send + 'a {
-        let key = match &param.field {
-            Some(field) => Err(crate::error::fail(format!(
+        let key = match (&param.field, parents.last()) {
+            (Some(field), _) => Err(crate::error::fail(format!(
                 "can't find a `{}` by `{field}`: only a `#[model]` is found by the field a route names, as in `{{post:slug}}`",
                 type_name::<Self>()
             ))),
-            None => parse::<Self::Key>(&[(param.name.clone(), param.value.clone())], |error| {
+            (None, Some(parent)) => Err(crate::error::fail(format!(
+                "can't scope `{{{}}}` to `{{{}}}`: only a `#[model]` supports scoped bindings, not `{}`. Call \
+                 `without_scoped_bindings()` on the route",
+                param.name,
+                parent.name,
+                type_name::<Self>()
+            ))),
+            (None, None) => parse::<Self::Key>(&[(param.name.clone(), param.value.clone())], |error| {
                 format!(
                     "the `{}` route parameter doesn't fit `{}`: {error}",
                     param.name,
@@ -91,6 +100,7 @@ pub struct __Parameter {
     pub name: String,
     pub value: String,
     pub field: Option<String>,
+    pub extractors: Arc<[TypeId]>,
 }
 
 /// A handler argument that holds the record named by the route's [`RouteModel::PARAMETER`]. It
@@ -140,6 +150,7 @@ pub async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> {
 /// compiles once for every model.
 fn located(parts: &Parts, name: &str, model: &str) -> Result<(__Parameter, Vec<__Parameter>)> {
     CurrentRoute::with_from_parts(parts, |route| {
+        let extractors = route.extractors();
         let mut params: Vec<__Parameter> = route
             .params()
             .iter()
@@ -147,6 +158,7 @@ fn located(parts: &Parts, name: &str, model: &str) -> Result<(__Parameter, Vec<_
                 name: name.clone(),
                 value: value.clone(),
                 field: route.field(name).map(str::to_owned),
+                extractors: Arc::clone(extractors),
             })
             .collect();
         let Some(index) = params.iter().position(|param| param.name == name) else {

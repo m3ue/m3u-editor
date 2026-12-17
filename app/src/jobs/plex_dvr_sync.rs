@@ -3,26 +3,13 @@ use laravel::time::ToSpan;
 
 use crate::media::plex_dvr::{self, Waits};
 use crate::proxy::media_server::Integration;
-use crate::support::php_cache::CacheLock;
-
-/// `SyncPlexDvrJob`'s unique id, under Laravel's unique job lock prefix: the editor's syncs
-/// and the worker's take the same lock, so they collapse together.
-fn sync_lock(integration_id: Option<i64>) -> String {
-    let scope = integration_id.map_or_else(|| "all".to_owned(), |id| id.to_string());
-    format!("laravel_unique_job:App\\Jobs\\SyncPlexDvrJob:sync-plex-dvr-{scope}")
-}
-
-/// `SyncPlexDvrJob::uniqueFor()`: longer than the debounce and a sync, so the lock never
-/// lapses while one is queued or running.
-const SYNC_UNIQUE_SECONDS: u64 = 120;
 
 /// `SyncPlexDvrJob`'s debounce: the bursts of channel, playlist and EPG changes that ask for
 /// a sync collapse into one, half a minute after the first.
 const DEBOUNCE_SECONDS: i64 = 30;
 
 /// The editor's `SyncPlexDvrJob`: each eligible Plex integration's DVR channel map synced to
-/// its tuners' HDHR lineups (all of them, or one). Queued through `queue_if_configured()`,
-/// which holds its unique lock.
+/// its tuners' HDHR lineups (all of them, or one). Queued through `queue_if_configured()`.
 #[derive(Queueable)]
 pub struct SyncPlexDvr {
     pub integration_id: Option<i64>,
@@ -30,18 +17,16 @@ pub struct SyncPlexDvr {
     pub trigger: String,
 }
 
-#[job(name = "media-server.plex-dvr-sync", tries = 3, timeout = 125.minutes())]
+// Unique per integration (or all of them) while queued or running (`SyncPlexDvrJob::uniqueFor()`),
+// so the requests during the debounce and the sync collapse into it
+#[job(name = "media-server.plex-dvr-sync", tries = 3, timeout = 125.minutes(), unique_for = 2.minutes())]
 impl SyncPlexDvr {
-    async fn handle(self) -> laravel::Result<()> {
-        let synced = self.sync().await;
-        // The queue releases a unique job's lock once it ran
-        Self::forget_lock(self.integration_id).await;
-        synced
+    fn unique_id(&self) -> String {
+        self.integration_id.map_or_else(|| "all".to_owned(), |id| id.to_string())
     }
 
-    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
-        Self::forget_lock(self.integration_id).await;
-        Ok(())
+    async fn handle(self) -> laravel::Result<()> {
+        self.sync().await
     }
 }
 
@@ -58,24 +43,14 @@ impl SyncPlexDvr {
             );
             return Ok(false);
         }
-        if CacheLock::try_acquire(&sync_lock(integration_id), SYNC_UNIQUE_SECONDS)
-            .await
-            .is_some()
-        {
-            Self {
-                integration_id,
-                trigger: trigger.to_owned(),
-            }
-            .dispatch()
-            .delay(DEBOUNCE_SECONDS.seconds())
-            .await?;
+        Self {
+            integration_id,
+            trigger: trigger.to_owned(),
         }
+        .dispatch()
+        .delay(DEBOUNCE_SECONDS.seconds())
+        .await?;
         Ok(true)
-    }
-
-    /// The sync's lock released, so the next request queues again.
-    pub async fn forget_lock(integration_id: Option<i64>) {
-        CacheLock::force_release(&sync_lock(integration_id)).await;
     }
 
     async fn sync(&self) -> laravel::Result<()> {

@@ -399,7 +399,7 @@ pub struct Header {
 /// A dummy EPG title source.
 #[laravel::input]
 pub struct TitleSource {
-    #[validate(required, one_of("stream_id", "name", "title", "number"), label = "Field")]
+    #[validate(required, one_of(["stream_id", "name", "title", "number"]), label = "Field")]
     pub(crate) method: Option<String>,
 }
 
@@ -436,7 +436,7 @@ pub struct OutputForm {
     vod_stream_profile_id: Sometimes<Option<String>>,
     custom_headers: Sometimes<Vec<Header>>,
     share_cache_across_playlists: Sometimes<bool>,
-    #[validate(one_of("automatic", "never-expire", "manual"), label = "Cache retention mode")]
+    #[validate(one_of(["automatic", "never-expire", "manual"]), label = "Cache retention mode")]
     cache_retention_mode: Sometimes<Option<String>>,
     #[validate(min_value(0), max_value(10), label = "Prefetch next episodes")]
     cache_prefetch_episodes: Sometimes<i16>,
@@ -444,7 +444,7 @@ pub struct OutputForm {
     cache_prefetch_keep_days: Sometimes<i16>,
     dummy_epg: Sometimes<bool>,
     #[validate(
-        one_of("stream_id", "channel_id", "number", "name", "title"),
+        one_of(["stream_id", "channel_id", "number", "name", "title"]),
         label = "Preferred TVG ID output"
     )]
     id_channel_by: Sometimes<String>,

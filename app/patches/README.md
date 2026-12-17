@@ -11,7 +11,7 @@ fails to build until the patch is redone: copy the new version's source over the
 `.cargo-ok`, `.cargo_vcs_info.json` and `Cargo.lock`), re-apply the changes below, or drop the
 patch once the framework has them.
 
-## laravel-rust-http 0.3.0
+## laravel-rust-http 0.4.0
 
 ### The local disk follows symlinked folders
 

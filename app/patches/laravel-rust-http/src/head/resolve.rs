@@ -53,7 +53,7 @@ pub(crate) fn resolve(config: &HeadConfig, app_name: &str, request: RequestHead)
             .elements
             .retain(|_, element| element.family() != Family::Canonical);
     }
-    fill_fallbacks(&mut resolved);
+    resolved.fill_fallbacks();
 
     resolved
 }
@@ -95,95 +95,37 @@ fn combine(defaults: &Head, app_name: &str, page: Head) -> Resolved {
     Resolved { title, elements }
 }
 
-/// Fills each absent target from its first present source, in table order, so that a target such
-/// as `og:title` is filled before `twitter:title` reads it.
-const FALLBACKS: [Fallback; 5] = [
-    Fallback {
-        target: "og:title",
-        gate: Gate::OpenGraph,
-        sources: &[Source::Title],
-    },
-    Fallback {
-        target: "og:description",
-        gate: Gate::OpenGraph,
-        sources: &[Source::Meta("description")],
-    },
-    Fallback {
-        target: "twitter:title",
-        gate: Gate::Twitter,
-        sources: &[Source::Meta("og:title"), Source::Title],
-    },
-    Fallback {
-        target: "twitter:description",
-        gate: Gate::Twitter,
-        sources: &[Source::Meta("og:description"), Source::Meta("description")],
-    },
-    Fallback {
-        target: "twitter:image",
-        gate: Gate::Twitter,
-        sources: &[Source::FirstOgImage],
-    },
-];
+impl Resolved {
+    // Only fill families already present, with Open Graph first so Twitter can inherit its values...
+    fn fill_fallbacks(&mut self) {
+        if self.elements.values().any(|element| element.family().is_open_graph()) {
+            self.fallback(Element::Meta(Meta::property("og:title", &self.title)));
+            if let Some(description) = self.meta("description") {
+                self.fallback(Element::Meta(Meta::property("og:description", description)));
+            }
+        }
 
-struct Fallback {
-    target: &'static str,
-    gate: Gate,
-    sources: &'static [Source],
-}
-
-/// Which tags must be present for a fallback to apply, so that a head without Open Graph or
-/// Twitter tags doesn't gain them.
-#[derive(Clone, Copy)]
-enum Gate {
-    OpenGraph,
-    Twitter,
-}
-
-enum Source {
-    Title,
-    Meta(&'static str),
-    FirstOgImage,
-}
-
-impl Source {
-    fn element(&self, target: &str, resolved: &Resolved) -> Option<Element> {
-        let mut elements = resolved.elements.values();
-
-        match self {
-            Self::Title => Some(Element::from_meta(Meta::auto(target, &resolved.title))),
-            Self::Meta(name) => elements
-                .find_map(|element| element.meta_content(name))
-                .map(|content| Element::from_meta(Meta::auto(target, content))),
-            Self::FirstOgImage => elements.find_map(Element::og_image).map(Element::TwitterImage),
+        if self
+            .elements
+            .values()
+            .any(|element| element.family() == Family::Twitter)
+        {
+            let title = self.meta("og:title").unwrap_or(&self.title);
+            self.fallback(Element::Meta(Meta::name("twitter:title", title)));
+            if let Some(description) = self.meta("og:description").or_else(|| self.meta("description")) {
+                self.fallback(Element::Meta(Meta::name("twitter:description", description)));
+            }
+            if let Some(image) = self.elements.values().find_map(Element::og_image) {
+                self.fallback(Element::TwitterImage(image));
+            }
         }
     }
-}
 
-fn fill_fallbacks(resolved: &mut Resolved) {
-    let open_graph = resolved
-        .elements
-        .values()
-        .any(|element| element.family().is_open_graph());
-    let twitter = resolved
-        .elements
-        .values()
-        .any(|element| element.family() == Family::Twitter);
+    fn meta(&self, name: &str) -> Option<&str> {
+        self.elements.values().find_map(|element| element.meta_content(name))
+    }
 
-    for fallback in &FALLBACKS {
-        let applies = match fallback.gate {
-            Gate::OpenGraph => open_graph,
-            Gate::Twitter => twitter,
-        };
-        if !applies {
-            continue;
-        }
-
-        let filled = fallback
-            .sources
-            .iter()
-            .find_map(|source| source.element(fallback.target, resolved));
-        if let Some(element) = filled {
-            resolved.elements.entry(element.key()).or_insert(element);
-        }
+    fn fallback(&mut self, element: Element) {
+        self.elements.entry(element.key()).or_insert(element);
     }
 }

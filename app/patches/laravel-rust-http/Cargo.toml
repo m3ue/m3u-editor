@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.99"
 name = "laravel-rust-http"
-version = "0.3.0"
+version = "0.4.0"
 build = false
 autolib = false
 autobins = false
@@ -100,7 +100,7 @@ default-features = false
 
 [dependencies.aws-smithy-http-client]
 version = "1.5"
-features = ["rustls-ring"]
+features = ["rustls-aws-lc"]
 optional = true
 default-features = false
 
@@ -110,9 +110,6 @@ features = [
     "original-uri",
     "matched-path",
 ]
-
-[dependencies.backtrace]
-version = "0.3"
 
 [dependencies.base64]
 version = "0.23"
@@ -190,31 +187,31 @@ features = [
 ]
 
 [dependencies.laravel-rust-http-macros]
-version = "=0.3.0"
+version = "=0.4.0"
 
 [dependencies.laravel-rust-macros]
-version = "=0.3.0"
+version = "=0.4.0"
 
 [dependencies.laravel-vite-rust]
 version = "0.1.1"
 
 [dependencies.laravel_cache]
-version = "=0.3.0"
+version = "=0.4.0"
 default-features = false
 package = "laravel-rust-cache"
 
 [dependencies.laravel_client]
-version = "=0.3.0"
+version = "=0.4.0"
 default-features = false
 package = "laravel-rust-client"
 
 [dependencies.laravel_core]
-version = "=0.3.0"
+version = "=0.4.0"
 default-features = false
 package = "laravel-rust-core"
 
 [dependencies.laravel_redis]
-version = "=0.3.0"
+version = "=0.4.0"
 default-features = false
 package = "laravel-rust-redis"
 
@@ -332,7 +329,7 @@ features = [
 version = "0.1"
 
 [dependencies.ulid]
-version = "1"
+version = "3"
 features = [
     "std",
     "serde",

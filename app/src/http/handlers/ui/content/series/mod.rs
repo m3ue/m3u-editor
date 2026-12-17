@@ -810,9 +810,9 @@ pub struct PlaylistForm {
     playlist: Option<String>,
     #[serde(default)]
     overwrite_existing: bool,
-    #[validate(one_of("release_date", "recent_activity"), label = "Sort By")]
+    #[validate(one_of(["release_date", "recent_activity"]), label = "Sort By")]
     column: Option<String>,
-    #[validate(one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: Option<String>,
 }
 
@@ -965,7 +965,7 @@ pub struct FindReplaceForm {
     series: Vec<String>,
     #[serde(default)]
     use_regex: bool,
-    #[validate(required, one_of("name", "genre", "plot"), label = "Column to modify")]
+    #[validate(required, one_of(["name", "genre", "plot"]), label = "Column to modify")]
     column: Option<String>,
     find_replace: Option<String>,
     replace_with: Option<String>,

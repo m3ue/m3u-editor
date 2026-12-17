@@ -7,12 +7,17 @@
 //! as the request is routed, and enforces the other limits around the route's handler.
 
 use std::fmt;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::Request as HttpRequest;
 use axum::response::{IntoResponse, Response as HttpResponse};
 use http::{HeaderMap, header};
+use http_body::{Frame, SizeHint};
 use http_body_util::Limited;
 use jiff::ZonedDateTimeArithmetic;
 
@@ -24,16 +29,15 @@ use crate::time::ExactDuration;
 /// The largest request body, in bytes, that Laravel reads into memory. The limit applies to JSON,
 /// URL-encoded forms, and raw bodies.
 ///
-/// The default is 2 MB, because parsed JSON takes several times its size in memory. When a body's
-/// `Content-Length` is larger, the request fails with `413 Content Too Large` before the route's
-/// middleware and handler run, whether or not they read the body. When a body arrives without a
-/// length, the request fails once the input, an extractor such as `Json`, or a middleware reads
-/// past the limit. For JSON bodies, `LimitBody` also caps the cumulative byte length of all keys
+/// The default is 2 MB, because parsed JSON takes several times its size in memory. Except for
+/// multipart forms, a larger `Content-Length` causes a `413 Content Too Large` before the route's
+/// middleware and handler run. Without a length, the request fails when a reader exceeds the
+/// limit. For JSON bodies, `LimitBody` also caps the cumulative byte length of all keys
 /// (each counted with its enclosing keys) at ten times the body limit (20 MB by default).
 ///
-/// Multipart forms, whose files stream to disk, are held to [`LimitUploads`] instead. A multipart
-/// form's text fields are read into memory, though, so those fields together are also held to
-/// `LimitBody`.
+/// Laravel streams multipart uploads to disk under [`LimitUploads`]. `LimitBody` applies to the
+/// combined size of the text fields. If you use another reader, such as Axum's `Multipart`,
+/// `LimitBody` applies to the whole body.
 ///
 /// A limit's position among the middleware doesn't matter. The limit on a route, or on its group,
 /// applies to everything that reads the body, including group middleware such as
@@ -85,9 +89,9 @@ impl IntoMiddleware for LimitBody {
 
 /// The largest multipart form, in bytes, including the files that stream to disk.
 ///
-/// The default is 16 MB. A larger form fails with `413 Content Too Large`. When the form's
-/// `Content-Length` is over the limit, it fails before the route's middleware and handler run. As
-/// with [`LimitBody`], the limit closest to the route wins.
+/// The default is 16 MB. A larger form fails with `413 Content Too Large`. If `Content-Length`
+/// exceeds both `LimitUploads` and [`LimitBody`], Laravel rejects the request before the route's
+/// middleware and handler run.
 ///
 /// ```
 /// # use laravel::routing::Router;
@@ -191,9 +195,11 @@ pub(crate) fn max_upload(extensions: &http::Extensions) -> Option<usize> {
         .0
 }
 
-/// The multiplier from a route's [`LimitBody`] to the cumulative key bytes a JSON body may
-/// contain, each key counted with its parent prefix (20 MB at the default 2 MB body limit).
+/// The multiplier from a route's [`LimitBody`] to the cumulative key-byte and container-overhead
+/// budget a JSON body may use (20 MB at the default 2 MB body limit), with a 4 KB floor so tiny
+/// byte limits still accept small non-empty JSON objects.
 const JSON_KEY_BYTES_MULTIPLIER: usize = 10;
+const MIN_JSON_KEY_BUDGET: usize = 4 * 1024;
 
 pub(crate) fn max_in_memory(extensions: &http::Extensions) -> Option<usize> {
     closest(extensions, |limits| limits.body)
@@ -202,7 +208,7 @@ pub(crate) fn max_in_memory(extensions: &http::Extensions) -> Option<usize> {
 }
 
 pub(crate) fn max_json_key_bytes(extensions: &http::Extensions) -> Option<usize> {
-    max_in_memory(extensions).map(|limit| limit.saturating_mul(JSON_KEY_BYTES_MULTIPLIER))
+    max_in_memory(extensions).map(|limit| limit.saturating_mul(JSON_KEY_BYTES_MULTIPLIER).max(MIN_JSON_KEY_BUDGET))
 }
 
 /// The `413` for a body whose `Content-Length` is over its limit, checked once the request is
@@ -216,8 +222,17 @@ pub(crate) fn check_length(parts: &http::request::Parts) -> Result<(), Error> {
         return Ok(());
     };
 
-    match max_body(&parts.extensions, &parts.headers) {
-        Some(max) if length > max => Err(too_large(BodyKind::of(&parts.headers), max)),
+    let Some(limit) = max_in_memory(&parts.extensions).filter(|&max| length > max) else {
+        return Ok(());
+    };
+
+    let kind = BodyKind::of(&parts.headers);
+    if kind != BodyKind::Multipart {
+        return Err(too_large(kind, limit));
+    }
+
+    match max_upload(&parts.extensions) {
+        Some(max) if length > max => Err(too_large(kind, max)),
         _ => Ok(()),
     }
 }
@@ -342,6 +357,59 @@ impl fmt::Display for TimedOut {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct StreamedForm(Arc<AtomicBool>);
+
+impl StreamedForm {
+    pub(crate) fn mark(extensions: &http::Extensions) {
+        if let Some(form) = extensions.get::<Self>() {
+            form.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+enum FormBody {
+    Unread {
+        body: Body,
+        limit: usize,
+        streamed: Arc<AtomicBool>,
+    },
+    Read(Limited<Body>),
+}
+
+impl http_body::Body for FormBody {
+    type Data = Bytes;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let this = &mut *self;
+        if let Self::Unread { body, limit, streamed } = this {
+            let limit = if streamed.load(Ordering::Relaxed) {
+                usize::MAX
+            } else {
+                *limit
+            };
+            *this = Self::Read(Limited::new(std::mem::take(body), limit));
+        }
+        let Self::Read(body) = this else { unreachable!() };
+        Pin::new(body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        match self {
+            Self::Unread { body, .. } => body.is_end_stream(),
+            Self::Read(body) => body.is_end_stream(),
+        }
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self {
+            Self::Unread { body, .. } => body.size_hint(),
+            Self::Read(body) => body.size_hint(),
+        }
+    }
+}
+
 /// Enforces the request's limits around its route's handler without boxing the future on
 /// requests that finish without suspending.
 #[derive(Debug, Clone, Copy)]
@@ -413,8 +481,20 @@ where
         let timeout = closest(request.extensions(), |limits| limits.timeout).unwrap_or(Timeout::DEFAULT);
         let request = if http_body::Body::is_end_stream(request.body()) {
             request
-        } else if let Some(max) = max_body(request.extensions(), request.headers()) {
-            request.map(|body| Body::new(Limited::new(body, max)))
+        } else if let Some(max) = max_in_memory(request.extensions()) {
+            if BodyKind::of(request.headers()) == BodyKind::Multipart {
+                let (mut parts, body) = request.into_parts();
+                let streamed = Arc::new(AtomicBool::new(false));
+                parts.extensions.insert(StreamedForm(Arc::clone(&streamed)));
+                let body = FormBody::Unread {
+                    body,
+                    limit: max,
+                    streamed,
+                };
+                HttpRequest::from_parts(parts, Body::new(body))
+            } else {
+                request.map(|body| Body::new(Limited::new(body, max)))
+            }
         } else {
             request
         };

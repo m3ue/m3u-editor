@@ -2,7 +2,6 @@ use super::Field;
 use super::decoded::Decoded;
 use super::messages::Message;
 use crate::http::UploadedFile;
-use crate::http::input::InputValue;
 
 /// The formats that the `image` rule accepts, detected by content. SVG isn't one, because an SVG
 /// file can carry scripts.
@@ -65,7 +64,7 @@ pub(super) fn max_kilobytes(field: &Field<'_>, max: usize) -> Option<Message> {
 fn decoded_file<'a>(item: &'a Decoded<'a>) -> Option<&'a UploadedFile> {
     match item {
         Decoded::File(file) => Some(file),
-        Decoded::Raw(InputValue::File(file)) => Some(file),
+        Decoded::Raw(value) => value.as_file(),
         _ => None,
     }
 }
@@ -73,6 +72,8 @@ fn decoded_file<'a>(item: &'a Decoded<'a>) -> Option<&'a UploadedFile> {
 /// Whether the field holds an uploaded file, or a non-empty list/map of uploaded files, and every
 /// file passes.
 fn every(field: &Field<'_>, failure: Message, valid: impl Fn(&UploadedFile) -> bool) -> Option<Message> {
+    use crate::http::input::InputKind;
+
     let passes = match field.decoded {
         Decoded::File(file) => valid(file),
         Decoded::List(items) => !items.is_empty() && items.iter().all(|item| decoded_file(item).is_some_and(&valid)),
@@ -86,13 +87,14 @@ fn every(field: &Field<'_>, failure: Message, valid: impl Fn(&UploadedFile) -> b
                     .iter()
                     .all(|(_, _, item)| decoded_file(item).is_some_and(&valid))
         }
-        Decoded::Raw(InputValue::File(file)) => valid(file),
-        Decoded::Raw(InputValue::Array(items)) => {
-            !items.is_empty() && items.iter().all(|item| item.as_file().is_some_and(&valid))
-        }
-        Decoded::Raw(InputValue::Object(items)) => {
-            !items.is_empty() && items.values().all(|item| item.as_file().is_some_and(&valid))
-        }
+        Decoded::Raw(value) => match value.kind() {
+            InputKind::File(file) => valid(file),
+            InputKind::Array(items) => !items.is_empty() && items.iter().all(|item| item.as_file().is_some_and(&valid)),
+            InputKind::Object(items) => {
+                !items.is_empty() && items.values().all(|item| item.as_file().is_some_and(&valid))
+            }
+            _ => false,
+        },
         _ => false,
     };
 

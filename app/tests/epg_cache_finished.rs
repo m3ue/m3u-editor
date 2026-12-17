@@ -5,9 +5,8 @@
 
 use std::path::PathBuf;
 
-use app::dvr::scheduler::Owners;
-use app::jobs::{DvrDeepScan, GenerateEpgCache, PopulateDvrProgrammes, deep_scan_lock};
-use app::support::{php_cache::CacheLock, plugin_hooks};
+use app::jobs::{DvrDeepScan, GenerateEpgCache, PopulateDvrProgrammes};
+use app::support::plugin_hooks;
 use laravel::db::{self, Values, col};
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -132,13 +131,6 @@ async fn completes_the_cache_and_rescans_the_playlists_dvr_rules(_app: Applicati
     let hooks = plugin_hooks::fake();
     let fixture = fixture().await?;
     let playlist_id = mapped_playlist(&fixture).await?;
-    let lock = deep_scan_lock(&Owners {
-        playlist_ids: vec![playlist_id],
-        custom_playlist_ids: vec![],
-        merged_playlist_ids: vec![],
-    });
-    CacheLock::force_release(&lock).await;
-
     build(&fixture, false, true).dispatch_sync().await?;
 
     let (status, is_cached, progress, phase, cache_time) = state(&fixture).await?;
@@ -171,7 +163,6 @@ async fn completes_the_cache_and_rescans_the_playlists_dvr_rules(_app: Applicati
         json!({ "epg_id": fixture.epg_id, "playlist_ids": [playlist_id], "user_id": fixture.user_id })
     );
 
-    CacheLock::force_release(&lock).await;
     std::fs::remove_dir_all(&fixture.cache_root)?;
     Ok(())
 }

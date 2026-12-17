@@ -871,11 +871,8 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
     }
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
-    // A rerun starts with no refresh, Plex DVR sync or group auto-cache held over from the last one
-    for integration in crate::models::MediaServerIntegration::query().get().await? {
-        crate::jobs::RefreshMediaServerLibrary::forget_lock(integration.id).await;
-    }
-    crate::jobs::SyncPlexDvr::forget_lock(None).await;
+    // A rerun starts with no group auto-cache held over from the last one (the unique jobs' locks
+    // are each faked queue's own)
     for group_id in laravel::db::table("dynamic_groups").pluck::<i64>("id").await? {
         crate::jobs::QueueDynamicGroupCacheDownloads::forget_lock(group_id).await;
     }
@@ -1231,8 +1228,6 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     let hooks = crate::support::plugin_hooks::fake();
     for case in cases {
         let queue = laravel::queue::fake();
-        // The Plex DVR sync's unique lock from the case before
-        crate::jobs::SyncPlexDvr::forget_lock(None).await;
         sync_listener::completed(case.model, case.id, case.sync_run_id).await?;
 
         let mut lines = Vec::new();

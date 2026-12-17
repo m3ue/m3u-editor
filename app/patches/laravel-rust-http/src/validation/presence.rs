@@ -1,5 +1,6 @@
 use super::decoded::Decoded;
-use super::messages::{Message, display_value};
+use super::messages::Message;
+use super::rules::RuleCondition;
 use super::{Field, blank};
 use crate::http::input::InputValue;
 
@@ -16,8 +17,8 @@ pub(super) fn expect(field: &Field<'_>, rule: &'static str, valid: fn(&Field<'_>
     (!valid(field)).then(|| Message::rule(rule))
 }
 
-pub(super) fn required_if(field: &Field<'_>, other: &str, value: &InputValue) -> Option<Message> {
-    if field.is_filled() || !field.other_is_present(other) {
+pub(super) fn required_if(field: &Field<'_>, other: &str, value: &RuleCondition) -> Option<Message> {
+    if field.is_filled() || !field.other_has_value(other) {
         return None;
     }
     equals_failure(field, "required_if", other, value, false)
@@ -27,7 +28,7 @@ pub(super) fn if_equals(
     field: &Field<'_>,
     rule: &'static str,
     other: &str,
-    value: &InputValue,
+    value: &RuleCondition,
     valid: fn(&Field<'_>) -> bool,
 ) -> Option<Message> {
     equals_failure(field, rule, other, value, valid(field))
@@ -37,11 +38,11 @@ fn equals_failure(
     field: &Field<'_>,
     rule: &'static str,
     other: &str,
-    value: &InputValue,
+    value: &RuleCondition,
     valid: bool,
 ) -> Option<Message> {
     let actual = field.other_decoded(other);
-    (actual.matches_condition(value) && !valid).then(|| {
+    (value.matches(&actual) && !valid).then(|| {
         Message::rule(rule)
             .with("other", field.other_label(other))
             .with("value", actual.display_for_message(field.get(other)))
@@ -53,14 +54,14 @@ pub(super) fn unless_equals(
     rule: &'static str,
     parameter: &'static str,
     other: &str,
-    value: &InputValue,
+    value: &RuleCondition,
     valid: fn(&Field<'_>) -> bool,
 ) -> Option<Message> {
     let actual = field.other_decoded(other);
-    (!actual.matches_condition(value) && !valid(field)).then(|| {
+    (!value.matches(&actual) && !valid(field)).then(|| {
         Message::rule(rule)
             .with("other", field.other_label(other))
-            .with(parameter, display_value(value))
+            .with(parameter, value.display())
     })
 }
 
@@ -71,7 +72,7 @@ pub(super) fn when_other(
     active: fn(&Decoded<'_>, bool) -> bool,
     valid: fn(&Field<'_>) -> bool,
 ) -> Option<Message> {
-    let other_present = field.other_is_present(other);
+    let other_present = field.other_has_value(other);
     let other_decoded = field.other_decoded(other);
     (active(&other_decoded, other_present) && !valid(field))
         .then(|| Message::rule(rule).with("other", field.other_label(other)))
@@ -154,14 +155,16 @@ fn labels(field: &Field<'_>, others: &[String]) -> String {
 /// Parses a submitted value as a boolean using the single accepted/declined vocabulary shared by
 /// validation rules and typed deserialization.
 pub(super) fn parse_bool(value: &InputValue) -> Option<bool> {
-    match value {
-        InputValue::Bool(value) => Some(*value),
-        InputValue::Number(number) => match number.as_i64() {
+    use crate::http::input::InputKind;
+
+    match value.kind() {
+        InputKind::Bool(value) => Some(value),
+        InputKind::Number(number) => match number.as_i64() {
             Some(1) => Some(true),
             Some(0) => Some(false),
             _ => None,
         },
-        InputValue::String(text) => parse_bool_str(text),
+        InputKind::String(text) => parse_bool_str(text),
         _ => None,
     }
 }
@@ -175,11 +178,13 @@ pub(super) fn parse_bool_str(text: &str) -> Option<bool> {
 }
 
 pub(super) fn raw_filled(submitted: Option<&InputValue>) -> bool {
-    match submitted {
-        None | Some(InputValue::Null) => false,
-        Some(InputValue::String(value)) => !blank(value),
-        Some(InputValue::Array(value)) => !value.is_empty(),
-        Some(InputValue::Object(value)) => !value.is_empty(),
+    use crate::http::input::InputKind;
+
+    match submitted.map(InputValue::kind) {
+        None | Some(InputKind::Null) => false,
+        Some(InputKind::String(value)) => !blank(value),
+        Some(InputKind::Array(value)) => !value.is_empty(),
+        Some(InputKind::Object(value)) => !value.is_empty(),
         Some(_) => true,
     }
 }

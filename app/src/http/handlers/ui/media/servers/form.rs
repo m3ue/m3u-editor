@@ -923,7 +923,7 @@ pub struct ServerForm {
     #[serde(rename = "type")]
     #[validate(
         required,
-        one_of("emby", "jellyfin", "plex", "local", "webdav", "aiostreams"),
+        one_of(["emby", "jellyfin", "plex", "local", "webdav", "aiostreams"]),
         label = "Server Type"
     )]
     kind: Sometimes<String>,
@@ -938,7 +938,7 @@ pub struct ServerForm {
     webdav_password: Sometimes<Option<String>>,
     webdav_base_path: Sometimes<Option<String>>,
     skip_ssl_verify: Sometimes<bool>,
-    #[validate(one_of("api_key", "user"), label = "Authentication")]
+    #[validate(one_of(["api_key", "user"]), label = "Authentication")]
     auth_method: Sometimes<String>,
     #[validate(required, max_length(255), label = "Username")]
     server_username: Sometimes<String>,
@@ -947,13 +947,13 @@ pub struct ServerForm {
     enabled: Sometimes<bool>,
     import_movies: Sometimes<bool>,
     import_series: Sometimes<bool>,
-    #[validate(one_of("primary", "all"), label = "Genre Handling")]
+    #[validate(one_of(["primary", "all"]), label = "Genre Handling")]
     genre_handling: Sometimes<String>,
     local_media_paths: Sometimes<Vec<LibraryPath>>,
     scan_recursive: Sometimes<bool>,
     auto_fetch_metadata: Sometimes<bool>,
     use_torrent_parser: Sometimes<bool>,
-    #[validate(one_of("filename_only", "tmdb"), label = "Metadata Source")]
+    #[validate(one_of(["filename_only", "tmdb"]), label = "Metadata Source")]
     metadata_source: Sometimes<String>,
     video_extensions: Sometimes<Vec<String>>,
     available_libraries: Sometimes<Vec<Value>>,
@@ -966,7 +966,7 @@ pub struct ServerForm {
     aiostreams_series_profile_id: Sometimes<Option<String>>,
     auto_sync: Sometimes<bool>,
     #[validate(
-        one_of("0 * * * *", "0 */3 * * *", "0 */6 * * *", "0 */12 * * *", "0 0 * * *", "0 0 * * 0"),
+        one_of(["0 * * * *", "0 */3 * * *", "0 */6 * * *", "0 */12 * * *", "0 0 * * *", "0 0 * * 0"]),
         label = "Sync Interval"
     )]
     sync_interval: Sometimes<String>,
@@ -982,7 +982,7 @@ pub struct LibraryPath {
     #[validate(required, label = "Path")]
     path: String,
     #[serde(rename = "type")]
-    #[validate(required, one_of("movies", "tvshows", "both"), label = "Content Type")]
+    #[validate(required, one_of(["movies", "tvshows", "both"]), label = "Content Type")]
     kind: String,
 }
 

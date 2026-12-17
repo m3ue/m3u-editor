@@ -1277,11 +1277,11 @@ pub struct SortForm {
     keys: Vec<String>,
     #[validate(
         required,
-        one_of("title", "name", "stream_id", "channel", "release_date"),
+        one_of(["title", "name", "stream_id", "channel", "release_date"]),
         label = "Sort By"
     )]
     column: String,
-    #[validate(required, one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: String,
 }
 
@@ -1307,7 +1307,7 @@ pub async fn vod_sort(
 pub struct ReleaseSortForm {
     #[serde(default)]
     keys: Vec<String>,
-    #[validate(required, one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: String,
 }
 

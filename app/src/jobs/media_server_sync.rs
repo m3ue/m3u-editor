@@ -7,8 +7,7 @@ use crate::media::library_refresh;
 use crate::media::server_sync::{self, Options};
 use crate::notifications::Notification;
 use crate::proxy::media_server::Integration;
-use crate::support::php_cache::CacheLock;
-use crate::support::{app_time, lock::RedisLock, strings};
+use crate::support::{app_time, strings};
 
 /// `config('dev.media_server_sync_timeout')`'s cap, in seconds.
 const MAX_TIMEOUT_SECONDS: u64 = 125 * 60;
@@ -62,23 +61,22 @@ pub struct SyncMediaServer {
     pub timeout: Option<u64>,
 }
 
-#[job(name = "media-server.sync", tries = 1, timeout = 126.minutes())]
+// ShouldBeUnique per integration, for as long as a sync may run: a sync queued or under way
+// covers this one
+#[job(name = "media-server.sync", tries = 1, timeout = 126.minutes(), unique_for = 126.minutes())]
 impl SyncMediaServer {
+    fn unique_id(&self) -> i64 {
+        self.options.integration_id
+    }
+
     async fn handle(self) -> laravel::Result<()> {
         let timeout = self.timeout.unwrap_or(7200).min(MAX_TIMEOUT_SECONDS);
-        // ShouldBeUnique per integration, for as long as a sync may run: a sync already under
-        // way covers this one
-        let key = format!("media-server-sync:{}", self.options.integration_id);
-        let Some(lock) = RedisLock::acquire(key, timeout).await? else {
-            return Ok(());
-        };
         let timezone = app_time::timezone(self.timezone.as_deref());
         let outcome = laravel::task::timeout(
             Duration::from_secs(timeout),
             server_sync::sync(&self.options, &timezone),
         )
         .await;
-        lock.release().await?;
 
         match outcome {
             Ok(Ok(outcome)) => server_sync::finish(&self.options, &outcome, &timezone).await,
@@ -96,36 +94,24 @@ impl SyncMediaServer {
     }
 }
 
-/// `RefreshMediaServerLibraryJob`'s unique id, under Laravel's unique job lock prefix: the
-/// editor's refreshes and the worker's take the same lock, so they collapse together.
-fn refresh_lock(integration_id: i64) -> String {
-    format!("laravel_unique_job:App\\Jobs\\RefreshMediaServerLibraryJob:refresh-media-server-{integration_id}")
-}
-
-/// `RefreshMediaServerLibraryJob::$uniqueFor`: the refreshes asked for within five minutes
-/// of a queued or running one are dropped, so a bulk STRM sync scans each server once.
-const REFRESH_UNIQUE_SECONDS: u64 = 300;
-
 /// The editor's `RefreshMediaServerLibraryJob`: a media server's library scan, its owner told
-/// how it went when asked to. Queued through `queue_after()`, which holds its unique lock.
+/// how it went when asked to. Queued through `queue_after()`.
 #[derive(Queueable)]
 pub struct RefreshMediaServerLibrary {
     pub integration_id: i64,
     pub notify: bool,
 }
 
-#[job(name = "media-server.refresh-library", tries = 3, timeout = 5.minutes())]
+// `$uniqueFor`: the refreshes asked for within five minutes of a queued or running one are
+// dropped, so a bulk STRM sync scans each server once
+#[job(name = "media-server.refresh-library", tries = 3, timeout = 5.minutes(), unique_for = 5.minutes())]
 impl RefreshMediaServerLibrary {
-    async fn handle(self) -> laravel::Result<()> {
-        let refreshed = self.refresh().await;
-        // The queue releases a unique job's lock once it ran
-        Self::forget_lock(self.integration_id).await;
-        refreshed
+    fn unique_id(&self) -> i64 {
+        self.integration_id
     }
 
-    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
-        Self::forget_lock(self.integration_id).await;
-        Ok(())
+    async fn handle(self) -> laravel::Result<()> {
+        self.refresh().await
     }
 }
 
@@ -133,12 +119,6 @@ impl RefreshMediaServerLibrary {
     /// `queueAfter()`: the refresh queued after `delay_seconds`, unless one for the server is
     /// already queued or running.
     pub async fn queue_after(integration_id: i64, notify: bool, delay_seconds: i64) -> laravel::Result<()> {
-        if CacheLock::try_acquire(&refresh_lock(integration_id), REFRESH_UNIQUE_SECONDS)
-            .await
-            .is_none()
-        {
-            return Ok(());
-        }
         let refresh = Self { integration_id, notify };
         if delay_seconds > 0 {
             refresh.dispatch().delay(delay_seconds.seconds()).await?;
@@ -146,11 +126,6 @@ impl RefreshMediaServerLibrary {
             refresh.dispatch().await?;
         }
         Ok(())
-    }
-
-    /// The server's refresh lock released, so the next request queues again.
-    pub async fn forget_lock(integration_id: i64) {
-        CacheLock::force_release(&refresh_lock(integration_id)).await;
     }
 
     async fn refresh(&self) -> laravel::Result<()> {

@@ -987,7 +987,7 @@ pub(super) struct ValidRegexWhenToggled;
 
 impl ValidationRule for ValidRegexWhenToggled {
     async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
-        if !matches!(field.get("use_regex"), Some(InputValue::Bool(true))) {
+        if field.get("use_regex").and_then(InputValue::as_bool) != Some(true) {
             return Ok(());
         }
         valid_patterns(field)
@@ -1006,8 +1006,10 @@ impl ValidationRule for ValidRegexPattern {
 /// `ValidRegexPattern::validate()`: the first pattern that doesn't compile, rejected.
 fn valid_patterns(field: &InputField<'_>) -> Result<(), RuleError> {
     let patterns = match field.value {
-        Some(InputValue::Array(items)) => items.iter().filter_map(InputValue::as_str).collect(),
-        Some(value) => value.as_str().into_iter().collect::<Vec<_>>(),
+        Some(value) => match value.as_array() {
+            Some(items) => items.iter().filter_map(InputValue::as_str).collect(),
+            None => value.as_str().into_iter().collect::<Vec<_>>(),
+        },
         None => Vec::new(),
     };
     for pattern in patterns.into_iter().filter(|pattern| !pattern.is_empty()) {
@@ -1058,13 +1060,13 @@ pub struct FindReplaceRule {
     name: Option<String>,
     #[validate(
         required,
-        one_of("channels", "vod_channels", "groups", "vod_groups", "series", "categories"),
+        one_of(["channels", "vod_channels", "groups", "vod_groups", "series", "categories"]),
         label = "Target"
     )]
     target: Option<String>,
     #[validate(
         required,
-        one_of("title", "name", "genre", "plot", "info->description", "info->genre"),
+        one_of(["title", "name", "genre", "plot", "info->description", "info->genre"]),
         label = "Column to modify"
     )]
     column: Option<String>,
@@ -1100,11 +1102,11 @@ pub struct EnableRule {
     enabled: Option<bool>,
     #[validate(required, max_length(255), label = "Rule Name")]
     name: Option<String>,
-    #[validate(required, one_of("channels", "vod_channels"), label = "Target")]
+    #[validate(required, one_of(["channels", "vod_channels"]), label = "Target")]
     target: Option<String>,
-    #[validate(required, one_of("title", "name"), label = "Column to match")]
+    #[validate(required, one_of(["title", "name"]), label = "Column to match")]
     column: Option<String>,
-    #[validate(required, one_of("enable", "disable"), label = "Action")]
+    #[validate(required, one_of(["enable", "disable"]), label = "Action")]
     action: Option<String>,
     #[validate(required, label = "Pattern to match")]
     pattern: Option<String>,
@@ -1133,16 +1135,16 @@ pub(super) fn enable_rules(rules: &[EnableRule]) -> Value {
 #[laravel::input]
 pub struct SortConfig {
     enabled: Option<bool>,
-    #[validate(required, one_of("live_groups", "vod_groups", "series_categories"), label = "Target")]
+    #[validate(required, one_of(["live_groups", "vod_groups", "series_categories"]), label = "Target")]
     target: Option<String>,
     group: Option<Vec<String>>,
     #[validate(
         required,
-        one_of("title", "name", "stream_id", "channel", "release_date", "recent_activity", "rating"),
+        one_of(["title", "name", "stream_id", "channel", "release_date", "recent_activity", "rating"]),
         label = "Sort By"
     )]
     column: Option<String>,
-    #[validate(required, one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: Option<String>,
 }
 
@@ -1773,11 +1775,11 @@ pub struct AutoAddRule {
     enabled: Option<bool>,
     #[validate(
         required,
-        one_of("live_groups", "vod_groups", "series_categories"),
+        one_of(["live_groups", "vod_groups", "series_categories"]),
         label = "Source Type"
     )]
     pub(super) r#type: Option<String>,
-    #[validate(one_of("selected", "new_only"), label = "Group Filter")]
+    #[validate(one_of(["selected", "new_only"]), label = "Group Filter")]
     pub(super) group_filter: Option<String>,
     pub(super) groups: Option<Vec<String>>,
     #[validate(required, label = "Custom Playlist")]
@@ -1785,9 +1787,9 @@ pub struct AutoAddRule {
     pub(super) channels: Option<Vec<String>>,
     #[validate(ValidRegexPattern, label = "Channel Name Patterns")]
     channel_name_patterns: Option<Vec<String>>,
-    #[validate(required, one_of("full_sync", "add_only"), label = "Sync Mode")]
+    #[validate(required, one_of(["full_sync", "add_only"]), label = "Sync Mode")]
     sync_mode: Option<String>,
-    #[validate(required, one_of("original", "select", "create"), label = "Group Assignment")]
+    #[validate(required, one_of(["original", "select", "create"]), label = "Group Assignment")]
     pub(super) mode: Option<String>,
     pub(super) category: Option<String>,
     pub(super) new_category: Option<String>,

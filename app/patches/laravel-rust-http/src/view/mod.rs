@@ -66,6 +66,8 @@ pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
         name: name.into(),
         data: data.into_view_data(),
         markup: Vec::new(),
+        #[cfg(feature = "minijinja")]
+        values: Vec::new(),
         old_input: None,
         block: None,
         status: None,
@@ -100,6 +102,8 @@ pub struct View {
     name: String,
     pub(crate) data: ViewData,
     markup: Vec<(String, Html)>,
+    #[cfg(feature = "minijinja")]
+    values: Vec<(String, minijinja::Value)>,
     old_input: Option<Map<String, Value>>,
     block: Option<String>,
     status: Option<http::StatusCode>,
@@ -139,8 +143,50 @@ impl View {
     /// ```
     pub fn with_html(mut self, name: impl Into<String>, markup: Html) -> Self {
         let name = name.into();
+        #[cfg(feature = "minijinja")]
+        self.values.retain(|(existing, _)| *existing != name);
         self.markup.retain(|(existing, _)| *existing != name);
         self.markup.push((name, markup));
+        self
+    }
+
+    /// Gives a `MiniJinja` template a value as it is, without serializing it to JSON, such as an
+    /// object whose methods the template calls. The value replaces any data or markup with the
+    /// same name, and layouts and includes see it too.
+    ///
+    /// ```no_run
+    /// # use std::sync::Arc;
+    /// # use laravel::view::minijinja::value::{Object, Value};
+    /// # use laravel::view::{View, view};
+    /// #[derive(Debug)]
+    /// struct Entry {
+    ///     slug: String,
+    /// }
+    ///
+    /// impl Object for Entry {
+    ///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+    ///         match key.as_str()? {
+    ///             "url" => Some(Value::from(format!("/blog/{}", self.slug))),
+    ///             _ => None,
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// async fn show() -> View {
+    ///     let entry = Entry { slug: "hello".into() };
+    ///
+    ///     view("entries.show", ()).with_value("entry", Value::from_object(entry))
+    /// }
+    /// ```
+    ///
+    /// Only the `MiniJinja` engine reads these values. They aren't part of the view's
+    /// [`data`](Self::data), so test assertions on view data don't see them.
+    #[cfg(feature = "minijinja")]
+    pub fn with_value(mut self, name: impl Into<String>, value: minijinja::Value) -> Self {
+        let name = name.into();
+        self.markup.retain(|(existing, _)| *existing != name);
+        self.values.retain(|(existing, _)| *existing != name);
+        self.values.push((name, value));
         self
     }
 
@@ -220,6 +266,8 @@ impl View {
             request,
             data,
             markup: &self.markup,
+            #[cfg(feature = "minijinja")]
+            values: &self.values,
             old_input: self.old_input.as_ref(),
             block: self.block.as_deref(),
             format,

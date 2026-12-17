@@ -832,7 +832,7 @@ fn progress_attributes(position: &str, duration: Option<&str>) -> laravel::Resul
 #[laravel::input]
 #[validate(anyone)]
 pub struct AddProgressForm {
-    #[validate(required, one_of("movie", "tv"), label = "Type")]
+    #[validate(required, one_of(["movie", "tv"]), label = "Type")]
     media_type: String,
     tmdb_id: Option<i64>,
     season_number: Option<i64>,

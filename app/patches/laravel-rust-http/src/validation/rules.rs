@@ -42,15 +42,86 @@ pub struct Rule {
     message: Option<String>,
 }
 
+/// A string or enum variant accepted by [`Rule::one_of`] and [`Rule::not_one_of`].
+///
+/// ```
+/// use laravel::validation::Rule;
+///
+/// #[derive(serde::Serialize, serde::Deserialize, laravel::Enum)]
+/// #[serde(rename_all = "snake_case")]
+/// enum Status { Draft, Published, Archived }
+///
+/// let rule = Rule::one_of([Status::Draft, Status::Published]);
+/// ```
+pub trait IntoRuleChoice {
+    /// Returns the text to compare with the submitted value.
+    fn into_rule_choice(self) -> String;
+}
+
+impl IntoRuleChoice for String {
+    fn into_rule_choice(self) -> String {
+        self
+    }
+}
+
+impl IntoRuleChoice for &str {
+    fn into_rule_choice(self) -> String {
+        self.to_owned()
+    }
+}
+
+impl IntoRuleChoice for Cow<'_, str> {
+    fn into_rule_choice(self) -> String {
+        self.into_owned()
+    }
+}
+
+impl<T: Clone + IntoRuleChoice> IntoRuleChoice for &T {
+    fn into_rule_choice(self) -> String {
+        self.clone().into_rule_choice()
+    }
+}
+
 /// A value that conditional and membership rules compare with, such as the `"ship"` in
 /// `Rule::required_if("delivery", "ship")`. Booleans, numbers, strings, JSON values, lists, and
 /// `Option`s convert into it.
 #[derive(Clone, Debug)]
-pub struct RuleValue(InputValue);
+pub struct RuleValue(RuleCondition);
+
+#[derive(Clone, Debug)]
+pub(super) enum RuleCondition {
+    Value(InputValue),
+    Any(Vec<InputValue>),
+}
+
+impl RuleCondition {
+    pub(super) fn matches(&self, actual: &super::decoded::Decoded<'_>) -> bool {
+        match self {
+            Self::Value(value) => actual.matches_condition(value),
+            Self::Any(values) => values.iter().any(|value| actual.matches_condition(value)),
+        }
+    }
+
+    pub(super) fn display(&self) -> String {
+        use super::messages::display_value;
+
+        match self {
+            Self::Value(value) => display_value(value),
+            Self::Any(values) => values.iter().map(display_value).collect::<Vec<_>>().join(", "),
+        }
+    }
+}
 
 impl RuleValue {
+    fn list(values: impl IntoIterator<Item = impl Into<Self>>) -> Self {
+        Self(RuleCondition::Any(values.into_iter().map(Self::into_input).collect()))
+    }
+
     fn into_input(value: impl Into<Self>) -> InputValue {
-        value.into().0
+        match value.into().0 {
+            RuleCondition::Value(value) => value,
+            RuleCondition::Any(values) => InputValue::array(values),
+        }
     }
 }
 
@@ -58,7 +129,7 @@ macro_rules! rule_values {
     ($($type:ty),+ $(,)?) => { $(
         impl From<$type> for RuleValue {
             fn from(value: $type) -> Self {
-                Self(InputValue::from(Value::from(value)))
+                Self::from(InputValue::from(Value::from(value)))
             }
         }
     )+ };
@@ -71,19 +142,19 @@ rule_values!(
 
 impl From<i128> for RuleValue {
     fn from(value: i128) -> Self {
-        Self(InputValue::Number(crate::http::input::InputNumber::from(value)))
+        Self::from(InputValue::number(crate::http::input::InputNumber::from(value)))
     }
 }
 
 impl From<u128> for RuleValue {
     fn from(value: u128) -> Self {
-        Self(InputValue::Number(crate::http::input::InputNumber::from(value)))
+        Self::from(InputValue::number(crate::http::input::InputNumber::from(value)))
     }
 }
 
 impl From<InputValue> for RuleValue {
     fn from(value: InputValue) -> Self {
-        Self(value)
+        Self(RuleCondition::Value(value))
     }
 }
 
@@ -95,43 +166,37 @@ impl<T: Clone + Into<RuleValue>> From<&T> for RuleValue {
 
 impl From<&str> for RuleValue {
     fn from(value: &str) -> Self {
-        Self(InputValue::from(value))
+        Self::from(InputValue::from(value))
     }
 }
 
 impl From<Cow<'_, str>> for RuleValue {
     fn from(value: Cow<'_, str>) -> Self {
-        Self(InputValue::String(value.into_owned()))
+        Self::from(InputValue::from_owned_string(value.into_owned()))
     }
 }
 
 impl<T: Into<RuleValue>> From<Vec<T>> for RuleValue {
     fn from(values: Vec<T>) -> Self {
-        Self(InputValue::Array(
-            values.into_iter().map(|value| value.into().0).collect(),
-        ))
+        Self::list(values)
     }
 }
 
 impl<T: Into<RuleValue>, const N: usize> From<[T; N]> for RuleValue {
     fn from(values: [T; N]) -> Self {
-        Self(InputValue::Array(
-            values.into_iter().map(|value| value.into().0).collect(),
-        ))
+        Self::list(values)
     }
 }
 
 impl<T: Clone + Into<RuleValue>> From<&[T]> for RuleValue {
     fn from(values: &[T]) -> Self {
-        Self(InputValue::Array(
-            values.iter().map(|value| RuleValue::from(value).0).collect(),
-        ))
+        Self::list(values)
     }
 }
 
 impl<T: Into<RuleValue>> From<Option<T>> for RuleValue {
     fn from(value: Option<T>) -> Self {
-        Self(value.map_or(InputValue::Null, |value| value.into().0))
+        value.map_or_else(|| Self::from(InputValue::null()), Into::into)
     }
 }
 
@@ -148,16 +213,16 @@ enum Kind {
     Accepted,
     Declined,
     Prohibits(Vec<String>),
-    RequiredIf(String, InputValue),
-    AcceptedIf(String, InputValue),
-    DeclinedIf(String, InputValue),
-    PresentIf(String, InputValue),
-    MissingIf(String, InputValue),
-    ProhibitedIf(String, InputValue),
-    RequiredUnless(String, InputValue),
-    PresentUnless(String, InputValue),
-    MissingUnless(String, InputValue),
-    ProhibitedUnless(String, InputValue),
+    RequiredIf(String, RuleCondition),
+    AcceptedIf(String, RuleCondition),
+    DeclinedIf(String, RuleCondition),
+    PresentIf(String, RuleCondition),
+    MissingIf(String, RuleCondition),
+    ProhibitedIf(String, RuleCondition),
+    RequiredUnless(String, RuleCondition),
+    PresentUnless(String, RuleCondition),
+    MissingUnless(String, RuleCondition),
+    ProhibitedUnless(String, RuleCondition),
     RequiredIfAccepted(String),
     RequiredIfDeclined(String),
     ProhibitedIfAccepted(String),
@@ -323,13 +388,19 @@ impl Rule {
     }
 
     /// Requires a scalar whose text representation is one of these choices.
-    pub fn one_of(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self::new(Kind::OneOf(values.into_iter().map(Into::into).collect()))
+    /// Pass strings or variants of an enum that derives `Enum`. Each variant uses its Serde name.
+    pub fn one_of(values: impl IntoIterator<Item = impl IntoRuleChoice>) -> Self {
+        Self::new(Kind::OneOf(
+            values.into_iter().map(IntoRuleChoice::into_rule_choice).collect(),
+        ))
     }
 
     /// Rejects scalars whose text representation is one of these choices.
-    pub fn not_one_of(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self::new(Kind::NotOneOf(values.into_iter().map(Into::into).collect()))
+    /// Choices compare as for [`Rule::one_of`].
+    pub fn not_one_of(values: impl IntoIterator<Item = impl IntoRuleChoice>) -> Self {
+        Self::new(Kind::NotOneOf(
+            values.into_iter().map(IntoRuleChoice::into_rule_choice).collect(),
+        ))
     }
 
     /// Requires the same value in `<name>_confirmation`, such as `password_confirmation` for
@@ -1081,6 +1152,9 @@ impl Rule {
 
     /// Requires a nonempty value when another field has a given value.
     ///
+    /// An array, vector, or slice matches any of its values. For example, `[1, 2]` matches
+    /// either number. Use `serde_json::json!([1, 2])` to compare the entire array.
+    ///
     /// A string matches only the exact same string. A boolean or number also matches input that
     /// the request decoder reads as that value, such as `"1"` for `1`. The rule passes when the
     /// other field is missing. The other `_if` and `_unless` rules treat a missing field as null.
@@ -1436,6 +1510,13 @@ impl Rule {
 
     pub(super) const fn queries_database(&self) -> bool {
         matches!(self.kind, Kind::Database(_))
+    }
+
+    pub(super) const fn item_limit(&self) -> Option<usize> {
+        match self.kind {
+            Kind::MaxItems(max) => Some(max),
+            _ => None,
+        }
     }
 
     pub(super) fn stops_on_failure(&self) -> bool {

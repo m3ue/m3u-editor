@@ -39,7 +39,6 @@ aws-sdk-s3 = { workspace = true, optional = true }
 aws-smithy-http-client = { workspace = true, optional = true }
 cap-std.workspace = true
 axum.workspace = true
-backtrace.workspace = true
 base64.workspace = true
 bytes.workspace = true
 cookie.workspace = true

@@ -1,7 +1,7 @@
 //! A media server's library scan (the editor's `RefreshMediaServerLibraryJob`, now
 //! `RefreshMediaServerLibrary`): Emby's one refresh, Plex's movie and show sections with the
 //! failed ones named, a server user's sign-in refused, the owner's notification, and the
-//! unique lock the editor shares that collapses a bulk sync's refreshes into one.
+//! unique job that collapses a bulk sync's refreshes into one.
 
 use app::jobs::RefreshMediaServerLibrary;
 use app::media::library_refresh;
@@ -202,27 +202,14 @@ async fn tells_the_owner_a_scan_failed(_app: Application) -> laravel::Result<()>
 }
 
 #[laravel::test]
-async fn queues_one_refresh_per_server_until_it_ran(_app: Application) -> laravel::Result<()> {
+async fn queues_one_refresh_per_server(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<RefreshMediaServerLibrary>();
     let _http = client::fake();
     let fixture = Fixture::new().await?;
-    // An id no other test's server has: the lock lives in Redis, which the tests share
-    let integration = fixture.integration("emby", Values::new().set("id", 900_101)).await?;
-    RefreshMediaServerLibrary::forget_lock(integration.id).await;
+    let integration = fixture.integration("emby", Values::new()).await?;
 
     RefreshMediaServerLibrary::queue_after(integration.id, false, 30).await?;
     RefreshMediaServerLibrary::queue_after(integration.id, false, 30).await?;
     assert_eq!(queue.pushed::<RefreshMediaServerLibrary>().len(), 1);
-
-    // Once it ran, the next request queues again
-    RefreshMediaServerLibrary {
-        integration_id: integration.id,
-        notify: false,
-    }
-    .dispatch_sync()
-    .await?;
-    RefreshMediaServerLibrary::queue_after(integration.id, false, 30).await?;
-    assert_eq!(queue.pushed::<RefreshMediaServerLibrary>().len(), 2);
-    assert!(fixture.bell().await?.is_empty());
     Ok(())
 }

@@ -2,7 +2,6 @@ use laravel::queue::{Queueable, job};
 
 use crate::notifications::{Notification, existing_user};
 use crate::support::lang;
-use crate::support::lock::RedisLock;
 
 /// `InstallM3uTvWebApp`: installs the latest M3U TV web build in the background, then tells
 /// the admin who started it how it went.
@@ -11,15 +10,11 @@ pub struct InstallM3uTvWebApp {
     pub user_id: i64,
 }
 
-#[job(name = "tv.install-web-app", tries = 1, timeout = 10.minutes())]
+// ShouldBeUnique: an install queued or under way covers this one
+#[job(name = "tv.install-web-app", tries = 1, timeout = 10.minutes(), unique_for = 10.minutes())]
 impl InstallM3uTvWebApp {
     async fn handle(self) -> laravel::Result<()> {
-        // ShouldBeUnique: an install already under way covers this one
-        let Some(lock) = RedisLock::acquire("install-m3u-tv-web", 600).await? else {
-            return Ok(());
-        };
         let installed = crate::tv_web_app::install_latest().await;
-        lock.release().await?;
         let user = existing_user(Some(self.user_id)).await?;
         let notification = match installed {
             Ok(release) => Notification::success()

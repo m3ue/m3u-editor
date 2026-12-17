@@ -334,7 +334,7 @@ pub(super) async fn values(
 #[validate(anyone)]
 pub struct PlaylistTabsForm {
     dvr_enabled: Sometimes<bool>,
-    #[validate(one_of("ts", "mp4", "mkv"), label = "Output Format")]
+    #[validate(one_of(["ts", "mp4", "mkv"]), label = "Output Format")]
     dvr_output_format: Sometimes<String>,
     dvr_transcode_recordings: Sometimes<bool>,
     #[validate(min_value(1), max_value(20), label = "Max Concurrent Recordings")]
@@ -343,11 +343,11 @@ pub struct PlaylistTabsForm {
     dvr_retention_days: Sometimes<Option<i16>>,
     #[validate(min_value(0), label = "Disk Quota (GB)")]
     dvr_global_disk_quota_gb: Sometimes<Option<i32>>,
-    #[validate(one_of("sec", "min"), label = "Unit")]
+    #[validate(one_of(["sec", "min"]), label = "Unit")]
     dvr_default_start_early_seconds_unit: Sometimes<String>,
     #[validate(min_value(0), label = "Amount")]
     dvr_default_start_early_seconds_amount: Sometimes<Option<i64>>,
-    #[validate(one_of("sec", "min"), label = "Unit")]
+    #[validate(one_of(["sec", "min"]), label = "Unit")]
     dvr_default_end_late_seconds_unit: Sometimes<String>,
     #[validate(min_value(0), label = "Amount")]
     dvr_default_end_late_seconds_amount: Sometimes<Option<i64>>,
@@ -355,7 +355,7 @@ pub struct PlaylistTabsForm {
     dvr_generate_nfo_files: Sometimes<bool>,
     dvr_enable_comskip: Sometimes<bool>,
     dvr_include_disabled_channels: Sometimes<bool>,
-    #[validate(one_of("all", "new_flag", "unique_se"), label = "Record Episodes (Default)")]
+    #[validate(one_of(["all", "new_flag", "unique_se"]), label = "Record Episodes (Default)")]
     dvr_default_series_mode: Sometimes<String>,
     #[validate(min_value(1), label = "Keep Last N Recordings (Default)")]
     dvr_default_series_keep_last: Sometimes<Option<i16>>,

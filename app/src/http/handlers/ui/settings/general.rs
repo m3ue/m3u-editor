@@ -274,7 +274,7 @@ impl ValidationRule for ValidDateFormat {
 #[validate(anyone)]
 pub struct GeneralForm {
     #[validate(
-        one_of("screen-md", "screen-lg", "screen-xl", "screen-2xl", "full"),
+        one_of(["screen-md", "screen-lg", "screen-xl", "screen-2xl", "full"]),
         label = "Max width of the page content"
     )]
     content_width: Sometimes<Option<String>>,

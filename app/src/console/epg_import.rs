@@ -38,7 +38,5 @@ pub async fn import(
     ));
 
     let (_queue, _broadcasts, _hooks) = (queue::fake(), broadcast::fake(), plugin_hooks::fake());
-    // The Plex DVR sync's unique lock from an earlier run
-    crate::jobs::SyncPlexDvr::forget_lock(None).await;
     epg::import::complete(epg_id, &imported.batch_no, started_at, &timezone).await
 }

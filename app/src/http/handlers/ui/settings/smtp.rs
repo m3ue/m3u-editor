@@ -120,7 +120,7 @@ pub struct SmtpForm {
     smtp_username: Sometimes<Option<String>>,
     #[validate(required_with(smtp_username), label = "SMTP Password")]
     smtp_password: Sometimes<Option<String>>,
-    #[validate(one_of("tls", "ssl"), label = "SMTP Encryption")]
+    #[validate(one_of(["tls", "ssl"]), label = "SMTP Encryption")]
     smtp_encryption: Sometimes<Option<String>>,
     #[validate(email, label = "SMTP From Address")]
     smtp_from_address: Sometimes<Option<String>>,

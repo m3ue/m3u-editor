@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-use laravel::db::Values;
+use laravel::db::{Values, col};
 use laravel::model::update;
-use laravel::queue::{Attempt, Queueable, job};
+use laravel::queue::{Queueable, job};
 use laravel::task;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
@@ -14,10 +14,11 @@ use crate::jobs::PopulateDvrProgrammes;
 use crate::models::Epg;
 use crate::notifications::Notification;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lock::RedisLock, numbers, storage, strings};
+use crate::support::{app_time, numbers, storage, strings};
 
-/// Longer than a rebuild may take (the job's timeout), so a crashed worker can't hold it forever.
-const LOCK_SECONDS: u64 = 125 * 60;
+/// How long a build holds its EPG (`GenerateEpgCache::$uniqueFor`, the build's `unique_for`):
+/// longer than a rebuild may take, so a crashed worker can't hold it forever.
+const BUILD_UNIQUE_MINUTES: i64 = 125;
 
 /// The XMLTV parse of `EpgCacheService::cacheEpgData()`, queued by `StartEpgCache`, then the
 /// rest of the build (the editor's `EpgCacheGenerated`): the metadata, the DVR programmes
@@ -40,18 +41,16 @@ pub struct GenerateEpgCache {
     pub context: Value,
 }
 
-#[job(name = "epg.generate-cache", timeout = 120.minutes(), retry_for = 3.hours(), max_errors = 1)]
+// One rebuild per EPG while queued or running (`GenerateEpgCache`'s `$uniqueFor`): overlapping
+// runs would clear each other's files
+#[job(name = "epg.generate-cache", timeout = 120.minutes(), retry_for = 3.hours(), max_errors = 1, unique_for = 125.minutes())]
 impl GenerateEpgCache {
-    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
-        // One rebuild per EPG: overlapping runs would clear each other's files
-        let Some(lock) = RedisLock::acquire(format!("epg-cache-build:{}", self.uuid), LOCK_SECONDS).await? else {
-            attempt.release(30.seconds());
-            return Ok(());
-        };
+    fn unique_id(&self) -> &str {
+        &self.uuid
+    }
 
-        let outcome = self.build().await;
-        lock.release().await?;
-        let stats = outcome?;
+    async fn handle(self) -> laravel::Result<()> {
+        let stats = self.build().await?;
 
         tracing::info!(
             epg_id = self.epg_id,
@@ -76,8 +75,9 @@ const DVR_PROGRESS_START: i64 = 60;
 /// The editor's `GenerateEpgCache` job (the EPG sync's listener, the panel's Generate Cache and
 /// the editor's cache commands): a merged EPG has no cache of its own, a missing XMLTV file fails
 /// the cache, otherwise the EPG is marked as caching and its build (`GenerateEpgCache`)
-/// queued. The editor's job was unique per EPG until it ran; a duplicate here marks the EPG
-/// as caching again, and the build's lock keeps the two builds apart.
+/// queued. The editor's job was unique per EPG while queued or running, for up to its
+/// `$uniqueFor`: a request while a build is under way is dropped (`building()`), and the build
+/// is unique too.
 #[derive(Queueable)]
 pub struct StartEpgCache {
     pub uuid: String,
@@ -97,8 +97,12 @@ impl StartEpgCache {
             tracing::error!("EPG with UUID {uuid} not found for cache generation.");
             return Ok(());
         };
-        let notify = self.notify;
         let timezone = GeneralSettings::load().await?.timezone_name();
+        if building(epg.id, &timezone).await? {
+            tracing::info!("EPG {} is already caching, skipping this request.", epg.uuid);
+            return Ok(());
+        }
+        let notify = self.notify;
         let now = app_time::to_second(app_time::now(&app_time::timezone(Some(&timezone))));
         // `microtime(true)` (the real clock, as the editor's finish reads it), for the build's duration
         let started_at = Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
@@ -164,6 +168,24 @@ impl StartEpgCache {
         .await?;
         Ok(())
     }
+}
+
+/// Whether the EPG's cache is being built: in its cache phase, started within the build's
+/// unique lock (so a build lost before it could finish holds up the next for no longer).
+async fn building(epg_id: i64, timezone: &str) -> laravel::Result<bool> {
+    let since = app_time::instant()
+        .checked_sub(laravel::time::SignedDuration::from_mins(BUILD_UNIQUE_MINUTES))
+        .unwrap_or_else(|_| app_time::instant());
+    let since = app_time::column(since, &app_time::timezone(Some(timezone)));
+    laravel::db::table("epgs")
+        .filter(
+            col("id").eq(epg_id)
+                & col("status").eq("processing")
+                & col("processing_phase").eq("cache")
+                & col("processing_started_at").gt(since),
+        )
+        .exists()
+        .await
 }
 
 /// `EpgCacheService::sourceFilePath()`: the downloaded XMLTV (SchedulesDirect, or a URL),
@@ -476,12 +498,6 @@ async fn dispatch_dvr_rescan(playlists: &[(&str, i64)]) -> laravel::Result<()> {
         merged_playlist_ids: ids("merged_playlists"),
     };
     if owners.is_empty() {
-        return Ok(());
-    }
-    if crate::support::php_cache::CacheLock::try_acquire(&super::deep_scan_lock(&owners), 120)
-        .await
-        .is_none()
-    {
         return Ok(());
     }
     super::DvrDeepScan {

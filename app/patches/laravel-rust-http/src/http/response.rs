@@ -3,9 +3,10 @@ use std::ops::{Deref, DerefMut};
 
 use axum::body::Body;
 use axum::response::IntoResponse;
-use http::HeaderMap;
+use http::{HeaderMap, HeaderName, header};
 use serde::Serialize;
 
+use super::file::PendingFile;
 use super::flash::Flash;
 use super::response_headers::{HeaderTarget, header_methods};
 use super::status::IntoStatusCode;
@@ -58,6 +59,57 @@ impl Response {
         self
     }
 
+    /// Replace the response's body while keeping its status, non-body headers (such as
+    /// `Retry-After` and `Set-Cookie`), and extensions. Headers that describe the body itself
+    /// (`Content-Type`, `Content-Length`, `Content-Encoding`, `Content-Range`,
+    /// `Transfer-Encoding`, and `ETag`) come from `body` instead.
+    ///
+    /// ```
+    /// use laravel::http::{Json, Response, StatusCode};
+    /// use serde_json::json;
+    ///
+    /// let response = Response::new("Too Many Requests")
+    ///     .with_status(StatusCode::TOO_MANY_REQUESTS)
+    ///     .with_header("retry-after", "60")
+    ///     .with_body(Json(json!({ "detail": "Slow down" })))
+    ///     .with_header("content-type", "application/problem+json");
+    ///
+    /// assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    /// assert_eq!(response.headers().get("retry-after").unwrap(), "60");
+    /// assert_eq!(response.headers().get("content-type").unwrap(), "application/problem+json");
+    /// ```
+    pub fn with_body(self, body: impl super::IntoResponse) -> Self {
+        if self
+            .0
+            .extensions()
+            .get::<laravel_core::errors::report::PendingError>()
+            .is_some()
+        {
+            return self;
+        }
+
+        let replacement = body.into_response().into_http();
+        if replacement
+            .extensions()
+            .get::<laravel_core::errors::report::PendingError>()
+            .is_some()
+        {
+            return Self(replacement);
+        }
+
+        let (mut parts, _) = self.0.into_parts();
+        let (replacement_parts, new_body) = replacement.into_parts();
+
+        for name in &REPLACED_BODY_HEADERS {
+            parts.headers.remove(name);
+        }
+        super::response_headers::apply(&mut parts.headers, &replacement_parts.headers);
+        parts.extensions.remove::<PendingFile>();
+        parts.extensions.extend(replacement_parts.extensions);
+
+        Self(http::Response::from_parts(parts, new_body))
+    }
+
     /// Flash data to the session for the next request, as [`Redirect::with`](super::Redirect::with)
     /// does. Use it for a response that leads to another page without being a redirect.
     ///
@@ -107,3 +159,12 @@ impl fmt::Debug for Response {
         self.0.fmt(f)
     }
 }
+
+static REPLACED_BODY_HEADERS: [HeaderName; 6] = [
+    header::CONTENT_LENGTH,
+    header::CONTENT_ENCODING,
+    header::CONTENT_RANGE,
+    header::TRANSFER_ENCODING,
+    header::CONTENT_TYPE,
+    header::ETAG,
+];

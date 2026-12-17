@@ -357,16 +357,28 @@ impl Inertia {
         self
     }
 
-    /// Redirect back to the previous page (the `Referer`), or `/`.
+    /// Redirect back to the previous page, the same page as
+    /// [`Redirect::back`](crate::http::Redirect::back).
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     #[must_use = "a redirect does nothing unless it's returned"]
+    #[track_caller]
     pub fn back(&self) -> HttpResponse {
-        self.0.back()
+        ::inertia::redirect(&crate::session::previous_url(&Context::expect("Inertia::back()")))
     }
 
     /// Share validation errors with the next page and redirect back.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     #[must_use = "a redirect does nothing unless it's returned"]
+    #[track_caller]
     pub fn back_with_errors(&self, errors: impl Into<ValidationErrors>) -> HttpResponse {
-        self.0.back_with_errors(errors)
+        self.0.with_errors(errors);
+        self.back()
     }
 
     /// Redirect to an external URL, or force a full page load. Inertia visits receive a
@@ -707,14 +719,12 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
         let session = request.extension::<crate::session::Session>().cloned();
 
         let handled = OnceLock::new();
-        let handled = &handled;
-        let flashed = OnceLock::new();
-        let flashed = &flashed;
+        let mut flashed = None;
 
         let response = layer
             .handle_with(
                 request.into_http(),
-                |mut request| async move {
+                async |mut request| {
                     let inertia = request
                         .extensions()
                         .get::<::inertia::Inertia>()
@@ -739,9 +749,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
                     }
                     // Inertia replaces some responses, such as a redirect to a fragment...
                     // so the session flashes the redirect's data from the response Inertia sends...
-                    if let Some(flash) = response.extensions_mut().remove::<Flash>() {
-                        let _ = flashed.set(flash);
-                    }
+                    flashed = response.extensions_mut().remove::<Flash>();
 
                     Ok::<_, Infallible>(response.into_http())
                 },
@@ -770,7 +778,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
         {
             session.reflash();
         }
-        if let Some(flash) = flashed.get().cloned() {
+        if let Some(flash) = flashed {
             response.extensions_mut().insert(flash);
         }
 

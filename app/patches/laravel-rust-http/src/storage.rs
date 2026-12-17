@@ -154,7 +154,7 @@ impl StorageManager {
                 require_http_urls("S3", [&config.endpoint, &config.public_url].into_iter().flatten())?;
                 #[cfg(feature = "s3")]
                 {
-                    Backend::Store(Store::S3(s3::S3::new(config.clone())))
+                    Backend::Store(Store::S3(s3::S3::new(config.clone())?))
                 }
                 #[cfg(not(feature = "s3"))]
                 {
@@ -345,6 +345,8 @@ default_disk_operation! {
     /// A signed request that uploads a file to the default disk until `expiration`. See
     /// [`Disk::temporary_upload_url`].
     fn temporary_upload_url(path: &str, expiration: impl Into<crate::time::Moment>) -> Result<SignedRequest>;
+    /// Requires a `Content-Type` header on the upload. See [`Disk::temporary_upload_url_with_type`].
+    fn temporary_upload_url_with_type(path: &str, expiration: impl Into<crate::time::Moment>, content_type: &str) -> Result<SignedRequest>;
 }
 
 /// Writes a stream to `path` on the default disk. See [`Disk::write_stream`].
@@ -426,6 +428,21 @@ pub fn download(path: &str) -> Result<FileResponse> {
 #[track_caller]
 pub fn response(path: &str) -> Result<FileResponse> {
     default_disk()?.response(path)
+}
+
+/// The filesystem path of `path` on the default disk, when it's a local disk. See
+/// [`Disk::path`].
+///
+/// # Errors
+///
+/// Fails when the default disk can't be resolved or the path is invalid.
+///
+/// # Panics
+///
+/// Panics outside an application context.
+#[track_caller]
+pub fn path(path: &str) -> Result<Option<PathBuf>> {
+    default_disk()?.path(path)
 }
 
 /// Reads a JSON file of up to 8 MiB on the default disk as a `T`. See [`Disk::json`].

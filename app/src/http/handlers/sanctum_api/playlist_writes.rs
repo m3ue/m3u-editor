@@ -313,7 +313,7 @@ pub(super) struct MergeChannels {
     prefer_catchup_as_primary: Sometimes<bool>,
     #[serde(default)]
     new_channels_only: Sometimes<bool>,
-    #[validate(one_of("hevc", "h264"))]
+    #[validate(one_of(["hevc", "h264"]))]
     #[serde(default)]
     prefer_codec: Sometimes<Option<String>>,
     #[serde(default)]
@@ -326,12 +326,12 @@ pub(super) struct MergeChannels {
     priority_attributes: Sometimes<Vec<Value>>,
     #[serde(default)]
     fallback_name_matching_enabled: Sometimes<bool>,
-    #[validate(one_of("normalized_name", "alias_rules", "normalized_name_and_alias_rules"))]
+    #[validate(one_of(["normalized_name", "alias_rules", "normalized_name_and_alias_rules"]))]
     #[serde(default)]
     fallback_name_matching_mode: Sometimes<String>,
     #[serde(default)]
     fallback_alias_rules: Sometimes<Vec<AliasRule>>,
-    #[validate(one_of("stream_id", "tmdb_id"))]
+    #[validate(one_of(["stream_id", "tmdb_id"]))]
     #[serde(default)]
     merge_key: Sometimes<String>,
 }

@@ -7,7 +7,7 @@ use crate::models::{Playlist, Series};
 use crate::playlist::profiles;
 use crate::playlist::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions, SeriesOutcome};
 use crate::playlist::xtream_connection;
-use crate::support::{app_time, lock::RedisLock, php_cache};
+use crate::support::{app_time, php_cache};
 
 /// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call, then
 /// `XtreamStatsFetched`: the status stored and cached. A second run for the same playlist
@@ -23,14 +23,14 @@ pub struct FetchXtreamStats {
     pub context: Value,
 }
 
-#[job(name = "xtream.stats", tries = 1, timeout = 2.minutes())]
+#[job(name = "xtream.stats", tries = 1, timeout = 2.minutes(), unique_for = 2.minutes())]
 impl FetchXtreamStats {
+    fn unique_id(&self) -> &str {
+        &self.unique_id
+    }
+
     async fn handle(self) -> laravel::Result<()> {
-        let Some(lock) = RedisLock::acquire(format!("xtream-stats:{}", self.unique_id), 120).await? else {
-            return Ok(());
-        };
         let outcome = xtream_account::user_info(self.xtream.clone(), 3, self.rate_limited).await;
-        lock.release().await?;
         xtream_account::finish_stats(&self.context, &self.xtream, &outcome).await
     }
 }
@@ -122,14 +122,14 @@ pub struct CheckXtreamDnsHealth {
     pub options: DnsHealthOptions,
 }
 
-#[job(name = "xtream.dns-health", tries = 1, timeout = 5.minutes())]
+#[job(name = "xtream.dns-health", tries = 1, timeout = 5.minutes(), unique_for = 5.minutes())]
 impl CheckXtreamDnsHealth {
+    fn unique_id(&self) -> i64 {
+        self.playlist_id
+    }
+
     async fn handle(self) -> laravel::Result<()> {
-        let Some(lock) = RedisLock::acquire(format!("dns-health:{}", self.playlist_id), 300).await? else {
-            return Ok(());
-        };
         let results = xtream_account::check_all_urls(&self.options).await;
-        lock.release().await?;
         // `CheckXtreamDnsHealth::storeResults()`: five minutes for the status panel
         php_cache::put(&format!("xtream_dns_health:{}", self.playlist_id), &json!(results), 300).await;
         Ok(())

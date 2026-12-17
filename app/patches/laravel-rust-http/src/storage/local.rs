@@ -166,10 +166,7 @@ impl Local {
         crate::task::spawn_blocking(move || {
             let mut file = dir.open(&path).map_err(|e| error::io(&path, e))?;
             let metadata = file_metadata(&path, &file.metadata()?)?;
-            if let Some(Ok(Some((start, _)))) = range
-                .as_deref()
-                .map(|value| super::web::byte_range(value, metadata.size))
-            {
+            if let Ok(Some((start, _))) = super::web::byte_range(range.as_deref(), metadata.size) {
                 io::Seek::seek(&mut file, io::SeekFrom::Start(start))?;
             }
             Ok(ReadFile {
@@ -195,7 +192,7 @@ impl Local {
                 .file_name()
                 .ok_or_else(|| error::invalid_path(&path.to_string_lossy(), "the path has no file name"))?
                 .to_owned();
-            let temporary = format!("{TEMPORARY_PREFIX}{}", ulid::Ulid::new());
+            let temporary = format!("{TEMPORARY_PREFIX}{}", ulid::Ulid::generate());
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
             #[cfg(unix)]

@@ -121,6 +121,13 @@ impl Next {
     }
 
     fn call(self, request: Request) -> BoxFuture<'static, axum::response::Response> {
+        use crate::context::Internals as _;
+        crate::context::Context::with_current(|context| {
+            if let Some(state) = context.request() {
+                state.set_referer(request.header(http::header::REFERER));
+            }
+        });
+
         let Self { chain, index, layer } = self;
         match chain.get(index).map(Arc::clone) {
             Some(middleware) => middleware.call(

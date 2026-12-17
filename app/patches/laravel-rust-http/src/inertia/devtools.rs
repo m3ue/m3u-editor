@@ -236,6 +236,15 @@ fn build_entry(
 
 fn local(request: &Request) -> bool {
     let host = request.host();
+    let config = crate::config::config_of(&request.parts().extensions);
+    if config
+        .inertia
+        .devtools_hosts
+        .iter()
+        .any(|pattern| crate::http::middleware::hosts::matches(pattern, &host))
+    {
+        return true;
+    }
     request
         .extension::<ConnectInfo<SocketAddr>>()
         .is_some_and(|peer| peer.0.ip().to_canonical().is_loopback())

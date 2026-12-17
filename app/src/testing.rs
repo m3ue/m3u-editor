@@ -16,11 +16,12 @@ pub fn create() -> Application {
 pub fn configure() -> ApplicationBuilder {
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
+        // The app keeps its cache in Redis (`crate::configure()`); each test keeps its own
+        .with_config(|config, _| config.cache.default = "memory".into())
         .with_envs([
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
             ("BROADCAST_CONNECTION", "discard"),
-            ("CACHE_STORE", "memory"),
             ("FEATURE_STORE", "memory"),
             ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),

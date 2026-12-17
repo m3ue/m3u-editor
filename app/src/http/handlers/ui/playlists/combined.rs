@@ -626,7 +626,7 @@ pub struct CombinedForm {
     )]
     uuid: Sometimes<String>,
     assigned_auth_ids: Sometimes<Vec<String>>,
-    #[validate(one_of("disabled", "uuid", "custom"), label = "Default login")]
+    #[validate(one_of(["disabled", "uuid", "custom"]), label = "Default login")]
     default_auth_mode: Sometimes<String>,
     #[validate(min_length(4), UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,
@@ -643,7 +643,7 @@ pub struct CombinedForm {
     sort_by_channel_number: Sometimes<bool>,
     dummy_epg: Sometimes<bool>,
     #[validate(
-        one_of("stream_id", "channel_id", "number", "name", "title"),
+        one_of(["stream_id", "channel_id", "number", "name", "title"]),
         label = "Preferred TVG ID output"
     )]
     id_channel_by: Sometimes<String>,

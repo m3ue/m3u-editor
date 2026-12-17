@@ -871,11 +871,11 @@ pub struct SourceForm {
     #[validate(min_value(1), max_value(10), label = "Max retry attempts")]
     auto_resync_retries: Sometimes<i16>,
     assigned_auth_ids: Sometimes<Vec<String>>,
-    #[validate(one_of("disabled", "uuid", "custom"), label = "Default login")]
+    #[validate(one_of(["disabled", "uuid", "custom"]), label = "Default login")]
     default_auth_mode: Sometimes<String>,
     #[validate(required, UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,
-    #[validate(one_of("0", "1"), label = "Source type")]
+    #[validate(one_of(["0", "1"]), label = "Source type")]
     xtream: Sometimes<String>,
     #[validate(required, max_length(4000), url, UrlIsAllowed, label = "Xtream API URL")]
     xtream_url: Sometimes<String>,
@@ -889,9 +889,9 @@ pub struct SourceForm {
     xtream_username: Sometimes<String>,
     #[validate(required, label = "Xtream API Password")]
     xtream_password: Sometimes<String>,
-    #[validate(required, one_of("ts", "m3u8"), label = "Input Stream Format")]
+    #[validate(required, one_of(["ts", "m3u8"]), label = "Input Stream Format")]
     xtream_output: Sometimes<String>,
-    #[validate(each(one_of("live", "vod", "series")), label = "Groups and Streams to Import")]
+    #[validate(each(one_of(["live", "vod", "series"])), label = "Groups and Streams to Import")]
     xtream_import_options: Sometimes<Vec<String>>,
     xtream_import_epg: Sometimes<bool>,
     #[validate(max_length(255), UrlOrLocalPath, UrlIsAllowed, label = "URL or Local file path")]
@@ -947,7 +947,7 @@ pub struct SourceForm {
         label = "Pause probing when failures exceed (%)"
     )]
     auto_probe_vod_streams_failure_threshold: Sometimes<i16>,
-    #[validate(required, one_of("all", "season", "series"), label = "Series episodes to probe")]
+    #[validate(required, one_of(["all", "season", "series"]), label = "Series episodes to probe")]
     auto_probe_series_scope: Sometimes<String>,
     probe_use_batching: Sometimes<bool>,
     #[validate(required, min_value(5), max_value(60), label = "Probe timeout (seconds)")]
@@ -982,17 +982,17 @@ pub struct SourceForm {
     fallback_name_matching_enabled: Sometimes<bool>,
     preferred_playlist_id: Sometimes<Option<String>>,
     failover_playlists: Sometimes<Vec<processing::FailoverPlaylist>>,
-    #[validate(required, one_of("stream_id", "tmdb_id"), label = "VOD Merge key")]
+    #[validate(required, one_of(["stream_id", "tmdb_id"]), label = "VOD Merge key")]
     merge_key: Sometimes<String>,
     regex_patterns: Sometimes<Vec<String>>,
     #[validate(
         required,
-        one_of("normalized_name", "alias_rules", "normalized_name_and_alias_rules"),
+        one_of(["normalized_name", "alias_rules", "normalized_name_and_alias_rules"]),
         label = "Fallback match mode"
     )]
     fallback_name_matching_mode: Sometimes<String>,
     fallback_alias_rules: Sometimes<Vec<processing::AliasGroup>>,
-    #[validate(one_of("hevc", "h264"), label = "Preferred Codec")]
+    #[validate(one_of(["hevc", "h264"]), label = "Preferred Codec")]
     prefer_codec: Sometimes<Option<String>>,
     priority_keywords: Sometimes<Vec<String>>,
     group_priorities: Sometimes<Vec<processing::GroupPriority>>,

@@ -40,6 +40,15 @@ pub(super) fn valid_url(value: &str, schemes: &[impl AsRef<str>]) -> bool {
         return false;
     }
 
+    let fragment = value.find('#').unwrap_or(value.len());
+    let query = value[..fragment].find('?').unwrap_or(fragment);
+    let value = format!(
+        "{}{}{}",
+        &value[..query],
+        value[query..fragment].replace('[', "%5B").replace(']', "%5D"),
+        &value[fragment..],
+    );
+
     let violation = Cell::new(false);
     let on_violation = |kind| {
         if kind != SyntaxViolation::EmbeddedCredentials {
@@ -48,7 +57,7 @@ pub(super) fn valid_url(value: &str, schemes: &[impl AsRef<str>]) -> bool {
     };
     Url::options()
         .syntax_violation_callback(Some(&on_violation))
-        .parse(value)
+        .parse(&value)
         .is_ok_and(|url| {
             url.has_host()
                 && !violation.get()

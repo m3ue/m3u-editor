@@ -1,6 +1,7 @@
 use std::any::TypeId;
 use std::fmt;
 use std::panic::Location;
+use std::sync::Arc;
 
 use axum::routing::{MethodFilter, MethodRouter};
 use http::{Method, StatusCode};
@@ -75,6 +76,7 @@ struct Attributes {
     head: Head,
     excluded: Vec<TypeId>,
     scoped_bindings: ScopedBindings,
+    precognitive: bool,
 }
 
 /// Which nested model bindings of a route must belong to the model of the parameter before them.
@@ -344,6 +346,11 @@ impl Router {
         RouteGroup::new(self).middleware(middleware)
     }
 
+    /// Start a group of routes that accept live validation requests. See [`Route::precognitive`].
+    pub fn precognitive(&mut self) -> RouteGroup<'_> {
+        RouteGroup::new(self).precognitive()
+    }
+
     /// Start a group of routes that share head metadata, as [`RouteGroup::with_head`] describes.
     pub fn with_head(&mut self, head: Head) -> RouteGroup<'_> {
         RouteGroup::new(self).with_head(head)
@@ -385,8 +392,10 @@ impl Router {
         H: Handler<T>,
         T: 'static,
     {
-        let handler =
-            method_filter(methods).map_or_else(MethodRouter::new, |filter| handler.into_method_router(filter));
+        let (handler, extractors) = method_filter(methods).map_or_else(
+            || (MethodRouter::new(), Arc::from([])),
+            |filter| handler.into_method_router(filter),
+        );
 
         Route {
             methods: methods.to_vec(),
@@ -397,9 +406,11 @@ impl Router {
             head: self.attributes.head.clone(),
             excluded: self.attributes.excluded.clone(),
             scoped_bindings: self.attributes.scoped_bindings,
+            precognitive: self.attributes.precognitive,
             target,
             problem: None,
             handler,
+            extractors,
             location: Location::caller(),
         }
     }
@@ -458,6 +469,12 @@ impl<'a> RouteGroup<'a> {
     /// Add middleware to the group's routes.
     pub fn middleware(mut self, middleware: impl IntoMiddleware) -> Self {
         self.attributes.middleware.append(middleware);
+        self
+    }
+
+    /// Enable [`Route::precognitive`] for each route in this group.
+    pub fn precognitive(mut self) -> Self {
+        self.attributes.precognitive = true;
         self
     }
 
@@ -548,9 +565,11 @@ pub struct Route {
     pub(crate) head: Head,
     pub(crate) excluded: Vec<TypeId>,
     pub(crate) scoped_bindings: ScopedBindings,
+    pub(crate) precognitive: bool,
     pub(crate) target: Target,
     pub(crate) problem: Option<String>,
     pub(crate) handler: MethodRouter,
+    pub(crate) extractors: Arc<[TypeId]>,
     pub(crate) location: &'static Location<'static>,
 }
 
@@ -594,6 +613,22 @@ impl fmt::Display for Target {
 }
 
 impl Route {
+    /// Enable live validation. A Precognition request extracts the handler's arguments,
+    /// including `Valid<T>` or `ValidRequest<T>`, without running the handler itself.
+    ///
+    /// ```
+    /// # use laravel::{routing::Router, validation::Valid};
+    /// # #[laravel::input] #[validate(anyone)] struct StorePost { title: String }
+    /// # async fn store(form: Valid<StorePost>) {}
+    /// # fn routes(route: &mut Router) {
+    /// route.post("/posts", store).precognitive();
+    /// # }
+    /// ```
+    pub fn precognitive(&mut self) -> &mut Self {
+        self.precognitive = true;
+        self
+    }
+
     /// Add middleware to the route.
     pub fn middleware(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         self.middleware.append(middleware);

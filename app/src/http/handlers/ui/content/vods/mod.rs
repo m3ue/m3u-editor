@@ -1005,7 +1005,7 @@ pub struct PlaylistForm {
     playlist: Option<String>,
     #[serde(default)]
     overwrite_existing: bool,
-    #[validate(one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: Option<String>,
 }
 

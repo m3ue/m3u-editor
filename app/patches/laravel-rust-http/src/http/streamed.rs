@@ -220,7 +220,7 @@ async fn run_producer<T>(produced: impl Future<Output = Result<()>>, failures: m
 pub(super) fn spawn_producer(producer: BoxFuture<'static, ()>) {
     let producer = producer.instrument(tracing::Span::current());
     match Context::current() {
-        Some(context) => tokio::spawn(context.scope(producer)),
+        Some(context) => tokio::spawn(context.with_own_finish().run_work(producer)),
         None => tokio::spawn(producer),
     };
 }

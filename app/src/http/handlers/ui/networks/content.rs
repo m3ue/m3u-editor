@@ -828,7 +828,7 @@ pub struct ItemForm {
     #[validate(min_value(1), label = "Weight (for shuffle)")]
     weight: Option<i64>,
     #[validate(
-        one_of("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"),
+        one_of(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]),
         label = "Pin Day of Week"
     )]
     pin_day_of_week: Option<String>,

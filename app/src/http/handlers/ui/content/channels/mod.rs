@@ -1170,7 +1170,7 @@ pub(super) async fn update_flags(channel: &Channel, input: Flags, vod: bool) -> 
 #[laravel::input]
 #[validate(anyone)]
 pub struct LogoType {
-    #[validate(required, one_of("channel", "epg"), label = "Preferred Icon")]
+    #[validate(required, one_of(["channel", "epg"]), label = "Preferred Icon")]
     logo_type: Option<String>,
 }
 

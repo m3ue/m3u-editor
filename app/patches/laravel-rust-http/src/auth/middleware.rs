@@ -2,9 +2,10 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
 use http::{Method, StatusCode};
 
-use super::{AuthCache, INTENDED, Registry, RequestGuard, RequestUser};
+use super::{Auth, AuthCache, Authenticatable, INTENDED, Registry, RequestGuard, RequestUser};
 use crate::error::{Error, Result};
 use crate::http::{Middleware, Next, Redirect, Request, Response};
 use crate::routing::url::route_to;
@@ -95,7 +96,8 @@ fn remember_intended(request: &Request) {
 
 impl Authenticate {
     /// Lets through only requests that a [`RequestGuard`] authenticates, such as by an API key.
-    /// Other requests get the response that [`Authenticate`] gives a guest. The middleware
+    /// If the guard returns `Ok(None)`, the request gets the response that [`Authenticate`]
+    /// gives a guest by default. Errors from the guard reject the request directly. The middleware
     /// resolves the guard from the container, so register the guard as a service, such as with
     /// `#[singleton]`. On these routes, [`Auth`](super::Auth) returns the user that the guard
     /// found.
@@ -113,7 +115,7 @@ impl Authenticate {
     /// # struct ApiKeys;
     /// # impl RequestGuard for ApiKeys {
     /// #     type User = User;
-    /// #     async fn user(&self, _: &laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
+    /// #     async fn user(&self, _: &mut laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
     /// # }
     /// # async fn index() {}
     /// use laravel::auth::Authenticate;
@@ -122,38 +124,269 @@ impl Authenticate {
     /// route.get("/orders", index).middleware(Authenticate::via::<ApiKeys>());
     /// # }
     /// ```
-    #[must_use]
-    pub fn via<G: RequestGuard>() -> AuthenticateVia<G> {
-        AuthenticateVia(PhantomData)
+    pub const fn via<G: RequestGuard>() -> AuthenticateVia<G> {
+        AuthenticateVia {
+            guard: PhantomData,
+            fallbacks: Vec::new(),
+            session: false,
+            optional: false,
+        }
     }
 }
 
-/// Lets through only requests that a [`RequestGuard`] authenticates. See [`Authenticate::via`].
-pub struct AuthenticateVia<G>(PhantomData<fn() -> G>);
+type TryGuard<U> = fn(&mut Request) -> BoxFuture<'_, Result<Option<U>>>;
 
-impl<G> fmt::Debug for AuthenticateVia<G> {
+#[derive(Clone)]
+struct FallbackGuard<U> {
+    name: &'static str,
+    authenticate: TryGuard<U>,
+}
+
+/// Lets through requests that a [`RequestGuard`] authenticates. See [`Authenticate::via`].
+///
+/// By default, requests that the guard doesn't authenticate are rejected. Chain [`or`](Self::or)
+/// to try additional request guards in order, [`or_session`](Self::or_session) to fall back to the
+/// session guard, and [`optional`](Self::optional) to let unauthenticated requests continue as
+/// guests.
+#[must_use = "authentication middleware does nothing unless it's added to a route or group"]
+pub struct AuthenticateVia<G: RequestGuard> {
+    guard: PhantomData<fn() -> G>,
+    fallbacks: Vec<FallbackGuard<G::User>>,
+    session: bool,
+    optional: bool,
+}
+
+impl<G: RequestGuard> AuthenticateVia<G> {
+    /// Try another [`RequestGuard`] when earlier guards don't authenticate the request.
+    ///
+    /// Guards run in the order you chain them, and the first one that returns a user wins. Every
+    /// guard in the chain must authenticate the same user type.
+    ///
+    /// ```no_run
+    /// # use laravel::auth::{Authenticatable, Authenticate, RequestGuard};
+    /// # use laravel::routing::Router;
+    /// # #[derive(Clone)] struct User;
+    /// # impl Authenticatable for User {
+    /// #     type Id = u64;
+    /// #     fn auth_id(&self) -> u64 { 1 }
+    /// #     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    /// # struct ApiTokens;
+    /// # impl RequestGuard for ApiTokens {
+    /// #     type User = User;
+    /// #     async fn user(&self, _: &mut laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
+    /// # }
+    /// # struct DeviceTokens;
+    /// # impl RequestGuard for DeviceTokens {
+    /// #     type User = User;
+    /// #     async fn user(&self, _: &mut laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
+    /// # }
+    /// # async fn index() {}
+    /// # fn routes(route: &mut Router) {
+    /// route
+    ///     .get("/items", index)
+    ///     .middleware(Authenticate::via::<ApiTokens>().or::<DeviceTokens>());
+    /// # }
+    /// ```
+    ///
+    /// Guards that authenticate different user types don't compile together:
+    ///
+    /// ```compile_fail,E0271
+    /// # use laravel::auth::{Authenticatable, Authenticate, RequestGuard};
+    /// # #[derive(Clone)] struct User;
+    /// # impl Authenticatable for User {
+    /// #     type Id = u64;
+    /// #     fn auth_id(&self) -> u64 { 1 }
+    /// #     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    /// # #[derive(Clone)] struct Admin;
+    /// # impl Authenticatable for Admin {
+    /// #     type Id = u64;
+    /// #     fn auth_id(&self) -> u64 { 1 }
+    /// #     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    /// # struct ApiTokens;
+    /// # impl RequestGuard for ApiTokens {
+    /// #     type User = User;
+    /// #     async fn user(&self, _: &mut laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
+    /// # }
+    /// # struct AdminTokens;
+    /// # impl RequestGuard for AdminTokens {
+    /// #     type User = Admin;
+    /// #     async fn user(&self, _: &mut laravel::http::Request) -> laravel::Result<Option<Admin>> { Ok(None) }
+    /// # }
+    /// let _ = Authenticate::via::<ApiTokens>().or::<AdminTokens>();
+    /// ```
+    pub fn or<G2: RequestGuard<User = G::User>>(mut self) -> Self {
+        self.fallbacks.push(FallbackGuard {
+            name: std::any::type_name::<G2>(),
+            authenticate: |request| Box::pin(run_guard::<G2>(request)),
+        });
+        self
+    }
+
+    /// Fall back to the session guard for `G::User` when the request guards don't authenticate the
+    /// request.
+    ///
+    /// Use this on routes that have a session (such as in the `web` group or with
+    /// [`StartSession`](crate::session::StartSession)) and accept either a request credential or a
+    /// browser session cookie. If no guard authenticates the request, it receives the same `401`
+    /// or login redirect as [`Authenticate`] unless [`optional`](Self::optional) is also chained.
+    ///
+    /// Fails with a `500` when the route has no session or when no session guard is registered for
+    /// `G::User`.
+    ///
+    /// ```no_run
+    /// # use laravel::auth::{Authenticatable, Authenticate, RequestGuard};
+    /// # use laravel::routing::Router;
+    /// # #[derive(Clone)] struct User;
+    /// # impl Authenticatable for User {
+    /// #     type Id = u64;
+    /// #     fn auth_id(&self) -> u64 { 1 }
+    /// #     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    /// # struct ApiTokens;
+    /// # impl RequestGuard for ApiTokens {
+    /// #     type User = User;
+    /// #     async fn user(&self, _: &mut laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
+    /// # }
+    /// # async fn me() {}
+    /// # fn routes(route: &mut Router) {
+    /// route.get("/me", me).middleware(Authenticate::via::<ApiTokens>().or_session());
+    /// # }
+    /// ```
+    pub fn or_session(mut self) -> Self {
+        self.session = true;
+        self
+    }
+
+    /// Let the request continue as a guest when none of the configured guards authenticate it.
+    ///
+    /// Without [`or_session`](Self::or_session), an unauthenticated request stays a guest even on
+    /// routes with a session. Chain both `.or_session().optional()` (in either order) to try the
+    /// request guard, then the session guard, and still allow guests.
+    ///
+    /// ```no_run
+    /// # use laravel::auth::{Authenticatable, Authenticate, RequestGuard};
+    /// # use laravel::routing::Router;
+    /// # #[derive(Clone)] struct User;
+    /// # impl Authenticatable for User {
+    /// #     type Id = u64;
+    /// #     fn auth_id(&self) -> u64 { 1 }
+    /// #     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    /// # struct ApiTokens;
+    /// # impl RequestGuard for ApiTokens {
+    /// #     type User = User;
+    /// #     async fn user(&self, _: &mut laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
+    /// # }
+    /// # async fn index() {}
+    /// # fn routes(route: &mut Router) {
+    /// route.get("/posts", index).middleware(Authenticate::via::<ApiTokens>().optional());
+    /// # }
+    /// ```
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
+        self
+    }
+
+    async fn authenticate(&self, request: &mut Request) -> Result<Option<G::User>> {
+        if let Some(user) = run_guard::<G>(request).await? {
+            return Ok(Some(user));
+        }
+
+        for fallback in &self.fallbacks {
+            if let Some(user) = (fallback.authenticate)(request).await? {
+                return Ok(Some(user));
+            }
+        }
+
+        Ok(None)
+    }
+}
+
+async fn run_guard<G: RequestGuard>(request: &mut Request) -> Result<Option<G::User>> {
+    super::services(&request.parts().extensions)?
+        .resolve::<G>()
+        .await?
+        .user(request)
+        .await
+}
+
+impl<G: RequestGuard> Clone for AuthenticateVia<G> {
+    fn clone(&self) -> Self {
+        Self {
+            guard: PhantomData,
+            fallbacks: self.fallbacks.clone(),
+            session: self.session,
+            optional: self.optional,
+        }
+    }
+}
+
+impl<G: RequestGuard> fmt::Debug for AuthenticateVia<G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("AuthenticateVia")
-            .field(&std::any::type_name::<G>())
+        let guards: Vec<&'static str> = std::iter::once(std::any::type_name::<G>())
+            .chain(self.fallbacks.iter().map(|fallback| fallback.name))
+            .collect();
+        f.debug_struct("AuthenticateVia")
+            .field("guards", &guards)
+            .field("session", &self.session)
+            .field("optional", &self.optional)
             .finish()
     }
 }
 
 impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
-        if request.extension::<RequestUser<G::User>>().is_none() {
-            let guard = super::services(&request.parts().extensions)?.resolve::<G>().await?;
-            let Some(user) = guard.user(&request).await? else {
-                return Err(unauthenticated());
-            };
-
-            if let Some(cache) = AuthCache::of(&request.parts().extensions) {
-                cache.forget::<G::User>();
+        if self.session {
+            if request.extension::<crate::session::Session>().is_none() {
+                return Err(crate::error::fail(format!(
+                    "`Authenticate::via::<{}>().or_session()` needs a session: move the route to the `web` group, \
+                     add `StartSession`, or remove `.or_session()` on stateless routes",
+                    std::any::type_name::<G>(),
+                )));
             }
-            RequestUser::insert(request.extensions_mut(), user);
+            registry(&request).await?.definition::<G::User>()?;
+        }
+
+        if !request
+            .extension::<RequestUser<G::User>>()
+            .is_some_and(|user| user.acting_as)
+        {
+            match self.authenticate(&mut request).await? {
+                Some(user) => {
+                    forget_cached::<G::User>(&request);
+                    RequestUser::insert(request.extensions_mut(), user);
+                }
+                None if self.session => {
+                    if RequestUser::<G::User>::clear(request.extensions_mut()) {
+                        forget_cached::<G::User>(&request);
+                    }
+                    if !self.optional && !Auth::<G::User>::of(request.parts()).await?.check().await? {
+                        return Err(unauthenticated());
+                    }
+                }
+                None if self.optional => {
+                    RequestUser::<G::User>::mark_guest(request.extensions_mut());
+                    forget_cached::<G::User>(&request);
+                }
+                None => return Err(unauthenticated()),
+            }
         }
 
         Ok(next.run(request).await)
+    }
+}
+
+fn forget_cached<U: Authenticatable>(request: &Request) {
+    if let Some(cache) = AuthCache::of(&request.parts().extensions) {
+        cache.forget::<U>();
     }
 }
 

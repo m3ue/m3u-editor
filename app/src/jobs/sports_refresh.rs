@@ -4,18 +4,9 @@ use serde_json::json;
 
 use crate::epg::aed::AedProfile;
 use crate::sports::refresh::Refresher;
-use crate::support::php_cache::{self, CacheLock};
+use crate::support::php_cache;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php};
-
-/// `RefreshSportsAedProfile`'s unique id, under Laravel's unique job lock prefix (the editor
-/// takes the same lock before it queues one).
-fn unique_lock(profile_id: i64) -> String {
-    format!("laravel_unique_job:App\\Jobs\\RefreshSportsAedProfile:sports_aed_refresh_{profile_id}")
-}
-
-/// `$uniqueFor`: one refresh per profile covers every request that saw gaps.
-const UNIQUE_SECONDS: u64 = 1800;
 
 /// The gap between batches, in which a queued sync can start.
 const BATCH_PAUSE_SECONDS: i64 = 5;
@@ -36,21 +27,18 @@ pub struct RefreshSportsAedProfile {
     pub force: bool,
 }
 
-// Releases count as attempts, so a limit on time replaces one on tries
-#[job(name = "sports.refresh-aed-profile", timeout = 5.minutes(), retry_for = 2.hours(), max_errors = 1)]
+// Releases count as attempts, so a limit on time replaces one on tries. Unique per profile
+// (`$uniqueFor`): one refresh covers every request that saw gaps, the lock kept across releases
+#[job(name = "sports.refresh-aed-profile", timeout = 5.minutes(), retry_for = 2.hours(), max_errors = 1, unique_for = 30.minutes())]
 impl RefreshSportsAedProfile {
-    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
-        let step = self.step(attempt.number()).await;
-        match step {
-            Ok(Some(delay)) => attempt.release(delay.seconds()),
-            // A unique job's lock is released once it finishes, not between its releases
-            _ => CacheLock::force_release(&unique_lock(self.profile_id)).await,
-        }
-        step.map(|_| ())
+    fn unique_id(&self) -> i64 {
+        self.profile_id
     }
 
-    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
-        CacheLock::force_release(&unique_lock(self.profile_id)).await;
+    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
+        if let Some(delay) = self.step(attempt.number()).await? {
+            attempt.release(delay.seconds());
+        }
         Ok(())
     }
 }
@@ -67,12 +55,7 @@ impl RefreshSportsAedProfile {
     }
 
     async fn queue_with(profile_id: i64, force: bool) -> laravel::Result<()> {
-        if CacheLock::try_acquire(&unique_lock(profile_id), UNIQUE_SECONDS)
-            .await
-            .is_some()
-        {
-            Self { profile_id, force }.dispatch().await?;
-        }
+        Self { profile_id, force }.dispatch().await?;
         Ok(())
     }
 

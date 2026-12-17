@@ -6,7 +6,6 @@ use app::jobs::{PushWatchHistoryProgress, queue_watch_history_pushes};
 use app::media::watch_history::{self, Client, SyncStats};
 use app::models::{PlaylistAuth, ViewerWatchProgress, WatchHistoryIntegration, WatchHistorySyncState};
 use app::support::app_time;
-use app::support::php_cache::CacheLock;
 use app::support::settings::GeneralSettings;
 use laravel::crypt;
 use laravel::db::{self, Values, col};
@@ -285,19 +284,13 @@ async fn queues_one_delayed_push_per_attached_account_the_client_does_not_scrobb
     let viewer = fixture.viewer().await?;
     let trakt = fixture.account("trakt").await?;
     let simkl = fixture.account("simkl").await?;
-    let paused = fixture
+    // Not pushing progress, so never queued
+    let _paused = fixture
         .account_with("mdblist", |values| values.set("push_progress", false))
         .await?;
     let movie = fixture.movie(Some("603"), None).await?;
     let row = fixture.progress(viewer, "vod", movie, 0, |values| values).await?;
     let live = fixture.progress(viewer, "live", movie, 0, |values| values).await?;
-    for id in [trakt, simkl, paused] {
-        CacheLock::force_release(&format!(
-            "laravel_unique_job:App\\Jobs\\PushWatchHistoryProgress:{id}:{}",
-            row.id
-        ))
-        .await;
-    }
 
     queue_watch_history_pushes(&row, Some(fixture.auth_id), &["simkl".to_owned()]).await?;
     // A later save while the push is queued doesn't queue another

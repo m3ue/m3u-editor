@@ -594,9 +594,9 @@ pub async fn move_selected(user: Authenticated<User>, Valid(input): Valid<MoveFo
 pub struct SortDateForm {
     #[serde(default)]
     keys: Vec<String>,
-    #[validate(required, one_of("release_date", "recent_activity"), label = "Sort By")]
+    #[validate(required, one_of(["release_date", "recent_activity"]), label = "Sort By")]
     column: String,
-    #[validate(required, one_of("ASC", "DESC"), label = "Sort Order")]
+    #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: String,
 }
 

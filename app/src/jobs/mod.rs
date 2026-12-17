@@ -74,7 +74,7 @@ pub use dvr_library::{EnrichDvrMetadata, IntegrateDvrRecordingToVod};
 pub use dvr_nfo::GenerateDvrNfo;
 pub use dvr_post_process::PostProcessDvrRecording;
 pub use dvr_retention::EnforceDvrRetention;
-pub use dvr_schedule::{DvrDeepScan, DvrSchedulerTick, StartDvrRecording, deep_scan_lock};
+pub use dvr_schedule::{DvrDeepScan, DvrSchedulerTick, StartDvrRecording};
 pub use dvr_stop::StopDvrRecording;
 pub use dynamic_group_cache::QueueDynamicGroupCacheDownloads;
 pub use dynamic_groups::{CollectDynamicGroupIds, RefreshDynamicGroups, Rule as DynamicGroupRule};

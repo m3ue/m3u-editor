@@ -288,7 +288,7 @@ pub struct FindReplaceForm {
     epg: Option<String>,
     #[serde(default)]
     use_regex: bool,
-    #[validate(required, one_of("icon", "name", "display_name"), label = "Column to modify")]
+    #[validate(required, one_of(["icon", "name", "display_name"]), label = "Column to modify")]
     column: String,
     find_replace: Option<String>,
     replace_with: Option<String>,

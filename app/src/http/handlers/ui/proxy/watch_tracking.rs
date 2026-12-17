@@ -766,7 +766,7 @@ pub async fn test_connection(
 pub struct SyncInput {
     #[validate(required)]
     playlist_auth_id: String,
-    #[validate(required, one_of("import", "export", "sync", "replace"))]
+    #[validate(required, one_of(["import", "export", "sync", "replace"]))]
     mode: String,
 }
 

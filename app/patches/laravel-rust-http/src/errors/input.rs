@@ -26,11 +26,12 @@ impl Redirect {
     /// }
     /// ```
     pub fn with_input(self, request: &Request) -> Self {
-        self.with_input_map(&request.form_input())
+        self.with_input_map(request.form_input())
     }
 
-    pub(crate) fn with_input_map(self, input: &Map<String, Value>) -> Self {
-        self.with("_old_input", scrub_input(input))
+    pub(crate) fn with_input_map(mut self, input: Map<String, Value>) -> Self {
+        self.flash.push_value("_old_input", Value::Object(scrub_input(input)));
+        self
     }
 }
 
@@ -74,13 +75,12 @@ impl View {
     /// }
     /// ```
     pub fn with_input(mut self, request: &Request) -> Self {
-        self.set_old_input(scrub_input(&request.form_input()));
+        self.set_old_input(scrub_input(request.form_input()));
         self
     }
 }
 
-fn scrub_input(input: &Map<String, Value>) -> Map<String, Value> {
-    let mut input = input.clone();
+fn scrub_input(mut input: Map<String, Value>) -> Map<String, Value> {
     for name in PASSWORD_FIELDS {
         input.remove(name);
     }

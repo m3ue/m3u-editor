@@ -444,7 +444,7 @@ pub struct IntegrationsForm {
     tmdb_auto_lookup_on_import: Sometimes<bool>,
     tmdb_auto_create_groups: Sometimes<bool>,
     tmdb_auto_enrich_on_fetch: Sometimes<bool>,
-    #[validate(one_of("enabled", "new", "both"), label = "Auto-lookup scope")]
+    #[validate(one_of(["enabled", "new", "both"]), label = "Auto-lookup scope")]
     tmdb_auto_lookup_all_new: Sometimes<Option<String>>,
     #[validate(min_value(1), max_value(50), label = "Rate Limit (requests/second)")]
     tmdb_rate_limit: Sometimes<Option<i64>>,

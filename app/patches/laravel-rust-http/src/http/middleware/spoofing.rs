@@ -3,7 +3,7 @@
 use http::Method;
 
 use crate::error::Result;
-use crate::http::request::BodyKind;
+use crate::http::request::{BodyKind, within_body_timeout};
 use crate::http::{Middleware, Next};
 use crate::http::{Request, Response, header};
 
@@ -33,7 +33,7 @@ pub struct SpoofMethods;
 impl Middleware for SpoofMethods {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
         if request.method() == Method::POST
-            && let Some(method) = spoofed(&mut request).await?
+            && let Some(method) = spoofed_in_time(&mut request).await?
         {
             *request.method_mut() = method;
         }
@@ -42,12 +42,18 @@ impl Middleware for SpoofMethods {
     }
 }
 
+async fn spoofed_in_time(request: &mut Request) -> Result<Option<Method>> {
+    let timeout = *request.shared_config().server.body_timeout;
+
+    within_body_timeout(timeout, spoofed(request)).await
+}
+
 async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
     if let Some(method) = request.header("x-http-method-override") {
         return Ok(spoofable(method));
     }
 
-    if let Some(method) = request.peek_field("_method").await {
+    if let Some(method) = request.peek_field("_method").await? {
         return Ok(spoofable(&method));
     }
 
@@ -56,9 +62,7 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
     }
 
     let method = request
-        .input("_method")
-        .and_then(crate::http::input::InputValue::as_str)
-        .map(str::to_owned)
+        .top_level_string("_method")
         .or_else(|| request.query_param("_method"));
 
     Ok(method.as_deref().and_then(spoofable))

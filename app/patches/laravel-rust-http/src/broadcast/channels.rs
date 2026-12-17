@@ -1,3 +1,4 @@
+use std::any::TypeId;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
@@ -70,6 +71,7 @@ struct Route {
     kind: Kind,
     pattern: String,
     segments: Vec<Segment>,
+    extractors: Arc<[TypeId]>,
     authorize: Authorize,
 }
 
@@ -141,6 +143,7 @@ impl Channels {
         self.register(
             Kind::Private,
             pattern,
+            H::extractors(),
             Arc::new(move |request| {
                 let handler = handler.clone();
                 Box::pin(async move {
@@ -171,6 +174,7 @@ impl Channels {
         self.register(
             Kind::Presence,
             pattern,
+            H::extractors(),
             Arc::new(move |request| {
                 let handler = handler.clone();
                 Box::pin(async move {
@@ -192,7 +196,7 @@ impl Channels {
     }
 
     #[track_caller]
-    fn register(&mut self, kind: Kind, pattern: &str, authorize: Authorize) -> &mut Self {
+    fn register(&mut self, kind: Kind, pattern: &str, extractors: Arc<[TypeId]>, authorize: Authorize) -> &mut Self {
         assert!(
             !self
                 .routes
@@ -225,6 +229,7 @@ impl Channels {
             kind,
             pattern: pattern.to_owned(),
             segments,
+            extractors,
             authorize,
         });
         self
@@ -266,6 +271,7 @@ impl Channels {
             .expect("channels run as a route's handler")
             .clone();
         current.params = captures;
+        current.extractors = Some(Arc::clone(&route.extractors));
         let mut raw = request.into_http();
         raw.extensions_mut().insert(current);
         let member = match (route.authorize)(raw).await {
@@ -319,8 +325,8 @@ impl Route {
 }
 
 impl crate::routing::Handler<(Channels,)> for Channels {
-    fn into_method_router(self, filter: axum::routing::MethodFilter) -> axum::routing::MethodRouter {
-        axum::routing::on(filter, self)
+    fn into_method_router(self, filter: axum::routing::MethodFilter) -> (axum::routing::MethodRouter, Arc<[TypeId]>) {
+        (axum::routing::on(filter, self), Arc::from([]))
     }
 }
 
@@ -342,6 +348,10 @@ impl Handler<(Channels,), ()> for Channels {
 #[doc(hidden)]
 pub trait ChannelHandler<T, D>: Clone + Send + Sync + 'static {
     fn call(self, request: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>>;
+
+    fn extractors() -> Arc<[TypeId]> {
+        Arc::from([])
+    }
 }
 
 trait IntoDecision<D> {
@@ -406,8 +416,8 @@ macro_rules! channel_handler {
             F: FnOnce($($part,)* $last) -> Fut + Clone + Send + Sync + 'static,
             Fut: Future + Send + 'static,
             Fut::Output: IntoDecision<D>,
-            $($part: FromRequestParts<()> + Send,)*
-            $last: FromRequest<(), M> + Send,
+            $($part: FromRequestParts<()> + Send + 'static,)*
+            $last: FromRequest<(), M> + Send + 'static,
             M: 'static,
         {
             fn call(self, request: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>> {
@@ -419,6 +429,10 @@ macro_rules! channel_handler {
                     self($($value,)* $last_value).await.into_decision().map_err(IntoResponse::into_response)
                 })
             }
+
+            fn extractors() -> Arc<[TypeId]> {
+                Arc::from([$(TypeId::of::<$part>(),)* TypeId::of::<$last>()])
+            }
         }
     };
 }
@@ -428,7 +442,7 @@ where
     F: FnOnce(A) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future + Send + 'static,
     Fut::Output: IntoDecision<D>,
-    A: FromRequest<(), M> + Send,
+    A: FromRequest<(), M> + Send + 'static,
     M: 'static,
 {
     fn call(self, request: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>> {
@@ -439,6 +453,10 @@ where
                 .into_decision()
                 .map_err(IntoResponse::into_response)
         })
+    }
+
+    fn extractors() -> Arc<[TypeId]> {
+        Arc::from([TypeId::of::<A>()])
     }
 }
 

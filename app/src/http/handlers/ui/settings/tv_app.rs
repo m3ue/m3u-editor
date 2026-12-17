@@ -452,13 +452,13 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<TvAppForm>) -
 pub struct TestNotification {
     #[validate(
         required,
-        one_of("playlist", "custom_playlist", "merged_playlist", "alias"),
+        one_of(["playlist", "custom_playlist", "merged_playlist", "alias"]),
         label = "Playlist type"
     )]
     notifiable_type: String,
     #[validate(required, label = "Target")]
     notifiable_id: String,
-    #[validate(required, one_of("info", "success", "warning", "danger"), label = "Level")]
+    #[validate(required, one_of(["info", "success", "warning", "danger"]), label = "Level")]
     status: String,
     #[validate(required, label = "Title")]
     title: String,
