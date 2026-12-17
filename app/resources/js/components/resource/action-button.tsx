@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
 import { type Action } from '@/wayfinder/pages';
 
 import { GroupModal } from './action-modal';
-import { type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
+import { effectsOf, type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
 import { icons } from './icons';
 
 type Target = {
@@ -189,7 +189,12 @@ export function ActionDialog({
                                     error={errors[field.name]}
                                     context={form.data}
                                     onChange={(value, others) =>
-                                        form.setData((data) => ({ ...data, ...(others as Record<string, FieldValue>), [field.name]: value }))
+                                        form.setData((data) => ({
+                                            ...data,
+                                            [field.name]: value,
+                                            ...(effectsOf(field, value, data) as Record<string, FieldValue>),
+                                            ...(others as Record<string, FieldValue>),
+                                        }))
                                     }
                                 />
                             ))}

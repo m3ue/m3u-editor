@@ -10,7 +10,7 @@ import { fetchJson } from '@/lib/http';
 import { __ } from '@/lib/i18n';
 import { type Choice, type CreateOption } from '@/wayfinder/pages';
 
-import { type FieldValue, FormField, initialValue } from './form-field';
+import { effectsOf, type FieldValue, FormField, initialValue } from './form-field';
 
 /** What a create route answers (`resource::CreatedOption`). */
 type CreatedOption = { option: Choice; title: string; description: string | null };
@@ -88,7 +88,14 @@ export function CreateOptionButton({
                                     value={values[field.name]}
                                     error={errors[field.name]}
                                     context={values}
-                                    onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+                                    onChange={(value, others) =>
+                                        setValues((current) => ({
+                                            ...current,
+                                            [field.name]: value,
+                                            ...(effectsOf(field, value, current) as Record<string, FieldValue>),
+                                            ...(others as Record<string, FieldValue>),
+                                        }))
+                                    }
                                 />
                             ))}
                         </FieldGroup>
