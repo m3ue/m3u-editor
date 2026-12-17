@@ -348,6 +348,52 @@ async fn building_and_resetting_candidates(app: Application) -> laravel::Result<
 }
 
 #[laravel::test]
+async fn a_reset_or_newer_build_stops_the_builds_queued_before_it(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<BuildEpgMapCandidates>();
+    let s = setup().await?;
+    let path = format!("/epg-maps/{}", s.map);
+    for step in ["build", "reset", "build", "reset", "build"] {
+        app.post(format!("{path}/candidates/{step}"))
+            .acting_as(&s.alice)
+            .from(&path)
+            .await
+            .assert_redirect_to(&path);
+    }
+    let builds = queue.pushed::<BuildEpgMapCandidates>();
+    let builds: Vec<BuildEpgMapCandidates> = builds
+        .iter()
+        .map(|pushed| {
+            let job = pushed.job();
+            BuildEpgMapCandidates {
+                options: job.options.clone(),
+                timezone: job.timezone.clone(),
+                queued_at: job.queued_at,
+            }
+        })
+        .collect();
+    assert_eq!(builds.len(), 3);
+    // The worker runs them
+    drop(queue);
+
+    let mut builds = builds.into_iter();
+    // Queued before a reset: they leave the review alone and don't notify
+    for build in builds.by_ref().take(2) {
+        build.dispatch_sync().await?;
+        assert_eq!(db::table("epg_map_candidates").count().await?, 0);
+        assert_eq!(db::table("notifications").count().await?, 0);
+    }
+    // The one asked for after the last reset completes the review, once
+    builds.next().expect("the newest build").dispatch_sync().await?;
+    let building: Option<bool> = db::table("epg_maps")
+        .filter(col("id").eq(s.map))
+        .value("candidates_building")
+        .await?;
+    assert_eq!(building, Some(false));
+    assert_eq!(db::table("notifications").count().await?, 1);
+    Ok(())
+}
+
+#[laravel::test]
 async fn listing_and_unmapping_mapped_channels(app: Application) -> laravel::Result<()> {
     let s = setup().await?;
     for (channel, epg) in [(s.news, s.news_epg), (s.sports, s.sports_epg)] {

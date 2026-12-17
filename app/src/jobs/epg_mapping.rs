@@ -69,21 +69,32 @@ async fn fail(context: &Value, message: &str, timezone: &laravel::time::tz::Time
 }
 
 /// `BuildEpgMapCandidatesJob`, queued by the panel's build: builds the candidates, then marks
-/// the review ready and notifies.
+/// the review ready and notifies. A build skips itself once the review is reset or built again
+/// after it was queued, so a cleared list stays clear and only the newest build notifies.
 #[derive(Queueable)]
 pub struct BuildEpgMapCandidates {
     pub options: CandidateOptions,
     #[serde(default)]
     pub timezone: Option<String>,
+    /// When the build was queued (`microtime(true)`), for `map_review::CANDIDATES_RESET`.
+    #[serde(default)]
+    pub queued_at: Option<f64>,
 }
 
 #[job(name = "epg.build-map-candidates", tries = 1, timeout = 10.minutes())]
 impl BuildEpgMapCandidates {
     async fn handle(self) -> laravel::Result<()> {
+        if self.superseded().await? {
+            return Ok(());
+        }
         let timezone = app_time::timezone(self.timezone.as_deref());
         match mapping::build_candidates(&self.options, &timezone).await {
             Ok(reviewed) => {
                 tracing::info!(map_id = self.options.map_id, reviewed, "built EPG map candidates");
+                // Reset or built again while this one ran: the newer request owns the review
+                if self.superseded().await? {
+                    return Ok(());
+                }
                 mapping::candidates_built(self.options.map_id, &timezone).await
             }
             Err(error) => {
@@ -98,6 +109,18 @@ impl BuildEpgMapCandidates {
                     .await?;
                 Ok(())
             }
+        }
+    }
+}
+
+impl BuildEpgMapCandidates {
+    /// Whether the map's review was reset or built again after this build was queued.
+    async fn superseded(&self) -> laravel::Result<bool> {
+        match self.queued_at {
+            Some(queued_at) => {
+                sync_reset::was_reset(crate::epg::map_review::CANDIDATES_RESET, self.options.map_id, queued_at).await
+            }
+            None => Ok(false),
         }
     }
 }

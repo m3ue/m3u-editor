@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::epg::mapping::CandidateOptions;
 use crate::jobs::BuildEpgMapCandidates;
 use crate::models::{Channel, Epg, EpgChannel, EpgMap, EpgMapCandidate};
+use crate::playlist::sync_reset;
 use crate::support::app_time;
 use crate::support::strings::falsy;
 
@@ -268,8 +269,13 @@ pub async fn change(
     Ok(Changed::Applied)
 }
 
+/// The `sync_reset` model a map's candidate review is reset under. A reset or a new build marks
+/// it, so the builds queued before it skip themselves.
+pub const CANDIDATES_RESET: &str = "EpgMapCandidates";
+
 /// `BuildEpgMapCandidates`: the map's candidates cleared and built again in the background.
 pub async fn build(map: &EpgMap, now: Timestamp) -> laravel::Result<()> {
+    sync_reset::record_reset(CANDIDATES_RESET, map.id).await?;
     EpgMapCandidate::query()
         .filter(EpgMapCandidate::epg_map_id.eq(map.id))
         .delete()
@@ -287,6 +293,7 @@ pub async fn build(map: &EpgMap, now: Timestamp) -> laravel::Result<()> {
     BuildEpgMapCandidates {
         options: CandidateOptions::for_map(map),
         timezone: app_time::timezone(None).iana_name().map(str::to_owned),
+        queued_at: Some(sync_reset::now()),
     }
     .dispatch()
     .await?;
@@ -296,6 +303,8 @@ pub async fn build(map: &EpgMap, now: Timestamp) -> laravel::Result<()> {
 /// `ResetEpgMapCandidates`: a stuck build's flag cleared (dirty only, as `update()` writes) and
 /// the map's candidates deleted.
 pub async fn reset(map: &EpgMap, now: Timestamp) -> laravel::Result<()> {
+    // The builds still queued stop, rather than filling the cleared list again
+    sync_reset::record_reset(CANDIDATES_RESET, map.id).await?;
     if map.candidates_building {
         EpgMap::query()
             .filter(EpgMap::id.eq(map.id))

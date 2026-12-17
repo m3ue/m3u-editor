@@ -409,6 +409,7 @@ pub async fn build_epg_map_candidates(job: PathBuf, console: &mut Console) -> la
     crate::jobs::BuildEpgMapCandidates {
         options: crate::epg::mapping::CandidateOptions::for_map(&map),
         timezone,
+        queued_at: None,
     }
     .dispatch_sync()
     .await?;

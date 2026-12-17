@@ -31,9 +31,15 @@ pub async fn was_reset(model: &str, id: i64, queued_at: f64) -> laravel::Result<
         .is_some_and(|reset_at| reset_at > queued_at))
 }
 
+/// The real clock as `microtime(true)`, as resets are recorded: work queued after a reset
+/// stamps its `queued_at` with it, so it's never older than the reset.
+pub fn now() -> f64 {
+    Timestamp::now().as_microsecond() as f64 / 1_000_000.0
+}
+
 /// `SkipIfSyncReset::recordReset()`: the reset's time (`microtime(true)`, the real clock), for a day.
 pub async fn record_reset(model: &str, id: i64) -> laravel::Result<()> {
-    let reset_at = Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
+    let reset_at = now();
     let _: Option<String> = redis::default_connection()?
         .eval("return redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])")
         .key(key(model, id).await?)
