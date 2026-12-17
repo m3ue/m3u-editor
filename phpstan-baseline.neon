@@ -2905,12 +2905,6 @@ parameters:
 			path: app/Filament/Resources/MediaServerIntegrations/MediaServerIntegrationResource.php
 
 		-
-			message: '#^Cannot call method label\(\) on array\<string, mixed\>\.$#'
-			identifier: method.nonObject
-			count: 2
-			path: app/Filament/Resources/MediaServerIntegrations/MediaServerIntegrationResource.php
-
-		-
 			message: '#^Offset ''total_channels'' on array\{status\: string, tuners\: non\-empty\-list\<array\{playlist\: string, channels_hdhr\: int, channels_plex\: int, epg_mapped\: int, epg_missing\: int, in_sync\: bool\}\>, summary\: string\} on left side of \?\? does not exist\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
