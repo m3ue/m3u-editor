@@ -50,17 +50,33 @@ pub async fn cleanup() -> laravel::Result<Cleanup> {
 /// `cache:cleanup-orphans --days=7`: rows that never got a file, aren't downloading or tracked
 /// by an Arr, and haven't changed in `days` days. Returns how many it deleted.
 pub async fn cleanup_orphans(days: i64) -> laravel::Result<u64> {
-    let timezone = GeneralSettings::load().await?.timezone();
-    let cutoff = app_time::now(&timezone) - (days.max(1) * 24).hours();
     db::table("cached_content_files")
-        .filter(
-            col("file_path").is_null()
-                & col("status").ne("downloading")
-                & col("source").ne("arr")
-                & col("updated_at").lt(cutoff),
-        )
+        .filter(orphans(days).await?)
         .delete()
         .await
+}
+
+/// How many rows `cleanup_orphans(days)` would delete (`--dry-run`).
+pub async fn count_orphans(days: i64) -> laravel::Result<u64> {
+    db::table("cached_content_files")
+        .filter(orphans(days).await?)
+        .count()
+        .await
+}
+
+async fn orphans(days: i64) -> laravel::Result<db::Condition> {
+    let timezone = GeneralSettings::load().await?.timezone();
+    let cutoff = app_time::now(&timezone) - (days.max(1) * 24).hours();
+    Ok(col("file_path").is_null()
+        & col("status").ne("downloading")
+        & col("source").ne("arr")
+        & col("updated_at").lt(cutoff))
+}
+
+/// How many finished files `cleanup()` would delete (`cache:cleanup --dry-run`), before the
+/// dynamic group, prefetch and Radarr retention it runs first.
+pub async fn count_cleanup() -> laravel::Result<usize> {
+    Ok(evaluate().await?.len())
 }
 
 fn finished() -> db::Condition {

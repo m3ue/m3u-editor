@@ -134,5 +134,7 @@ pub use sync_run::{Phase as SyncRunPhase, SyncRun};
 pub use table_column_preference::TableColumnPreference;
 pub use tv_device::{PushDeviceToken, TvDevice};
 pub use user::User;
-pub use viewer::{PlaylistViewer, ViewerFavorite, ViewerSportsFollow, ViewerWatchProgress, serialize_date};
+pub use viewer::{
+    PLAYLIST_KINDS, PlaylistViewer, ViewerFavorite, ViewerSportsFollow, ViewerWatchProgress, serialize_date,
+};
 pub use watch_history::{WatchHistoryIntegration, WatchHistoryProvider, WatchHistorySyncState};

@@ -250,7 +250,7 @@ fn read_file(path: impl AsRef<Path>) -> Option<String> {
 }
 
 /// A command's stdout and stderr, within 5 seconds.
-async fn command_output(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) async fn command_output(program: &str, args: &[&str]) -> Option<String> {
     let mut command = tokio::process::Command::new(program);
     command.args(args).kill_on_drop(true);
     let output = laravel::task::timeout(Duration::from_secs(5), command.output())

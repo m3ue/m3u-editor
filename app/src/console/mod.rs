@@ -1,5 +1,6 @@
 mod accounts;
 mod boot;
+mod cached_content;
 mod dvr_nfos;
 mod epg_cache;
 mod epg_import;
@@ -14,3 +15,4 @@ mod playlist_rules;
 mod plugins;
 mod proxy;
 mod schedule;
+mod watch_progress;

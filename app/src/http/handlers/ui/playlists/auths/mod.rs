@@ -38,29 +38,7 @@ const SEARCHABLE: &[&str] = &["name", "username"];
 /// The columns the table sorts by.
 const SORTABLE: &[&str] = &["id", "name", "username", "enabled", "created_at", "updated_at"];
 
-/// The playlist kinds an auth may be assigned to: the morph alias (and the class name older
-/// assignments saved), the table and the label `assigned_playlist` gives it.
-pub(super) const PLAYLIST_KINDS: [(&str, &str, &str, &str); 4] = [
-    ("playlist", "App\\Models\\Playlist", "playlists", "Playlist"),
-    (
-        "custom_playlist",
-        "App\\Models\\CustomPlaylist",
-        "custom_playlists",
-        "Custom Playlist",
-    ),
-    (
-        "merged_playlist",
-        "App\\Models\\MergedPlaylist",
-        "merged_playlists",
-        "Merged Playlist",
-    ),
-    (
-        "alias",
-        "App\\Models\\PlaylistAlias",
-        "playlist_aliases",
-        "Playlist Alias",
-    ),
-];
+pub(super) use crate::models::PLAYLIST_KINDS;
 
 /// The auths.
 #[derive(Page)]

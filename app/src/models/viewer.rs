@@ -185,3 +185,27 @@ pub struct ViewerSportsFollow {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+/// The playlist kinds a viewer belongs to and an auth may be assigned to: the morph alias (and
+/// the class name older rows saved), the table and the label (`assigned_playlist`'s).
+pub const PLAYLIST_KINDS: [(&str, &str, &str, &str); 4] = [
+    ("playlist", "App\\Models\\Playlist", "playlists", "Playlist"),
+    (
+        "custom_playlist",
+        "App\\Models\\CustomPlaylist",
+        "custom_playlists",
+        "Custom Playlist",
+    ),
+    (
+        "merged_playlist",
+        "App\\Models\\MergedPlaylist",
+        "merged_playlists",
+        "Merged Playlist",
+    ),
+    (
+        "alias",
+        "App\\Models\\PlaylistAlias",
+        "playlist_aliases",
+        "Playlist Alias",
+    ),
+];

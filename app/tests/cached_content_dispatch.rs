@@ -8,7 +8,7 @@
 
 use app::jobs::{CacheNow, DownloadCachedContentFile, QueueCachedContentDownloads, QueueDynamicGroupCacheDownloads};
 use app::media::cached_content_dispatch::{
-    self, Counts, Dispatched, Pick, dispatch_for_dynamic_group, prefetch_upcoming_episodes,
+    self, Counts, Dispatched, Pick, cache_playlist, dispatch_for_dynamic_group, prefetch_upcoming_episodes,
 };
 use app::support::{app_time, storage};
 use laravel::crypt;
@@ -1344,5 +1344,43 @@ async fn the_cache_now_jobs_tell_the_user_how_it_went(_app: Application) -> lara
         })
         .collect();
     assert_eq!(titles, vec!["Cache download queued", "Queued 1 VOD for caching"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn cache_content_queues_every_enabled_movie_and_episode_of_the_playlist(
+    _app: Application,
+) -> laravel::Result<()> {
+    let queue = queue::fake().only::<DownloadCachedContentFile>();
+    let group = Group::new("vod", json!({})).await?;
+    group.channel(1, |values| values).await?;
+    let cached = group.channel(2, |values| values).await?;
+    group.cached_file(cached, None).await?;
+    group.channel(3, |values| values.set("enabled", false)).await?;
+    group
+        .channel(4, |values| {
+            values.set("url", "https://provider.example.com/live/4.m3u8")
+        })
+        .await?;
+    let series = group.series(None).await?;
+    group.episode(series, 1, 1).await?;
+    let timezone = app_time::timezone(None);
+
+    // A dry run counts the movie and the episode without a cache row, and queues nothing
+    assert_eq!(cache_playlist(group.playlist_id, true, &timezone).await?, (2, 2));
+    assert!(queue.pushed::<DownloadCachedContentFile>().is_empty());
+
+    assert_eq!(cache_playlist(group.playlist_id, false, &timezone).await?, (2, 2));
+    assert_eq!(queue.pushed::<DownloadCachedContentFile>().len(), 2);
+    let manual: i64 = db::table("cached_content_files")
+        .filter(col("managed_by").is_null() & col("status").eq("pending"))
+        .count()
+        .await?
+        .try_into()
+        .unwrap();
+    assert_eq!(manual, 2);
+
+    // Run again, everything is already queued or cached
+    assert_eq!(cache_playlist(group.playlist_id, false, &timezone).await?, (0, 4));
     Ok(())
 }

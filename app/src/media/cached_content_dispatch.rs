@@ -556,6 +556,8 @@ impl Pick {
 /// A Cache Now's runs, one per playlist its items are on.
 struct Manual<'a> {
     enabled: bool,
+    /// `false` for `cache:content`, which always caches from the provider.
+    via_arr: bool,
     playlists: &'a HashMap<i64, GroupPlaylist>,
     runs: HashMap<i64, Run<'a>>,
     timezone: &'a TimeZone,
@@ -572,7 +574,7 @@ impl<'a> Manual<'a> {
             timezone,
             owner: MANAGED_BY_GROUP,
             automatic: false,
-            via_arr: true,
+            via_arr: self.via_arr,
             counts: Counts::default(),
             integrations: HashMap::new(),
             unreachable: HashSet::new(),
@@ -686,6 +688,7 @@ pub async fn cache_now(
             let playlists = playlists_of(channels.iter().filter_map(|channel| channel.row.playlist_id)).await?;
             let mut manual = Manual {
                 enabled,
+                via_arr: true,
                 playlists: &playlists,
                 runs: HashMap::new(),
                 timezone,
@@ -714,6 +717,7 @@ pub async fn cache_now(
             let playlists = playlists_of(episodes.iter().map(|episode| episode.playlist_id)).await?;
             let mut manual = Manual {
                 enabled,
+                via_arr: true,
                 playlists: &playlists,
                 runs: HashMap::new(),
                 timezone,
@@ -736,6 +740,7 @@ pub async fn cache_now(
             let playlists = playlists_of(series.iter().filter_map(|series| series.playlist_id)).await?;
             let mut manual = Manual {
                 enabled,
+                via_arr: true,
                 playlists: &playlists,
                 runs: HashMap::new(),
                 timezone,
@@ -746,6 +751,95 @@ pub async fn cache_now(
         }
     }
     Ok(counts)
+}
+
+/// `cache:content` for one playlist: every enabled VOD channel and episode queued as Cache Now
+/// queues them, but always from the provider (`dispatch($item, viaArr: false)`). A dry run
+/// counts the ones that can be cached and have no cache row yet. Returns how many were (or
+/// would be) queued, and how many were skipped.
+pub async fn cache_playlist(playlist_id: i64, dry_run: bool, timezone: &TimeZone) -> laravel::Result<(u64, u64)> {
+    let enabled = cached::is_enabled(&GeneralSettings::load().await?);
+    let playlists = playlists_of([playlist_id]).await?;
+    let mut manual = Manual {
+        enabled,
+        via_arr: false,
+        playlists: &playlists,
+        runs: HashMap::new(),
+        timezone,
+    };
+    let (mut queued, mut skipped) = (0, 0);
+    let mut after = 0;
+    loop {
+        // Keyset pages rather than every row at once (`lazyById(500)`)
+        let channels: Vec<StreamChannel> = db::table("channels")
+            .filter(
+                col("playlist_id").eq(playlist_id)
+                    & col("is_vod").eq(true)
+                    & col("enabled").eq(true)
+                    & col("is_aio_failover_clone").eq(false)
+                    & col("id").gt(after),
+            )
+            .order_by(col("id").asc())
+            .limit(500)
+            .get()
+            .await?;
+        let Some(last) = channels.last() else {
+            break;
+        };
+        after = last.id();
+        for channel in &channels {
+            let member = Member::Channel(channel);
+            let would_queue = if dry_run {
+                member.can_cache() && member.own_file().await?.is_none()
+            } else {
+                manual.dispatch(&member).await? == Dispatched::Queued
+            };
+            if would_queue { queued += 1 } else { skipped += 1 }
+        }
+    }
+    let mut after = 0;
+    loop {
+        let episodes = Episode::query()
+            .filter(
+                Episode::playlist_id.eq(playlist_id)
+                    & Episode::enabled.eq(true)
+                    & Episode::is_aio_failover_clone.eq(false)
+                    & Episode::id.gt(after),
+            )
+            .order_by(Episode::id)
+            .limit(500)
+            .get()
+            .await?;
+        let Some(last) = episodes.last() else {
+            break;
+        };
+        after = last.id;
+        let mut series_ids: Vec<i64> = episodes.iter().filter_map(|episode| episode.series_id).collect();
+        series_ids.sort_unstable();
+        series_ids.dedup();
+        let series: HashMap<i64, Series> = Series::query()
+            .filter(Series::id.is_in(series_ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|series| (series.id, series))
+            .collect();
+        for row in episodes {
+            let Some(owner) = row.series_id.and_then(|id| series.get(&id)) else {
+                skipped += 1;
+                continue;
+            };
+            let episode = StreamEpisode { row };
+            let member = Member::Episode(&episode, owner);
+            let would_queue = if dry_run {
+                member.can_cache() && member.own_file().await?.is_none()
+            } else {
+                manual.dispatch(&member).await? == Dispatched::Queued
+            };
+            if would_queue { queued += 1 } else { skipped += 1 }
+        }
+    }
+    Ok((queued, skipped))
 }
 
 /// `cacheMembers()` for a VOD group: its enabled channels by rank.
