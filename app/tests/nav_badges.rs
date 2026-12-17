@@ -1,9 +1,12 @@
 //! The sidebar's count badges, shared with every page: the Download Queue's requests awaiting
 //! approval and the items in the Sonarr and Radarr queues, and the Stream Monitor's open streams.
+//! They're live: a change pushes the new counts to the user's channel.
 
 use std::time::Duration;
 
 use app::models::User;
+use app::support::settings::GeneralSettings;
+use laravel::broadcast;
 use laravel::crypt;
 use laravel::db::{self, Values, col};
 use laravel::http::client;
@@ -129,15 +132,44 @@ async fn the_sidebar_counts_what_is_going_on(app: Application) -> laravel::Resul
     );
     assert_eq!(queue_fetches(&http), 2);
 
-    // The sidebar polls the same counts between page visits: the stream ending drops out
+    // The counts are live on the user's own channel
+    let page = app.get("/").acting_as(&admin).await.assert_inertia();
+    assert_eq!(
+        serde_json::to_value(page.page())?["liveProps"]["nav_badges"]["listeners"][0]["channel"],
+        json!({"name": format!("App.Models.User.{}", admin.id), "type": "private"})
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn changes_push_the_new_counts(_app: Application) -> laravel::Result<()> {
+    let admin = user("pushed-admin@example.com", true).await?;
+    let bob = user("pushed-bob@example.com", false).await?;
+    let broadcasts = broadcast::fake();
     db::table("stream_watch_sessions")
-        .filter(col("user_id").eq(bob.id))
-        .update(Values::new().set("ended_at", laravel::now()))
+        .insert(
+            Values::new()
+                .set("user_id", bob.id)
+                .set("content_type", "live")
+                .set("proxy_stream_id", "stream")
+                .set("proxy_client_id", "abandoned")
+                .set("started_at", laravel::now() - 48.hours()),
+        )
         .await?;
-    app.get("/nav-badges")
-        .acting_as(&admin)
-        .await
-        .assert_ok()
-        .assert_json(json!({"/download-queue": 7, "/m3u-proxy-stream-monitor": 1}));
+    stream(bob.id, "open", false).await?;
+
+    // A stream left open past a day closes, and everyone's counts follow
+    let timezone = GeneralSettings::load().await?.timezone();
+    assert_eq!(app::proxy::history::close_abandoned(&timezone).await?, 1);
+    let pushed = broadcasts.broadcast_named("NavBadgesChanged");
+    let to = |user: &User| {
+        pushed
+            .iter()
+            .find(|record| record.channels == [format!("private-App.Models.User.{}", user.id)])
+            .map(|record| record.payload["__inertia"]["props"]["nav_badges"].clone())
+    };
+    assert_eq!(to(&admin), Some(json!({"/m3u-proxy-stream-monitor": 1})));
+    // Bob may not use the proxy, so he has no Stream Monitor count
+    assert_eq!(to(&bob), Some(json!({})));
     Ok(())
 }

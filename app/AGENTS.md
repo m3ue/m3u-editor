@@ -56,6 +56,8 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
   - `laravel::task` (`spawn`, `spawn_blocking`, `background`, `timeout`, `sleep`, `map`, `try_join!`) rather than Tokio directly, so tasks keep the application context.
   - `laravel::now()` for the current time, `laravel::storage` for disk files, models and the query builder for SQL.
   - Raw SQL only where the builder can't express the query (for example `uuid::text` comparisons), with a comment saying why.
+  - A job PHP made `ShouldBeUnique` is `#[job(unique_for = ...)]` with `unique_id()` (its `uniqueFor` and `uniqueId()`), not a hand-taken lock. The lock is held while the job is queued or running, and a dispatch while it's held is skipped silently. The framework's cache, which keeps those locks, is Redis (`src/app.rs`), shared by the UI and the workers; tests keep theirs in memory (`src/testing.rs`).
+  - A value a page should follow as it changes is a live prop (`inertia::lazy(..).live(inertia::on_channel::<E>(..))`), not a poll: whatever changes it dispatches the event, whose `broadcast_props` carry the new value on the user's `App.Models.User.{id}` channel. The sidebar's counts are the example (`src/http/handlers/ui/nav_badges.rs`).
 - Keep the behavior jobs and public routes ported from PHP had (their parity goldens) unless the user asks for a change.
 - Check sibling files before adding new code and match the existing patterns. Keep a model's enums and helpers in the model's file.
 - Write expressive, direct, idiomatic Rust. Use comments sparingly, for a non-obvious why, often naming the PHP method a function ports.

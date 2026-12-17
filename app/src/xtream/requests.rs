@@ -592,6 +592,9 @@ pub async fn submit(context: &Context) -> laravel::Result<Reply> {
             "The request provider could not accept this title.",
         ));
     }
+    if !auto_approve {
+        crate::http::handlers::ui::nav_badges::refresh(integration.user_id).await;
+    }
     let status = if auto_approve { "approved" } else { "pending_approval" };
     Ok(request_success(
         json!({
@@ -936,7 +939,21 @@ pub(crate) async fn review(
     } else {
         ("Request Rejected", "warning")
     };
-    announce_transition(&reviewed, integration_name, title, status, timezone).await
+    announce_transition(&reviewed, integration_name, title, status, timezone).await?;
+    refresh_integration_owner(reviewed.arr_integration_id).await;
+    Ok(())
+}
+
+/// The sidebar's counts pushed to whoever owns the request's Sonarr or Radarr, whose Download
+/// Queue counts its pending requests.
+pub(crate) async fn refresh_integration_owner(integration_id: i64) {
+    match ArrIntegration::query().find(integration_id).await {
+        Ok(Some(integration)) => {
+            crate::http::handlers::ui::nav_badges::refresh(integration.user_id).await;
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(error = %error, "Failed to broadcast the sidebar's counts"),
+    }
 }
 
 /// `ContentRequestService::announceTransition()`: `MediaRequestStatusEvent` on the requesting
