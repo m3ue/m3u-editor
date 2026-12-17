@@ -250,18 +250,6 @@ Route::get('/network/{network}/now-playing', [NetworkStreamController::class, 'n
 Route::get('/network/{network}/playlist.m3u', [NetworkPlaylistController::class, 'single'])
     ->name('network.playlist');
 
-// Networks (plural) playlist routes - all user's networks
-Route::get('/networks/{user}/playlist.m3u', NetworkPlaylistController::class)
-    ->name('networks.playlist');
-Route::get('/networks/{user}/epg.xml', [NetworkPlaylistController::class, 'epg'])
-    ->name('networks.epg');
-
-// Media Integration Networks playlist - networks for a specific media server integration
-Route::get('/media-integration/{integration}/networks/playlist.m3u', [NetworkPlaylistController::class, 'forIntegration'])
-    ->name('media-integration.networks.playlist');
-Route::get('/media-integration/{integration}/networks/epg.xml', [NetworkPlaylistController::class, 'epgForIntegration'])
-    ->name('media-integration.networks.epg');
-
 // Network HLS broadcast routes (for continuous live broadcasting)
 Route::get('/network/{network}/live.m3u8', [NetworkHlsController::class, 'playlist'])
     ->name('network.hls.playlist');

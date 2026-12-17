@@ -5,8 +5,10 @@ namespace App\Models;
 use App\Enums\TranscodeMode;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class Network extends Model
 {
@@ -83,17 +85,21 @@ class Network extends Model
     }
 
     /**
-     * Resolve route binding - use UUID for public routes, ID for admin.
+     * Resolve route binding by UUID only.
+     *
+     * The `/network/{network}/...` routes are public and unauthenticated, so the
+     * unguessable UUID is the only thing gating access. Never fall back to the
+     * integer id: that would let anyone enumerate every network's stream and EPG
+     * (GHSA-hfj4-3rvv-295f). Filament admin pages resolve records through their
+     * own query and are unaffected.
      */
     public function resolveRouteBinding($value, $field = null)
     {
-        // If it looks like a UUID, find by uuid
-        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $value)) {
-            return $this->where('uuid', $value)->firstOrFail();
+        if (! is_string($value) || ! Str::isUuid($value)) {
+            throw (new ModelNotFoundException)->setModel(static::class, [$value]);
         }
 
-        // Otherwise use default (id)
-        return parent::resolveRouteBinding($value, $field);
+        return $this->where('uuid', $value)->firstOrFail();
     }
 
     /**
