@@ -240,6 +240,8 @@ async fn skips_a_run_the_map_was_restarted_after(_app: Application) -> laravel::
     // The reset lives in Redis, which the tests share: an id no other test's map has
     let map_id = fixture.map(Values::new().set("id", 900_001)).await?;
     let start = fixture.start(map_id, Some(fixture.playlist_id));
+    // Restarted after it was queued, not in the same microsecond
+    laravel::task::sleep(std::time::Duration::from_millis(2)).await;
     sync_reset::record_reset("EpgMap", map_id).await?;
 
     start.dispatch_sync().await?;
