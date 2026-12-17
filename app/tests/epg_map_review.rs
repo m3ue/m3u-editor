@@ -348,6 +348,56 @@ async fn building_and_resetting_candidates(app: Application) -> laravel::Result<
 }
 
 #[laravel::test]
+async fn applying_a_candidate_clears_the_playlists_cached_guide(app: Application) -> laravel::Result<()> {
+    let s = setup().await?;
+    let news = candidate(s.map, s.news, "News Channel", Some(s.news_epg), Values::new()).await?;
+    let sports = candidate(s.map, s.sports, "Sports Channel", Some(s.sports_epg), Values::new()).await?;
+    let path = format!("/epg-maps/{}", s.map);
+    let playlist_id: i64 = db::table("channels")
+        .filter(col("id").eq(s.news))
+        .value("playlist_id")
+        .await?
+        .or_abort(404)?;
+    let root = app::support::storage::disk_root("local").expect("the local disk");
+    let guides = [false, true].map(|compressed| {
+        let extension = if compressed { "xml.gz" } else { "xml" };
+        root.join(format!(
+            "playlist-epg-files/playlists-{playlist_id}-epg.{}.{extension}",
+            app::playlist::output::epg::CACHE_VERSION
+        ))
+    });
+    let cache = || -> std::io::Result<()> {
+        for guide in &guides {
+            std::fs::create_dir_all(guide.parent().expect("the folder"))?;
+            std::fs::write(guide, "<tv/>")?;
+        }
+        Ok(())
+    };
+
+    // Apply
+    cache()?;
+    app.post(format!("{path}/candidates/{news}/apply"))
+        .acting_as(&s.alice)
+        .from(&path)
+        .await
+        .assert_redirect_to(&path);
+    assert_eq!(mapped(s.news).await?, Some(s.news_epg));
+    assert!(guides.iter().all(|guide| !guide.exists()));
+
+    // Change
+    cache()?;
+    app.post(format!("{path}/candidates/{sports}/change"))
+        .acting_as(&s.alice)
+        .from(&path)
+        .json(json!({"epg_channel_id": s.sports_epg.to_string(), "manual_epg_channel_id": []}))
+        .await
+        .assert_redirect_to(&path);
+    assert_eq!(mapped(s.sports).await?, Some(s.sports_epg));
+    assert!(guides.iter().all(|guide| !guide.exists()));
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_reset_or_newer_build_stops_the_builds_queued_before_it(app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<BuildEpgMapCandidates>();
     let s = setup().await?;

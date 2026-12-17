@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::epg::mapping::CandidateOptions;
 use crate::jobs::BuildEpgMapCandidates;
 use crate::models::{Channel, Epg, EpgChannel, EpgMap, EpgMapCandidate};
+use crate::playlist::output::epg as epg_output;
 use crate::playlist::sync_reset;
 use crate::support::app_time;
 use crate::support::strings::falsy;
@@ -78,11 +79,12 @@ async fn apply_choices(map: &EpgMap, choices: &[(i64, i64)], now: Timestamp) -> 
         .pluck(EpgChannel::id)
         .await?;
 
+    let mut mapped = Vec::new();
     for (channel_id, epg_channel_id) in choices {
         if *epg_channel_id == 0 || !valid.contains(epg_channel_id) {
             continue;
         }
-        Channel::query()
+        let updated = Channel::query()
             .filter(
                 Channel::id.eq(*channel_id)
                     & Channel::user_id.eq(map.user_id)
@@ -97,6 +99,14 @@ async fn apply_choices(map: &EpgMap, choices: &[(i64, i64)], now: Timestamp) -> 
                     .set("updated_at", now),
             )
             .await?;
+        if updated > 0 {
+            mapped.push(*channel_id);
+        }
+    }
+    // The playlists' cached guides were built without these channels' programmes, as Unmap
+    // clears them for the channels it unmaps
+    for chunk in mapped.chunks(500) {
+        epg_output::clear_cache_for_channel_ids(chunk).await?;
     }
     Ok(())
 }
