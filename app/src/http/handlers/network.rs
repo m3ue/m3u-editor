@@ -26,7 +26,7 @@ pub(super) fn routes(router: &mut Router) {
     );
 }
 
-pub(super) async fn guide(request: &Request) -> laravel::Result<Guide> {
+async fn guide(request: &Request) -> laravel::Result<Guide> {
     let settings = GeneralSettings::load().await?;
     Ok(Guide {
         root_url: crate::http::root_url(request),
@@ -157,7 +157,7 @@ pub(super) async fn playlist_guide(playlist: &Playlist, request: &Request) -> la
 }
 
 /// The guide headers: shown inline under the network's (unescaped) name.
-pub(super) fn set_headers(response: &mut Response, content_type: &'static str, filename: &str) {
+fn set_headers(response: &mut Response, content_type: &'static str, filename: &str) {
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     if let Ok(value) = HeaderValue::from_bytes(format!("inline; filename=\"{filename}\"").as_bytes()) {

@@ -1,97 +1,21 @@
-//! Networks as live channels (`NetworkPlaylistController`): a user's or a media server's
-//! enabled networks as an M3U and a guide, and one network's M3U; and what a network is
-//! playing (`NetworkStreamController`): its current programme's content through the proxy,
-//! and a summary of it.
+//! Networks as live channels (`NetworkPlaylistController`): one network's M3U; and what a
+//! network is playing (`NetworkStreamController`): its current programme's content through the
+//! proxy, and a summary of it. The PHP app's lists of a user's or a media server's networks
+//! (`/networks/{user}/playlist.m3u`, `/media-integration/{integration}/networks/*`) aren't
+//! served: keyed by sequential ids with no auth, they let anyone list every user's networks
+//! (GHSA-hfj4-3rvv-295f). A network playlist lists them behind the playlist's own auth.
 
-use laravel::db::{Condition, col};
+use laravel::db::col;
 use laravel::http::{HeaderValue, Streamed, header};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
-use super::network::{guide, set_headers};
 use super::playlist::NetworkRow;
 use crate::http::exceptions;
 use crate::jobs::ControlNetworkBroadcast;
-use crate::models::{BroadcastNetwork, NetworkProgramme, User};
-use crate::network::epg::{Guide, networks};
+use crate::models::{BroadcastNetwork, NetworkProgramme};
 use crate::proxy::media_server::Integration;
 use crate::support::{app_time, json as php_json, numbers};
-
-pub(super) fn routes(router: &mut Router) {
-    router.get(
-        "/networks/{record}/playlist.m3u",
-        |Params(user): Params<String>, request: Request| user_playlist(user, request),
-    );
-    router.get(
-        "/networks/{record}/epg.xml",
-        |Params(user): Params<String>, request: Request| user_guide(user, request),
-    );
-    router.get(
-        "/media-integration/{integration}/networks/playlist.m3u",
-        |Params(integration): Params<String>, request: Request| integration_playlist(integration, request),
-    );
-    router.get(
-        "/media-integration/{integration}/networks/epg.xml",
-        |Params(integration): Params<String>, request: Request| integration_guide(integration, request),
-    );
-}
-
-/// An implicit binding by id: the id, or the response for one that isn't there (a value the
-/// id column can't hold is a query error).
-async fn bound_id<F, Fut>(
-    request: &Request,
-    model: &str,
-    value: &str,
-    exists: F,
-) -> laravel::Result<Result<i64, Response>>
-where
-    F: FnOnce(i64) -> Fut,
-    Fut: std::future::Future<Output = laravel::Result<bool>>,
-{
-    let id = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| value.parse::<i64>().ok())
-        .flatten();
-    let Some(id) = id else {
-        return Ok(Err(exceptions::server_error(request)));
-    };
-    if exists(id).await? {
-        Ok(Ok(id))
-    } else {
-        Ok(Err(exceptions::model_not_found(request, model, &[value])))
-    }
-}
-
-async fn user_id(request: &Request, value: &str) -> laravel::Result<Result<i64, Response>> {
-    bound_id(request, "User", value, |id| async move {
-        Ok(User::query().filter(User::id.eq(id)).first().await?.is_some())
-    })
-    .await
-}
-
-async fn integration(request: &Request, value: &str) -> laravel::Result<Result<Integration, Response>> {
-    let id = match bound_id(request, "MediaServerIntegration", value, |_| async { Ok(true) }).await? {
-        Ok(id) => id,
-        Err(response) => return Ok(Err(response)),
-    };
-    match Integration::query().filter(Integration::id.eq(id)).first().await? {
-        Some(integration) => Ok(Ok(integration)),
-        None => Ok(Err(exceptions::model_not_found(
-            request,
-            "MediaServerIntegration",
-            &[value],
-        ))),
-    }
-}
-
-/// The M3U of the networks, pointing at their guide.
-fn m3u(request: &Request, networks: &[NetworkRow], epg_url: &str, filename: &str) -> Response {
-    let root = crate::http::root_url(request);
-    let mut body = format!("#EXTM3U x-tvg-url=\"{epg_url}\"\n");
-    for network in networks {
-        body.push_str(&network.entry(&root, &root, true));
-    }
-    m3u_response(body, filename)
-}
 
 fn m3u_response(body: String, filename: &str) -> Response {
     let streamed = Streamed::new(futures_util::stream::once(async move { body }))
@@ -102,111 +26,6 @@ fn m3u_response(body: String, filename: &str) -> Response {
         response.headers_mut().insert(header::CONTENT_DISPOSITION, value);
     }
     response
-}
-
-/// `streamXmltvForNetworks()`: every network's channel, then each one's schedule.
-async fn guide_response(
-    request: &Request,
-    condition: Condition,
-    missing: &str,
-    filename: &str,
-) -> laravel::Result<Response> {
-    let found = networks(condition).await?;
-    if found.is_empty() {
-        return Ok(exceptions::abort(request, 404, missing));
-    }
-    let guide: Guide = guide(request).await?;
-    let streamed = Streamed::channel(move |sender| async move {
-        let mut head = guide.header();
-        for network in &found {
-            head.push_str(&guide.channel(network));
-        }
-        sender.send(head).await?;
-        for network in &found {
-            guide
-                .programmes(network, |chunk| {
-                    let sender = sender.clone();
-                    async move { sender.send(chunk).await }
-                })
-                .await?;
-        }
-        sender.send(Guide::footer()).await
-    });
-    let mut response = Response::new(streamed);
-    set_headers(&mut response, "application/xml", filename);
-    Ok(response)
-}
-
-/// `__invoke()`: the user's enabled networks.
-async fn user_playlist(value: String, request: Request) -> laravel::Result<Response> {
-    let user = match user_id(&request, &value).await? {
-        Ok(user) => user,
-        Err(response) => return Ok(response),
-    };
-    let found = NetworkRow::listed(col("user_id").eq(user) & col("enabled").eq(true)).await?;
-    if found.is_empty() {
-        return Ok(exceptions::abort(&request, 404, "No enabled networks found"));
-    }
-    let epg_url = format!("{}/networks/{user}/epg.xml", crate::http::root_url(&request));
-    Ok(m3u(&request, &found, &epg_url, "networks.m3u"))
-}
-
-/// `epg()`.
-async fn user_guide(value: String, request: Request) -> laravel::Result<Response> {
-    let user = match user_id(&request, &value).await? {
-        Ok(user) => user,
-        Err(response) => return Ok(response),
-    };
-    guide_response(
-        &request,
-        col("user_id").eq(user) & col("enabled").eq(true),
-        "No enabled networks found",
-        "networks-epg.xml",
-    )
-    .await
-}
-
-/// `forIntegration()`.
-async fn integration_playlist(value: String, request: Request) -> laravel::Result<Response> {
-    let integration = match integration(&request, &value).await? {
-        Ok(integration) => integration,
-        Err(response) => return Ok(response),
-    };
-    let found =
-        NetworkRow::listed(col("media_server_integration_id").eq(integration.id) & col("enabled").eq(true)).await?;
-    if found.is_empty() {
-        return Ok(exceptions::abort(
-            &request,
-            404,
-            "No enabled networks found for this integration",
-        ));
-    }
-    let epg_url = format!(
-        "{}/media-integration/{}/networks/epg.xml",
-        crate::http::root_url(&request),
-        integration.id
-    );
-    Ok(m3u(
-        &request,
-        &found,
-        &epg_url,
-        &format!("{}-networks.m3u", integration.name),
-    ))
-}
-
-/// `epgForIntegration()`.
-async fn integration_guide(value: String, request: Request) -> laravel::Result<Response> {
-    let integration = match integration(&request, &value).await? {
-        Ok(integration) => integration,
-        Err(response) => return Ok(response),
-    };
-    guide_response(
-        &request,
-        col("media_server_integration_id").eq(integration.id) & col("enabled").eq(true),
-        "No enabled networks found for this integration",
-        &format!("{}-networks-epg.xml", integration.name),
-    )
-    .await
 }
 
 /// `single()`: one enabled network, an on-demand broadcast asked to start first.

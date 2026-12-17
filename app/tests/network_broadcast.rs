@@ -913,3 +913,35 @@ async fn heal_restarts_a_dead_broadcast_from_its_reference(app: Application) -> 
     );
     Ok(())
 }
+
+/// GHSA-hfj4-3rvv-295f: the PHP app listed every enabled network of a user, or of a media
+/// server, by its sequential id and with no auth, which let anyone walk the ids and collect each
+/// network's UUID stream URL. Those lists aren't served; a network playlist lists networks
+/// behind the playlist's own auth.
+#[laravel::test]
+async fn networks_are_not_listed_by_user_or_media_server_id(app: Application) -> laravel::Result<()> {
+    let fixture = Fixture::new().await?;
+    let integration = fixture.integration("jellyfin").await?;
+    let id = fixture.network(Some(integration), |values| values).await?;
+    let uuid = reload(id).await?.uuid_string();
+
+    for path in [
+        format!("/networks/{}/playlist.m3u", fixture.user_id),
+        format!("/networks/{}/epg.xml", fixture.user_id),
+        format!("/media-integration/{integration}/networks/playlist.m3u"),
+        format!("/media-integration/{integration}/networks/epg.xml"),
+    ] {
+        // Nothing answers it: a 404, or the UI's own `/networks` pages sending a guest to sign in
+        let response = app.get(&path).await;
+        let status = response.status().as_u16();
+        assert!(status == 404 || status == 302, "{path} answered {status}");
+        assert!(!response.text().contains(&uuid), "{path} leaked the network's UUID");
+    }
+
+    // The network's own URL, by its UUID, still answers
+    app.get(format!("/network/{uuid}/playlist.m3u"))
+        .await
+        .assert_ok()
+        .assert_see(&format!("/network/{uuid}/"));
+    Ok(())
+}

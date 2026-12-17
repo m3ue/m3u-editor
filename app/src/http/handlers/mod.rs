@@ -45,7 +45,6 @@ pub fn routes(router: &mut Router) {
     media_proxy::routes(router);
     network::routes(router);
     network_hls::routes(router);
-    network_playlist::routes(router);
     shortcuts::routes(router);
     playlist::routes(router);
     proxy_callback::routes(router);
