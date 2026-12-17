@@ -23,7 +23,6 @@ use crate::support::settings::GeneralSettings;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/queue-monitor/queue-monitors", index);
-    route.get("/queue-monitor/indicator", indicator);
     route.delete("/queue-monitor/queue-monitors/history", clear_history);
     route.post("/queue-monitor/queue-monitors/retry", retry_selected);
     route.post("/queue-monitor/queue-monitors/reset-queue", reset_queue);
@@ -132,7 +131,7 @@ async fn horizon_jobs() -> Option<(Vec<RunningJob>, Vec<RunningJob>)> {
 
 /// A job in the queue indicator (`QueueIndicatorService::normalizeJobs()`).
 #[derive(serde::Serialize, serde::Deserialize)]
-struct IndicatorJob {
+pub struct IndicatorJob {
     id: String,
     name: String,
     human_name: String,
@@ -142,7 +141,7 @@ struct IndicatorJob {
 /// The queue indicator's snapshot (`QueueIndicatorService::getSnapshot()`). The worker runs no
 /// job batches, so there are none to list.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Snapshot {
+pub struct Snapshot {
     running: usize,
     queued: u64,
     running_jobs: Vec<IndicatorJob>,
@@ -190,17 +189,15 @@ async fn snapshot() -> Snapshot {
     }
 }
 
-/// The header's queue indicator (`QueueIndicatorController`, admins only, as only they see it),
-/// kept five seconds.
-async fn indicator(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Snapshot>> {
-    access(&user)?;
-    let snapshot = laravel::cache::remember(
+/// The floating queue indicator's snapshot (`QueueIndicatorController`), kept five seconds. Only
+/// admins see it, through `/live-status`.
+pub(in crate::http::handlers::ui) async fn indicator() -> laravel::Result<Snapshot> {
+    laravel::cache::remember(
         "queue-indicator-snapshot",
         laravel::time::SignedDuration::from_secs(5),
         async || Ok(snapshot().await),
     )
-    .await?;
-    Ok(Json(snapshot))
+    .await
 }
 
 /// `Str::headline(class_basename($name))`: a job's name as words.

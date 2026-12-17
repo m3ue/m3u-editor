@@ -134,10 +134,13 @@ async fn the_sidebar_counts_what_is_going_on(app: Application) -> laravel::Resul
         .filter(col("user_id").eq(bob.id))
         .update(Values::new().set("ended_at", laravel::now()))
         .await?;
-    app.get("/nav-badges")
+    app.get("/live-status")
         .acting_as(&admin)
         .await
         .assert_ok()
-        .assert_json(json!({"/download-queue": 7, "/m3u-proxy-stream-monitor": 1}));
+        .assert_json_path(
+            "nav_badges",
+            json!({"/download-queue": 7, "/m3u-proxy-stream-monitor": 1}),
+        );
     Ok(())
 }

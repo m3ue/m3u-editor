@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { AppFooter } from '@/components/app-footer';
 import { AppSidebar } from '@/components/app-sidebar';
 import { ForcePasswordChange } from '@/components/force-password-change';
+import { LiveStatusProvider } from '@/components/live-status';
 import { NavLink } from '@/components/nav-link';
 import { NotificationsBell, NotificationsProvider } from '@/components/notifications';
 import { FloatingPlayers } from '@/components/player/floating-players';
@@ -53,26 +54,28 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     return (
         <NotificationsProvider>
             <CopilotProvider>
-                <SidebarProvider>
-                    <AppSidebar />
-                    {/*
-                     * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
-                     * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
-                     * pins beside an input near its edge can't widen the page.
-                     */}
-                    {/* Every page's content stays within the content width, centered; its header (and a record's tab bar) spans the inset */}
-                    <SidebarInset
-                        style={{ '--content-width': contentWidth } as CSSProperties}
-                        className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto [&>:not(header,[data-full-width])]:mx-auto [&>:not(header,[data-full-width])]:w-full [&>:not(header,[data-full-width])]:max-w-(--content-width)"
-                    >
-                        <ImpersonationBanner />
-                        {children}
-                        <AppFooter />
-                    </SidebarInset>
-                    <ForcePasswordChange />
-                    <QueueIndicator />
-                    <FloatingPlayers />
-                </SidebarProvider>
+                <LiveStatusProvider>
+                    <SidebarProvider>
+                        <AppSidebar />
+                        {/*
+                         * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
+                         * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
+                         * pins beside an input near its edge can't widen the page.
+                         */}
+                        {/* Every page's content stays within the content width, centered; its header (and a record's tab bar) spans the inset */}
+                        <SidebarInset
+                            style={{ '--content-width': contentWidth } as CSSProperties}
+                            className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto [&>:not(header,[data-full-width])]:mx-auto [&>:not(header,[data-full-width])]:w-full [&>:not(header,[data-full-width])]:max-w-(--content-width)"
+                        >
+                            <ImpersonationBanner />
+                            {children}
+                            <AppFooter />
+                        </SidebarInset>
+                        <ForcePasswordChange />
+                        <QueueIndicator />
+                        <FloatingPlayers />
+                    </SidebarProvider>
+                </LiveStatusProvider>
             </CopilotProvider>
         </NotificationsProvider>
     );

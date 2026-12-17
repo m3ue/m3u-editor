@@ -1,5 +1,5 @@
 //! The sidebar's count badges: how much is going on behind an entry, with every page and polled
-//! by the sidebar (`/nav-badges`) while it's shown. An entry with nothing going on has no count.
+//! with the app shell's live status (`live_status`). An entry with nothing going on has no count.
 //!
 //! The Download Queue's count is what Sonarr and Radarr hold, which only they know (their webhooks
 //! can't always reach the editor). A page never waits on them: it shows the count last fetched,
@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use laravel::auth::Authenticated;
 use laravel::cache;
 use laravel::prelude::*;
 
@@ -18,11 +17,6 @@ use crate::models::{ArrIntegration, ArrQueueEvent, MediaRequest, StreamWatchSess
 /// The webhook-recorded downloads still underway or waiting on someone, counted while no
 /// server's queue could be read.
 const ACTIVE_DOWNLOADS: [&str; 2] = ["grabbing", "manual_required"];
-
-/// The counts the sidebar polls, so they follow what's going on between page visits.
-pub(super) async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<BTreeMap<String, u64>>> {
-    Ok(Json(for_user(&user).await?))
-}
 
 /// Each entry's count, by its sidebar `href`.
 pub async fn for_user(user: &User) -> laravel::Result<BTreeMap<String, u64>> {

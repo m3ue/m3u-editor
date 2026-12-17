@@ -1,8 +1,8 @@
 import { Link, usePage } from '@inertiajs/react';
 import { CircleCheck, Layers } from 'lucide-react';
-import { useEffect, useState } from 'react';
 
-import { index as jobMonitor, indicator } from '@/actions/app/http/handlers/ui/tools/queue_monitor';
+import { index as jobMonitor } from '@/actions/app/http/handlers/ui/tools/queue_monitor';
+import { type QueueJob, type QueueSnapshot, useLiveStatus } from '@/components/live-status';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -10,63 +10,12 @@ import { ActivitySpinner } from '@/components/ui/spinner';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
-interface QueueJob {
-    id: string;
-    name: string;
-    human_name: string;
-    queue: string;
-}
+const idle: QueueSnapshot = { running: 0, queued: 0, running_jobs: [], upcoming: [], degraded: false };
 
-interface Snapshot {
-    running: number;
-    queued: number;
-    running_jobs: QueueJob[];
-    upcoming: QueueJob[];
-    degraded: boolean;
-}
-
-const idle: Snapshot = { running: 0, queued: 0, running_jobs: [], upcoming: [], degraded: false };
-
-/** The snapshot, polled every five seconds while the tab is shown. */
-function useSnapshot(): { snapshot: Snapshot; loading: boolean } {
-    const [snapshot, setSnapshot] = useState<Snapshot>(idle);
-    const [loading, setLoading] = useState(true);
-
-    useEffect(() => {
-        let active = true;
-        const refresh = async () => {
-            try {
-                const response = await fetch(indicator.url(), { headers: { Accept: 'application/json' } });
-                if (!response.ok) {
-                    throw new Error();
-                }
-                const data: Snapshot = await response.json();
-                if (active) {
-                    setSnapshot(data);
-                }
-            } catch {
-                if (active) {
-                    setSnapshot({ ...idle, degraded: true });
-                }
-            } finally {
-                if (active) {
-                    setLoading(false);
-                }
-            }
-        };
-        void refresh();
-        // Skip polls while the tab is hidden and catch up as soon as it's shown again
-        const timer = setInterval(() => document.hidden || void refresh(), 5000);
-        const onVisibilityChange = () => document.hidden || void refresh();
-        document.addEventListener('visibilitychange', onVisibilityChange);
-        return () => {
-            active = false;
-            clearInterval(timer);
-            document.removeEventListener('visibilitychange', onVisibilityChange);
-        };
-    }, []);
-
-    return { snapshot, loading };
+/** The queue's snapshot, from the app shell's live status (`LiveStatusProvider`). */
+function useSnapshot(): { snapshot: QueueSnapshot; loading: boolean } {
+    const { queue, loaded, failed } = useLiveStatus();
+    return { snapshot: failed ? { ...idle, degraded: true } : (queue ?? idle), loading: !loaded };
 }
 
 /** A job's name and queue. */

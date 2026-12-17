@@ -5,7 +5,7 @@ mod assets;
 mod channel_scrubbers;
 mod log_viewer;
 mod post_processes;
-pub(super) mod queue_monitor;
+pub(in crate::http::handlers::ui) mod queue_monitor;
 mod release_logs;
 mod system_health;
 

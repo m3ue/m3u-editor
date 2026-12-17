@@ -288,16 +288,18 @@ async fn the_queue_indicator_is_for_admins(app: Application) -> laravel::Result<
     let admin = user("admin@example.com", true).await?;
     let bob = user("bob@example.com", false).await?;
 
-    app.get("/queue-monitor/indicator")
+    // It comes with the app shell's live status, which everyone polls
+    app.get("/live-status")
         .acting_as(&bob)
         .await
-        .assert_forbidden();
-    app.get("/queue-monitor/indicator")
+        .assert_ok()
+        .assert_json_path("queue", serde_json::Value::Null);
+    app.get("/live-status")
         .acting_as(&admin)
         .await
         .assert_ok()
-        .assert_json_path("running", 0)
-        .assert_json_count_at("running_jobs", 0);
+        .assert_json_path("queue.running", 0)
+        .assert_json_count_at("queue.running_jobs", 0);
     // Not `upcoming`: it lists Horizon's pending jobs in Redis, which the test files before this
     // one share, so what it holds depends on them
     Ok(())

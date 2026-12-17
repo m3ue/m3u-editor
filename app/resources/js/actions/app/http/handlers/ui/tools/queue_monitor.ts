@@ -35,14 +35,6 @@ export const index = $action<void, ['get', 'head']>({
     segments: ['queue-monitor', 'queue-monitors'],
 });
 
-/** `GET|HEAD /queue-monitor/indicator`: `app::http::handlers::ui::tools::queue_monitor::indicator` */
-export const indicator = $action<void, ['get', 'head']>({
-    handler: 'app::http::handlers::ui::tools::queue_monitor::indicator',
-    methods: ['get', 'head'],
-    uri: '/queue-monitor/indicator',
-    segments: ['queue-monitor', 'indicator'],
-});
-
 /** `POST /queue-monitor/queue-monitors/reset-queue`: `app::http::handlers::ui::tools::queue_monitor::reset_queue` */
 export const resetQueue = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::tools::queue_monitor::reset_queue',
@@ -67,4 +59,4 @@ export const retrySelected = $action<void, ['post']>({
     segments: ['queue-monitor', 'queue-monitors', 'retry'],
 });
 
-export default { clearHistory, destroy, destroySelected, index, indicator, resetQueue, retry, retrySelected };
+export default { clearHistory, destroy, destroySelected, index, resetQueue, retry, retrySelected };

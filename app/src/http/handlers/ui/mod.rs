@@ -12,6 +12,7 @@ mod devices;
 pub(crate) mod dvr;
 mod epg;
 mod lang;
+mod live_status;
 pub(crate) mod media;
 mod nav_badges;
 pub(crate) mod networks;
@@ -53,7 +54,7 @@ pub fn routes(route: &mut Router) {
                 route.middleware(Authenticate).group(|route| {
                     route.get("/", dashboard::show);
                     route.get("/dashboard/proxy", dashboard::proxy);
-                    route.get("/nav-badges", nav_badges::show);
+                    route.get("/live-status", live_status::show);
                     account::routes(route);
                     admin::routes(route);
                     resource::routes(route);
