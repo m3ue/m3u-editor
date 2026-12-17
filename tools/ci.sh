@@ -60,7 +60,7 @@ lint() {
 security() {
     need npm "Install Node.js 24." security || return
     step "Security Scan: npm audit"
-    (cd "${app_dir}" && npm audit --audit-level=high --omit=dev) || fail "npm audit found high or critical advisories." security
+    (cd "${app_dir}" && npm audit --audit-level=high) || fail "npm audit found high or critical advisories." security
     step "Security Scan: cargo audit"
     if cargo audit --version >/dev/null 2>&1; then
         (cd "${app_dir}" && cargo audit) || fail "cargo audit found advisories." security
