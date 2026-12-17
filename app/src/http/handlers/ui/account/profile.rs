@@ -14,7 +14,8 @@ use crate::models::User;
 #[derive(Page)]
 #[page("profile/Edit")]
 pub struct Edit {
-    name: String,
+    /// The user's name (not `name`, the shared app name the sidebar shows).
+    user_name: String,
     email: String,
     /// Whether the editor manages the user's password: not for OIDC users, nor with
     /// `AUTO_LOGIN` (both sign in elsewhere).
@@ -40,7 +41,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
     });
     Ok(Edit {
         manages_password: crate::http::handlers::ui::account::auth::manages_password(&user),
-        name: user.name,
+        user_name: user.name,
         email: user.email,
         two_factor,
     }

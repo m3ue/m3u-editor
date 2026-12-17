@@ -55,13 +55,13 @@ function CreditTile({ item, onRequest }: { item: Credit; onRequest?: () => void 
 }
 
 /** Actor Filmography (`ActorFilmography`): an actor's photo, biography and credits. */
-export default function Index({ title, name, person, filmography, request_url }: PageProps<'actor-filmography/Index'>) {
+export default function Index({ title, searched_name, person, filmography, request_url }: PageProps<'actor-filmography/Index'>) {
     return (
         <>
             <Head title={title} />
             <PageHeader title={title} />
             <div className="p-4">
-                <Filmography name={name} person={person} filmography={filmography} requestUrl={request_url} />
+                <Filmography name={searched_name} person={person} filmography={filmography} requestUrl={request_url} />
             </div>
         </>
     );

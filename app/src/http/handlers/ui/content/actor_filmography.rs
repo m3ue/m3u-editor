@@ -49,7 +49,8 @@ pub struct Credit {
 #[page("actor-filmography/Index")]
 pub struct ActorFilmography {
     title: String,
-    name: String,
+    /// The name asked for (not `name`, the shared app name the sidebar shows).
+    searched_name: String,
     person: Option<Person>,
     filmography: Vec<Credit>,
     /// The Request Content routes a credit the playlist lacks opens its request sheet over,
@@ -119,7 +120,7 @@ pub async fn index(
     });
     Ok(ActorFilmography {
         title: page_title(&name),
-        name,
+        searched_name: name,
         person,
         filmography,
         request_url: request_content::request_base(&user).await?,

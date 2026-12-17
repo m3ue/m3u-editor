@@ -1154,7 +1154,8 @@ export type NotPorted = {
 /** The props of the page `actor-filmography/Index`. */
 export type ActorFilmographyIndex = {
     title: string;
-    name: string;
+    /** The name asked for (not `name`, the shared app name the sidebar shows). */
+    searched_name: string;
     person: Person | null;
     filmography: Array<Credit>;
     /**
@@ -1744,7 +1745,8 @@ export type PostProcessesIndex = {
 
 /** The profile form. */
 export type ProfileEdit = {
-    name: string;
+    /** The user's name (not `name`, the shared app name the sidebar shows). */
+    user_name: string;
     email: string;
     /**
      * Whether the editor manages the user's password: not for OIDC users, nor with
@@ -1973,7 +1975,10 @@ export type SharedData = {
     nav_layout: NavLayout | null;
     /** The AI Copilot's chat, while the user may use it (`null` otherwise). */
     copilot: CopilotProps | null;
-    /** The sidebar entries' counts by `href`, only those with something going on. */
+    /**
+     * The sidebar entries' counts by `href`, only those with something going on. Its type for the
+     * frontend; the value is `nav_badges::live`, swapped in after.
+     */
     nav_badges: { [key in string]: number };
 };
 

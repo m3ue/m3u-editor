@@ -77,6 +77,8 @@ async fn an_actor_s_credits_are_listed_and_scoped_to_a_playlist(app: Application
         .assert_inertia()
         .component("actor-filmography/Index")
         .equals("title", "Tom Hanks")
+        .equals("searched_name", "Tom Hanks")
+        .equals("name", "M3U Editor")
         .equals("person.name", "Tom Hanks")
         .equals("person.photo", "https://image.tmdb.org/t/p/w185/tom.jpg")
         .has_count("filmography", 2)

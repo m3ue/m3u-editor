@@ -28,13 +28,13 @@ import { copyText } from '@/lib/clipboard';
 import { __ } from '@/lib/i18n';
 
 /** The signed-in user's profile: their name and email, their password, and two-factor authentication. */
-export default function Edit({ name, email, manages_password, two_factor }: PageProps<'profile/Edit'>) {
+export default function Edit({ user_name, email, manages_password, two_factor }: PageProps<'profile/Edit'>) {
     return (
         <>
             <Head title={__('Profile')} />
             <PageHeader title={__('Profile')} />
             <div className="grid gap-6 p-4">
-                <ProfileInformation name={name} email={email} />
+                <ProfileInformation name={user_name} email={email} />
                 {manages_password && <UpdatePassword />}
                 {two_factor && <TwoFactorAuthentication enabled={two_factor.enabled} pending={two_factor.pending} />}
             </div>
