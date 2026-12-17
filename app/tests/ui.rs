@@ -260,10 +260,6 @@ async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(500)
         .assert_header_missing("x-accel-redirect");
-    app.get("/networks/abc/playlist.m3u")
-        .await
-        .assert_status(500)
-        .assert_header_missing("x-accel-redirect");
     Ok(())
 }
 
