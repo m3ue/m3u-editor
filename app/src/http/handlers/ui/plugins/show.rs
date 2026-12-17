@@ -489,6 +489,7 @@ pub async fn show(
     Query(query): Query<TableQuery>,
 ) -> laravel::Result<laravel::inertia::Page> {
     let plugin = find(&user, id).await?;
+    manager::recover_stale_runs_by_config().await?;
     let fields = plugin.settings_fields();
     let settings = if fields.is_empty() {
         None

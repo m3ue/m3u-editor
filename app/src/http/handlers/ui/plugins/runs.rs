@@ -62,6 +62,7 @@ pub async fn show(
     Query(query): Query<TableQuery>,
 ) -> laravel::Result<laravel::inertia::Page> {
     let plugin = find(&user, id).await?;
+    manager::recover_stale_runs_by_config().await?;
     let run = find_run(&plugin, run_id).await?;
     let active = matches!(run.status.as_str(), "pending" | "running");
     let query = TableQuery {

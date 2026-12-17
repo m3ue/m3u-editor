@@ -79,6 +79,13 @@ fn schedule(schedule: &mut Schedule) {
         .without_overlapping_for(30.minutes())
         .when(plugin_update_check_due);
 
+    // `plugins:recover-stale-runs`: plugin runs whose worker stopped are marked stale
+    schedule
+        .command("plugins:recover-stale-runs")
+        .every_minute()
+        .without_overlapping_for(5.minutes())
+        .when(plugins_enabled);
+
     // `plugins:run-scheduled`: the plugins' own schedules (each checks its cron every minute)
     schedule
         .command("plugins:run-scheduled")

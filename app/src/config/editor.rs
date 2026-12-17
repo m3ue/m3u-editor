@@ -312,6 +312,16 @@ pub struct Editor {
     #[env("PLUGIN_RUN_RETENTION_DAYS")]
     pub plugin_run_retention_days: Option<String>,
 
+    /// `env('PLUGIN_STALE_HEARTBEAT_MINUTES', 15)`: minutes a running plugin run may go without a
+    /// heartbeat before it's marked stale.
+    #[env("PLUGIN_STALE_HEARTBEAT_MINUTES")]
+    pub plugin_stale_heartbeat_minutes: Option<String>,
+
+    /// `env('PLUGIN_STALE_MINIMUM_RUNTIME_MINUTES', 365)`: minutes a run with no heartbeat at all,
+    /// or a queued run no worker took, waits before it's marked stale.
+    #[env("PLUGIN_STALE_MINIMUM_RUNTIME_MINUTES")]
+    pub plugin_stale_minimum_runtime_minutes: Option<String>,
+
     /// `env('PLUGINS_ENABLED', true)`: only an explicit false turns plugins off.
     #[env("PLUGINS_ENABLED")]
     pub plugins_enabled: Option<String>,
@@ -672,6 +682,20 @@ impl Editor {
     /// `config('plugins.run_retention_days')`.
     pub fn plugin_run_retention_days(&self) -> i64 {
         Self::int_or(self.plugin_run_retention_days.as_deref(), 7)
+    }
+
+    /// `config('plugins.stale_run.heartbeat_minutes')`: below 1 falls back to the default.
+    pub fn plugin_stale_heartbeat_minutes(&self) -> i64 {
+        Some(Self::int_or(self.plugin_stale_heartbeat_minutes.as_deref(), 15))
+            .filter(|minutes| *minutes >= 1)
+            .unwrap_or(15)
+    }
+
+    /// `config('plugins.stale_run.minimum_runtime_minutes')`: below 1 falls back to the default.
+    pub fn plugin_stale_minimum_runtime_minutes(&self) -> i64 {
+        Some(Self::int_or(self.plugin_stale_minimum_runtime_minutes.as_deref(), 365))
+            .filter(|minutes| *minutes >= 1)
+            .unwrap_or(365)
     }
 
     /// `config('plugins.enabled')`.

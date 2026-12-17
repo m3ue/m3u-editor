@@ -60,7 +60,7 @@ fn label(state: &str) -> String {
 fn tone(state: &str) -> Tone {
     match state {
         "valid" | "trusted" | "verified" | "installed" | "completed" => Tone::Success,
-        "pending_review" | "unknown" | "pending" | "running" | "uninstalled" => Tone::Warning,
+        "pending_review" | "unknown" | "pending" | "running" | "uninstalled" | "stale" => Tone::Warning,
         "cancelled" => Tone::Gray,
         _ => Tone::Danger,
     }
@@ -78,6 +78,7 @@ const STATE_COLORS: &[(&str, Tone)] = &[
     ("Pending", Tone::Warning),
     ("Running", Tone::Warning),
     ("Uninstalled", Tone::Warning),
+    ("Stale", Tone::Warning),
     ("Cancelled", Tone::Gray),
     ("*", Tone::Danger),
 ];
@@ -106,6 +107,7 @@ pub async fn index(
     Query(query): Query<TableQuery>,
 ) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
+    manager::recover_stale_runs_by_config().await?;
     let query = TableQuery {
         sort: query.sort.clone().or_else(|| Some("name".to_owned())),
         direction: query.direction.or(Some(resource::Direction::Asc)),

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use laravel::db::{self, Values, col};
+use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
 use super::host::Host;
@@ -1069,4 +1070,103 @@ pub async fn request_cancellation(run: &ExtensionPluginRun) -> laravel::Result<(
         .update(values)
         .await?;
     Ok(())
+}
+
+/// `recoverStaleRuns()`: marks the runs whose worker is gone (a restart mid-run) as `stale`, so
+/// they don't stay running: a running run whose last heartbeat is older than
+/// `heartbeat_minutes` (or, with none, that started more than `minimum_runtime_minutes` ago),
+/// and a pending one no worker took within `minimum_runtime_minutes`. Each is checked again
+/// under its row lock, so a run that checks in meanwhile is left alone.
+pub async fn recover_stale_runs(heartbeat_minutes: i64, minimum_runtime_minutes: i64) -> laravel::Result<usize> {
+    let now = laravel::now();
+    let heartbeat_cutoff = now.checked_sub(heartbeat_minutes.minutes()).unwrap_or(now.clone());
+    let runtime_cutoff = now
+        .checked_sub(minimum_runtime_minutes.minutes())
+        .unwrap_or(now.clone());
+    let abandoned = move || {
+        (ExtensionPluginRun::status.eq("running")
+            & ExtensionPluginRun::started_at.is_not_null()
+            & ((ExtensionPluginRun::last_heartbeat_at.is_not_null()
+                & ExtensionPluginRun::last_heartbeat_at.lt(heartbeat_cutoff.clone()))
+                | (ExtensionPluginRun::last_heartbeat_at.is_null()
+                    & ExtensionPluginRun::started_at.lt(runtime_cutoff.clone()))))
+            | (ExtensionPluginRun::status.eq("pending") & ExtensionPluginRun::updated_at.lt(runtime_cutoff.clone()))
+    };
+    let candidates = ExtensionPluginRun::query()
+        .filter(abandoned())
+        .pluck(ExtensionPluginRun::id)
+        .await?;
+    let mut recovered = 0;
+    for id in candidates {
+        let abandoned = abandoned.clone();
+        recovered += db::transaction(async move |_| {
+            let Some(run) = ExtensionPluginRun::query()
+                .filter(ExtensionPluginRun::id.eq(id) & abandoned())
+                .lock_for_update()
+                .first()
+                .await?
+            else {
+                return Ok::<_, laravel::Error>(0);
+            };
+            let was_pending = run.status == "pending";
+            let summary = if was_pending {
+                "Run was queued but no worker picked it up. Marked stale.".to_owned()
+            } else {
+                run.progress_message
+                    .clone()
+                    .or_else(|| run.summary.clone())
+                    .unwrap_or_else(|| "Run lost its heartbeat and was marked stale.".to_owned())
+            };
+            log_line(
+                run.id,
+                "warning",
+                if was_pending {
+                    "The run was never picked up by a worker, so it was marked stale."
+                } else {
+                    "The run's heartbeat expired (its worker stopped), so it was marked stale."
+                },
+                json!({
+                    "previous_status": run.status,
+                    "last_heartbeat_at": run.last_heartbeat_at.map(|at| at.to_string()),
+                }),
+            )
+            .await?;
+            let now = laravel::now();
+            let mut values = Values::new()
+                .set("status", "stale")
+                .set("summary", summary.clone())
+                .set("stale_at", now.clone())
+                .set(
+                    "result",
+                    json_column(&json!({
+                        "status": "stale",
+                        "success": false,
+                        "summary": summary,
+                        "data": {"run_state": run.run_state.clone().unwrap_or(json!({}))},
+                    })),
+                )
+                .set("updated_at", now.clone());
+            if run.finished_at.is_none() {
+                values = values.set("finished_at", now);
+            }
+            db::table("extension_plugin_runs")
+                .filter(col("id").eq(run.id))
+                .update(values)
+                .await?;
+            Ok(1)
+        })
+        .await?;
+    }
+    Ok(recovered)
+}
+
+/// `recover_stale_runs` with the configured `PLUGIN_STALE_*` minutes, as the plugin pages and the
+/// schedule run it.
+pub async fn recover_stale_runs_by_config() -> laravel::Result<usize> {
+    let config = crate::config::editor();
+    recover_stale_runs(
+        config.plugin_stale_heartbeat_minutes(),
+        config.plugin_stale_minimum_runtime_minutes(),
+    )
+    .await
 }
