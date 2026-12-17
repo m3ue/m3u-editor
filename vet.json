@@ -166,16 +166,16 @@
             "hash": "tree-v2:19182f95f7c4750192e6cfe25b1f769686638fc59e5517710472b9f2b68315e7"
         },
         "guzzlehttp/guzzle": {
-            "version": "7.18.0",
-            "hash": "tree-v2:6f566e4f0378917b783055332baa433588a8058ec9422f2a3feb3e456b9004ac"
+            "version": "7.19.1",
+            "hash": "tree-v2:977ec47044a9ec02b7337f6701c9e1c9de232a44c84336d4a9cc25c0224749c4"
         },
         "guzzlehttp/promises": {
             "version": "2.6.2",
             "hash": "tree-v2:fc4dfd1e7fc6e4556db60757d7344d6b8a2f8f9b924a6df7f52baf999f0b4775"
         },
         "guzzlehttp/psr7": {
-            "version": "2.13.7",
-            "hash": "tree-v2:c262aabc69dc8fc0a687ea4f8df5bcf066c1af4724088994184e65736eb625fc"
+            "version": "2.13.8",
+            "hash": "tree-v2:faef9e7f224d1eb171bd8b8f01d4622fcd5bfa6cc370373b2ecc6d6e916fc277"
         },
         "guzzlehttp/uri-template": {
             "version": "v2.0.1",
