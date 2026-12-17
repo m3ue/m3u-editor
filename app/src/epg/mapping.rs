@@ -133,7 +133,13 @@ pub async fn map(options: &Options, timezone: &TimeZone) -> laravel::Result<Coun
             counts.reset = true;
             return Ok(counts);
         }
-        counts.mapped += chunk_mapping(&pool, options, &mut matcher, chunk, timezone).await?;
+        match chunk_mapping(&pool, options, &mut matcher, chunk, timezone).await? {
+            Some(linked) => counts.mapped += linked,
+            None => {
+                counts.reset = true;
+                return Ok(counts);
+            }
+        }
     }
     Ok(counts)
 }
@@ -735,17 +741,17 @@ struct Mapped {
 }
 
 /// `MapPlaylistChannelsToEpgChunk::handle()` and the chunk's `MapEpgToChannels` writes. The
-/// number of channels it linked.
+/// number of channels it linked, or none when the map was restarted before it could write.
 async fn chunk_mapping(
     pool: &Connection,
     options: &Options,
     matcher: &mut Matcher,
     ids: &[i64],
     timezone: &TimeZone,
-) -> laravel::Result<u64> {
+) -> laravel::Result<Option<u64>> {
     let Some(epg) = EpgSource::find(pool, options.epg_id).await? else {
         tracing::error!("EPG not found: {}", options.epg_id);
-        return Ok(0);
+        return Ok(Some(0));
     };
     let map_progress: Option<f64> = pool
         .query("select \"progress\" from \"epg_maps\" where \"id\" = $1")
@@ -756,7 +762,7 @@ async fn chunk_mapping(
         .transpose()?;
     let Some(map_progress) = map_progress else {
         tracing::error!("EPG Map not found for ID: {}", options.map_id);
-        return Ok(0);
+        return Ok(Some(0));
     };
 
     let settings = &options.settings;
@@ -883,22 +889,40 @@ async fn chunk_mapping(
     }
 
     let linked = mapped.len() as u64;
-    write_links(pool, mapped, timezone).await?;
+    // The map's row locked while the chunk writes, and the reset checked again under it: Restart
+    // Now records its reset before it claims the row, so a restart either waits for a write
+    // already under way or the write sees it and stops, never landing after the new run (#1924)
+    db::transaction(async |_| {
+        EpgMap::query()
+            .filter(EpgMap::id.eq(options.map_id))
+            .lock_for_update()
+            .first()
+            .await?;
+        if let Some(queued_at) = options.queued_at
+            && sync_reset::was_reset("EpgMap", options.map_id, queued_at).await?
+        {
+            return Ok(None);
+        }
+        write_links(pool, mapped, timezone).await?;
 
-    // Progress: 95 points across the run's channels, capped at 99
-    if options.total_channels > 0 {
-        let increment = (ids.len() as f64 / options.total_channels as f64) * 95.0;
-        let progress = (map_progress + increment).min(99.0);
-        if progress != map_progress {
-            pool.query("update \"epg_maps\" set \"progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
+        // Progress: 95 points across the run's channels, capped at 99
+        if options.total_channels > 0 {
+            let increment = (ids.len() as f64 / options.total_channels as f64) * 95.0;
+            let progress = (map_progress + increment).min(99.0);
+            if progress != map_progress {
+                pool.query(
+                    "update \"epg_maps\" set \"progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3",
+                )
                 .bind(progress)
                 .bind(wall_clock(app_time::instant(), timezone))
                 .bind(options.map_id)
                 .statement()
                 .await?;
+            }
         }
-    }
-    Ok(linked)
+        Ok(Some(linked))
+    })
+    .await
 }
 
 /// `mappedChannelRow()`.
