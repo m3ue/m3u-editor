@@ -807,8 +807,19 @@ pub async fn status(context: &Context) -> laravel::Result<Reply> {
     if matches!(status.as_str(), "completed" | "imported") {
         if can_persist_completed && requested_seasons_available(&request, &integration).await {
             status = "completed".into();
-            if let Some(completed) = complete(&request, name.as_deref(), context).await? {
-                formatted = completed.format(name.as_deref(), &context.timezone);
+            // A concurrent poll may have completed it first: answer the request as it now
+            // stands either way, so `can_dismiss` follows the status (#1927)
+            let current = match complete(&request, name.as_deref(), context).await? {
+                Some(completed) => Some(completed),
+                None => {
+                    MediaRequest::query()
+                        .filter(MediaRequest::id.eq(request.id))
+                        .first()
+                        .await?
+                }
+            };
+            if let Some(current) = current {
+                formatted = current.format(name.as_deref(), &context.timezone);
             }
         } else {
             // An import for a season the request didn't ask for mustn't complete it
