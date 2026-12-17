@@ -13,7 +13,7 @@ pub(crate) mod dvr;
 mod epg;
 mod lang;
 pub(crate) mod media;
-pub(crate) mod nav_badges;
+mod nav_badges;
 pub(crate) mod networks;
 mod not_ported;
 mod player;
@@ -53,6 +53,7 @@ pub fn routes(route: &mut Router) {
                 route.middleware(Authenticate).group(|route| {
                     route.get("/", dashboard::show);
                     route.get("/dashboard/proxy", dashboard::proxy);
+                    route.get("/nav-badges", nav_badges::show);
                     account::routes(route);
                     admin::routes(route);
                     resource::routes(route);
@@ -135,8 +136,7 @@ pub struct Shared {
     nav_layout: Option<settings::navigation::NavLayout>,
     /// The AI Copilot's chat, while the user may use it (`null` otherwise).
     copilot: Option<copilot::CopilotProps>,
-    /// The sidebar entries' counts by `href`, only those with something going on. Its type for the
-    /// frontend; the value is `nav_badges::live`, swapped in after.
+    /// The sidebar entries' counts by `href`, only those with something going on.
     nav_badges: std::collections::BTreeMap<String, u64>,
 }
 
@@ -157,7 +157,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             .and_then(|user| user.locale.clone())
             .filter(|locale| !locale.is_empty())
             .unwrap_or_else(crate::support::lang::locale);
-        let mut props = Shared {
+        Ok(Shared {
             name: "M3U Editor".to_owned(),
             version: crate::support::version::version(),
             repository: crate::support::version::editor().repo.clone(),
@@ -195,13 +195,12 @@ impl inertia::Middleware for HandleInertiaRequests {
                 (Some(user), Some(settings)) => copilot::props(user, settings),
                 _ => None,
             },
-            nav_badges: Default::default(),
+            nav_badges: match &user {
+                Some(user) => nav_badges::for_user(user).await?,
+                None => Default::default(),
+            },
         }
-        .into_props();
-        if let Some(user) = &user {
-            props.insert("nav_badges", nav_badges::live(user)?);
-        }
-        Ok(props)
+        .into_props())
     }
 
     fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {

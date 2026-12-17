@@ -183,8 +183,6 @@ impl Recorder {
             )
             .await?;
 
-        crate::http::handlers::ui::nav_badges::refresh_with_admins(user_id).await;
-
         if content.content_type == "live" {
             // Reading the guide touches disk; keep it off the webhook's response
             let timezone = self.timezone.clone();
@@ -261,7 +259,6 @@ impl Recorder {
                 updated_at: now,
             })
             .await?;
-        crate::http::handlers::ui::nav_badges::refresh_with_admins(session.user_id).await;
         Ok(())
     }
 
@@ -435,10 +432,6 @@ pub async fn close_abandoned(timezone: &TimeZone) -> laravel::Result<u64> {
             updated_at: now,
         })
         .await?;
-    if closed > 0 {
-        let users = crate::models::User::query().pluck(crate::models::User::id).await?;
-        crate::http::handlers::ui::nav_badges::refresh(users).await;
-    }
     Ok(closed)
 }
 

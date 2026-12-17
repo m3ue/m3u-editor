@@ -295,7 +295,6 @@ async fn arr_webhook(request: Request, secret: String) -> laravel::Result<Respon
     {
         tracing::warn!("Failed to broadcast the Arr queue update: {error}");
     }
-    crate::http::handlers::ui::nav_badges::refresh([user_id]).await;
     Ok(Response::new("").with_status(StatusCode::NO_CONTENT))
 }
 

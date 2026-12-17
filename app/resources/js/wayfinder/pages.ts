@@ -1975,10 +1975,7 @@ export type SharedData = {
     nav_layout: NavLayout | null;
     /** The AI Copilot's chat, while the user may use it (`null` otherwise). */
     copilot: CopilotProps | null;
-    /**
-     * The sidebar entries' counts by `href`, only those with something going on. Its type for the
-     * frontend; the value is `nav_badges::live`, swapped in after.
-     */
+    /** The sidebar entries' counts by `href`, only those with something going on. */
     nav_badges: { [key in string]: number };
 };
 

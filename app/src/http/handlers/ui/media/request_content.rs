@@ -322,16 +322,13 @@ async fn hold(
     })
     .await;
     match created {
-        Ok(_) => {
-            crate::http::handlers::ui::nav_badges::refresh(integration.user_id).await;
-            Ok(RequestOutcome {
-                success: true,
-                message: lang::trans(
-                    ":title has been submitted and is awaiting admin approval.",
-                    &[("title", &title)],
-                ),
-            })
-        }
+        Ok(_) => Ok(RequestOutcome {
+            success: true,
+            message: lang::trans(
+                ":title has been submitted and is awaiting admin approval.",
+                &[("title", &title)],
+            ),
+        }),
         Err(error) if laravel::db::is_unique_violation(&error) => Ok(RequestOutcome {
             success: false,
             message: lang::get("This title has already been requested."),
