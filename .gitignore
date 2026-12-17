@@ -5,9 +5,10 @@
 /public/m3u-tv
 /storage/*.key
 /storage/logs
+# The PHP app's caches, sessions and compiled views, left in checkouts from before the Rust app
+/storage/framework
 /vendor
 /storage/pail
-.phpunit.result.cache
 .rr.yaml
 docker-config/
 .env

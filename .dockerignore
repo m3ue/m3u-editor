@@ -15,11 +15,9 @@ node_modules
 # Storage directories with user data
 storage/app/private/*
 storage/app/public/*
-storage/framework/cache/*
-storage/framework/sessions/*
-storage/framework/testing/*
-storage/framework/views/*
 storage/logs/*
+# The PHP app's caches, left in checkouts from before the Rust app
+storage/framework
 
 # Data directories
 data/
