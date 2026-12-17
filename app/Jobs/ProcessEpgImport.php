@@ -254,7 +254,7 @@ class ProcessEpgImport implements ShouldQueue
                     ->sink(Storage::disk('local')->path($downloadPath))
                     ->withOptions(['verify' => $verify])
                     ->timeout(config('dev.epg_download_timeout', 900)) // set timeout based on config
-                    ->throw()->get($url->toString()));
+                    ->throw()->get($url->toString()), $url->toString());
 
                 if ($response->ok() && Storage::disk('local')->exists($downloadPath)) {
                     $filePath = Storage::disk('local')->path($downloadPath);

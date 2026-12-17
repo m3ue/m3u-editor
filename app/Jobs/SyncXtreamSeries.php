@@ -68,7 +68,7 @@ class SyncXtreamSeries implements ShouldQueue
             // Use provider throttling to limit concurrent requests and apply delay
             $this->series = $this->withProviderThrottling(fn () => collect($xtream->getSeries($this->catId))
                 ->pluck('series_id')
-                ->toArray());
+                ->toArray(), $playlist->xtream_config);
         }
         foreach ($this->series as $seriesId) {
             try {
@@ -80,7 +80,7 @@ class SyncXtreamSeries implements ShouldQueue
                     // Get the series info from the API with provider throttling.
                     // Use a 60s per-request timeout so a hanging provider series
                     // does not stall the entire job for 15 minutes.
-                    $seriesInfo = $this->withProviderThrottling(fn () => $xtream->getSeriesInfo($seriesId, timeout: 60)['info'] ?? []);
+                    $seriesInfo = $this->withProviderThrottling(fn () => $xtream->getSeriesInfo($seriesId, timeout: 60)['info'] ?? [], $playlist->xtream_config);
 
                     // Create new series
                     $playlistSeries = $playlist->series()->create([

@@ -448,7 +448,7 @@ class ProcessM3uImport implements ShouldQueue
             $userInfoResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                 ->withOptions(['verify' => $verify])
                 ->timeout(30)
-                ->throw()->get($userInfo));
+                ->throw()->get($userInfo), $userInfo);
             if ($userInfoResponse->ok()) {
                 $userInfo = $userInfoResponse->json();
                 $update = [
@@ -465,7 +465,7 @@ class ProcessM3uImport implements ShouldQueue
                 $categoriesResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                     ->withOptions(['verify' => $verify])
                     ->timeout(60 * 5) // set timeout to five minutes
-                    ->throw()->get($liveCategories));
+                    ->throw()->get($liveCategories), $liveCategories);
                 if (! $categoriesResponse->ok()) {
                     $error = $categoriesResponse->body();
                     $message = "Error processing Live categories: $error";
@@ -504,7 +504,7 @@ class ProcessM3uImport implements ShouldQueue
                                         ->sink($tempFp)
                                         ->withOptions(['verify' => $verify])
                                         ->timeout(60) // set timeout to one minute per category
-                                        ->throw()->get("$liveStreamsUrl&category_id=$categoryId"));
+                                        ->throw()->get("$liveStreamsUrl&category_id=$categoryId"), $liveStreamsUrl);
                                     foreach (Items::fromFile($tempFp) as $item) {
                                         yield $item;
                                     }
@@ -518,7 +518,7 @@ class ProcessM3uImport implements ShouldQueue
                             ->sink($liveFp) // Save the response to a file for later processing
                             ->withOptions(['verify' => $verify])
                             ->timeout(60 * 5) // set timeout to five minutes
-                            ->throw()->get($liveStreamsUrl));
+                            ->throw()->get($liveStreamsUrl), $liveStreamsUrl);
                         if (! $liveResponse->ok()) {
                             $error = $liveResponse->body();
                             $message = "Error processing Live streams: $error";
@@ -538,7 +538,7 @@ class ProcessM3uImport implements ShouldQueue
                 $vodCategoriesResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                     ->withOptions(['verify' => $verify])
                     ->timeout(60) // set timeout to one minute
-                    ->throw()->get($vodCategories));
+                    ->throw()->get($vodCategories), $vodCategories);
                 if (! $vodCategoriesResponse->ok()) {
                     $error = $vodCategoriesResponse->body();
                     $message = "Error processing VOD categories: $error";
@@ -577,7 +577,7 @@ class ProcessM3uImport implements ShouldQueue
                                         ->sink($tempFp)
                                         ->withOptions(['verify' => $verify])
                                         ->timeout(60) // set timeout to one minute per category
-                                        ->throw()->get("$vodStreamsUrl&category_id=$categoryId"));
+                                        ->throw()->get("$vodStreamsUrl&category_id=$categoryId"), $vodStreamsUrl);
                                     foreach (Items::fromFile($tempFp) as $item) {
                                         yield $item;
                                     }
@@ -591,7 +591,7 @@ class ProcessM3uImport implements ShouldQueue
                             ->sink($vodFp) // Save the response to a file for later processing
                             ->withOptions(['verify' => $verify])
                             ->timeout(60 * 5)
-                            ->throw()->get($vodStreamsUrl));
+                            ->throw()->get($vodStreamsUrl), $vodStreamsUrl);
                         if (! $vodResponse->ok()) {
                             $error = $vodResponse->body();
                             $message = "Error processing VOD streams: $error";
@@ -611,7 +611,7 @@ class ProcessM3uImport implements ShouldQueue
                 $seriesCategoriesResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                     ->withOptions(['verify' => $verify])
                     ->timeout(60) // set timeout to one minute
-                    ->throw()->get($seriesCategories));
+                    ->throw()->get($seriesCategories), $seriesCategories);
                 if (! $seriesCategoriesResponse->ok()) {
                     $error = $seriesCategoriesResponse->body();
                     $message = "Error processing Series categories: $error";
@@ -886,7 +886,7 @@ class ProcessM3uImport implements ShouldQueue
                 $response = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                     ->withOptions(['verify' => $verify])
                     ->timeout(config('dev.playlist_download_timeout', 900))
-                    ->throw()->get($url->toString()));
+                    ->throw()->get($url->toString()), $url->toString());
 
                 if ($response->ok()) {
                     // Remove previous saved files

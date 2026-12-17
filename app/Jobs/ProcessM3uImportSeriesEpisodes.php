@@ -340,7 +340,7 @@ class ProcessM3uImportSeriesEpisodes implements ShouldQueue
                 dispatchTmdb: $dispatchTmdb,
                 overwrite: $this->overwrite_existing,
             );
-        });
+        }, $playlist?->xtream_config);
 
         // A real fetch/DB failure must abort the whole sync, not land silently. Landing
         // a partial series_metadata pass here doesn't delete anything by itself, but it
