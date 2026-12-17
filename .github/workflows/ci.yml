@@ -29,9 +29,6 @@ jobs:
   lint:
     name: Code Quality
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -43,9 +40,9 @@ jobs:
         run: |
           for key in version dev_version experimental_version; do
             json=$(jq -r ".${key}" config/editor.json)
-            php=$(grep -oP "'${key}'\s*=>\s*'\K[^']+" ../config/dev.php)
+            php=$(grep -oP "'${key}'\s*=>\s*'\K[^']+" config/dev.php)
             if [ "$json" != "$php" ]; then
-              echo "::error::config/dev.php ${key} '${php}' does not match app/config/editor.json '${json}'"
+              echo "::error::config/dev.php ${key} '${php}' does not match config/editor.json '${json}'"
               exit 1
             fi
           done
@@ -58,8 +55,6 @@ jobs:
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
 
       - name: Check formatting
         run: cargo fmt --check
@@ -72,9 +67,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: app
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -86,7 +78,7 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Install safe-chain (npm supply-chain protection)
         run: |
@@ -110,9 +102,6 @@ jobs:
   ui:
     name: UI
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -124,7 +113,7 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Install npm dependencies
         run: npm ci
@@ -142,9 +131,6 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     needs: [lint]
-    defaults:
-      run:
-        working-directory: app
     # The official images from Amazon ECR Public's mirror: Docker Hub rate-limits the anonymous
     # pulls GitHub's shared runners make, which failed the job before a test ran
     services:
@@ -198,8 +184,6 @@ jobs:
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: app
 
       # Rebuilding a test database drops every table at once, more locks than Postgres's default
       # allows once the app has migrations. A service container takes no server flags, so set it
@@ -210,7 +194,7 @@ jobs:
           docker restart ${{ job.services.postgres.id }}
           until PGPASSWORD=root pg_isready -h 127.0.0.1 -p 5433 -U postgres; do sleep 1; done
 
-      # The tests read their database and Redis from app/.env.testing, which isn't committed
+      # The tests read their database and Redis from .env.testing, which isn't committed
       - name: Point the tests at the services
         run: |
           cat > .env.testing <<'ENV'

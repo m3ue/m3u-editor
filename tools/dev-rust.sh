@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the app (app/) for local development, as docker/app.sh runs it in the
+# Runs the app for local development, as docker/app.sh runs it in the
 # container: with only the variables it reads, taken from the editor's .env, so anything else
 # in that file (or your shell) can't change its settings.
 #
@@ -15,14 +15,14 @@ set -euo pipefail
 
 editor_dir="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="${editor_dir}/.env"
-worker_bin="${editor_dir}/app/target/fastdev/m3ue-worker"
+worker_bin="${editor_dir}/target/fastdev/m3ue-worker"
 if [[ "${1:-}" == --bin=* ]]; then
     worker_bin="${1#--bin=}"
     shift
 fi
 
 [[ -f "${env_file}" ]] || { echo "No .env in ${editor_dir}" >&2; exit 1; }
-[[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cd app && cargo build --profile fastdev)" >&2; exit 1; }
+[[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cargo build --profile fastdev)" >&2; exit 1; }
 
 # Whether the editor's .env sets a variable, and its value (first match, quotes removed)
 has() { grep -q "^$1=" "${env_file}"; }
@@ -66,6 +66,6 @@ while read -r name; do
 done < <(sed 's/#.*//' "${editor_dir}/docker/app-env.list")
 
 # The UI's public/ (Vite's build, or public/hot under `npm run dev`) is read from the working
-# directory. app/ has no .env of its own, so nothing else is picked up from it.
-cd "${editor_dir}/app"
+# directory. Its .env is the one read above; the variables passed here come first.
+cd "${editor_dir}"
 exec env -i "${vars[@]}" "${worker_bin}" "$@"

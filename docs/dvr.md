@@ -2,7 +2,7 @@
 
 How recording rules become recordings, how the scheduler avoids recording an airing twice, and how a finished recording is filed in the library. The user-facing side (settings, rules, storage) is on the docs site's DVR page.
 
-| Concern | Code (`app/src/`) |
+| Concern | Code (`src/`) |
 | --- | --- |
 | Rule matching | `dvr/scheduler.rs` (`Scheduler`) |
 | Start, stop and resume | `dvr/tick.rs`, `dvr/recorder.rs` |

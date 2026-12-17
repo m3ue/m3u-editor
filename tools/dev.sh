@@ -17,7 +17,7 @@ set -uo pipefail
 
 editor_dir="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="${editor_dir}/.env"
-worker_bin="${editor_dir}/app/target/fastdev/m3ue-worker"
+worker_bin="${editor_dir}/target/fastdev/m3ue-worker"
 http_port=36402
 
 with_schedule=false
@@ -43,7 +43,7 @@ done
 
 dev_rust="${editor_dir}/tools/dev-rust.sh"
 
-[[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cd app && cargo build --profile fastdev)" >&2; exit 1; }
+[[ -x "${worker_bin}" ]] || { echo "Not built: ${worker_bin} (cargo build --profile fastdev)" >&2; exit 1; }
 
 dotenv() {
     local value
@@ -69,7 +69,7 @@ add serve 36 true "exec '${dev_rust}' --bin='${worker_bin}' serve --host 127.0.0
 add horizon 35 true "exec '${dev_rust}' --bin='${worker_bin}' app:horizon"
 add reverb 33 true "exec '${dev_rust}' --bin='${worker_bin}' reverb:start --host=127.0.0.1 --port=${reverb_port}"
 ${with_schedule} && add schedule 34 true "exec '${dev_rust}' --bin='${worker_bin}' schedule:work"
-${with_vite} && add vite 32 false "cd '${editor_dir}/app' && exec npm run dev"
+${with_vite} && add vite 32 false "cd '${editor_dir}' && exec npm run dev"
 ${with_caddy} && add caddy 37 false "exec '${editor_dir}/tools/dev-caddy.sh'"
 
 width=0

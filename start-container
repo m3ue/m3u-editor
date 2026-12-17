@@ -243,7 +243,7 @@ export REVERB_PORT="${REVERB_PORT:-36800}" # Default 36800
 export REVERB_HOST="${REVERB_HOST:-localhost}"
 export REVERB_SCHEME="${REVERB_SCHEME:-http}"
 
-# The Reverb app key is fixed (app/src/app.rs, REVERB_APP_KEY), so the built UI has it
+# The Reverb app key is fixed (src/app.rs, REVERB_APP_KEY), so the built UI has it
 
 # Using reverse proxy, port not needed in client
 if [ -z "$REVERB_APP_ID" ]; then

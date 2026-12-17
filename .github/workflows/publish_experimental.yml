@@ -21,7 +21,7 @@ jobs:
       contents: read
     secrets: inherit
 
-  # Extract version from app/config/editor.json
+  # Extract version from config/editor.json
   get-version:
     name: Get Version
     runs-on: ubuntu-latest
@@ -36,9 +36,9 @@ jobs:
       - name: Extract experimental version from config
         id: version
         run: |
-          VERSION=$(jq -r '.experimental_version // empty' app/config/editor.json | sed 's/-exp$//')
+          VERSION=$(jq -r '.experimental_version // empty' config/editor.json | sed 's/-exp$//')
           if [ -z "$VERSION" ]; then
-            echo "::error::Could not extract experimental_version from app/config/editor.json"
+            echo "::error::Could not extract experimental_version from config/editor.json"
             exit 1
           fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT

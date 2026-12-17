@@ -1,13 +1,14 @@
 # The environment variables the app reads that docker/app.sh and tools/dev-rust.sh pass
 # through when they're set. The app starts with an empty environment (env -i) and only these, the
 # fixed ones in app.sh, so a variable it reads must be listed here or it's ignored.
-# app/tests/app_env_list.rs fails when the app reads one that isn't.
+# tests/app_env_list.rs fails when the app reads one that isn't.
 AIOSTREAMS_ENABLED
 ALLOWED_PLAYLIST_DOMAINS
 ALLOW_PRIVATE_STREAM_CHECKS
 ALLOW_PRIVATE_WEBHOOK_URLS
 ANTHROPIC_API_KEY
 API_VERSION
+APP_BASE_PATH
 APP_LOCALE
 APP_PORT
 APP_PREVIOUS_KEYS

@@ -7,10 +7,10 @@
 #   tools/ci.sh all docker      everything, with the Docker build
 #
 # Jobs:
-#   lint      config/dev.php matches app/config/editor.json, cargo fmt --check, clippy
+#   lint      config/dev.php matches config/editor.json, cargo fmt --check, clippy
 #   security  npm audit and cargo audit (cargo install cargo-audit --locked)
 #   ui        the frontend format check (npm run format:check), the TypeScript check and the Vite build
-#   test      the Rust tests, against the PostgreSQL and Redis that app/.env.testing names
+#   test      the Rust tests, against the PostgreSQL and Redis that .env.testing names
 #             (see docs/local-development.md). CI raises its test server's
 #             max_locks_per_transaction to 256; on a server that still has the default, set
 #             TEST_THREADS=4.
@@ -22,7 +22,7 @@
 set -uo pipefail
 
 editor_dir="$(cd "$(dirname "$0")/.." && pwd)"
-app_dir="${editor_dir}/app"
+app_dir="${editor_dir}"
 profile_args=()
 [[ -n "${CARGO_PROFILE:-}" ]] && profile_args=(--profile "${CARGO_PROFILE}")
 
@@ -44,7 +44,7 @@ lint() {
         json="$(sed -nE "s/.*\"${key}\": *\"([^\"]*)\".*/\1/p" "${app_dir}/config/editor.json")"
         php="$(sed -nE "s/.*'${key}' *=> *'([^']*)'.*/\1/p" "${editor_dir}/config/dev.php")"
         if [[ "${json}" != "${php}" ]]; then
-            fail "config/dev.php ${key} '${php}' does not match app/config/editor.json '${json}'" lint
+            fail "config/dev.php ${key} '${php}' does not match config/editor.json '${json}'" lint
             ok=0
         fi
     done
@@ -72,7 +72,7 @@ security() {
 ui() {
     need npm "Install Node.js 24." ui || return
     step "UI: format check"
-    (cd "${app_dir}" && npm run format:check) || fail "Some frontend files aren't formatted: run npm run format in app/." ui
+    (cd "${app_dir}" && npm run format:check) || fail "Some frontend files aren't formatted: run npm run format." ui
     step "UI: type check"
     (cd "${app_dir}" && npm run types:check) || fail "The TypeScript check failed." ui
     step "UI: build"
@@ -82,7 +82,7 @@ ui() {
 test_job() {
     need cargo "Install Rust (rustup.rs)." test || return
     [[ -f "${app_dir}/.env.testing" ]] || {
-        fail "No app/.env.testing: see docs/local-development.md for the test database and Redis." test
+        fail "No .env.testing: see docs/local-development.md for the test database and Redis." test
         return
     }
     step "Tests: cargo test"

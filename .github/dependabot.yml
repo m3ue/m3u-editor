@@ -15,7 +15,7 @@ updates:
 
   # Cargo (the Rust app)
   - package-ecosystem: "cargo"
-    directory: "/app"
+    directory: "/"
     target-branch: "dev"
     schedule:
       interval: "weekly"
@@ -32,14 +32,14 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
       # Laravel for Rust and its packages are pinned and upgraded together with the
-      # upgrading-laravel-rust skill (its upgrade guide, and app/patches/ rebuilt on the new version)
+      # upgrading-laravel-rust skill (its upgrade guide, and patches/ rebuilt on the new version)
       - dependency-name: "laravel*"
       - dependency-name: "inertia-laravel-rust*"
       - dependency-name: "spatie-*"
 
   # NPM (the UI)
   - package-ecosystem: "npm"
-    directory: "/app"
+    directory: "/"
     target-branch: "dev"
     schedule:
       interval: "weekly"

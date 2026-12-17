@@ -1,9 +1,9 @@
 #!/bin/sh
-# Runs the app's binary (app/) with only the variables it reads: `serve` (the HTTP
+# Runs the app's binary with only the variables it reads: `serve` (the HTTP
 # server), `app:horizon` (the queue's master and its workers), `reverb:start` (the websocket
 # server), `schedule:work`, `network:broadcast` (the network broadcast daemon) and the app's
 # commands. The container's environment holds more than the app's settings (supervisord's,
-# m3u-proxy's, Postgres'), so it doesn't leak in. Its config (app/src/config/) maps the
+# m3u-proxy's, Postgres'), so it doesn't leak in. Its config (src/config/) maps the
 # DB_* and REDIS_* variables itself.
 #
 # The fixed variables below are always set; the rest (app-env.list beside this script) are

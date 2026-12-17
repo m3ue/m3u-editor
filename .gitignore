@@ -75,3 +75,13 @@ Caddyfile.local
 golden.zip
 
 serve-local.sh
+
+# The app's build output, the parity runs' goldens and the parity scripts' bytecode
+/target
+/parity/golden
+__pycache__/
+# The UI's pre-commit hook's own files (`npx vp hooks enable`)
+/.vite-hooks/_
+# The test database schema and the test fixtures, made-up playlists (ignored above as *.sql and *.m3u)
+!/database/schema/postgres-schema.sql
+!/tests/Fixtures/**/*.m3u

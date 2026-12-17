@@ -93,7 +93,7 @@ RUN apk add --no-cache ffmpeg-dev && \
     apk del builddeps ffmpeg-dev && rm -rf /var/cache/apk/* /tmp/*
 
 ########################################
-# Stage 3: App builder - the app's binary (app/): the HTTP server, jobs, Horizon,
+# Stage 3: App builder - the app's binary: the HTTP server, jobs, Horizon,
 # Reverb and the schedule
 ########################################
 # Built on Debian, not Alpine: the compiler itself on musl (rust:alpine) runs on musl's
@@ -112,17 +112,17 @@ ENV CC_x86_64_unknown_linux_musl=musl-gcc \
 
 WORKDIR /build
 
-COPY app/Cargo.toml app/Cargo.lock app/build.rs ./
-# The framework fixes Cargo.toml patches in (app/patches/README.md)
-COPY app/patches ./patches
-COPY app/src ./src
+COPY Cargo.toml Cargo.lock build.rs ./
+# The framework fixes Cargo.toml patches in (patches/README.md)
+COPY patches ./patches
+COPY src ./src
 # Embedded in the binary: the UI's root view and the mail and error views (laravel::embed!,
 # include_str!), the schema (laravel::db::schema!), the version and links (config/editor.json)
 # and make:resource's stubs
-COPY app/resources/views ./resources/views
-COPY app/database ./database
-COPY app/config ./config
-COPY app/stubs ./stubs
+COPY resources/views ./resources/views
+COPY database ./database
+COPY config/editor.json ./config/editor.json
+COPY stubs ./stubs
 
 # The release profile's single codegen unit compiles the app as one LLVM job, which needs more
 # memory than a typical Docker host gives a build. Sixteen units build in parallel instead, much
@@ -140,19 +140,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp "target/${target}/release/m3ue-worker" /usr/local/bin/m3ue-worker
 
 ########################################
-# Stage 4: UI builder - the app's Inertia, React and shadcn/ui frontend (app/resources/js)
+# Stage 4: UI builder - the app's Inertia, React and shadcn/ui frontend (resources/js)
 ########################################
 FROM node:22-alpine AS ui_builder
 WORKDIR /ui
 
-COPY app/package.json app/package-lock.json ./
+COPY package.json package-lock.json ./
 # npm ci uses the lock file, which may hold only the glibc variants of the native build tools
 # (@rollup/rollup-linux-x64-gnu); npm rebuild installs the musl ones for this Alpine image
 RUN npm ci --silent && npm rebuild
 
-COPY app/vite.config.ts app/tsconfig.json app/components.json ./
-COPY app/resources ./resources
-COPY app/public ./public
+COPY vite.config.ts tsconfig.json components.json ./
+COPY resources ./resources
+COPY public ./public
 
 RUN NODE_ENV=production npm run build
 

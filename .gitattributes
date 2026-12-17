@@ -7,3 +7,6 @@
 /.github export-ignore
 CHANGELOG.md export-ignore
 .styleci.yml export-ignore
+
+# Test fixtures are kept byte for byte (some test line endings on purpose)
+/tests/Fixtures/** -text

@@ -55,9 +55,9 @@ jobs:
           SHA=$(git rev-parse HEAD)
           # Remove 'v' prefix if present for Docker tags
           VERSION="${TAG#v}"
-          CONFIG_VERSION=$(jq -r '.version // empty' app/config/editor.json)
+          CONFIG_VERSION=$(jq -r '.version // empty' config/editor.json)
           if [ "$CONFIG_VERSION" != "$VERSION" ]; then
-            echo "::error::Tag $TAG does not match app/config/editor.json version '$CONFIG_VERSION'"
+            echo "::error::Tag $TAG does not match config/editor.json version '$CONFIG_VERSION'"
             exit 1
           fi
           # A pre-release (1.0.0-alpha.1, or a release marked pre-release) gets the moving
