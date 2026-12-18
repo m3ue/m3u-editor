@@ -245,3 +245,77 @@ async fn ai_suggests_a_profile_from_sample_titles(app: Application) -> laravel::
         .flash("toast.description", "The AI provider answered 401: invalid x-api-key");
     Ok(())
 }
+
+/// A saved or deleted profile clears the cached guides its programmes were in, which otherwise
+/// kept serving the old ones (#1930).
+#[laravel::test]
+async fn saving_or_deleting_a_profile_clears_the_guides_it_built(app: Application) -> laravel::Result<()> {
+    let disk = laravel::storage::fake("local")?;
+    let alice = user("alice@example.com", true).await?;
+    let profile: i64 = db::table("aed_profiles")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Sports")
+                .set("user_id", alice.id)
+                .set("title_format", "ONE {title}")
+                .set("event_duration_minutes", 120),
+            "id",
+        )
+        .await?;
+    let uuid = laravel::str::uuid().to_string();
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", uuid.clone())
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+    let group: i64 = db::table("groups")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Events")
+                .set("name_internal", "Events")
+                .set("user_id", alice.id)
+                .set("playlist_id", playlist)
+                .set("aed_profile_id", profile),
+            "id",
+        )
+        .await?;
+    db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("title", "QA: Köln vs Zürich")
+                .set("name", "QA: Köln vs Zürich")
+                .set("enabled", true)
+                .set("user_id", alice.id)
+                .set("playlist_id", playlist)
+                .set("group_id", group)
+                .set("group", "Events"),
+            "id",
+        )
+        .await?;
+    let cached = async || -> laravel::Result<usize> {
+        use laravel::stream::TryStreamExt;
+        Ok(disk.files("playlist-epg-files").try_collect::<Vec<_>>().await?.len())
+    };
+
+    app.get(format!("/{uuid}/epg.xml")).await.assert_ok();
+    assert_eq!(cached().await?, 1, "the guide was cached");
+    app.put(format!("/aed-profiles/{profile}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Sports", "event_duration_minutes": 90, "title_format": "TWO {title}"}))
+        .await
+        .assert_redirect();
+    assert_eq!(cached().await?, 0, "a save clears it");
+
+    app.get(format!("/{uuid}/epg.xml")).await.assert_ok();
+    assert_eq!(cached().await?, 1);
+    app.delete(format!("/aed-profiles/{profile}"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_to("/aed-profiles");
+    assert_eq!(cached().await?, 0, "a delete clears it");
+    Ok(())
+}

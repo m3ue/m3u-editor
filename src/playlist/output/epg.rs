@@ -1011,8 +1011,30 @@ pub async fn clear_cache_for_channel_ids(channel_ids: &[i64]) -> laravel::Result
 }
 
 /// `EpgCacheService::clearForAedProfile()`: the cached EPG files of every playlist whose
-/// guide uses the sports AED profile, through a channel or its group.
+/// guide uses the AED profile, through a channel or its group. The guide builds the profile's
+/// programmes, so a cached file keeps the old ones until it's cleared (after a save, #1930).
 pub async fn clear_cache_for_aed_profile(aed_profile_id: i64) -> laravel::Result<()> {
+    aed_profile_cache_targets(aed_profile_id).await?.clear().await
+}
+
+/// The playlists whose cached guides an AED profile's programmes are in, as source and custom
+/// playlists (their merged playlists and aliases follow when cleared).
+pub struct CacheTargets {
+    sources: Vec<i64>,
+    customs: Vec<i64>,
+}
+
+impl CacheTargets {
+    /// Their cached EPG files, with those of the merged playlists and aliases that output them.
+    pub async fn clear(&self) -> laravel::Result<()> {
+        clear_with_dependents(&self.sources, &self.customs).await
+    }
+}
+
+/// `EpgCacheService::aedProfileCacheTargets()`: the playlists [`clear_cache_for_aed_profile`]
+/// clears, found before a delete nulls the channels' and groups' references to the profile and
+/// cleared after it.
+pub async fn aed_profile_cache_targets(aed_profile_id: i64) -> laravel::Result<CacheTargets> {
     let profile_groups = db::table("groups")
         .select(["id"])
         .filter(col("aed_profile_id").eq(aed_profile_id));
@@ -1041,7 +1063,7 @@ pub async fn clear_cache_for_aed_profile(aed_profile_id: i64) -> laravel::Result
         .distinct()
         .pluck("ccp.custom_playlist_id")
         .await?;
-    clear_with_dependents(&sources, &customs).await
+    Ok(CacheTargets { sources, customs })
 }
 
 /// `withDependentPlaylists()`, then `bulkDeleteCacheFiles()`: the source and custom

@@ -673,7 +673,13 @@ async fn update(scoped: &Scoped, columns: &[String], arguments: &Value) -> larav
         .update(values)
         .await
     {
-        Ok(_) => Ok(format!("Updated {} #{id} successfully.", scoped.resource.label)),
+        Ok(_) => {
+            // The model's `saved` hook: the cached guides with its programmes (#1930)
+            if scoped.resource.table == "aed_profiles" {
+                crate::playlist::output::epg::clear_cache_for_aed_profile(id).await?;
+            }
+            Ok(format!("Updated {} #{id} successfully.", scoped.resource.label))
+        }
         Err(error) => Ok(format!("{} #{id} couldn't be updated: {error}", scoped.resource.label)),
     }
 }
@@ -683,8 +689,19 @@ async fn delete(scoped: &Scoped, arguments: &Value) -> laravel::Result<String> {
     if scoped.find(id).await?.is_none() {
         return Ok(format!("{} #{id} not found.", scoped.resource.label));
     }
+    // The model's `deleting` and `deleted` hooks: the cached guides with its programmes (#1930)
+    let cached = if scoped.resource.table == "aed_profiles" {
+        Some(crate::playlist::output::epg::aed_profile_cache_targets(id).await?)
+    } else {
+        None
+    };
     match db::table(scoped.resource.table).filter(col("id").eq(id)).delete().await {
-        Ok(_) => Ok(format!("Deleted {} #{id} successfully.", scoped.resource.label)),
+        Ok(_) => {
+            if let Some(cached) = cached {
+                cached.clear().await?;
+            }
+            Ok(format!("Deleted {} #{id} successfully.", scoped.resource.label))
+        }
         Err(error) => Ok(format!("{} #{id} couldn't be deleted: {error}", scoped.resource.label)),
     }
 }

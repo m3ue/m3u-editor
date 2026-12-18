@@ -216,7 +216,7 @@ fn menu(user: &User, refresh: Option<&str>, users: &[Choice]) -> Action {
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    find(&user, id).await?.delete().await?;
+    delete(find(&user, id).await?).await?;
     toast("success", "Deleted", None)?;
     Ok(Redirect::to("/aed-profiles"))
 }
@@ -227,10 +227,18 @@ pub async fn destroy_selected(
 ) -> laravel::Result<Redirect> {
     let ids: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
     for profile in owned(&user).filter(AedProfile::id.is_in(ids)).get().await? {
-        profile.delete().await?;
+        delete(profile).await?;
     }
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
+}
+
+/// The profile deleted, and the cached guides its programmes were in cleared (`AedProfile`'s
+/// `deleting` and `deleted` hooks, #1930).
+async fn delete(profile: AedProfile) -> laravel::Result<()> {
+    let cached = crate::playlist::output::epg::aed_profile_cache_targets(profile.id).await?;
+    profile.delete().await?;
+    cached.clear().await
 }
 
 #[laravel::input]

@@ -550,6 +550,7 @@ pub async fn update(
         .filter(AedProfile::id.eq(profile.id))
         .update_values(values)
         .await?;
+    crate::playlist::output::epg::clear_cache_for_aed_profile(profile.id).await?;
     toast("success", "Saved", None)?;
     Ok(Redirect::back())
 }
