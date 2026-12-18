@@ -800,11 +800,13 @@ async fn stops_recordings_into_post_processing(app: Application) -> laravel::Res
     http.assert_sent(|request| request.method() == "POST" && request.url().ends_with("/broadcast/net-stop/stop"));
     let stopped = fixture.row(recording).await?;
     assert_eq!(stopped.status, "post_processing");
-    // The broadcast id stays for the download; the proxy's callback stamps the real end
+    // The broadcast id stays for the download. The stop stamps the end, so a recording the
+    // fallback finishes (no proxy callback) still ages out under day-based retention
     assert_eq!(stopped.proxy_network_id.as_deref(), Some("net-stop"));
-    assert_eq!(stopped.actual_end, None);
+    assert!(stopped.actual_end.is_some());
     assert_eq!(fixture.row(unstarted).await?.status, "post_processing");
     assert_eq!(fixture.row(cancelled).await?.status, "cancelled");
+    assert_eq!(fixture.row(cancelled).await?.actual_end, None);
     assert_eq!(fixture.row(failed).await?.status, "failed");
     let fallbacks = queue.pushed::<PostProcessDvrRecording>();
     assert_eq!(

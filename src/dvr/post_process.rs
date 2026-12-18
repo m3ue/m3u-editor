@@ -328,6 +328,12 @@ async fn finalize_stop(recording: &Recording, timezone: &TimeZone) -> laravel::R
             .await?;
         super::events::broadcast_status(recording.id, None, timezone).await;
     }
+    // The stop is the recording's end. PHP left it to the proxy's callback, so a recording
+    // the fallback finished kept no end and age-based retention never expired it
+    Recording::query()
+        .filter(Recording::id.eq(recording.id) & Recording::actual_end.is_null())
+        .update_values(Values::new().set("actual_end", app_time::to_second(app_time::instant())))
+        .await?;
     crate::jobs::PostProcessDvrRecording::queue(recording.id, 60).await?;
     tracing::info!(
         recording_id = recording.id,
