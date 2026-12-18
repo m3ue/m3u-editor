@@ -2,7 +2,12 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "dev": "vp dev",
+        "dev": "concurrently --kill-others --names server,horizon,reverb,vite --prefix-colors blue,green,yellow,magenta \"npm run dev:server\" \"npm run dev:horizon\" \"npm run dev:reverb\" \"npm run dev:vite\"",
+        "dev:server": "nodemon --exec \"cargo run -- serve\"",
+        "dev:horizon": "nodemon --exec \"cargo run --quiet -- app:horizon\"",
+        "dev:reverb": "nodemon --exec \"cargo run --quiet -- reverb:start\"",
+        "dev:schedule": "nodemon --exec \"cargo run --quiet -- schedule:work\"",
+        "dev:vite": "vp dev",
         "build": "vp build",
         "types:check": "tsc --noEmit",
         "format": "vp fmt resources vite.config.ts",
@@ -49,7 +54,9 @@
     },
     "devDependencies": {
         "@types/node": "^24.0.0",
+        "concurrently": "^10.1.0",
         "laravel-vite-plugin": "^3.2.0",
+        "nodemon": "3.1.11",
         "vite-plus": "^1.10.0"
     },
     "engines": {

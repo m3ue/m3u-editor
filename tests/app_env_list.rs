@@ -1,7 +1,7 @@
-//! The app starts with an empty environment plus what `docker/app.sh` passes it (and
-//! `tools/dev-rust.sh`, from the same list), so every variable it reads must be one of the
-//! launcher's fixed variables or listed in `docker/app-env.list`. Otherwise a setting
-//! works under `cargo run` and is silently ignored in the container.
+//! In the container the app starts with an empty environment plus what `docker/app.sh` passes
+//! it, so every variable it reads must be one of the launcher's fixed variables or listed in
+//! `docker/app-env.list`. Otherwise a setting works under `cargo run` and is silently ignored in
+//! the container.
 //!
 //! Some variables are read through a table of names (the AI Copilot's provider keys), so this
 //! checks every string literal shaped like a variable name (`UPPER_SNAKE`), not only the

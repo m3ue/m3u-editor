@@ -13,10 +13,12 @@ import { installSpotlight } from '@/lib/spotlight';
 const root = document.documentElement;
 await loadTranslations(root.dataset.locale ?? 'en', root.dataset.version ?? '');
 
-// Reverb, behind the app's own host at `/app` (nginx and the dev Caddyfile proxy it). The key is
-// the public application key (`crate::app::REVERB_APP_KEY`); the secret never leaves the server.
+// Reverb, behind the app's own host at `/app` (the container's Caddy proxies it), or, in local
+// development, on its own port, `VITE_REVERB_PORT` from the .env (Docker builds have none). The
+// key is the public application key (`crate::app::REVERB_APP_KEY`); the secret never leaves the
+// server.
 const secure = window.location.protocol === 'https:';
-const port = Number(window.location.port) || (secure ? 443 : 80);
+const port = Number(import.meta.env.VITE_REVERB_PORT) || Number(window.location.port) || (secure ? 443 : 80);
 configureEcho({
     broadcaster: 'reverb',
     key: '5e2a227aacd3bc04713e595428195896617947b8f5ec11db31029abd13b13538',

@@ -5,8 +5,10 @@
 #   tools/ci.sh                 lint, security, ui and test
 #   tools/ci.sh lint ui         only those
 #   tools/ci.sh all docker      everything, with the Docker build
+#   tools/ci.sh fix all         format the Rust and the UI first, then run every check
 #
 # Jobs:
+#   fix       cargo fmt and npm run format: fixes what the lint and ui jobs' format checks find
 #   lint      config/dev.php matches config/editor.json, cargo fmt --check, clippy
 #   security  npm audit and cargo audit (cargo install cargo-audit --locked)
 #   ui        the frontend format check (npm run format:check), the TypeScript check and the Vite build
@@ -16,8 +18,8 @@
 #             TEST_THREADS=4.
 #   docker    builds the image as CI's Docker Build Validation does (amd64, no push)
 #
-# CARGO_PROFILE picks the Rust profile for clippy and the tests (default: CI's dev profile;
-# fastdev reuses the local development build).
+# CARGO_PROFILE picks the Rust profile for clippy and the tests (default: dev, the one CI and
+# local development share).
 
 set -uo pipefail
 
@@ -91,6 +93,17 @@ test_job() {
     (cd "${app_dir}" && cargo test ${profile_args[@]+"${profile_args[@]}"} --locked --no-fail-fast ${threads[@]+"${threads[@]}"}) || fail "Tests failed." test
 }
 
+fix() {
+    need cargo "Install Rust (rustup.rs)." fix && {
+        step "Fix: cargo fmt"
+        (cd "${app_dir}" && cargo fmt) || fail "cargo fmt failed." fix
+    }
+    need npm "Install Node.js 24." fix && {
+        step "Fix: npm run format"
+        (cd "${app_dir}" && npm run format) || fail "npm run format failed." fix
+    }
+}
+
 docker_job() {
     need docker "Install Docker." docker || return
     step "Docker Build Validation"
@@ -107,12 +120,13 @@ done
 
 for job in "${expanded[@]}"; do
     case "${job}" in
+        fix) fix ;;
         lint) lint ;;
         security) security ;;
         ui) ui ;;
         test) test_job ;;
         docker) docker_job ;;
-        *) fail "Unknown job '${job}' (lint, security, ui, test, docker, all)." "${job}" ;;
+        *) fail "Unknown job '${job}' (fix, lint, security, ui, test, docker, all)." "${job}" ;;
     esac
 done
 

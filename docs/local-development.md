@@ -1,19 +1,17 @@
 # Local Development
 
-M3U Editor is a [Laravel for Rust](https://github.com/laravel/rust) app: the UI (Inertia, React and shadcn/ui), the public routes (playlists, EPGs, the Xtream API, HDHomeRun, streams), the token API, Reverb, the scheduler and the queued jobs. It uses PostgreSQL and Redis. It's laid out as a `laravel new` app is, with its `.env`, `lang/*.json`, `public/` and `storage/` in the project's folder, so the [Laravel CLI](https://laravel.com/rust/docs) runs its commands from anywhere in it: `laravel route:list`, `laravel help dvr:seed-demo`. The CLI builds and runs the `dev` profile (`target/debug`), so its first command after a change compiles it.
-
-In the Docker image, Caddy serves static files and proxies everything else to the app (`docker/Caddyfile`). Locally, `tools/dev-caddy.sh` runs the same Caddyfile, so one address serves the whole app.
+M3U Editor is a [Laravel for Rust](https://github.com/laravel/rust) app: the UI (Inertia, React and shadcn/ui), the public routes (playlists, EPGs, the Xtream API, HDHomeRun, streams), the token API, Reverb, the scheduler and the queued jobs. It uses PostgreSQL and Redis. It's laid out as a `laravel new` app is, with its `.env`, `lang/*.json`, `public/` and `storage/` in the project's folder, so the [Laravel CLI](https://laravel.com/rust/docs) runs its commands from anywhere in it: `laravel migrate`, `laravel route:list`, `laravel help dvr:seed-demo`.
 
 `AGENTS.md` covers the code's layout and conventions, and `docs/dvr.md` the DVR's internals. User-facing docs (installing, configuring, every feature) are on the [docs site](https://m3ue.sparkison.dev) (its source is the `m3u-editor-docs-v2` repository), not here.
 
 ## Prerequisites
 
-- Node.js 22+ and npm
+- Node.js 24 and npm
 - Rust stable, from [rustup](https://rustup.rs)
+- The [Laravel CLI](https://laravel.com/rust/docs/installation)
 - PostgreSQL 15+ (the only database the app supports). The tests also need `psql`, `createdb` and `dropdb` on the `PATH`.
 - Redis
-- [Caddy](https://caddyserver.com), or [FrankenPHP](https://frankenphp.dev) (a Caddy build), to serve the app on one address. Without it, see [Without Caddy](#without-caddy).
-- Optional: [m3u-proxy](https://github.com/m3ue/m3u-proxy) on `127.0.0.1:8085`, for proxied streams.
+- Optional: [m3u-proxy](https://github.com/m3ue/m3u-proxy), for proxied streams.
 
 > If `cargo` fails with "Rust is not installed", another tool's shim is shadowing rustup's. Put `~/.rustup/toolchains/stable-<your-target>/bin` (or `~/.cargo/bin`) first on your `PATH`.
 
@@ -22,61 +20,48 @@ In the Docker image, Caddy serves static files and proxies everything else to th
 From the project's folder:
 
 ```sh
-cp .env.example .env            # set the DB_* and REDIS_* values, and APP_KEY (base64:$(openssl rand -base64 32))
-npm install && npm run build    # the UI's assets (public/build)
-npx vp hooks enable             # the pre-commit hook, which formats the staged UI files
-cargo build --profile fastdev   # target/fastdev/m3ue-worker
-tools/dev-rust.sh migrate
+cp .env.example .env                       # then set the values below
+npm install
+npx vp hooks enable                        # the pre-commit hook, which formats the staged UI files
+ln -s ../storage/app/public public/storage # uploads (logos, placeholders) under /storage
+laravel migrate
 ```
 
-`fastdev` is an optimized profile that builds much faster than `--release`, which Docker uses. `migrate` loads `database/schema/postgres-schema.sql` into an empty database, then runs the app's migrations. To move an old SQLite install into PostgreSQL, run `tools/dev-rust.sh db:import-sqlite path/to/database.sqlite` on a migrated, empty database (`--force` replaces what's there).
+In `.env`, set:
+
+- `DB_*` and `REDIS_*` for your PostgreSQL and Redis.
+- `APP_KEY`: `base64:` followed by the output of `openssl rand -base64 32`.
+- `SERVER_PORT`: the port the app listens on (8000 when unset), and `APP_URL` to the address you open it at (`http://127.0.0.1:8000`, or a local domain you proxy to that port), since the app builds its links from it.
+- `REVERB_APP_ID` and `REVERB_APP_SECRET` (any values) for websockets, and `VITE_REVERB_PORT` to the same port as `REVERB_PORT`, so the browser reaches Reverb directly.
+
+`migrate` loads `database/schema/postgres-schema.sql` into an empty database, then runs the app's migrations. To move an old SQLite install into PostgreSQL, run `laravel db:import-sqlite path/to/database.sqlite` on a migrated, empty database (`--force` replaces what's there).
 
 ## Running it
 
-`tools/dev-rust.sh` runs the app with only the environment variables it reads, taken from your `.env`, as `docker/app.sh` does in the container. Both pass the names in `docker/app-env.list`: when the app reads a new variable, add it there (`cargo test --test app_env_list` fails until you do) and document it in `.env.example`.
+```sh
+laravel dev
+```
 
-`tools/dev.sh` runs the usual set in one terminal: `serve` (on port 36402, where `tools/dev-caddy.sh` proxies; `--port=N` picks another), `app:horizon`, `reverb:start` (on your `.env`'s `REVERB_PORT`) and `npm run dev`, each line prefixed with its process's name. Ctrl+C stops them all. When `cargo build --profile fastdev` replaces the binary, it restarts the Rust processes on the new build by itself. `--schedule` adds `schedule:work`, `--caddy` adds `tools/dev-caddy.sh`, `--no-vite` leaves Vite out, and `--bin=PATH` runs another build (`tools/dev-rust.sh` takes it too, as its first argument).
+That runs the `dev` script in `package.json`: the app's HTTP server (`serve`), the queued jobs (`app:horizon`), Reverb (`reverb:start`, on `REVERB_PORT`) and Vite, in one terminal with each line prefixed by its process's name. Ctrl+C stops them all. Saving a file in `src/`, the migrations, the mail and error views, `Cargo.toml`, `Cargo.lock` or `.env` rebuilds the app and restarts its processes (`nodemon.json` lists what it watches), and UI changes hot-reload through Vite.
 
-To run a process on its own, run it from the project's folder:
+Everything local builds one profile, `dev` (`target/debug`): `laravel dev`, other commands through the Laravel CLI (`laravel <command>`), the tests, clippy and CI. Its dependencies are fully optimized (compiled once, then cached) and the app's own code isn't, so the heavy work runs near release speed and a change rebuilds in about half a minute. Docker builds `--release`.
+
+To run a process on its own, use its script:
 
 | Command | What it's for |
 | --- | --- |
-| `tools/dev-rust.sh serve --host 127.0.0.1 --port 36402` | **Required.** The UI, the public routes and the token API. |
-| `tools/dev-rust.sh app:horizon` | The queued jobs. The optional queues' workers (DVR, downloads, AIOStreams, SchedulesDirect) start once their queue gets a job. |
-| `tools/dev-rust.sh reverb:start --host=127.0.0.1 --port=6005` | Websockets (notifications and live progress). Use your `.env`'s `REVERB_PORT`. |
-| `tools/dev-rust.sh schedule:work` | The scheduled tasks (`src/console/schedule.rs`). |
-| `tools/dev-rust.sh network:broadcast` | Optional. The daemon that starts, transitions and heals network broadcasts. |
-| `tools/dev-caddy.sh` | Serves the app on `http://127.0.0.1:8899` (see below). |
-
-Open `http://127.0.0.1:8899`, or the local domain you proxy to it, and set `APP_URL` in `.env` to that address, since the app builds links from it.
-
-For UI work, run `npm run dev` instead of `npm run build`: it writes `public/hot`, and the UI loads its assets from Vite with hot reload. Delete `public/hot` (or stop Vite) to go back to the build.
-
-After a Rust change, rebuild (`cargo build --profile fastdev`). `tools/dev.sh` restarts its Rust processes on the new build; processes you started yourself need restarting (`serve`, plus `app:horizon` if job code changed and `schedule:work` if the schedule did).
+| `npm run dev:server` | The UI, the public routes and the token API. |
+| `npm run dev:horizon` | The queued jobs. The optional queues' workers (DVR, downloads, AIOStreams, SchedulesDirect) start once their queue gets a job. |
+| `npm run dev:reverb` | Websockets (notifications and live progress). |
+| `npm run dev:schedule` | The scheduled tasks (`src/console/schedule.rs`). Not part of `laravel dev`: run it beside it when you need them. |
+| `npm run dev:vite` | Vite, for the UI. Without it, the UI loads the last `npm run build` (`public/build`). |
+| `laravel network:broadcast` | Optional. The daemon that starts, transitions and heals network broadcasts. |
 
 The container's boot commands run the same way: `app:create-default-admin` (the first administrator, `admin` / `admin`, while there are no users), `app:reset-sync-process`, `app:cleanup-stale-files`, `app:update-check` and, on an external database, `app:configure-pg-trgm`. Thirty seconds after start, `m3u-proxy:register-webhook --force` registers the editor's webhook with m3u-proxy (`docker/supervisord.conf`'s `proxy-webhook`), which the schedule keeps registered.
 
-### Serving the app (`tools/dev-caddy.sh`)
+In the Docker image, Caddy sits in front of these processes on one port (`docker/Caddyfile`), routing `/app` to Reverb and `/m3u-proxy/` to m3u-proxy. Locally there's no proxy in front: the app serves `public/` (and `/storage` through the link above) itself, the browser reaches Reverb on `VITE_REVERB_PORT`, and m3u-proxy is reached at its own address (Settings > Proxy).
 
-`tools/dev-caddy.sh` runs the container's `docker/Caddyfile`:
-
-- Files under `public/` and `storage/app/public/` (at `/storage/`) are served as they are.
-- `/app` and `/apps` go to Reverb, and `/m3u-proxy/` to m3u-proxy.
-- `/internal/*` and dotfiles are refused.
-- Everything else goes to the app's `serve`.
-
-| Variable | Default | |
-| --- | --- | --- |
-| `DEV_HTTP_PORT` | `8899` | where it listens |
-| `REVERB_PORT` | `6005` | Reverb's port |
-| `M3U_PROXY_DEV_TARGET` | `127.0.0.1:8085` | m3u-proxy's address |
-| `CADDY_BIN` | `caddy`, else `frankenphp` | the binary |
-
-To use a local domain, proxy it to the `tools/dev-caddy.sh` port, never to the app's own port: Caddy is what routes `/m3u-proxy/` and Reverb's `/app`, as in the container. For example `herd proxy m3ueditor http://127.0.0.1:8899`, `valet proxy m3ueditor http://127.0.0.1:8899` or `flock proxy m3ueditor 8899`.
-
-### Without Caddy
-
-Open the app at `http://127.0.0.1:36402`. It serves its own build and pages, but not `public/` images, `/storage/` files, Reverb at `/app` (so no live notifications) or `/m3u-proxy/`.
+When the app reads a new environment variable, add it to `docker/app-env.list`, which the container's `docker/app.sh` passes through (`cargo test --test app_env_list` fails until you do), and document it in `.env.example`.
 
 ## Testing
 
@@ -84,9 +69,9 @@ Run the tests your change touches, not the whole suite:
 
 ```sh
 cargo fmt
-cargo clippy --profile fastdev --all-targets -- -D warnings
-cargo test --profile fastdev --lib                 # unit tests (filter: --lib epg)
-cargo test --profile fastdev --test <name>         # one integration test file (tests/<name>.rs)
+cargo clippy --all-targets -- -D warnings
+cargo test --lib                                   # unit tests (filter: --lib epg)
+cargo test --test <name>                           # one integration test file (tests/<name>.rs)
 npm run types:check                                # the UI's TypeScript
 npm run format                                     # format the UI (CI runs npm run format:check)
 ```
@@ -109,13 +94,13 @@ Each test gets its own copy of a database built from the schema, and Redis tests
 
 ```sh
 tools/ci.sh                          # lint, security, ui and test (the whole suite)
+tools/ci.sh fix all                  # format the Rust and the UI first, then run them all
 tools/ci.sh lint ui                  # only those jobs
-CARGO_PROFILE=fastdev tools/ci.sh    # reuse the local development build
 TEST_THREADS=4 tools/ci.sh test      # a test server with the default lock limit
 tools/ci.sh all docker               # with CI's Docker build too
 ```
 
-`lint` checks that `config/dev.php` matches `config/editor.json`, then runs `cargo fmt --check` and clippy. `security` runs `npm audit` and `cargo audit` (`cargo install cargo-audit --locked` once). `ui` runs the TypeScript check and the build. `test` runs every Rust test. It ends by listing the jobs that failed.
+`fix` runs `cargo fmt` and `npm run format`. `lint` checks that `config/dev.php` matches `config/editor.json`, then runs `cargo fmt --check` and clippy. `security` runs `npm audit` and `cargo audit` (`cargo install cargo-audit --locked` once). `ui` runs the TypeScript check and the build. `test` runs every Rust test. It ends by listing the jobs that failed.
 
 ## Building the image
 

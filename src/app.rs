@@ -32,11 +32,16 @@ pub fn configure() -> ApplicationBuilder {
             for app in &mut config.reverb.apps {
                 app.key = REVERB_APP_KEY.into();
             }
+            // `reverb:start` listens on `REVERB_SERVER_PORT`, else on `REVERB_PORT`, where the
+            // app publishes to it (below), rather than the framework's 8080. The container passes
+            // supervisord's `--port`; in development, `npm run dev:reverb` relies on this.
+            if env.get::<u16>("REVERB_SERVER_PORT").is_none() {
+                config.reverb.port = env.get::<u16>("REVERB_PORT").unwrap_or(36800);
+            }
             // Broadcasts (the bell's notifications, TV pushes) publish to the Reverb server that
-            // runs beside the app, on `REVERB_PORT` over loopback (supervisord's
-            // `reverb:start --port`, or `tools/dev-rust.sh reverb:start`), once start-container
-            // (or the .env) gives it an app ID and secret, unless `BROADCAST_CONNECTION` picks
-            // another connection. The framework's default is `discard`.
+            // runs beside the app, on `REVERB_PORT` over loopback, once start-container (or the
+            // .env) gives it an app ID and secret, unless `BROADCAST_CONNECTION` picks another
+            // connection. The framework's default is `discard`.
             let explicit = env
                 .get::<String>("BROADCAST_CONNECTION")
                 .is_some_and(|name| !name.is_empty());

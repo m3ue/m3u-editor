@@ -28,15 +28,15 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
 
 ## Commands
 
-- Run tests: `cargo test --release --lib` (filter by name, e.g. `cargo test --release --lib epg`)
-- Run the integration tests: `cargo test --release --test <name>`. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`. Tests that reach Redis use its database 15 on the `.env.testing` server (`REDIS_SERVER_PORT`).
-- Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
+- Run tests: `cargo test --lib` (filter by name, e.g. `cargo test --lib epg`)
+- Run the integration tests: `cargo test --test <name>`. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`. Tests that reach Redis use its database 15 on the `.env.testing` server (`REDIS_SERVER_PORT`).
+- Lint Rust: `cargo clippy --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`
 - Format the UI: `npm run format` (Vite+'s `vp fmt`, configured in `vite.config.ts`; CI runs `npm run format:check`, and the pre-commit hook in `.vite-hooks/pre-commit`, installed by `npx vp hooks enable`, formats staged files)
-- Build: `cargo build --release`
+- Build: `cargo build` (the `dev` profile every local command and CI share; Docker builds `--release`, so don't build it locally unless you need to)
 - Parity: `PARITY_MODE=check parity/parity.sh <suite>` checks a job's output against the recorded PHP goldens (`parity/README.md`).
 - Run what CI runs before pushing: `tools/ci.sh` (`lint`, `security`, `ui`, `test`, `docker`).
-- Run the app locally: `docs/local-development.md`, with `tools/dev-rust.sh` and `tools/dev-caddy.sh`.
+- Run the app locally: `laravel dev` (the `dev` scripts in `package.json`), see `docs/local-development.md`.
 
 ## Keeping the docs current
 
@@ -44,8 +44,8 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
 
 - a page or feature of the old panel is ported (its "Not ported yet" section);
 - a process is added or removed (a supervisor in `docker/supervisord.conf` or `start-container`);
-- the app reads a new environment variable (add it to `docker/app-env.list`, which the container's `docker/app.sh` and `tools/dev-rust.sh` pass through; `tests/app_env_list.rs` fails until it's there, and `.env.example` documents it);
-- the web server's routing changes (`docker/Caddyfile`, which `tools/dev-caddy.sh` runs too).
+- the app reads a new environment variable (add it to `docker/app-env.list`, which the container's `docker/app.sh` passes through; `tests/app_env_list.rs` fails until it's there, and `.env.example` documents it);
+- a development process is added or removed (the `dev` scripts in `package.json`).
 
 ## Conventions
 

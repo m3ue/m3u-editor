@@ -1,0 +1,15 @@
+{
+    "watch": [
+        "src",
+        "database/migrations",
+        "database/schema",
+        "resources/views",
+        "config/editor.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".env"
+    ],
+    "ext": "rs,sql,html,json,js,php,toml,lock,env",
+    "delay": 300,
+    "signal": "SIGTERM"
+}

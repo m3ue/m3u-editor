@@ -1,6 +1,6 @@
-# The environment variables the app reads that docker/app.sh and tools/dev-rust.sh pass
-# through when they're set. The app starts with an empty environment (env -i) and only these, the
-# fixed ones in app.sh, so a variable it reads must be listed here or it's ignored.
+# The environment variables the app reads that docker/app.sh passes through when they're set.
+# In the container the app starts with an empty environment (env -i) and only these, the fixed
+# ones in app.sh, so a variable it reads must be listed here or it's ignored.
 # tests/app_env_list.rs fails when the app reads one that isn't.
 AIOSTREAMS_ENABLED
 ALLOWED_PLAYLIST_DOMAINS
@@ -144,6 +144,7 @@ REVERB_APP_MAX_MESSAGE_SIZE
 REVERB_APP_PING_INTERVAL
 REVERB_MAX_REQUEST_SIZE
 REVERB_PORT
+REVERB_SERVER_PORT
 SCHEDULES_DIRECT_ENABLED
 SHOW_WAN_DETAILS
 SIMKL_CLIENT_ID

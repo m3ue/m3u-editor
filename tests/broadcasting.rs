@@ -38,3 +38,18 @@ fn an_explicit_connection_or_missing_credentials_keep_the_default() {
 
     assert_eq!(broadcasting(&[("REVERB_APP_ID", "editor")]).default, "discard");
 }
+
+#[test]
+fn the_reverb_server_listens_where_the_app_publishes() {
+    let app = |envs: &[(&str, &str)]| {
+        app::configure()
+            .with_envs(envs.iter().map(|(name, value)| (name.to_string(), value.to_string())))
+            .create()
+            .config()
+            .reverb
+            .port
+    };
+
+    assert_eq!(app(&[("REVERB_PORT", "6005")]), 6005);
+    assert_eq!(app(&[("REVERB_PORT", "6005"), ("REVERB_SERVER_PORT", "9000")]), 9000);
+}

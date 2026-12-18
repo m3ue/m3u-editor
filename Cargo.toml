@@ -71,19 +71,16 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
-# Release-like speed without the slow link step, for the local test and
-# parity loop: `cargo build --profile fastdev`. Shipped builds keep release.
-[profile.fastdev]
-inherits = "release"
-lto = false
-codegen-units = 16
-incremental = true
-strip = false
-
+# The one local build: `laravel dev`, `laravel <command>`, `cargo test` and CI all share it.
+# Dependencies are fully optimized (compiled once, then cached), so the database, XML and JSON
+# parsing, regex and HTTP run near release speed; the app's own code isn't, which keeps its
+# rebuilds to seconds. Shipped builds keep release.
 [profile.dev]
+opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
+opt-level = 3
 debug = false
 
 [dev-dependencies]

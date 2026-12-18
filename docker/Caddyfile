@@ -1,7 +1,7 @@
 # M3U Editor's web server: the app's port in front of its processes. Static files come from
 # public/ (and uploads from storage/app/public under /storage), Reverb has /app and /apps,
 # m3u-proxy has /m3u-proxy, and everything else goes to the app's HTTP server (m3ue-worker
-# serve). Local development runs this same file (see docs/local-development.md).
+# serve).
 {
 	auto_https off
 	admin off
