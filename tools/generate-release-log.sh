@@ -1,14 +1,15 @@
 #!/bin/bash
 # generate-release-log.sh
 #
-# Generates release notes. Dev and experimental releases are found from their
-# version-bump commits in config/dev.php history (--first-parent). Master releases
-# are found from their release tags (vX.Y.Z), since master is only tagged at release.
+# Generates release notes. Alpha (experimental branch) and beta (dev branch) releases are
+# found from their version-bump commits in config/dev.php history (--first-parent). Master
+# releases are found from their release tags (vX.Y.Z), since master is only tagged at release.
+# Releases before the channels were renamed ended in -exp (alpha) and -dev (beta).
 #
 # Usage:
-#   ./tools/generate-release-log.sh                         # auto-detect: preview next release (unreleased changes)
-#   ./tools/generate-release-log.sh v0.10.0-exp             # reproduce: show what was IN this release
-#   ./tools/generate-release-log.sh v0.9.18-exp v0.10.0-exp # explicit: range between two named versions
+#   ./tools/generate-release-log.sh                               # auto-detect: preview next release (unreleased changes)
+#   ./tools/generate-release-log.sh v1.0.0-alpha.4                # reproduce: show what was IN this release
+#   ./tools/generate-release-log.sh v1.0.0-alpha.3-exp v1.0.0-alpha.4 # explicit: range between two named versions
 #   ./tools/generate-release-log.sh v0.13.7                 # master release (no suffix)
 #   ./tools/generate-release-log.sh v0.13.5 v0.13.7         # master range
 
@@ -36,8 +37,7 @@ build_version_map() {
 
     while IFS= read -r hash; do
         ver=$(git show "${hash}:config/dev.php" 2>/dev/null \
-              | grep "${version_key}" \
-              | grep -oE "[0-9]+(\.[0-9]+){2,3}[-a-z]*" | head -1 || true)
+              | sed -nE "s/.*'${version_key}'[[:space:]]*=>[[:space:]]*'([^']+)'.*/\1/p" | head -1 || true)
         [[ -z "$ver" ]] && continue
 
         if [[ "$ver" != "$prev_ver" ]]; then
@@ -76,38 +76,38 @@ lookup_version_commit() {
 if [[ $# -ge 1 ]]; then
     # Infer branch/key from the version suffix
     first_arg="$1"
-    if [[ "$first_arg" == *"-exp" ]]; then
+    if [[ "$first_arg" == *"-exp" || "$first_arg" == *"-alpha"* ]]; then
         REMOTE_BRANCH="origin/experimental"
         VERSION_KEY="experimental_version"
-        TAG_SUFFIX="-exp"
-    elif [[ "$first_arg" == *"-dev" ]]; then
+        CHANNEL="alpha"
+    elif [[ "$first_arg" == *"-dev" || "$first_arg" == *"-beta"* ]]; then
         REMOTE_BRANCH="origin/dev"
         VERSION_KEY="dev_version"
-        TAG_SUFFIX="-dev"
+        CHANNEL="beta"
     elif [[ "$first_arg" =~ ^v?[0-9]+(\.[0-9]+){2,3}$ ]]; then
         REMOTE_BRANCH="origin/master"
         VERSION_KEY=""
-        TAG_SUFFIX=""
+        CHANNEL=""
     else
-        echo "Error: version must be a release (v0.13.7) or end in -exp or -dev (e.g. v0.10.0-exp)" >&2
+        echo "Error: version must be a release (v1.0.0), an alpha or beta (v1.0.0-alpha.4), or end in -exp or -dev" >&2
         exit 1
     fi
 else
     if [[ "$BRANCH" == "experimental" ]]; then
         REMOTE_BRANCH="origin/experimental"
         VERSION_KEY="experimental_version"
-        TAG_SUFFIX="-exp"
+        CHANNEL="alpha"
     elif [[ "$BRANCH" == "dev" ]]; then
         REMOTE_BRANCH="origin/dev"
         VERSION_KEY="dev_version"
-        TAG_SUFFIX="-dev"
+        CHANNEL="beta"
     elif [[ "$BRANCH" == "master" ]]; then
         REMOTE_BRANCH="origin/master"
         VERSION_KEY=""
-        TAG_SUFFIX=""
+        CHANNEL=""""
     else
         echo "Error: not on a known release branch (master/dev/experimental)." >&2
-        echo "Pass a version explicitly: $0 v0.10.0-exp" >&2
+        echo "Pass a version explicitly: $0 v1.0.0-alpha.4" >&2
         exit 1
     fi
 fi
@@ -272,13 +272,13 @@ done < <(git log "${PREV_REF}..${HEAD_REF}" --no-merges --pretty=tformat:"%s|%h"
 echo "## What's Changed"
 echo ""
 
-if [[ "${TAG_SUFFIX:-}" == "-exp" ]]; then
+if [[ "${CHANNEL:-}" == "alpha" ]]; then
     echo "> [!WARNING]"
-    echo "> This is an experimental release. Use at your own risk."
+    echo "> This is an alpha release. Use at your own risk."
     echo ""
-elif [[ "${TAG_SUFFIX:-}" == "-dev" ]]; then
+elif [[ "${CHANNEL:-}" == "beta" ]]; then
     echo "> [!WARNING]"
-    echo "> This is a dev/pre-release build. Use at your own risk."
+    echo "> This is a beta release. Use at your own risk."
     echo ""
 fi
 

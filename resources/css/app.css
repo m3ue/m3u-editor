@@ -1,119 +1,303 @@
-@import "tailwindcss";
-@import "overlayscrollbars/overlayscrollbars.css";
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
 
-@import '../../vendor/filament/filament/resources/css/theme.css';
+@custom-variant dark (&:is(.dark *));
 
-@import "./globals/brand.css";
-@import "./globals/global.scss";
+/* The editor's font, bundled (never fetched at runtime) */
+@font-face {
+    font-family: 'Plus Jakarta Sans';
+    font-style: normal;
+    font-weight: 200 800;
+    font-display: swap;
+    src: url('../fonts/plus-jakarta-sans/PlusJakartaSans-Variable.woff2') format('woff2');
+}
 
-@import "./components/navigation.css";
-@import "./components/surfaces.css";
-@import "./components/controls.css";
-@import "./components/tables.scss";
-@import "./components/widgets.css";
-@import "./components/logs.css";
-@import "./components/footer.css";
+@font-face {
+    font-family: 'Plus Jakarta Sans';
+    font-style: italic;
+    font-weight: 200 800;
+    font-display: swap;
+    src: url('../fonts/plus-jakarta-sans/PlusJakartaSans-Italic-Variable.woff2') format('woff2');
+}
 
-@plugin '@tailwindcss/typography';
+@source '../js';
 
-@source '../../app/Filament';
-@source '../../resources/views/filament';
-@source '../../resources/views/livewire';
-@source '../../resources/js/vendor';
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+@source not '../../parity';
 
-/* Filament plugins */
-@source '../../vendor/eslam-reda-div/filament-copilot/resources/views';
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-table-header: var(--table-header);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
 
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.511 0.262 276.966);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --table-header: color-mix(in oklab, var(--muted) 70%, var(--card));
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.585 0.233 277.117);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.875rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.511 0.262 276.966);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.585 0.233 277.117);
+    /* The brand gradient (rose, magenta, indigo), as in the docs and M3U TV */
+    --m3u-gradient: linear-gradient(90deg, #f43f5e 0%, #b3509f 50%, #6366f1 100%);
+    --m3u-gradient-vertical: linear-gradient(180deg, #f43f5e 0%, #b3509f 50%, #6366f1 100%);
 
-/* EPG Viewer Mobile Optimizations */
-@media (max-width: 767px) {
-    /* Hide scrollbars on mobile for cleaner look */
-    .timeline-scroll::-webkit-scrollbar,
-    .time-header-scroll::-webkit-scrollbar {
+    /* The spotlight cards' hover: a lighter touch on white, where the primary glow reads heavy */
+    --spotlight-fill: 6%;
+    --spotlight-edge: 45%;
+
+    /* The notices' tones (Alert's variants), the toasts' rich colors (sonner's styles.css) */
+    --notice-info-bg: hsl(208, 100%, 97%);
+    --notice-info-border: hsl(221, 91%, 93%);
+    --notice-info-text: hsl(210, 92%, 45%);
+    --notice-success-bg: hsl(143, 85%, 96%);
+    --notice-success-border: hsl(145, 92%, 87%);
+    --notice-success-text: hsl(140, 100%, 27%);
+    --notice-warning-bg: hsl(49, 100%, 97%);
+    --notice-warning-border: hsl(49, 91%, 84%);
+    --notice-warning-text: hsl(31, 92%, 45%);
+    --notice-error-bg: hsl(359, 100%, 97%);
+    --notice-error-border: hsl(359, 100%, 94%);
+    --notice-error-text: hsl(360, 100%, 45%);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.673 0.182 276.935);
+    --primary-foreground: oklch(0.145 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --table-header: color-mix(in oklab, var(--background) 50%, var(--card));
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.585 0.233 277.117);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.673 0.182 276.935);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.585 0.233 277.117);
+
+    --spotlight-fill: 14%;
+    --spotlight-edge: 85%;
+
+    --notice-info-bg: hsl(215, 100%, 6%);
+    --notice-info-border: hsl(223, 43%, 17%);
+    --notice-info-text: hsl(216, 87%, 65%);
+    --notice-success-bg: hsl(150, 100%, 6%);
+    --notice-success-border: hsl(147, 100%, 12%);
+    --notice-success-text: hsl(150, 86%, 65%);
+    --notice-warning-bg: hsl(64, 100%, 6%);
+    --notice-warning-border: hsl(60, 100%, 9%);
+    --notice-warning-text: hsl(46, 87%, 65%);
+    --notice-error-bg: hsl(358, 76%, 10%);
+    --notice-error-border: hsl(357, 89%, 16%);
+    --notice-error-text: hsl(358, 100%, 81%);
+}
+
+@layer base {
+    * {
+        @apply border-border outline-ring/50;
+    }
+    body {
+        @apply bg-background text-foreground;
+    }
+    button:not(:disabled),
+    [role='button']:not(:disabled) {
+        cursor: pointer;
+    }
+    html {
+        @apply font-sans;
+        color-scheme: light;
+        /* Never scroll sideways: password manager extensions put full-width icons beside inputs */
+        overflow-x: hidden;
+    }
+    html.dark {
+        color-scheme: dark;
+    }
+    /* Slim scrollbars on the theme's colors, rather than the browser's light classic track */
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
+    }
+    /* A dialog's scrolling content hides its scrollbar, which would cut across its rounded edge */
+    [data-slot='dialog-content'],
+    [data-slot='dialog-body'] {
+        scrollbar-width: none;
+    }
+    [data-slot='dialog-content']::-webkit-scrollbar,
+    [data-slot='dialog-body']::-webkit-scrollbar {
         display: none;
     }
-    
-    .timeline-scroll,
-    .time-header-scroll {
-        scrollbar-width: none;
-        -ms-overflow-style: none;
+}
+
+/*
+ * A card that lights up under the cursor: a soft primary glow behind its content, and the part of
+ * its border nearest the cursor, both following it (`--spotlight-x` and `--spotlight-y`, set by
+ * `resources/js/lib/spotlight.ts`). Fades out when the cursor leaves.
+ */
+@utility spotlight {
+    position: relative;
+    isolation: isolate;
+
+    &::before,
+    &::after {
+        content: '';
+        position: absolute;
+        pointer-events: none;
+        border-radius: inherit;
+        opacity: 0;
+        transition: opacity 300ms ease;
+    }
+
+    &::before {
+        inset: 0;
+        z-index: -1;
+        background: radial-gradient(
+            420px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
+            color-mix(in oklab, var(--primary) var(--spotlight-fill), transparent),
+            transparent 65%
+        );
+    }
+
+    &::after {
+        inset: -1px;
+        z-index: 1;
+        padding: 1px;
+        background: radial-gradient(
+            220px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
+            color-mix(in oklab, var(--primary) var(--spotlight-edge), transparent),
+            transparent 70%
+        );
+        mask:
+            linear-gradient(#000 0 0) content-box exclude,
+            linear-gradient(#000 0 0);
+    }
+
+    &[data-spotlight]::before,
+    &[data-spotlight]::after {
+        opacity: 1;
     }
 }
 
-/* High DPI screen optimizations */
-@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi) {
-    .programme-block {
-        border-width: 0.5px;
+/* The Material-style indeterminate circle (`ActivitySpinner`): the arc grows and shrinks as it rotates */
+@keyframes activity-spinner-rotate {
+    to {
+        transform: rotate(360deg);
     }
 }
 
-.fi-dropdown-panel {
-    z-index: 40; /* Ensure dropdowns appear above the topbar (z-30) */
-}
-
-/* Force inclusion of commonly used Alpine.js classes for Tailwind v4 */
-@utility x-show-transition {
-    transition: all 0.2s;
-}
-
-@utility epg-grid-container {
-    background-color: theme(colors.white);
-    box-shadow: 0 0 0 1px theme(colors.gray.950 / 0.05);
-    border-radius: theme(borderRadius.md);
-    overflow: hidden;
-    @variant dark {
-        background-color: theme(colors.gray.900);
-        box-shadow: 0 0 0 1px theme(colors.white / 0.1);
+@keyframes activity-spinner-dash {
+    0% {
+        stroke-dasharray: 1 150;
+        stroke-dashoffset: 0;
+    }
+    50% {
+        stroke-dasharray: 90 150;
+        stroke-dashoffset: -35;
+    }
+    100% {
+        stroke-dasharray: 90 150;
+        stroke-dashoffset: -124;
     }
 }
 
-@utility epg-channel-row {
-    border-bottom: 1px solid theme(colors.gray.100);
-    display: flex;
-    align-items: center;
-    gap: theme(spacing.2);
-    @variant dark {
-        border-bottom-color: theme(colors.gray.600);
+.activity-spinner {
+    animation: activity-spinner-rotate 2s linear infinite;
+}
+
+.activity-spinner circle {
+    animation: activity-spinner-dash 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .activity-spinner,
+    .activity-spinner circle {
+        animation-duration: 4s;
     }
-}
-
-@utility epg-programme-block {
-    position: absolute;
-    border-radius: theme(borderRadius.DEFAULT);
-    box-shadow: theme(boxShadow.sm);
-    cursor: pointer;
-    transition: all 0.2s;
-}
-
-/* .fi-dropdown-panel {
-    max-height: calc(100vh - 64px);
-    overflow-y: auto;
-} */
-
-/* DVR Status Animations */
-@keyframes dvr-status-spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
-}
-
-@keyframes dvr-status-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.6; }
-}
-
-@keyframes dvr-description-fade-in {
-    0% { opacity: 0; transform: translateY(-4px); }
-    100% { opacity: 1; transform: translateY(0); }
-}
-
-.dfi-status-animated-spin {
-    animation: dvr-status-spin 1.5s linear infinite;
-}
-
-.dfi-status-animated-pulse {
-    animation: dvr-status-pulse 2.5s ease-in-out infinite;
-}
-
-.dfi-description-animated {
-    animation: dvr-description-fade-in 0.4s ease-out forwards;
 }

@@ -1,0 +1,11 @@
+{"events":{"events":[
+ {"idEvent":"9","idLeague":"4391","strTimestamp":"2026-12-01T18:00:00","strHomeTeam":"Home","strAwayTeam":"Away","idHomeTeam":"1","idAwayTeam":"2","strStatus":"FT","intHomeScore":"3","intAwayScore":"1","strVenue":"Field","strEvent":"Away @ Home","strHomeTeamBadge":"https://b.test/1.png","strLeagueBadge":null},
+ {"idEvent":"10","idLeague":"4391","strTimestamp":"2026-12-01T14:00:00","strHomeTeam":"Live A","strAwayTeam":"Live B","idHomeTeam":"3","idAwayTeam":"4","strStatus":"2H"},
+ {"idEvent":"11","idLeague":"4391","strTimestamp":"2026-12-02T01:00:00","strHomeTeam":"Later","strAwayTeam":"Soon","idHomeTeam":"5","idAwayTeam":"6","strPostponed":"yes"},
+ {"idEvent":"12","idLeague":"4391","strTimestamp":"2026-11-29T12:00:00","strHomeTeam":"Old","strAwayTeam":"Gone","idHomeTeam":"7","idAwayTeam":"8","strStatus":"NS"},
+ {"idEvent":"13","idLeague":"4391","strTimestamp":"2026-12-01T18:00:00","strHomeTeam":"Solo"},
+ {"idEvent":"14","idLeague":"0","strTimestamp":"2026-12-01T18:00:00","strHomeTeam":"A","strAwayTeam":"B","idHomeTeam":"1","idAwayTeam":"2"}]},
+ "teams":{"teams":[{"idTeam":"2","strTeam":"zebras","strTeamAlternate":"ZFC, Stripes, The Zebras","strTeamShort":"ZEB","strBadge":"https://b.test/z.png","strColour1":"#00FF00","strColour2":"bad"},{"idTeam":"1","strTeam":"Ants"},{"strTeam":"No id"}]},
+ "live":{"livescore":[{"idEvent":"10","strStatus":"2H","strProgress":"67","intHomeScore":"1","intAwayScore":"0"},{"strStatus":"x"}]},
+ "stats":{"eventstats":[{"strStat":"Shots","intHome":"10","intAway":"4"},{"strStat":"Bad"}]},
+ "timeline":{"timeline":[{"strTimeline":"Goal","strPlayer":"Scorer","strAssist":"Helper","intTime":"23","strHome":"Yes"},{"strTimeline":"Card","strTimelineDetail":"Red Card","strPlayer":"Fouler","strHome":"no"},{"strTimeline":"subst","strPlayer":"On","strAssist":"Off"},{"strTimeline":"Var"}]}}

@@ -1,0 +1,20 @@
+{#-
+    The m3u mail theme (the editor's resources/views/vendor/mail/html/themes/m3u.css) as inline
+    styles, the way Laravel's CSS inliner writes them into PHP's emails. `s` returns a style
+    attribute with the theme's base font rules and the element's own.
+-#}
+{% macro s(own="") -%}
+style="box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol'; position: relative;{% if own %} {{ own }}{% endif %}"
+{%- endmacro %}
+
+{% macro h1(text) -%}
+<h1 {{ s("color: #18181b; font-size: 18px; font-weight: bold; margin-top: 0; text-align: start;") }}>{{ text }}</h1>
+{%- endmacro %}
+
+{% macro h2(text) -%}
+<h2 {{ s("font-size: 16px; font-weight: bold; margin-top: 0; text-align: start;") }}>{{ text }}</h2>
+{%- endmacro %}
+
+{% macro h3(text) -%}
+<h3 {{ s("font-size: 14px; font-weight: bold; margin-top: 0; text-align: left;") }}>{{ text }}</h3>
+{%- endmacro %}

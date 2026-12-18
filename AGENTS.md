@@ -1,461 +1,114 @@
-<laravel-boost-guidelines>
-=== foundation rules ===
+# M3U Editor (Laravel for Rust)
 
-# Laravel Boost Guidelines
+This is M3U Editor, a Laravel for Rust app: the queued jobs (under its own Horizon supervisors, run by `app:horizon` (`src/console/horizon.rs`), which starts the optional queues' supervisors once they get a job), the schedule (`src/console/schedule.rs`), the Reverb server, the public HTTP surface (playlists, EPGs, the Xtream API, HDHomeRun) and the UI (Inertia, React and shadcn/ui). The schema and its migrations are this app's (`m3ue-worker migrate`). It's laid out as a `laravel new` app is: it reads its `.env`, `lang/*.json`, `public/` and `storage/` from this folder, and the Laravel CLI runs its commands from anywhere in it (`laravel route:list`, `laravel migrate`). Its version, and the repositories and links it shows, are in `config/editor.json` (embedded at build time); `config/dev.php` only repeats the versions for installs from before the Rust app, whose update check reads it, and CI fails when the two differ. This folder also holds the container (`Dockerfile`, `start-container`, `docker/`), the compose files, `tools/` and `docs/`. In the container, Caddy serves static files and proxies the rest to it (`docker/Caddyfile`).
 
-The Laravel Boost guidelines are specifically curated by Laravel maintainers for this application. These guidelines should be followed closely to ensure the best experience when building Laravel applications.
+The app was ported from a Laravel (PHP) app with a Filament panel, which has been removed. Its code is in the git history. The UI shows a "not available yet" page for the pages it doesn't have yet, and is free to improve on the old panel rather than copy it.
 
-## Foundational Context
+## Project Layout
 
-This application is a Laravel application and its main Laravel ecosystems package & versions are below. You are an expert with them all. Ensure you abide by these specific packages & versions.
+- `src/app.rs`: application configuration (`Application::configure()`), providers (Horizon), middleware and routing.
+- `src/http/handlers/ui/`: the UI's routes and handlers (Inertia pages, sign-in, the pages not ported yet), grouped by domain (see "UI layout" below). Its frontend is in `resources/js` (pages in `resources/js/pages`, shadcn/ui components in `resources/js/components/ui`, and the title cards, grids, sections and detail sheet the media browsers share, the AIOStreams catalog and Request Content, in `resources/js/components/media/title-browser.tsx`), built with `npm run build` into `public/build`; `m3ue-worker wayfinder:generate` writes the typed routes and page props it imports.
+- `src/http/handlers/`: the route handlers: the public routes moved over from PHP (each module registers its own, listed in `handlers/mod.rs`) and the UI (`ui`). `src/http/middleware/`: the middleware the routes share. `src/http/channels.rs`: the private channels a signed-in browser may subscribe to, which the framework authorizes at `POST /broadcasting/auth`. `src/http/` itself keeps the request and response helpers the handlers share (`base_url`, `input`, `query`, `response`, `sanctum`, `signature`). `exceptions` answers errors as Laravel renders them (`abort()`, a missing model, a missing route, an invalid signature, a server error: its HTML pages, or JSON when the request expects it), and `validation` checks input with PHP's rules (`check()`, whose `Errors` answer a JSON 422 or redirect back).
+- `src/jobs/`: queued jobs, one per PHP job class they replace.
+- `src/listeners/`: event listeners, which Laravel discovers when it boots (the Job Monitor's recorder).
+- `src/console/`: console commands.
+- `src/models/`: database models (the tables are the PHP app's).
+- `src/config/`: configuration sections. Read environment variables here, not in handlers or jobs.
+- Domain modules (`src/playlist/`, `src/epg/`, `src/custom_playlist/`, `src/dvr/`, `src/media/`, `src/network/`): the ported services.
+- `src/http/handlers/api_docs/`: the API docs at `/docs/api` (`laravel-openapi`, Scramble's port): which routes they show (`mod.rs`) and what each operation says. The token API's routes are closures the generator can't read, so each operation is a `Doc` (by method and path: its section, summary, description, parameters, body and responses) in its section's module, with the response schemas in `schemas`. A route added to the docs needs its `Doc`, which `tests/suite/api_docs.rs` checks.
+- `src/mail/`: the editor's emails and the `smtp` mailer (Settings > SMTP over `lettre`). Their views are in `resources/views/mail`, embedded in the binary as the `editor::` namespace.
+- `src/ai/`: the AI provider Settings > AI Copilot picks (`Provider`), with a one-shot `prompt` and a conversation step with tool calls (`chat`), whose `dialect` writes and reads OpenAI's chat completions, Ollama's chat, Anthropic's messages and Gemini's contents. `src/copilot/`: the AI Copilot over it: `agent` runs a turn (its steps, the tools they call, pausing for the user's approval or `ask_user`'s answer in the user message's `metadata.turn`) and keeps it in the `copilot_*` tables, `tools` the core tools and the global ones Settings switches on (by the PHP class names it saves, `GLOBAL_TOOLS`), and `docs` the docs site's search index. The chat is `src/http/handlers/ui/copilot.rs` (JSON routes and server-sent event streams) and `resources/js/components/copilot.tsx`.
+- `src/plugins/`: the plugin host. Plugins are JavaScript (`plugin.json` with `api_version` 2 and a `plugin.js` exporting `runAction` and `runHook`), checked by `manifest`, trusted by their files' hashes and run by `manager` in a queued job (`ExecutePluginInvocation`) on QuickJS (`runtime`, over `rquickjs`, with `prelude.js` building the plugin's `ctx`). `host` is all a plugin can reach: its run log, heartbeat and cancellation, HTTP (with `network_egress`), its own files under storage's `plugin-data/<id>` (`ctx.files`, with `filesystem_read` and `filesystem_write`), the user's playlists and channels (with `db_read` and `db_write`, only listed columns), and, in `managed`, the channels and the one EPG a plugin makes and owns (marked with its id in `info.plugin` and the EPG's `https://<id>.local/epg` URL; YouTubearr's), with `youtube` its yt-dlp lookups (`yt_dlp`: YouTube URLs only, through the proxy's `/ytdlp/metadata` while the integration is on, else the local `yt-dlp`). A manifest's `schedules` (the `scheduled` capability with `scheduled_runs`) are queued by `plugins:run-scheduled`, every minute, as the plugin's trusting admin. A run whose worker stopped (no heartbeat for `PLUGIN_STALE_HEARTBEAT_MINUTES`) is marked `stale` by `plugins:recover-stale-runs`, every minute and when the plugin pages load (`manager::recover_stale_runs`). A settings field of type `cron` is drawn with the cron helper (`Field::cron`) and checked as the forms' `Cron` rule checks. `crate::support::plugin_hooks::dispatch` queues the hooks. `official` lists the plugins the `m3ue` org publishes (`OFFICIAL`), installs or updates one from its newest GitHub release whose `plugin.json` targets this API (pre-releases count; the zip checked against its `.sha256`, unpacked with `support::safe_zip`, trusted when it came from a trusted org's repository, and never over a hand-placed folder), and runs the update check (`plugins:check-updates`, every `PLUGIN_UPDATE_CHECK_FREQUENCY` hours). `plugins:sync-official` (at boot) retires the records built for another plugin API (`manager::retire`: an official one back to installable, any other marked `incompatible` and left off the list) and lists the official plugins not yet recorded.
+- `src/player.rs`: what the in-app player plays (`PlayerItem`): a channel's, episode's or DVR recording's stream URL as the panel's `getProxyUrl()` built it for the player, which the guide's channels share (`channel_url`).
+- `src/support/`: shared value objects and helpers that mirror PHP behavior (string, URL, JSON and time quirks).
+- `patches/`: framework crates patched in through `[patch.crates-io]` until the framework has their fixes (`patches/README.md`: what each changes, and how to redo it on an upgrade). `laravel-rust-http`'s local disk follows symlinked folders, as the container's data folders are, and it signs and checks relative URLs (`laravel_http::url::signed_relative_route()` and `sign_relative()`, `Request::has_valid_relative_signature()`, `ValidateSignature::relative()`), which the DVR, image and media server proxy URLs use.
+- `tests/suite/`: integration tests (`#[laravel::test]`, built by `src/testing.rs`), one binary.
+- `database/schema/postgres-schema.sql`: the editor's schema, the PHP migrations squashed, with the default settings inserted at its end (`ON CONFLICT DO NOTHING`). `migrate` and the test databases load it into an empty database, then run `database/migrations` (registered with `migrations!` in `src/app.rs`). Those start with the PHP migrations after v0.14.0, ported under their PHP names for databases upgraded from the PHP app, which run only the ones they lack (a new database's dump already lists them): their SQL is the dump's, so an upgraded database matches a new one, and `2026_11_02_000000_require_upgrade_from_v0_14_0` stops `migrate` on a database older than v0.14.0, the oldest an upgrade starts from. New schema changes are new migrations (`make:migration`). Every compile rebuilds every test database copy (the `migrations!` fingerprint changes), each dropping ~130 tables at once, which with the copies rebuilding in parallel runs out of Postgres's default lock table (`out of shared memory`, failing again on each run until the copies rebuild): CI raises its test server's `max_locks_per_transaction` to 256 (`.github/workflows/ci.yml`), and a local test server (the one `.env.testing` names) needs the same (`ALTER SYSTEM SET max_locks_per_transaction = 256;` as a superuser, then restart it; until then, run tests with `-- --test-threads=4`). The container's own server never rebuilds the schema, so it needs no change.
+- `src/console/import_sqlite.rs`: `db:import-sqlite`, which moves an old SQLite install into a migrated PostgreSQL database (`docker/migrate-sqlite-to-postgres.sh` runs it when `SQLITE_MIGRATE=true`).
 
-- php - 8.4
-- filament/filament (FILAMENT) - v5
-- laravel/ai (AI) - v0
-- laravel/framework (LARAVEL) - v13
-- laravel/horizon (HORIZON) - v5
-- laravel/prompts (PROMPTS) - v0
-- laravel/reverb (REVERB) - v1
-- laravel/sanctum (SANCTUM) - v4
-- laravel/socialite (SOCIALITE) - v5
-- livewire/livewire (LIVEWIRE) - v4
-- laravel/boost (BOOST) - v2
-- laravel/mcp (MCP) - v0
-- laravel/pail (PAIL) - v1
-- laravel/pint (PINT) - v1
-- laravel/sail (SAIL) - v1
-- pestphp/pest (PEST) - v5
-- phpunit/phpunit (PHPUNIT) - v13
-- rector/rector (RECTOR) - v2
-- laravel-echo (ECHO) - v1
-- prettier (PRETTIER) - v3
-- tailwindcss (TAILWINDCSS) - v4
+## Commands
 
-## Skills Activation
+- Run tests: `cargo test --lib` (filter by name, e.g. `cargo test --lib epg`)
+- Run the integration tests: `cargo test --test suite` (one file's: `cargo test --test suite <name>::`). They're one binary, `tests/suite/main.rs` declaring a module per file, so every test runs side by side in one process: never set process environment variables in a test (start an application with them, `#[laravel::test(app = ...)]`), and keep fakes per application (container services swapped with `app.swap`), as `crate::support::plugin_hooks::fake()` is. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`. Tests that reach Redis use its database 15 on the `.env.testing` server (`REDIS_SERVER_PORT`).
+- Lint Rust: `cargo clippy --all-targets -- -D warnings`
+- Format Rust: `cargo fmt`
+- Format the UI: `npm run format` (Vite+'s `vp fmt`, configured in `vite.config.ts`; CI runs `npm run format:check`, and the pre-commit hook in `.vite-hooks/pre-commit`, installed by `npx vp hooks enable`, formats staged files)
+- Build: `cargo build` (the `dev` profile every local command and CI share; Docker builds `--release`, so don't build it locally unless you need to)
+- Parity: `PARITY_MODE=check parity/parity.sh <suite>` checks a job's output against the recorded PHP goldens (`parity/README.md`).
+- Run what CI runs before pushing: `tools/ci.sh` (`lint`, `security`, `ui`, `test`, `docker`).
+- Run the app locally: `laravel dev` (the `dev` scripts in `package.json`), see `docs/local-development.md`.
 
-This project has domain-specific skills available in `**/skills/**`. You MUST activate the relevant skill whenever you work in that domain—don't wait until you're stuck.
+## Keeping the docs current
+
+`docs/` holds only what contributors need: `local-development.md` (running, testing and building the app) and `dvr.md` (the DVR's scheduling, dedup and library filing; update it when those rules change). Docs for users go on the docs site (`m3u-editor-docs-v2`), not here. Update `local-development.md` in the same change when:
+
+- a page or feature of the old panel is ported (its "Not ported yet" section);
+- a process is added or removed (a supervisor in `docker/supervisord.conf` or `start-container`);
+- the app reads a new environment variable (add it to `docker/app-env.list`, which the container's `docker/app.sh` passes through; `tests/suite/app_env_list.rs` fails until it's there, and `.env.example` documents it);
+- a development process is added or removed (the `dev` scripts in `package.json`).
 
 ## Conventions
 
-- You must follow all existing code conventions used in this application. When creating or editing a file, check sibling files for the correct structure, approach, and naming.
-- Use descriptive names for variables and methods. For example, `isRegisteredForDiscounts`, not `discount()`.
-- Check for existing components to reuse before writing a new one.
-
-## Verification Scripts
-
-- Do not create verification scripts or tinker when tests cover that functionality and prove they work. Unit and feature tests are more important.
-
-## Application Structure & Architecture
-
-- Stick to existing directory structure; don't create new base folders without approval.
-- Do not change the application's dependencies without approval.
-
-## Frontend Bundling
-
-- If the user doesn't see a frontend change reflected in the UI, it could mean they need to run `npm run build`, `npm run dev`, or `composer run dev`. Ask them.
-
-## Documentation Files
-
-- You must only create documentation files if explicitly requested by the user.
-
-## Replies
-
-- Be concise in your explanations - focus on what's important rather than explaining obvious details.
-
-=== boost rules ===
-
-# Laravel Boost
-
-## Tools
-
-- Laravel Boost is an MCP server with tools designed specifically for this application. Prefer Boost tools over manual alternatives like shell commands or file reads.
-- Use `database-query` to run read-only queries against the database instead of writing raw SQL in tinker.
-- Use `database-schema` to inspect table structure before writing migrations or models.
-- Use `get-absolute-url` to resolve the correct scheme, domain, and port for project URLs. Always use this before sharing a URL with the user.
-- Use `browser-logs` to read browser logs, errors, and exceptions. Only recent logs are useful, ignore old entries.
-
-## Searching Documentation (IMPORTANT)
-
-- Always use `search-docs` before making code changes. Do not skip this step. It returns version-specific docs based on installed packages automatically.
-- Pass a `packages` array to scope results when you know which packages are relevant.
-- Use multiple broad, topic-based queries: `['rate limiting', 'routing rate limiting', 'routing']`. Expect the most relevant results first.
-- Do not add package names to queries because package info is already shared. Use `test resource table`, not `filament 4 test resource table`.
-
-### Search Syntax
-
-1. Use words for auto-stemmed AND logic: `rate limit` matches both "rate" AND "limit".
-2. Use `"quoted phrases"` for exact position matching: `"infinite scroll"` requires adjacent words in order.
-3. Combine words and phrases for mixed queries: `middleware "rate limit"`.
-4. Use multiple queries for OR logic: `queries=["authentication", "middleware"]`.
-
-## Artisan
-
-- Run Artisan commands directly via the command line (e.g., `php artisan route:list`). Use `php artisan list` to discover available commands and `php artisan [command] --help` to check parameters.
-- Inspect routes with `php artisan route:list`. Filter with: `--method=GET`, `--name=users`, `--path=api`, `--except-vendor`, `--only-vendor`.
-- Read configuration values using dot notation: `php artisan config:show app.name`, `php artisan config:show database.default`. Or read config files directly from the `config/` directory.
-
-## Tinker
-
-- Execute PHP in app context for debugging and testing code. Do not create models without user approval, prefer tests with factories instead. Prefer existing Artisan commands over custom tinker code.
-- Always use single quotes to prevent shell expansion: `php artisan tinker --execute 'Your::code();'`
-  - Double quotes for PHP strings inside: `php artisan tinker --execute 'User::where("active", true)->count();'`
-
-=== php rules ===
-
-# PHP
-
-- Always use curly braces for control structures, even for single-line bodies.
-- Use PHP 8 constructor property promotion: `public function __construct(public GitHub $github) { }`. Do not leave empty zero-parameter `__construct()` methods unless the constructor is private.
-- Use explicit return type declarations and type hints for all method parameters: `function isAccessible(User $user, ?string $path = null): bool`
-- Use TitleCase for Enum keys: `FavoritePerson`, `BestLake`, `Monthly`.
-- Prefer PHPDoc blocks over inline comments. Only add inline comments for exceptionally complex logic.
-- Use array shape type definitions in PHPDoc blocks.
-
-=== deployments rules ===
-
-# Deployment
-
-- Laravel can be deployed using [Laravel Cloud](https://cloud.laravel.com/), which is the fastest way to deploy and scale production Laravel applications.
-
-=== herd rules ===
-
-# Laravel Herd
-
-- The application is served by Laravel Herd at `https?://[kebab-case-project-dir].test`. Use the `get-absolute-url` tool to generate valid URLs. Never run commands to serve the site. It is always available.
-- Use the `herd` CLI to manage services, PHP versions, and sites (e.g. `herd sites`, `herd services:start <service>`, `herd php:list`). Run `herd list` to discover all available commands.
-
-=== tests rules ===
-
-# Test Enforcement
-
-- Every change must be programmatically tested. Write a new test or update an existing test, then run the affected tests to make sure they pass.
-- Run the minimum number of tests needed to ensure code quality and speed. Use `php artisan test --compact` with a specific filename or filter.
-
-=== laravel/core rules ===
-
-# Do Things the Laravel Way
-
-- Use `php artisan make:` commands to create new files (i.e. migrations, controllers, models, etc.). You can list available Artisan commands using `php artisan list` and check their parameters with `php artisan [command] --help`.
-- If you're creating a generic PHP class, use `php artisan make:class`.
-- Pass `--no-interaction` to all Artisan commands to ensure they work without user input. You should also pass the correct `--options` to ensure correct behavior.
-
-### Model Creation
-
-- When creating new models, create useful factories and seeders for them too. Ask the user if they need any other things, using `php artisan make:model --help` to check the available options.
-
-## APIs & Eloquent Resources
-
-- For APIs, default to using Eloquent API Resources and API versioning unless existing API routes do not, then you should follow existing application convention.
-
-## URL Generation
-
-- When generating links to other pages, prefer named routes and the `route()` function.
-
-## Testing
-
-- When creating models for tests, use the factories for the models. Check if the factory has custom states that can be used before manually setting up the model.
-- Faker: Use methods such as `$this->faker->word()` or `fake()->randomDigit()`. Follow existing conventions whether to use `$this->faker` or `fake()`.
-- When creating tests, make use of `php artisan make:test [options] {name}` to create a feature test, and pass `--unit` to create a unit test. Most tests should be feature tests.
-
-## Vite Error
-
-- If you receive an "Illuminate\Foundation\ViteException: Unable to locate file in Vite manifest" error, you can run `npm run build` or ask the user to run `npm run dev` or `composer run dev`.
-
-=== pint/core rules ===
-
-# Laravel Pint Code Formatter
-
-- If you have modified any PHP files, you must run `vendor/bin/pint --dirty --format agent` before finalizing changes to ensure your code matches the project's expected style.
-- Do not run `vendor/bin/pint --test --format agent`, simply run `vendor/bin/pint --format agent` to fix any formatting issues.
-
-=== pest/core rules ===
-
-## Pest
-
-- This project uses Pest for testing. Create tests: `php artisan make:test --pest {name}`.
-- The `{name}` argument should not include the test suite directory. Use `php artisan make:test --pest SomeFeatureTest` instead of `php artisan make:test --pest Feature/SomeFeatureTest`.
-- Run tests: `php artisan test --compact` or filter: `php artisan test --compact --filter=testName`.
-- Do NOT delete tests without approval.
-
-=== filament/filament rules ===
-
-## Filament
-
-- Filament is a Laravel UI framework built on Livewire, Alpine.js, and Tailwind CSS. UIs are defined in PHP via fluent, chainable components. Follow existing conventions in this app.
-- Use the `search-docs` tool for official documentation on Artisan commands, code examples, testing, relationships, and idiomatic practices. If `search-docs` is unavailable, refer to https://filamentphp.com/docs.
-
-### Artisan
-
-- Always use Filament-specific Artisan commands to create files. Find available commands with the `list-artisan-commands` tool, or run `php artisan --help`.
-- Inspect required options before running, and always pass `--no-interaction`.
-
-### Patterns
-
-Always use static `make()` methods to initialize components. Most configuration methods accept a `Closure` for dynamic values.
-
-Use `Get $get` to read other form field values for conditional logic:
-
-<code-snippet name="Conditional form field visibility" lang="php">
-use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
-use Filament\Schemas\Components\Utilities\Get;
-
-Select::make('type')
-    ->options(CompanyType::class)
-    ->required()
-    ->live(),
-
-TextInput::make('company_name')
-    ->required()
-    ->visible(fn (Get $get): bool => $get('type') === 'business'),
-
-</code-snippet>
-
-Use `Set $set` inside `->afterStateUpdated()` on a `->live()` field to mutate another field reactively. Prefer `->live(onBlur: true)` on text inputs to avoid per-keystroke updates:
-
-<code-snippet name="Reactive field update" lang="php">
-use Filament\Schemas\Components\Utilities\Set;
-use Illuminate\Support\Str;
-
-TextInput::make('title')
-    ->required()
-    ->live(onBlur: true)
-    ->afterStateUpdated(fn (Set $set, ?string $state) => $set(
-        'slug',
-        Str::slug($state ?? ''),
-    )),
-
-TextInput::make('slug')
-    ->required(),
-
-</code-snippet>
-
-Compose layout by nesting `Section` and `Grid`. Children need explicit `->columnSpan()` or `->columnSpanFull()`:
-
-<code-snippet name="Section and Grid layout" lang="php">
-use Filament\Schemas\Components\Grid;
-use Filament\Schemas\Components\Section;
-
-Section::make('Details')
-    ->schema([
-        Grid::make(2)->schema([
-            TextInput::make('first_name')
-                ->columnSpan(1),
-            TextInput::make('last_name')
-                ->columnSpan(1),
-            TextInput::make('bio')
-                ->columnSpanFull(),
-        ]),
-    ]),
-
-</code-snippet>
-
-Use `Repeater` for inline `HasMany` management. `->relationship()` with no args binds to the relationship matching the field name:
-
-<code-snippet name="Repeater for HasMany" lang="php">
-use Filament\Forms\Components\Repeater;
-
-Repeater::make('qualifications')
-    ->relationship()
-    ->schema([
-        TextInput::make('institution')
-            ->required(),
-        TextInput::make('qualification')
-            ->required(),
-    ])
-    ->columns(2),
-
-</code-snippet>
-
-Use `state()` with a `Closure` to compute derived column values:
-
-<code-snippet name="Computed table column value" lang="php">
-use Filament\Tables\Columns\TextColumn;
-
-TextColumn::make('full_name')
-    ->state(fn (User $record): string => "{$record->first_name} {$record->last_name}"),
-
-</code-snippet>
-
-Use `SelectFilter` for enum or relationship filters, and `Filter` with a `->query()` closure for custom logic:
-
-<code-snippet name="Table filters" lang="php">
-use Filament\Tables\Filters\Filter;
-use Filament\Tables\Filters\SelectFilter;
-use Illuminate\Database\Eloquent\Builder;
-
-SelectFilter::make('status')
-    ->options(UserStatus::class),
-
-SelectFilter::make('author')
-    ->relationship('author', 'name'),
-
-Filter::make('verified')
-    ->query(fn (Builder $query) => $query->whereNotNull('email_verified_at')),
-
-</code-snippet>
-
-Actions are buttons that encapsulate optional modal forms and behavior:
-
-<code-snippet name="Action with modal form" lang="php">
-use Filament\Actions\Action;
-
-Action::make('updateEmail')
-    ->schema([
-        TextInput::make('email')
-            ->email()
-            ->required(),
-    ])
-    ->action(fn (array $data, User $record) => $record->update($data)),
-
-</code-snippet>
-
-### Testing
-
-Testing setup (requires `pestphp/pest-plugin-livewire` in `composer.json`):
-
-- Always call `$this->actingAs(User::factory()->create())` before testing panel functionality.
-- For edit pages, pass `['record' => $user->id]`, use `->call('save')` (not `->call('create')`), and do not assert `->assertRedirect()` (edit pages do not redirect after save).
-
-<code-snippet name="Table test" lang="php">
-use function Pest\Livewire\livewire;
-
-livewire(ListUsers::class)
-    ->assertCanSeeTableRecords($users)
-    ->searchTable($users->first()->name)
-    ->assertCanSeeTableRecords($users->take(1))
-    ->assertCanNotSeeTableRecords($users->skip(1));
-
-</code-snippet>
-
-<code-snippet name="Create resource test" lang="php">
-use function Pest\Laravel\assertDatabaseHas;
-
-livewire(CreateUser::class)
-    ->fillForm([
-        'name' => 'Test',
-        'email' => 'test@example.com',
-    ])
-    ->call('create')
-    ->assertNotified()
-    ->assertHasNoFormErrors()
-    ->assertRedirect();
-
-assertDatabaseHas(User::class, [
-    'name' => 'Test',
-    'email' => 'test@example.com',
-]);
-
-</code-snippet>
-
-<code-snippet name="Edit resource test" lang="php">
-livewire(EditUser::class, ['record' => $user->id])
-    ->fillForm(['name' => 'Updated'])
-    ->call('save')
-    ->assertNotified()
-    ->assertHasNoFormErrors();
-
-assertDatabaseHas(User::class, [
-    'id' => $user->id,
-    'name' => 'Updated',
-]);
-
-</code-snippet>
-
-<code-snippet name="Testing validation" lang="php">
-livewire(CreateUser::class)
-    ->fillForm([
-        'name' => null,
-        'email' => 'invalid-email',
-    ])
-    ->call('create')
-    ->assertHasFormErrors([
-        'name' => 'required',
-        'email' => 'email',
-    ])
-    ->assertNotNotified();
-
-</code-snippet>
-
-Use `->callAction(DeleteAction::class)` for page actions, or `->callAction(TestAction::make('name')->table($record))` for table actions:
-
-<code-snippet name="Calling actions" lang="php">
-use Filament\Actions\Testing\TestAction;
-
-livewire(ListUsers::class)
-    ->callAction(TestAction::make('promote')->table($user), [
-        'role' => 'admin',
-    ])
-    ->assertNotified();
-
-</code-snippet>
-
-### Correct Namespaces
-
-- Form fields (`TextInput`, `Select`, `Repeater`, etc.): `Filament\Forms\Components\`
-- Infolist entries (`TextEntry`, `IconEntry`, etc.): `Filament\Infolists\Components\`
-- Layout components (`Grid`, `Section`, `Fieldset`, `Tabs`, `Wizard`, etc.): `Filament\Schemas\Components\`
-- Schema utilities (`Get`, `Set`, etc.): `Filament\Schemas\Components\Utilities\`
-- Table columns (`TextColumn`, `IconColumn`, etc.): `Filament\Tables\Columns\`
-- Table filters (`SelectFilter`, `Filter`, etc.): `Filament\Tables\Filters\`
-- Actions (`DeleteAction`, `CreateAction`, etc.): `Filament\Actions\`. Never use `Filament\Tables\Actions\`, `Filament\Forms\Actions\`, or any other sub-namespace for actions.
-- Icons: `Filament\Support\Icons\Heroicon` enum (e.g., `Heroicon::PencilSquare`)
-
-### Common Mistakes
-
-- **Never assume public file visibility.** File visibility is `private` by default. Always use `->visibility('public')` when public access is needed.
-- **Never assume full-width layout.** `Grid`, `Section`, `Fieldset`, and `Repeater` do not span all columns by default.
-- **Use `Select::make('author_id')->relationship('author', 'name')` for BelongsTo fields.** `BelongsToSelect` does not exist in v4.
-- **`Repeater` uses `->schema()`, not `->fields()`.**
-- **Never add `->dehydrated(false)` to fields that need to be saved.** It strips the value from form state before `->action()` or the save handler runs. Only use it for helper/UI-only fields.
-- **Use correct property types when overriding `Page`, `Resource`, and `Widget` properties.** These properties have union types or changed modifiers that must be preserved:
-  - `$navigationIcon`: `protected static string | BackedEnum | null` (not `?string`)
-  - `$navigationGroup`: `protected static string | UnitEnum | null` (not `?string`)
-  - `$view`: `protected string` (not `protected static string`) on `Page` and `Widget` classes
-
-</laravel-boost-guidelines>
-
-<!--
-The section below is NOT managed by Laravel Boost. `php artisan boost:update` only
-rewrites content inside <laravel-boost-guidelines>...</laravel-boost-guidelines> above
-(see vendor/laravel/boost/src/Install/GuidelineWriter.php), so this survives updates.
--->
-
-## Testing (project-specific, not covered by Boost)
-
-**Never run the entire test suite.** It's large and slow, and running it repeatedly (especially in the background) burns AI usage for no benefit. Always scope test runs to what you actually changed:
-
-- Filter by test name: `vendor/bin/pest --filter=testName` or `php artisan test --filter=testName`.
-- Or target the specific file(s): `vendor/bin/pest tests/Feature/ExampleTest.php`.
-- If several files are plausibly affected, run each of those specific files/filters — do not fall back to a bare `php artisan test` / `vendor/bin/pest` with no scoping.
-- Only run the full suite if the user explicitly asks for one (e.g. before a release, or to confirm a broad refactor didn't regress anything elsewhere).
-
-## Pre-PR Checklist (project-specific, not covered by Boost)
-
-Before opening or finalizing a pull request in `m3u-editor`, all of the following are **required**, not optional:
-
-1. **Security scan** — run `composer security:scan` (runs `composer audit`, `npm audit --audit-level=high`, and `php artisan checkpoint:scan`) and resolve or explicitly note any findings in the PR description. Do not open a PR with unaddressed high/critical findings.
-2. **Language files** — if the change adds, removes, or edits any user-facing string (Blade views, Filament labels/notifications, validation messages, mail, etc.), update `lang/en/*.php` and `lang/en.json` accordingly. Then run `php artisan lang:merge-conflicts` before committing — lang files are alphabetically ordered, so any new key is likely to collide with concurrent PRs, and this command resolves and re-sorts them automatically. Run it even if you don't think you have a conflict yet; it's cheap and avoids a rebase headache later.
-3. **Static analysis (Larastan)** - run `vendor/bin/phpstan analyse --memory-limit=2G` and fix any new errors. CI runs the same check. Don't add new entries to `phpstan-baseline.neon` to silence errors in code you wrote; the baseline only holds pre-existing errors. If you fix a baselined error, regenerate it with `vendor/bin/phpstan analyse --generate-baseline --memory-limit=2G` (the run fails on stale baseline entries).
-
-**EPG matching changes:** if the change touches `app/Services/SimilaritySearchService.php` or `app/Jobs/MapPlaylistChannelsToEpg*.php`, run `php artisan epg:benchmark-mapping --json=base.json` on `dev`, then `php artisan epg:benchmark-mapping --compare=base.json` on the branch, and paste the comparison into the PR description. Tests don't catch matcher slowdowns: #1302 passed all of them, including the bounded-query ones, and still turned minutes of mapping into hours.
-
-### Project-specific skills
-
-- `filament-first` (`.claude/skills/filament-first/`) — Filament-first UI rules for Blade views. This used to live under `laravel-best-practices/rules/filament-first.md`, but that directory is fully vendor-templated by Laravel Boost and gets overwritten on `php artisan boost:update`. Any new project-specific conventions should go in their own top-level skill directory under `.claude/skills/`, not inside `laravel-best-practices/`, for the same reason.
-- `pr-review-standards` (`.claude/skills/pr-review-standards/`, also runnable as `/pr-review [PR number | base-branch]`) — project-specific PR review gates, applied alongside `/code-review`: memory-efficient queries (`->cursor()`/generators over unbounded `->all()`/`->get()`), avoiding unnecessary complexity (no raw `DB::statement()` over the query builder, no new function where extending an existing one works, no duplicated logic where a shared Service/Filament Action exists — including stragglers a PR's own new helper should have replaced but didn't), framework-first UI (defers to `filament-first`, except explicitly-approved custom surfaces like the EPG Viewer and in-app player), no regressions (existing behavioral defaults anywhere in the app are opt-in to change, not silently altered — the `Process*` M3U/EPG import job chains and `Sync*` jobs get the most scrutiny as the flagship feature, but every feature area is in scope), and migration/schema safety (Postgres DDL like `CREATE INDEX` without `CONCURRENTLY` locking tables those job chains write to continuously).
-
-## Repo Architecture (project-specific, not covered by Boost)
-
-- Filament admin panel plus a separate guest panel (`app/Filament/GuestPanel/`) with its own Resources/Pages/Widgets. Admin-panel query scoping does not automatically protect guest-panel routes.
-- Scope both `getEloquentQuery()` and `getGlobalSearchEloquentQuery()` on a Resource — they run down separate code paths, so scoping one and not the other leaks records into global search. Canonical: `app/Filament/Resources/DvrRecordings/DvrRecordingResource.php`.
-- Horizon supervisor `dvr-queue` (`config/horizon.php`) owns the `dvr`, `dvr-post`, and `dvr-meta` queues. Jobs dispatched onto these queues must stay on them; don't repurpose a queue name here without checking the supervisor config.
-- The Xtream API surface is `app/Http/Controllers/XtreamApiController.php` (routed in `routes/web.php` as `/player_api.php`, `/get.php`, `/xmltv.php`), not a separate namespace or package.
-- PRs target `dev`, not `main`/`master`.
-
-## High-Cost Gotchas (project-specific, not covered by Boost)
-
-1. `Bus::fake()` (not `Queue::fake()`) is required to intercept `dispatch()` calls made from model event listeners — `Queue::fake()` alone won't catch them. Combine with `Http::preventStrayRequests()` in tests touching `Playlist`/DVR models. Canonical: `tests/Feature/DvrRecordingDownloadTest.php`.
-2. Don't use Filament's `Action::streamDownload()` for files that can exceed ~1MB — it buffers and base64-encodes the whole file through Livewire. Instead point the action's `->url()` at a dedicated route backed by a `StreamedResponse` controller. Canonical: `app/Http/Controllers/DvrRecordingDownloadController.php`.
-3. Storage read/serve operations (`resolveStorageDisk()`, `resolveMimeType()`, `downloadResponse()`) belong on the model, not the controller — keeps the controller a thin auth-and-delegate layer. See `app/Models/DvrRecording.php`.
-4. Controllers that use route-model binding still need an explicit ownership check (e.g. `abort_unless($record->user_id === $request->user()->id, 403)`) — Filament panel scoping does not extend to plain controllers.
+- Check the installed framework docs first. Never guess Laravel for Rust APIs from Laravel PHP or other Rust frameworks. Use the `writing-laravel-rust-apps` skill to locate the Markdown docs for the installed `laravel-rust` version.
+- Use the framework before reaching past it:
+  - `use laravel::prelude::*;` in handlers, routes and other files that use its types or helpers.
+  - `laravel::http::client` for outbound HTTP (its `configure_transport` for reqwest-level settings such as redirect policies).
+  - `laravel::task` (`spawn`, `spawn_blocking`, `background`, `timeout`, `sleep`, `map`, `try_join!`) rather than Tokio directly, so tasks keep the application context.
+  - `laravel::now()` for the current time, `laravel::storage` for disk files, models and the query builder for SQL.
+  - Raw SQL only where the builder can't express the query (for example `uuid::text` comparisons), with a comment saying why.
+  - A job PHP made `ShouldBeUnique` is `#[job(unique_for = ...)]` with `unique_id()` (its `uniqueFor` and `uniqueId()`), not a hand-taken lock. The lock is held while the job is queued or running, and a dispatch while it's held is skipped silently. The framework's cache, which keeps those locks, is Redis (`src/app.rs`), shared by the UI and the workers; tests keep theirs in memory (`src/testing.rs`).
+- Keep the behavior jobs and public routes ported from PHP had (their parity goldens) unless the user asks for a change.
+- Check sibling files before adding new code and match the existing patterns. Keep a model's enums and helpers in the model's file.
+- Write expressive, direct, idiomatic Rust. Use comments sparingly, for a non-obvious why, often naming the PHP method a function ports.
+- No em or en dashes anywhere. Use American English, and call the product "M3U Editor".
+- New user-facing strings go in every `lang/*.json`; then run `laravel lang:merge-conflicts`.
+- PRs target `dev`.
+
+## UI resources
+
+List pages (Filament's resources) are built on the resource kit, `src/http/handlers/ui/resource/mod.rs`: a handler describes its `Table` (columns, rows, search, sort, pages) and its header, row and bulk `Action`s (each with an optional confirmation and form `Field`s), and `resources/js/components/resource` draws them. Each action posts to a route of the page's own, which does the work and redirects back with a `toast`. Page a model query in the database with `resource::paginate`; `Listing` is for rows held in memory (a disk listing). Create and edit forms are actions too: `Field` has text, email, textarea, password (with `generate()`), toggle, select, checkbox and file inputs, `visible_when` shows a field only while a toggle is on (hidden fields aren't sent), `bulk_toggleable()` adds "Select all" to a checkbox list, and `Row::value` fills a row action's form with the record's current values (see `src/http/handlers/ui/admin/users.rs`). Clicking a row runs its `view` action (a view page), else its `edit`, unless the table names another in `record_action`; a row offers an action (and shows its button or menu entry) only where it names it among its `actions`, so a list whose rows all offer the same actions ends its `Table` with `offer_every_row_action()`. The table draws a row's actions in a fixed order, whatever order the handler lists them in: menus and other actions first, then `view`, `edit` and `delete` (or `detach` / `remove`) last, in that order; a menu that offers a row only one or two actions draws them as buttons instead. A page header (`HeaderActions`) stays compact the same way: its action groups as menus, every other action in the page's plain three-dot group (or, when it has none, one "More actions" menu), then the standard actions by name as icon buttons: `back` first, then `view`, `edit` and `delete` in that order, then `create` (a plus). A page that draws its own header button uses `HeaderIconButton`. A page below a record (a source's sync log, a scrubber's run, a plugin's run) passes the records it sits under as `breadcrumbs` (`Crumb`s), which `PageHeader` draws after the sidebar entry's, and a table gives its spare width to one column (the record's name, else its first text column) so the others sit at their content's width. Columns may be `toggleable()` or `hidden()` (the user shows them from the Columns menu, where every column can also be dragged into a new order and Reset puts both back; kept per user and table in `table_column_preferences` by `account::table_preferences`, keyed `ui:` by the page with its record ids taken out and the table's name, and sent to every page as the `table_preferences` shared prop), carry a header `tooltip()`, and color badge values with `colors()`; `progress` and `toggle` columns draw a bar and a switch, `image` an image from the cell's URL, `text_input` a text box that saves on blur or Enter (Filament's `TextInputColumn`, with the row's `placeholder()`; see `src/http/handlers/ui/epg/channels.rs`), `select` a select that saves on change (`SelectColumn`), `icon` an icon and tone per cell value (`IconColumn`; see `src/http/handlers/ui/content/channels/mod.rs`), and `link` the cell's text linking to the row's `url()` of the column's name in a new tab, or the row's `placeholder()` while empty. A row gives a cell its own tooltip with `Row::tooltip`. A row adds a cell's second line with `description()`, disables an action with `disable()`, points an action somewhere of its own with `url()`, and drops out of bulk selection with `unselectable()`. `Action::group` puts actions in a menu (a page header draws one as a menu too, and so does a table's bulk actions, posting the selected keys, in a dialog of a section per group); `modal()` opens a group as that dialog instead of a menu (Filament's `ModalActionGroup`, for a long menu), its actions under their `Action::section` headings (the Sources' row menu), `Action::visit` opens a page of the app, and `Table.poll` reloads the rows every few seconds (see `src/http/handlers/ui/playlists/sources/mod.rs`). A page with several tables names each (`<DataTable name="groups">`): the table is the page's prop of that name, and its query values are prefixed (`groups_page`), which the handler reads back with `crate::http::query::Query::prefixed`. `DataTable`'s `reorder` URL adds a Sort button that turns on drag handles, posting the page's keys as `order` in their new order, which `resource::list::reorder` splices into the whole list and renumbers `1..N` (Filament's `reorderable()` with `paginatedWhileReordering()`); `dragOut` lets rows be dragged to another table whose `drop` URL takes the dragged key (the Easy Editor in `src/http/handlers/ui/content/easy_editor.rs`). `Table.tabs` adds Filament's list tabs above the rows (`TableTab`, with a count badge; the picked one comes back as the `activeTab` query value, see `src/http/handlers/ui/epg/maps/view.rs`), and `Row::action` draws one of the table's row actions differently for that row (its own confirmation or form options). `Table.filters` adds select filters (or, with `TableFilter::date`, a date picked on a calendar, read back with `date_value()`, as Watch History's started from and until), in a Filters popover beside the search with a count of those on, and, while a search or filter is set, an Active filters bar atop the table with a chip that clears each and a button that clears them all (`TableFilter`, sent as query values and kept while paging; see `src/http/handlers/ui/playlists/sources/migrate_provider.rs`). `Action::for_record` turns a row's menu into a record page's header menu: its `{key}` filled in, only the offered actions, and the `disabled` ones shown but not usable (`sources::header_actions`). A record's own form page (Filament's create and edit pages) is a `Form` of `FormTab`s of `FormSection`s, drawn by `ResourceForm` with the tab in the URL's `?tab=`; a section lays its fields out in `columns(n)` columns (Filament's `Grid::columns()`), each field taking one unless it sets `column_span(n)` or `column_span_full()`; its fields add `number` (with a `step()` for fractions), `date`, `datetime` (Filament's `DateTimePicker`, without seconds), `display`, `cron` (`Field::cron()` puts the cron helper beside the label, which previews runs from `/cron-helper`), `regex_tester()` adds the regex tester (`RegexTester`: a panel trying a pattern on samples from `/regex-tester`, inside a text field, whose pattern and replacement it may write back, or beside a list's label), `multi_select` (searchable, and `reorderable()` to rank its picks, as the Merged EPGs' sources in `src/http/handlers/ui/epg/merged.rs`) and `buttons` (a row of icon buttons whose picked option's description is the help) inputs, `hint`, `suffix` and `placeholder`, `generate_url_safe()` for a password that goes in stream URLs, `copyable()` for a read-only text field with a copy button (shown with `disabled(true)`, which makes a text input read-only), a `list` input (Filament's simple repeater: add, remove and reorder text values, at most `max_items`), and `tags` (Filament's `TagsInput`, with suggestions). `info()` puts a question-mark tooltip beside a label (`hint()` is a warning, `note()` plain text such as the M3U attribute a field fills, and `link()` a "Learn More" link), `label_when` relabels a field while another holds a value (`placeholder_when` and `options_when` swap its placeholder and a select's options the same way, and `options_when_all` follows several fields; `help_when_all` swaps its help, and `disabled_when` locks a toggle while another holds a value), `sets_on_change` sets other fields when it changes (Filament's `afterStateUpdated()` with `$set`; in a repeater, its own card's), and `sets_defaults_on_change` only replaces a value that's empty or one of its own defaults, keeping what the user typed, `clearable()` adds a confirmed "Clear all" to a multi-select, `create_option()` adds a "Create" button beside a select's or multi-select's label whose dialog of fields posts JSON to a route of the page's, answered with a `CreatedOption` the select then picks (Filament's `createOptionForm()`; the alias's bouquets in `src/http/handlers/ui/playlists/aliases/filter.rs`, a network's output playlist in `src/http/handlers/ui/networks/form.rs`), and `search_select` is a multi-select whose options a route of the page's finds as the user types (sent the fields it names, as lists), with the picked values' labels (`single()` picks at most one, `reorderable()` ranks the picks, as a channel's failovers in `src/http/handlers/ui/content/channels/form.rs`, and `search_by_post()` searches with a POST, keeping a sent password out of the URL, as the EPG form's SchedulesDirect lineup search in `src/http/handlers/ui/epg/epgs/form.rs` does). For lists too long for a dropdown (thousands of groups), `table_select` is Filament's `ModalTableSelect`: the picked values as badges, and a dialog with a table that a route of the page's pages (a POST of `TableSelectQuery`, answered with a `TableSelectPage`: searched, sorted, filtered by what's picked, 15 to 100 a page), whose picks apply on "Confirm selection" (the Processing tab's group and category pickers in `src/http/handlers/ui/playlists/sources/processing.rs`). A form of one tab draws no tab list. `options_from` takes a select's options from a route of the page's instead, sent the fields it names and fetched again when one changes (the Dynamic Groups' genres and streaming services in `src/http/handlers/ui/playlists/sources/dynamic_groups.rs`). `visible_when` may name several toggles, `visible_when_equals` shows a field while another holds a value (or, given a list, any of its values, Filament's `in_array()`; a field holding a list, such as a checkbox list, holds a value while the list includes it), and a `FormSection` takes `visible_when`, `visible_when_equals` and `hidden_when_all` too (its fields follow it). A select that isn't `required()` can be cleared back to its placeholder (saved as null). A tab's JSON column may be edited as flat fields merged back into it on save, keeping its other keys (the `import_prefs` of `src/http/handlers/ui/playlists/sources/processing.rs`). A `FieldAction` (which may `confirm()` first, or, made with `FieldAction::link`, open a page instead of posting) puts a button beside a text field, or on each item of a list (`item_action`), that posts the fields it `sends` (and the item as `value`) to a route of its own, which answers with a toast; `persistent_toast` keeps one up, its lines intact, until it's closed (see the connection tests in `src/http/handlers/ui/playlists/sources/form.rs`). An action may also write values back into the form with `resource::fill_form` (by path, `profiles.2.max_streams`). `Field::hidden` keeps and posts a value it doesn't draw (Filament's `Hidden`), a checkbox list follows `options_when` too, and `options_from_field` takes a checkbox list's options from another field's value (a list of `Choice`s), so an action can fill both with `fill_form` (a media server's discovered libraries in `src/http/handlers/ui/media/servers/form.rs`). `Field::callout` boxes a message (with a snippet of code below it, `callout_code()`), `Field::buttons_row` is a row of `FieldAction`s, `Field::preview` a button that opens the `PreviewPanel` a route of the page's answers for the fields it sends (the Dynamic Groups' rule preview; `preview_by_post()` sends them as JSON, lists intact, and a panel's `cards` are titled, badged items with details to expand, as AIOStreams Profiles' Test profile), `hidden_when_all` hides a field while every one of its values is held (for Filament's `visible(! a || ! b)`), and `disabled()` shows a field without letting it change. A record's page lists its infolist as `Detail`s (Filament's `TextEntry`, a badge with a tone, or a boolean `IconEntry`), drawn by `DetailList` (`resources/js/components/resource/details.tsx`; see `src/http/handlers/ui/tools/channel_scrubbers/view.rs`). `Field::tmdb_search` is the Manual TMDB Search (Filament's `TmdbSearchResults`, `resources/js/components/resource/tmdb-search.tsx`): a query and year searched through `/tmdb/search` (`crate::media::tmdb::manual`), whose picked result's TMDB ID submits its `view_only()` action (`content/tmdb.rs`'s `manual_search_action`, applied by `crate::media::tmdb::selection`). `Field::stream_picker` is AIOStreams' manual stream picker (`resources/js/components/resource/stream-picker.tsx`: the streams a route of the page's answers as `CandidateRow`s, checked and dragged into order, posted as the picked keys; a row action's dialog fills the route's `{key}`), as Rescan's Manual mode (`media/servers/aio.rs`'s `rescan_fields`, over `crate::media::aiostreams_candidates`' `load_manual_candidates` and `apply_manual_selection`). `Field::summary` is a designed summary of a title (`resources/js/components/resource/summary-card.tsx`: its image with a line over it, `SummaryChip`s, its text, `SummaryFact`s, and a value to copy), drawn without a label, as an episode's details dialog is. A record page with a form or details and related tables (Filament's relation managers) puts each in a tab of `RecordTabs` (`resources/js/components/resource/record-tabs.tsx`), under the header and kept in the URL's `?view=`, rather than stacking them; every tab stays mounted, so an unsaved form keeps its edits, and the content a record exists for (a series' episodes, a custom playlist's items) comes first. `Field::image` shows an image (or a note when there's none), and `Action::view_only()` makes a dialog to read, with Close and no submit (Filament's `modalSubmitAction(false)`; the Assets preview, a per-row `Row::action`). `Field::repeater` is Filament's relationship repeater: a list of records, each a card of fields (which may follow the form's fields in `visible_when`), posted as a list of objects whose errors come back by path (`profiles.0.username`); its handler saves the related rows itself (see the Provider Profiles in `src/http/handlers/ui/playlists/sources/form.rs`). A repeater may be `fixed()` (no adding or removing), show its add button only while `addable_when` holds in its context, and keep a card from removal while `kept_when` holds in the card. A repeater over a JSON column (a list of rules) is `reorderable()`, titles its cards by every `item_label` field with `item_label_joined()`, and marks a card "(disabled)" with `disabled_by(toggle)`; a card's fields follow their own card's values in `visible_when` and the variants above (see the rules in `src/http/handlers/ui/playlists/sources/processing.rs`, whose `ValidRegexWhenToggled` checks a pattern while the `use_regex` beside it is on). A form with a picked file posts as multipart with `_method`, so its handler takes an `Option<UploadedFile>`; a file input is FilePond (`resources/js/components/file-upload.tsx`, Filament's `FileUpload`), which checks the field's `accept` types and keeps the file in the browser until the form posts; `image_preview()` draws a file field's stored image (its value, a URL), else a default, with a button that removes it by posting `remove_{name}` (the Assets placeholders in `src/http/handlers/ui/settings/assets.rs`). `http/handlers/ui/resource/rules.rs` has the rules the forms share (`UrlIsAllowed`, `UrlOrLocalPath`, `LocalDirectory` and `Cron`), and `http/handlers/ui/resource/list.rs` what the list pages share (the `Selected` keys a bulk action posts, `AfterDelete`, `status_label`, `sync_time`, `fresh_timestamp` and `since`, Carbon's "X ago"). `http/handlers/ui/playlists/default_auth.rs` has the Default Authentication section the playlist forms share. `http/handlers/ui/playlists/tabs.rs` has the DVR, Requests and AIOStreams tabs they share, saved into the owner's `dvr_settings` and `playlist_request_settings` rows (keeping a hidden field's stored value). Its save handler takes `Sometimes<T>` fields, so a tab or field the form doesn't draw keeps its column (see `src/http/handlers/ui/playlists/sources/form.rs`). A create page uses the same form over an unsaved record (id 0, `sources::new_source`), whose field routes take `{record}` as `create` (`sources::find_or_new`, `sources::record_path`).
+
+### UI layout
+
+`src/http/handlers/ui/` is grouped by domain, as the domain modules under `src/` are. Each domain is a folder whose `mod.rs` declares its pages and registers their routes (`routes()`), which `src/http/handlers/ui/mod.rs` calls. A resource of one page is a file in its domain (`epg/channels.rs`); a resource with several pages (a list, a form and its tabs, a view page) is a folder of its own, whose `mod.rs` is the list page, with the others beside it (`epg/epgs/{mod,form,view}.rs`, `playlists/sources/{mod,form,processing,...}.rs`). What a domain's resources share sits in the domain (`playlists/tabs.rs`, `playlists/default_auth.rs`); what every page shares is the resource kit (`resource/`). Today's domains:
+
+- `gate`: the sections a user needs a permission or a switched-on feature to open (`Section`, the panel's `canAccess()`). A section registers its routes inside `route.middleware(gate(Section::X)).group(...)`, so its check runs before any of them (and before their input is validated), and `nav_access` hides its sidebar pages by the same check. `tests/suite/cross_user_access.rs` calls every signed-in route as another user and as a user the sections refuse.
+- `resource/`: the kit (`mod.rs`), its field helpers' routes (`cron_helper`, `regex_tester`), the shared rules (`rules`) and list helpers (`list`).
+- `account/`: sign-in (`auth`), the header bell's notifications (`notifications`, JSON routes over the `notifications` rows `crate::notifications` writes, which `resources/js/components/notifications.tsx` lists; each new one arrives over Reverb on the user's `App.Models.User.{id}` channel, through Echo (`configureEcho` in `resources/js/app.tsx`, connecting to `/app` on the page's own host) and is toasted), the WAN address above the sidebar's user menu (`external_ip`, over `crate::support::external_ip`, fetched by `resources/js/components/wan-address.tsx` while General's `output_wan_address` is on), the profile and API Tokens (`api_tokens`, created through `laravel_sanctum::HasApiTokens` on `OutputUser`, whose `SanctumConfig` `src/app.rs` discovers without its provider). `admin/`: Users and Backup & Restore.
+- `epg/`: EPGs (`epgs/`, with the form and the view page), Merged EPGs (`merged/`, with the view page, which draws as an EPG's), EPG Maps (`maps/`, with the review page), EPG Channels and AED Profiles (`aed_profiles/`, the list in `mod.rs`, whose Refresh Games is `crate::jobs::RefreshSportsAedProfile::queue_forced`, and the create and edit form, with Test Extraction over `crate::epg::aed::Extractor` and `crate::sports::aed::SportsAed`, and Suggest with AI over `crate::epg::aed_ai` and `crate::ai::Provider` (the Copilot's provider, model, key and URL, and a one-shot prompt), in `form`).
+- `playlists/`: Sources (`sources/`, with the form, its tabs, Migrate Provider and the sync history in `syncs`: a source's Sync Runs over `crate::models::SyncRun`, with each run's phase timeline, and its Sync Logs, the `playlist_sync_statuses` and a log's changes), Stream File Settings (`stream_file_settings/`, with the create and edit form and its path preview in `form`), Merged Playlists (`merged/`, the create and edit pages in `form` and its source playlists' table in `sources`), Custom Playlists (`custom/`, the create and edit pages, with the Processing tab, in `form`, its groups and categories (Spatie tags typed by its UUID) in `tags`, and its Live Channels, VOD and Series routes (attach, the pivot's cells, detach, renumber, sort and add to group) in `items`, whose tables are the content lists in a custom playlist's scope, `content/custom_playlist`'s `CustomScope`: `channels::custom_playlist_table`, `vods::custom_playlist_table` and `series::custom_playlist_table`), Playlist Aliases (`aliases/`, the list and the view page (the playlists' `view`) in `mod.rs`, the create and edit pages, with the Providers' connection test and source provider URLs, in `form`, and the Channel Filter tab (its group and category pickers over the alias's target, the bouquets and the live group order) in `filter`, and Bouquets in `bouquets`, the list with Clean up missing and the create and edit pages, whose pickers are the Channel Filter's over the bouquet's target and whose stale checks are `crate::playlist::bouquets::{stale_names, remove_stale}`), Playlist Auths (`auths/`, the list in `mod.rs` and the create and edit form, with the playlist assignment (`authenticatables`, through `crate::playlist::actions::assign_auths_to`), in `form`), Sports (`sports`, the day's games over `crate::sports::Sports` and the channels showing them, `crate::sports::channels`), Playlist Viewers (`viewers/`, the list in `mod.rs`, whose relink is `crate::xtream::relink_watch_progress`, the `WatchProgressLinker` sweep beside the relink on read, and the viewer's page, its watch progress with Edit progress, Mark as watched and Add Progress (over `crate::xtream::manual_progress`, the `ManualWatchProgressService` port), in `view`), the view page Sources, Merged and Custom Playlists share (`view`, its counts, links, Xtream API login and guide viewer), and what the playlist forms share: `combined` is the Custom and Merged Playlists' shared row (`CombinedPlaylist`, read by `Kind`), form, save, create and delete.
+- `dvr/`: Browse Shows (`browse`, over `crate::dvr::browse`, the programme search, channel scope and rules the page makes, and `crate::dvr::show_metadata`, its posters and TVmaze's new episodes), DVR Recordings (`recordings/`, the list in `mod.rs`, whose deletes go through `crate::dvr::actions::delete`, and the recording's page in `view`) and Recording Rules (`rules/`, the list in `mod.rs` and the create and edit form in `form`, whose saves go through `crate::dvr::actions::create_rule` and schedule a switched-on rule with `crate::dvr::scheduler::Scheduler::schedule_rule_immediately`, and whose upcoming airings are the scheduler's `match_series_rule_dry_run`).
+- `networks/`: Networks (the list in `mod.rs`, the create and edit form in `form`, and its content table, with the movie and episode pickers, chains and track preferences, in `content`, and the manual Schedule Builder in `schedule_builder`, JSON routes over `crate::network::manual_schedule`), whose saves keep the network's channel on its output playlist through `crate::network::channels` (`NetworkChannelSyncService`), and whose broadcasts and schedules go through `crate::jobs::{ControlNetworkBroadcast, GenerateNetworkSchedule}`.
+- `content/`: the playlists' content: Groups and VOD Groups (`groups/`, one module for both kinds, with its "Add to", merge and merged group actions in `actions`, the VOD groups' metadata actions in `vod`, and the edit page in `form`, whose table is the Live Channels' or VOD list scoped to the group (`group_table`), or a merged group's child groups), Categories (`categories/`, with its series actions in `actions`, and the edit page in `form`, which draws as a group's, over the Series list scoped to the category (`series::category_table`) or a merged category's children), Live Channels (`channels/`, with its bulk actions in `actions`, over `playlist::channels`, and the create and edit form in `form`), VOD (`vods/`, sharing the Live Channels' cell, switch and icon saves, and their bulk handlers, which tell a VOD selection from a live one; its own menu, VOD-only bulk actions and row actions are in `actions`, and its form, the Live Channels' form in its VOD mode plus the VOD sections, in `form`), Series (`series/`, the list with its header actions, Add Series in `add` (an Xtream source's provider categories and series, as `options_from` routes, imported by `crate::jobs::SyncXtreamSeries`), its sort cell and switch, its bulk and row actions in `actions`, the edit page, with its failover series, in `form`, and the episodes table below it in `episodes`, with an episode's details dialog and its AIOStreams Rescan), and what the content tables share: the Find & Replace forms (`find_replace`), the Add to Custom Playlist and Add to Bouquet actions (`add_to`), Merge Same ID and Unmerge (or Merge and Unmerge Series) with the merge form, whose repeater items the Processing tab's Auto-Merge shares (`merge`), the TMDB fetch and genre reclassify (`tmdb`), and Import and Export Channels (`import_export`, CSV over `crate::support::csv`; the export is an `Action::link` with a form, which opens its URL with the form's values as a download). The VOD and Series Dynamic Groups (`dynamic_groups/`, one module for both listings, the form in `form`, over the Sources form's rule fields in `playlists/sources/dynamic_groups`, and the group's page in `view`) write rules into a playlist's `dynamic_groups_config` and make their rows through `crate::media::dynamic_groups::{materialize_rule, queue_refresh, remove_rule}`. The Easy Editor (`easy_editor`, the groups pane over the Groups' cell, switch and action routes and the picked group's channels, `channels::group_table` or `vods::group_table`, both `DataTable`s named on one page, drag sorted through `resource::list::reorder`, with a channel dropped on a group moved by `move_channel`). The Series and VOD view pages (`detail`, the hero, cast and a series' episodes). Actor Filmography (`actor_filmography`, over `crate::media::tmdb::people`, whose credits the playlist lacks open Request Content's sheet, `useRequestSheet` in `resources/js/pages/request-content/Index.tsx`, over `media::request_content::request_base`) and Cached Downloads (`cached_downloads`, the cached content files with the stats widget, a kit `Stat` list drawn as the Assets' are) retries through `crate::media::cached_content_dispatch::retry`.
+- `media/`: Sonarr & Radarr (`arr`, whose connection test, discovery and webhook are `crate::media::arr::Arr`'s), AIOStreams Profiles (`aio_profiles`, the match rules `crate::media::aiostreams_quality` reads, with Test profile, a preview over `crate::media::aiostreams_candidates`' `preview_rules`), Request Content (`request_content`, JSON routes over `Arr::search` and `Arr::add`, with TMDB's trending, popular and upcoming rows to browse before a search, over `crate::media::tmdb::client::Client::discover_list` and `Arr::library_tmdb_ids`, whose titles resolve to the servers' lookups), the Download Queue (`download_queue`, over `crate::media::arr_queue`, the webhook events merged with the live queue, whose approvals go through `crate::media::arr::Arr::request_episode` and `crate::jobs::RequestArrEpisode`, and the requests' transitions through `crate::xtream::requests::review`) and Media Servers (`servers/`, with the create and edit form in `form`, its Movies and Series tables (`vods::playlist_table` and `series::playlist_table`, the lists scoped to its playlist; an AIOStreams server's are `aio`, over `vods::aio_table` and `series::aio_table`, with the resolution status and Rescan), an AIOStreams server's Browse Catalog page in `browse` (over `crate::media::aiostreams` and `crate::media::aiostreams_library`), an Emby server's Managed Libraries in `emby` (over `crate::media::emby_managed`, the companion plugin's setup and library requests, and `crate::xtream::library`'s path checks and mapping revisions), its Plex Management and Networks tabs and Plex DVR menu in `plex` (over `crate::media::plex_dvr`), whose connection buttons test the form's own connection through `crate::media::server_sync::{test_form_connection, fetch_form_libraries, fetch_manifest, authenticate_by_name}`; whose sync, reset, flush and duplicate cleanup are `crate::media::server_actions`, and whose connection test and library listing are the sync client's, `crate::media::server_sync::{test_connection, fetch_libraries}`).
+- `proxy/`: Streaming: the Stream Monitor (`monitor`, over `crate::proxy::client`'s listings, the EPG programme store and the network schedule) and Stream Profiles (`stream_profiles/`, with the create and edit form in `form`, whose adaptive rules are a repeater of rules each holding a repeater of conditions, and whose cookies check is `crate::proxy::client::validate_cookies_file`) and Watch History (`watch_history`, the `stream_watch_sessions` that `crate::proxy::history` records, with a session's page) and Watch Tracking (`watch_tracking`, the Trakt, SIMKL and MDBList accounts, whose device sign-in, test, revoke and disconnect are `crate::media::watch_history::Client`'s, and whose Import / Export is `crate::jobs::SyncWatchHistoryIntegration::queue`).
+- `devices/`: Devices, the old panel's Devices cluster: Registered Devices (`registered`, admins only, whose Log out, Revoke and Restore are `crate::tv_devices`, with a device's uploaded logs) and Device Pairing (`pairing`, every user, approving the `device_authorizations` row the TV's `client_api` pairing polls) and Settings Profiles (`profiles`, whose settings are normalized by `crate::xtream::client_config::normalize_settings` and whose saves tell devices through `crate::tv_notifications::notify_profile_changed`) and Home Screens (`home_screens`, sections saved through `crate::xtream::client_config::layout`, category options from `home_screen_categories`, the Xtream categories as the playlist answers them, and devices told through `crate::tv_notifications::notify_playlists`; a fixed repeater of sections, each with a repeater of rows, `addable_when` and `kept_when`).
+- `settings/`: Settings, the old panel's Settings cluster (admins only): one module per page (`alerts`, whose test alerts go out through `crate::jobs::{send_chat, send_email}` as queued alerts do, `api`, `assets`, over `crate::media::logo_cache`, whose placeholders are an image `Field::file` with `image_preview()`, `backups`, `cache`, `copilot`, `general`, `navigation`, the sidebar's order and visibility for everyone (`admin_nav_layout`, shared to every page as `nav_layout` and applied by `arrangedNavigation` in `resources/js/components/navigation.ts`), drawn by its own `settings/Navigation` page, `integrations`, whose connection tests are `crate::sports::espn::Espn::test_connection` and `crate::sports::thesportsdb::TheSportsDb::test_connection` (and TMDB's and MediaFlow's own requests), `proxy`, whose connection, resolver and webhook tests are `crate::proxy::client::{proxy_info, test_resolver, check_webhook}`, `smtp`, whose test email goes through `crate::mail::SmtpTransport::send_with` with the entered values, `sync`, and `tv_app`, over `crate::tv_web_app` (the M3U TV web app's releases and installs, which `/m3u-tv/` serves) and `crate::tv_notifications`), each a form over `crate::support::settings::GeneralSettings`, whose `save` writes the properties a page sent (skipping locked ones), drawn by `settings/Edit` with the cluster's navigation (`settingsPages` in `resources/js/components/navigation.ts`).
+- `tools/`: the old panel's Tools: Assets (`assets`, over `crate::media::assets`, the `AssetInventoryService` port, indexing the disks through `laravel::storage`) and Post Processing (`post_processes/`, the list in `mod.rs` and the create and edit form in `form`, whose `metadata` fields are edited flat and merged back into the column, with the assignments (`processables`) and logs as the edit page's table tabs) and Channel Scrubbers (`channel_scrubbers/`, the list in `mod.rs`, whose runs and cancels are `crate::playlist::channel_scrubber::{queue_run, cancel}`, the create and edit form in `form`, and the scrubber's and a run log's pages in `view`) and Release Logs (`release_logs`, over `crate::support::update_check`'s saved releases, whose notes `resources/js/components/markdown.tsx` draws) and System Health (`system_health`, over `crate::support::system_health`'s report, cached 30 seconds, whose rollback copy delete is `crate::jobs::DeletePostgresRollbackCopies`) and Debug Logs (`log_viewer`, the daily files under `config::editor().log_dir()`: the app's own `laravel.YYYY-MM-DD.log` JSON lines, which `src/app.rs` adds as a daily log channel beside `LOG_CHANNEL`'s, and the PHP app's `laravel-*.log`, parsed as the panel's `LogViewer` did) and the Job Monitor (`queue_monitor`, the `queue_monitor` rows `crate::listeners::queue_monitor` writes from the queue's `JobProcessed` and `JobFailed` events, with the Running tab over Horizon's reserved jobs, and Reset Queue, `crate::support::restart_queue`, which Settings > Sync Options shares, and the snapshot the floating queue button, `resources/js/components/queue-indicator.tsx`, shows, which comes with the app shell's one poll, `/live-status` (`live_status`, with the sidebar's counts, read through `resources/js/components/live-status.tsx`)).
+- `plugins/`: Plugins (admins only, while `PLUGINS_ENABLED` is on): the list in `mod.rs` (Discover plugins and the Enabled switch), the plugin's page in `show` (details, Trust, Block, Check for File Changes, its settings form and manifest actions, mapped from the manifest's fields, and its runs) and a run's page in `runs` (its log and Cancel), all over `crate::plugins::manager`.
+- `player`: the in-app player's routes: the `PlayerItem` a Play action opens (`/player/items/{kind}/{record}`, over `crate::player`, whose kinds are a channel, an episode, a DVR recording, a Watch History session and a viewer's progress entry, each only the user's own), the viewer's progress in it (over `crate::xtream::viewers::save_progress`, the Xtream API's), stopping its proxy stream when it closes, and the `player/Popout` page. A row's `Action::play` (or a page's `playFrom`) fetches the item and opens it in `resources/js/components/player` (a floating window per stream, up to the shared `player_limit`, drawn by `FloatingPlayers` in the app layout, over hls.js and mpegts.js in `engine.ts`; a recorded MKV plays through Mediabunny, `mediabunny/mkv.ts`, and live MPEG-TS whose AC-3 audio the browser rejects restarts through `mediabunny/live-audio.ts`, ports of the M3U TV web build's `mkv_player.mjs` and `live_audio_filter.mjs`; the `@mediabunny/*` audio extensions import `mediabunny` as `mediabunny/coders.ts`, which records the coders they register, through a resolver in `vite.config.ts`).
+- `copilot`: the AI Copilot's chat (see `src/copilot/` above), shared to every page as the `copilot` prop while the user may use it.
+- Top level: the dashboard (`dashboard`: the user's counts, `NeedsAttentionWidget`'s rows for admins, and the versions from `crate::support::update_check`'s `cached_remote_version` and `remote_tv_version`; the footer, `resources/js/components/app-footer.tsx`, reads the shared `version`, `repository` and `support_url`), the build and lang files, and the pages not ported yet.
+
+Start a new page with the generator instead of by hand:
+
+```
+m3ue-worker make:resource Network --domain=networks --columns=name,loop_content,updated_at --form
+```
+
+It reads the model's fields from `src/models`, writes the handler (policy, search, sort, pages, delete actions) into the domain's folder and the React page from `stubs/`, registers the module and routes in the domain's `mod.rs` (making the domain, and adding it to `src/http/handlers/ui/mod.rs`, when it's new), takes the list page over in `src/http/handlers/ui/not_ported.rs`, and marks the sidebar entry ported. Records are scoped to their `user_id` unless you pass `--admin`; `--path` and `--title` override the defaults. `--form` makes the resource a folder (`networks/mod.rs`, the list, and `networks/form.rs`) with create and edit pages (`pages/networks/Edit.tsx`): a `Form` of the model's text, number and toggle fields (or those `--fields` names), saved through a fill struct (`#[laravel::input(fills = Network)]`), with New on the list's header, Edit on its rows and Delete on the edit page. Then fill in the pages (help text, sections, selects for foreign keys, validation), add their strings to every `lang/*.json`, and run `wayfinder:generate` and `npm run build`. Record routes use the `{record}` parameter, which the not-ported routes share. A schema change starts with `m3ue-worker make:migration <name>` (see the migrations note under Project Layout).
+
+## Skills
+
+Load the relevant skill under `.agents/skills/` when working on these areas:
+
+- `writing-laravel-rust-apps`: locating version-matched framework docs, application structure, handlers, and Rust style.
+- `database-and-models`: models, typed queries and relationships.
+- `validation-and-input`: typed request bodies (`Valid<T>`), query structs (`Query<T>`) and custom rules.
+- `auth-and-authorization`: request authentication and permission checks.
+- `queues-and-workflows`: queued jobs, events, listeners and scheduled tasks.
+- `testing-laravel-rust-apps`: feature tests, fakes, and testing jobs directly.
+- `upgrading-laravel-rust`: upgrading `laravel-rust` and applying the bundled `docs/upgrade.md`.
+- `inertia-frontend`: Inertia pages, shared props and the React frontend under `resources/js`.
+
+The skills come from the Laravel for Rust starter app (`laravel/rust`, branch `0.x`) and are kept as published so they can be refreshed from it (copy `.agents/skills/` over whole, keeping `pr-review-standards`, this project's own review rules, which `.claude/commands/pr-review.md` runs). `.claude/skills` links to `.agents/skills`. They follow the branch's head, so one may name an API newer than the installed `laravel-rust` (Cargo.lock): when it doesn't compile, the installed docs (`writing-laravel-rust-apps`' `docs-path.mjs`) are what this version has.

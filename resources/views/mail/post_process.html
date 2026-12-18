@@ -1,0 +1,22 @@
+{#-
+    PostProcessMail (the editor's mail/post_process view): the email's body as a heading, then
+    the chosen variables in a table.
+-#}
+{% extends "editor::mail.layout" %}
+{% import "editor::mail.styles" as css %}
+
+{% block content %}
+{{ css.h1(__("Sync completed")) }}
+{{ css.h2(body) }}
+{%- if variables %}
+{{ css.h3(__("Variables")) }}
+<table class="details" role="presentation" {{ css.s("border-collapse: collapse; margin: 0 0 16px; width: 100%;") }}>
+{%- for key, value in variables %}
+<tr>
+<th {{ css.s("border-bottom: 1px solid #e4e4e7; font-size: 14px; padding: 8px 0; text-align: left; vertical-align: top; color: #18181b; padding-right: 16px; white-space: nowrap;") }}>{{ key }}</th>
+<td {{ css.s("border-bottom: 1px solid #e4e4e7; font-size: 14px; padding: 8px 0; text-align: left; vertical-align: top; color: #52525b; word-break: break-word;") }}>{{ value }}</td>
+</tr>
+{%- endfor %}
+</table>
+{%- endif %}
+{% endblock %}

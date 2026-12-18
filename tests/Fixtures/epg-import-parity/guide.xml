@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE tv SYSTEM "xmltv.dtd">
+<tv generator-info-name="parity fixture">
+  <channel id="news.us">
+    <display-name lang="en">News &amp; Weather</display-name>
+    <display-name lang="es">Noticias</display-name>
+    <display-name>News HD</display-name>
+    <icon src="http://img.test/news.png?w=1&amp;h=2"/>
+  </channel>
+  <channel id="  padded.id	">
+    <display-name>
+      Padded Name
+    </display-name>
+  </channel>
+  <channel id="0"><display-name>0</display-name><display-name lang="fr">Zero Real</display-name><icon/></channel>
+  <channel id="cdata.test"><display-name lang="en"><![CDATA[Movies <HD> & More]]></display-name></channel>
+  <channel id="char.refs"><display-name>Caf&#233; &#x2605; T&#xE9;l&#xe9;</display-name></channel>
+  <channel id=""><display-name>Empty id is skipped</display-name></channel>
+  <channel id="dup.test"><display-name>Dup One</display-name></channel>
+  <channel id="dup.test"><display-name>Dup Two</display-name><icon src="  http://img.test/dup.png  "/></channel>
+  <channel id="dup.test"><display-name>Dup Three</display-name></channel>
+  <channel id="long.name"><display-name>Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name </display-name></channel>
+  <channel id="icons.last"><display-name>Two Icons</display-name><icon src="http://img.test/a.png"/><icon src="http://img.test/b.png"/></channel>
+  <channel id="unicode.test"><display-name lang="ja">日本テレビ</display-name><display-name>NTV</display-name></channel>
+  <programme start="20260101000000 +0000" stop="20260101010000 +0000" channel="news.us"><title>One</title></programme>
+  <programme start="20260101010000 +0000" stop="20260101020000 +0000" channel="news.us"><title>Two</title></programme>
+  <programme start="20260101020000 +0000" stop="20260101030000 +0000" channel="0"/>
+</tv>

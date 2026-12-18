@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# local-up.sh — Build m3u-editor from source and start the full external-services stack.
+# local-up.sh: build m3u-editor from source and start the full external-services stack.
 # Run from the repo root.
 
 set -euo pipefail

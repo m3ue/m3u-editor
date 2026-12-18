@@ -1,0 +1,206 @@
+//! Plugins (`PluginResource`, admins only): the plugins found on disk, discovered again on
+//! demand, each with its page (`show`: details, Trust, Block, Enable, its settings and actions,
+//! and its runs) and a run's page with its logs (`runs`).
+
+mod runs;
+mod show;
+
+use laravel::auth::Authenticated;
+use laravel::prelude::*;
+use laravel_rust_wayfinder::Page;
+
+use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
+use crate::models::{ExtensionPlugin, User};
+use crate::plugins::manager;
+use crate::support::lang;
+
+const PATH: &str = "/plugins";
+
+pub(super) fn routes(route: &mut Router) {
+    route.get(PATH, index);
+    route.post(&format!("{PATH}/discover"), discover);
+    route.put(&format!("{PATH}/{{record}}/enabled"), show::enabled);
+    route.get(&format!("{PATH}/{{record}}"), show::show);
+    route.post(&format!("{PATH}/{{record}}/trust"), show::trust);
+    route.post(&format!("{PATH}/{{record}}/block"), show::block);
+    route.post(&format!("{PATH}/{{record}}/verify"), show::verify);
+    route.post(&format!("{PATH}/{{record}}/install"), show::install);
+    route.post(&format!("{PATH}/{{record}}/check-updates"), show::check_updates);
+    route.put(&format!("{PATH}/{{record}}/settings"), show::save_settings);
+    route.post(&format!("{PATH}/{{record}}/actions/{{action}}"), show::run_action);
+    route.get(&format!("{PATH}/{{record}}/runs/{{run}}"), runs::show);
+    route.post(&format!("{PATH}/{{record}}/runs/{{run}}/cancel"), runs::cancel);
+}
+
+/// `canManagePlugins()`: admins, while plugins are on.
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
+    laravel::abort_if(!user.is_admin || !crate::config::editor().plugins_enabled(), 403)
+}
+
+async fn find(user: &User, id: i64) -> laravel::Result<ExtensionPlugin> {
+    access(user)?;
+    ExtensionPlugin::query()
+        .filter(ExtensionPlugin::id.eq(id))
+        .first()
+        .await?
+        .or_abort(404)
+}
+
+/// A state as the page reads it (`pending_review` as "Pending review").
+fn label(state: &str) -> String {
+    let words = state.replace('_', " ");
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default()
+}
+
+/// A state's badge color.
+fn tone(state: &str) -> Tone {
+    match state {
+        "valid" | "trusted" | "verified" | "installed" | "completed" => Tone::Success,
+        "pending_review" | "unknown" | "pending" | "running" | "uninstalled" | "stale" => Tone::Warning,
+        "cancelled" => Tone::Gray,
+        _ => Tone::Danger,
+    }
+}
+
+/// The badge colors of the states, by their labels.
+const STATE_COLORS: &[(&str, Tone)] = &[
+    ("Valid", Tone::Success),
+    ("Trusted", Tone::Success),
+    ("Verified", Tone::Success),
+    ("Installed", Tone::Success),
+    ("Completed", Tone::Success),
+    ("Pending review", Tone::Warning),
+    ("Unknown", Tone::Warning),
+    ("Pending", Tone::Warning),
+    ("Running", Tone::Warning),
+    ("Uninstalled", Tone::Warning),
+    ("Stale", Tone::Warning),
+    ("Cancelled", Tone::Gray),
+    ("*", Tone::Danger),
+];
+
+/// Only an installed, available, valid, trusted and verified plugin can be switched on.
+fn ready(plugin: &ExtensionPlugin) -> bool {
+    plugin.is_installed()
+        && plugin.available
+        && plugin.validation_status == "valid"
+        && plugin.is_trusted()
+        && plugin.integrity_status == "verified"
+}
+
+#[derive(Page)]
+#[page("plugins/Index")]
+pub struct Index {
+    actions: Vec<Action>,
+    table: Table,
+}
+
+const SEARCHABLE: &[&str] = &["name", "plugin_id", "description"];
+const SORTABLE: &[&str] = &["name", "plugin_id", "enabled", "updated_at"];
+
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<TableQuery>,
+) -> laravel::Result<laravel::inertia::Page> {
+    access(&user)?;
+    manager::recover_stale_runs_by_config().await?;
+    let query = TableQuery {
+        sort: query.sort.clone().or_else(|| Some("name".to_owned())),
+        direction: query.direction.or(Some(resource::Direction::Asc)),
+        ..query
+    };
+    let (plugins, sort, pagination) = resource::paginate(
+        // Plugins built for another plugin API can't run here, so they aren't listed
+        ExtensionPlugin::query().filter(ExtensionPlugin::installation_status.ne("incompatible")),
+        &query,
+        SEARCHABLE,
+        SORTABLE,
+        "id",
+    )
+    .await?;
+    let rows = plugins
+        .into_iter()
+        .map(|plugin| {
+            let mut row = Row::new(plugin.id.to_string())
+                .cell("name", plugin.name.clone())
+                .description("name", plugin.plugin_id.clone())
+                .cell("version", plugin.version.clone())
+                .placeholder("version", "-")
+                .cell("validation_status", label(&plugin.validation_status))
+                .cell("trust_state", label(&plugin.trust_state))
+                .cell("integrity_status", label(&plugin.integrity_status))
+                .cell("installation_status", label(&plugin.installation_status))
+                .cell("enabled", plugin.enabled)
+                .actions(if show::installable(&plugin) {
+                    &["install", "view"]
+                } else {
+                    &["view"]
+                });
+            if !plugin.enabled && !ready(&plugin) {
+                row = row
+                    .disable("enabled")
+                    .tooltip("enabled", lang::get("Trust the plugin before enabling it."));
+            }
+            row
+        })
+        .collect();
+    let table = Table {
+        tabs: Vec::new(),
+        active_tab: None,
+        columns: vec![
+            Column::text("name", "Name").sortable(),
+            Column::text("version", "Version"),
+            Column::badge("validation_status", "Validation").colors(STATE_COLORS),
+            Column::badge("trust_state", "Trust").colors(STATE_COLORS),
+            Column::badge("integrity_status", "Integrity").colors(STATE_COLORS),
+            Column::badge("installation_status", "Installation")
+                .colors(STATE_COLORS)
+                .toggleable(),
+            Column::toggle("enabled", "Enabled", format!("{PATH}/{{key}}/enabled")).sortable(),
+        ],
+        rows,
+        search: query.search().map(str::to_owned),
+        searchable: true,
+        sort,
+        pagination,
+        header_actions: Vec::new(),
+        row_actions: vec![
+            Action::post("install", "Install", format!("{PATH}/{{key}}/install"))
+                .icon(Icon::Download)
+                .icon_only(),
+            Action::visit("view", "View", format!("{PATH}/{{key}}"))
+                .icon(Icon::Eye)
+                .icon_only(),
+        ],
+        bulk_actions: Vec::new(),
+        record_action: None,
+        poll: None,
+        filters: Vec::new(),
+        empty: lang::get("No plugins found"),
+    };
+    Ok(Index {
+        actions: vec![
+            Action::post("discover", "Discover plugins", format!("{PATH}/discover"))
+                .icon(Icon::RefreshCw)
+                .variant(Variant::Default),
+        ],
+        table,
+    }
+    .render())
+}
+
+/// `discover()`: reads the plugin directories again.
+pub async fn discover(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    access(&user)?;
+    let found = manager::discover().await?;
+    toast(
+        "success",
+        &lang::trans("Found :count plugin(s)", &[("count", &found.len())]),
+        None,
+    )?;
+    Ok(Redirect::back())
+}

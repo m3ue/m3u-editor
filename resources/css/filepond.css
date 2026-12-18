@@ -1,0 +1,52 @@
+/* FilePond in the app's colors (as Filament themes its FileUpload) */
+.filepond--root {
+    margin-bottom: 0;
+    font-family: inherit;
+    font-size: var(--text-sm);
+}
+
+.filepond--panel-root {
+    background-color: transparent;
+    border: 1px dashed var(--input);
+    border-radius: var(--radius-lg);
+}
+
+.filepond--root:hover .filepond--panel-root {
+    background-color: color-mix(in oklab, var(--muted) 50%, transparent);
+}
+
+.filepond--drop-label {
+    color: var(--muted-foreground);
+}
+
+.filepond--label-action {
+    color: var(--foreground);
+    text-decoration-color: var(--muted-foreground);
+}
+
+.filepond--item-panel {
+    background-color: var(--accent);
+}
+
+.filepond--file {
+    color: var(--foreground);
+}
+
+.filepond--file-action-button {
+    background-color: color-mix(in oklab, var(--foreground) 50%, transparent);
+    color: var(--background);
+}
+
+.filepond--drip-blob {
+    background-color: var(--muted-foreground);
+}
+
+[data-filepond-item-state*='invalid'] .filepond--item-panel,
+[data-filepond-item-state*='error'] .filepond--item-panel {
+    background-color: var(--destructive);
+}
+
+[data-filepond-item-state*='invalid'] .filepond--file,
+[data-filepond-item-state*='error'] .filepond--file {
+    color: white;
+}

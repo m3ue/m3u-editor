@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE tv SYSTEM "xmltv.dtd">
+<tv generator-info-name="cache parity fixture">
+  <channel id="news.us">
+    <display-name lang="en">News &amp; Weather</display-name>
+    <display-name lang="es">Noticias</display-name>
+    <icon src="http://img.test/news.png"/>
+  </channel>
+  <channel id="0"><display-name lang="0">0</display-name><display-name lang=" fr ">Zero Real</display-name></channel>
+  <channel id="101"><display-name>One Oh One</display-name><icon/></channel>
+  <channel id="007"><display-name><![CDATA[Bond <HD>]]></display-name><icon src="  http://img.test/007.png  "/><icon src="http://img.test/007b.png"/></channel>
+  <channel id=""><display-name>Empty id</display-name></channel>
+  <channel id="news.us"><display-name>News Again</display-name></channel>
+  <channel id="102"/>
+  <channel id="  spaced  "><display-name>  Spaced  </display-name></channel>
+
+  <programme start="20260101120000 +0000" stop="20260101130000 +0000" channel="news.us">
+    <title lang="en">Morning / Evening News</title>
+    <sub-title>Part 1</sub-title>
+    <desc>Headlines &amp; weather.&#x2028;Line two é</desc>
+    <category>0</category>
+    <category>News</category>
+    <category>Weather</category>
+    <episode-num system="xmltv_ns"> 1 . 4/10 . 0/1 </episode-num>
+    <episode-num system="onscreen">S02E05</episode-num>
+    <episode-num system="xmltv_ns">bad.value</episode-num>
+    <episode-num>  </episode-num>
+    <rating system="MPAA"><icon src="http://img.test/pg.png"/><value>PG</value></rating>
+    <icon src="http://img.test/first.png"/>
+    <icon src="http://img.test/second.png" width="640" height="360px"/>
+    <icon src="0" type="poster"/>
+    <image type="Poster" orient="p" size="3">  http://img.test/poster.jpg  </image>
+    <image type="banner">http://img.test/banner.jpg</image>
+    <credits><actor>Someone<image type="person">http://img.test/actor.jpg</image></actor></credits>
+    <url system="IMDB">https://www.imdb.com/title/tt0000001/</url>
+    <url system="bad">not a url</url>
+    <url>http://例子.测试/</url>
+    <date> 2019-05-01 </date>
+    <date>1980</date>
+    <new/>
+    <previously-shown start="20200101000000" channel="x"/>
+    <premiere>Season premiere</premiere>
+  </programme>
+  <programme start="20260101120000 +0000" stop="20260101130000 +0000" channel="news.us">
+    <title lang="en">Morning / Evening News</title>
+    <sub-title>Part 1</sub-title>
+    <desc>Headlines &amp; weather.&#x2028;Line two é</desc>
+    <category>0</category>
+    <category>News</category>
+    <category>Weather</category>
+    <episode-num system="xmltv_ns"> 1 . 4/10 . 0/1 </episode-num>
+    <episode-num system="onscreen">S02E05</episode-num>
+    <episode-num system="xmltv_ns">bad.value</episode-num>
+    <episode-num>  </episode-num>
+    <rating system="MPAA"><icon src="http://img.test/pg.png"/><value>PG</value></rating>
+    <icon src="http://img.test/first.png"/>
+    <icon src="http://img.test/second.png" width="640" height="360px"/>
+    <icon src="0" type="poster"/>
+    <image type="Poster" orient="p" size="3">  http://img.test/poster.jpg  </image>
+    <image type="banner">http://img.test/banner.jpg</image>
+    <credits><actor>Someone<image type="person">http://img.test/actor.jpg</image></actor></credits>
+    <url system="IMDB">https://www.imdb.com/title/tt0000001/</url>
+    <url system="bad">not a url</url>
+    <url>http://例子.测试/</url>
+    <date> 2019-05-01 </date>
+    <date>1980</date>
+    <new/>
+    <previously-shown start="20200101000000" channel="x"/>
+    <premiere>Season premiere</premiere>
+  </programme>
+  <programme start="20260102030000 +0000" stop="0" channel="news.us">
+    <title>First Title</title><title>Last Title Wins</title>
+    <rating system="x"/>
+    <desc>Skipped by the empty rating</desc>
+    <star-rating><value>3/5</value></star-rating>
+    <new/>
+  </programme>
+  <programme start="202601011300 +0530" stop="20260101140000 +0530" channel="0"><title>Zero Channel Show</title><icon src="http://img.test/z.png" type="Backdrop" orient="l" size="2x"/></programme>
+  <programme start="20260231100000 +0000" stop="20260231110000" channel="101"><title>Rolled Over</title></programme>
+  <programme start="20260101" channel="101"><title>Date Only Start</title></programme>
+  <programme start="2026010112" stop="202601011" channel="007"><title>Odd Stop Digits</title></programme>
+  <programme start="20260101120000 +0000" channel="news.us"><title>0</title></programme>
+  <programme start="20251225000000 +0000" channel="news.us"><desc>No title</desc></programme>
+  <programme start="20261301000000 +0000" channel="news.us"><title>Bad Month</title></programme>
+  <programme start="202601011" channel="news.us"><title>Odd Start Digits</title></programme>
+  <programme start="20260101120000 +0000" channel=""><title>No Channel</title></programme>
+  <programme start="" channel="news.us"><title>No Start</title></programme>
+  <programme start="20260103000000 -0700" stop="20260103010000 -0700" channel="spaced"><title><![CDATA[CDATA <Title>]]></title><sub-title>0</sub-title><episode-num system="xmltv_ns">..</episode-num><episode-num system="xmltv_ns">.5.</episode-num></programme>
+  <programme start="20260104000000 +0000" channel="102"/>
+</tv>

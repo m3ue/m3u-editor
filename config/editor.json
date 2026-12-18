@@ -1,0 +1,9 @@
+{
+    "version": "1.0.0",
+    "dev_version": "1.0.0-beta.1",
+    "experimental_version": "1.0.0-alpha.4",
+    "repo": "m3ue/m3u-editor",
+    "tv_repo": "m3ue/m3u-tv",
+    "tv_releases_url": "https://m3ue.sparkison.dev/tv",
+    "support_url": "https://ko-fi.com/sparkison"
+}

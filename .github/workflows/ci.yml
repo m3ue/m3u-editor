@@ -31,99 +31,54 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv
-          coverage: none
-
-      - name: Get Composer cache directory
-        id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@v5
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
-          restore-keys: ${{ runner.os }}-composer-
-
-      - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install safe-chain (npm supply-chain protection)
+      # Installs from before the Rust app check for updates with config/dev.php
+      - name: Legacy version file matches
         run: |
-          npm install -g @aikidosec/safe-chain
-          safe-chain setup --ci
+          for key in version dev_version experimental_version; do
+            json=$(jq -r ".${key}" config/editor.json)
+            php=$(grep -oP "'${key}'\s*=>\s*'\K[^']+" config/dev.php)
+            if [ "$json" != "$php" ]; then
+              echo "::error::config/dev.php ${key} '${php}' does not match config/editor.json '${json}'"
+              exit 1
+            fi
+          done
 
-      - name: Install npm dependencies (protected by safe-chain)
-        run: npm ci
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100'
+          components: clippy, rustfmt
 
-      - name: Check code style with Pint
-        run: vendor/bin/pint --test
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
 
-      # Larastan boots the app, which needs a Reverb secret and an app key.
-      - name: Prepare .env for Larastan
-        run: |
-          cp .env.example .env
-          echo "REVERB_APP_SECRET=123" >> .env
-          php artisan key:generate
+      - name: Check formatting
+        run: cargo fmt --check
 
-      - name: Static analysis with Larastan
-        run: vendor/bin/phpstan analyse --no-progress --memory-limit=2G --error-format=github
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
 
   security:
     name: Security Scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite
-          coverage: none
-
-      - name: Get Composer cache directory
-        id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@v5
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
-          restore-keys: ${{ runner.os }}-composer-
-
-      - name: Install Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-
-      - name: Composer CVE audit
-        run: composer audit --format=summary
-
-      - name: Dependency trust audit (Laravel Vet)
-        run: vendor/bin/vet
-
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
+          cache-dependency-path: package-lock.json
 
       - name: Install safe-chain (npm supply-chain protection)
         run: |
@@ -134,37 +89,66 @@ jobs:
         run: npm ci
 
       - name: npm CVE audit
-        run: npm audit --audit-level=high --omit=dev
+        run: npm audit --audit-level=high
 
-      - name: Prepare .env for checkpoint
-        run: |
-          cp .env.example .env
-          echo "REVERB_APP_SECRET=123" >> .env
-          php artisan key:generate
+      # rustsec/audit-check is end-of-life (and on Node 20); RustSec's replacement installs
+      # cargo-audit for a plain run
+      - name: Install cargo-audit
+        uses: rustsec/actions/cargo-audit-install@main
 
-      - name: Checkpoint security scan
-        run: php artisan checkpoint:scan
+      - name: Cargo CVE audit
+        run: cargo audit
+
+  ui:
+    name: UI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Type check
+        run: npm run types:check
+
+      - name: Build
+        run: npm run build
 
   test:
     name: Tests
     runs-on: ubuntu-latest
-    needs: [lint, security]
+    needs: [lint]
+    # The official images from Amazon ECR Public's mirror: Docker Hub rate-limits the anonymous
+    # pulls GitHub's shared runners make, which failed the job before a test ran
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
-          POSTGRES_USER: testing
-          POSTGRES_PASSWORD: testing
-          POSTGRES_DB: m3ue_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: root
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+          --shm-size 256mb
         ports:
-          - 5432:5432
+          - 5433:5432
       redis:
-        image: redis:alpine
+        image: public.ecr.aws/docker/library/redis:alpine
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
@@ -173,100 +157,78 @@ jobs:
         ports:
           - 6379:6379
 
+    env:
+      # The test binary (tests/suite) has the whole app linked in. Without debug info it's a
+      # fraction of the size (a panic still names its file and line).
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
+      # The build outgrew the runner's free disk, and a full disk takes the runner down
+      # with no log ("lost communication with the server"). Drop toolchains this job never uses.
+      - name: Free disk space
+        working-directory: /
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force > /dev/null
+          df -h /
+
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
         with:
-          php-version: '8.4'
-          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, pdo_pgsql, bcmath, soap, intl, gd, exif, iconv, redis
-          coverage: none
+          toolchain: '1.100'
 
-      - name: Get Composer cache directory
-        id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
 
-      - name: Cache Composer dependencies
-        uses: actions/cache@v5
-        with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
-          restore-keys: ${{ runner.os }}-composer-
-
-      - name: Install Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Build frontend assets
-        run: npm run build
-
-      - name: Prepare Laravel Application
-        env:
-          DB_CONNECTION: pg_test
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          TEST_DB_DATABASE: m3ue_test
-          TEST_DB_USERNAME: testing
-          TEST_DB_PASSWORD: testing
+      # Rebuilding a test database drops every table at once, more locks than Postgres's default
+      # allows once the app has migrations. A service container takes no server flags, so set it
+      # and restart the server.
+      - name: Raise Postgres lock limit
         run: |
-          cp .env.example .env || echo "APP_KEY=" > .env
-          echo "REVERB_APP_SECRET=123" >> .env
-          php artisan key:generate
-          touch database/jobs.sqlite
-          php artisan migrate --force
+          PGPASSWORD=root psql -h 127.0.0.1 -p 5433 -U postgres -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          docker restart ${{ job.services.postgres.id }}
+          until PGPASSWORD=root pg_isready -h 127.0.0.1 -p 5433 -U postgres; do sleep 1; done
 
-      - name: Validate bundled plugins
-        env:
-          DB_CONNECTION: pg_test
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          TEST_DB_DATABASE: m3ue_test
-          TEST_DB_USERNAME: testing
-          TEST_DB_PASSWORD: testing
+      # The tests read their database and Redis from .env.testing, which isn't committed
+      - name: Point the tests at the services
         run: |
-          php artisan plugins:discover
-          php artisan plugins:validate
+          cat > .env.testing <<'ENV'
+          DB_HOST=127.0.0.1
+          DB_PORT=5433
+          DB_USERNAME=postgres
+          DB_PASSWORD=root
+          REDIS_SERVER_PORT=6379
+          ENV
 
-      - name: Run Pest tests
-        env:
-          DB_CONNECTION: pg_test
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          TEST_DB_DATABASE: m3ue_test
-          TEST_DB_USERNAME: testing
-          TEST_DB_PASSWORD: testing
-          REDIS_HOST: 127.0.0.1
-          REDIS_SERVER_PORT: 6379
-        run: php artisan test --parallel --processes=4 --recreate-databases
+      - name: Tests
+        run: cargo test --locked --no-fail-fast
+
+      - name: Disk space after the tests
+        if: always()
+        run: df -h / && du -sh target
 
   build-check:
     name: Docker Build Validation
     runs-on: ubuntu-latest
-    needs: [test, security]
+    # Runs beside the other jobs rather than after them: it uses nothing they make, and as the
+    # longest job it would otherwise add its whole build to every PR's wait
     if: github.event_name == 'pull_request'
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Docker image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64

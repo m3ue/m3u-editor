@@ -90,6 +90,8 @@ Here’s how you can join the party:
 - Be respectful, helpful, and open-minded.
 - Respect the **CC BY-NC-SA license**.
 
+To run the editor locally, see [Local Development](docs/local-development.md).
+
 1. Fork the repository
 2. Create a feature branch
 3. Add tests for new functionality

@@ -1,0 +1,146 @@
+// The API a plugin's script gets: `ctx` (passed to runAction and runHook), `console`, and the
+// result shapes. Everything reaches M3U Editor through the one host function, `__host`.
+(() => {
+    const host = globalThis.__host;
+    delete globalThis.__host;
+
+    const call = (op, args) => {
+        const answer = JSON.parse(host(op, JSON.stringify(args ?? {})));
+        if (answer.error !== undefined) {
+            throw new Error(answer.error);
+        }
+        return answer.ok;
+    };
+
+    class PluginCancelled extends Error {
+        constructor() {
+            super('The run was cancelled.');
+            this.name = 'PluginCancelled';
+        }
+    }
+
+    const text = (value) => (typeof value === 'string' ? value : JSON.stringify(value));
+    const logger = (level) => (message, context) => call('log', { level, message: text(message), context: context ?? null });
+
+    const response = (answer) => ({
+        ...answer,
+        json() {
+            return JSON.parse(answer.body);
+        },
+    });
+    const request = (options) => response(call('http', options));
+
+    globalThis.console = {
+        log: (...parts) => logger('info')(parts.map(text).join(' ')),
+        info: (...parts) => logger('info')(parts.map(text).join(' ')),
+        warn: (...parts) => logger('warning')(parts.map(text).join(' ')),
+        error: (...parts) => logger('error')(parts.map(text).join(' ')),
+        debug: (...parts) => logger('debug')(parts.map(text).join(' ')),
+    };
+
+    globalThis.__makeContext = (info) =>
+        Object.freeze({
+            plugin: Object.freeze(info.plugin),
+            settings: Object.freeze(info.settings ?? {}),
+            dryRun: info.dryRun === true,
+            trigger: info.trigger,
+            hook: info.hook ?? null,
+            user: info.user ? Object.freeze(info.user) : null,
+
+            log: logger('info'),
+            info: logger('info'),
+            warning: logger('warning'),
+            error: logger('error'),
+            debug: logger('debug'),
+
+            /** Reports progress (0 to 100) and a message; stops the run if it was cancelled. */
+            heartbeat(progress, message) {
+                const options = typeof progress === 'object' && progress !== null ? progress : { progress, message };
+                if (call('heartbeat', options).cancelled) {
+                    throw new PluginCancelled();
+                }
+            },
+            isCancelled: () => call('cancelled', {}),
+
+            success: (summary, data) => ({ success: true, summary: String(summary ?? ''), data: data ?? {} }),
+            failure: (summary, data) => ({ success: false, summary: String(summary ?? ''), data: data ?? {} }),
+
+            http: Object.freeze({
+                request,
+                get: (url, options = {}) => request({ ...options, method: 'GET', url }),
+                delete: (url, options = {}) => request({ ...options, method: 'DELETE', url }),
+                post: (url, body, options = {}) =>
+                    request({ ...options, method: 'POST', url, ...(typeof body === 'string' ? { body } : { json: body ?? null }) }),
+                put: (url, body, options = {}) =>
+                    request({ ...options, method: 'PUT', url, ...(typeof body === 'string' ? { body } : { json: body ?? null }) }),
+                patch: (url, body, options = {}) =>
+                    request({ ...options, method: 'PATCH', url, ...(typeof body === 'string' ? { body } : { json: body ?? null }) }),
+            }),
+
+            /** The plugin's own files, under storage's plugin-data/<plugin id> folder. */
+            files: Object.freeze({
+                read: (name) => call('files.read', { name }),
+                write: (name, contents) => call('files.write', { name, contents: text(contents) }),
+                delete: (name) => call('files.delete', { name }),
+                readJson(name) {
+                    const contents = call('files.read', { name });
+                    if (contents === null) {
+                        return null;
+                    }
+                    try {
+                        return JSON.parse(contents);
+                    } catch {
+                        return null;
+                    }
+                },
+            }),
+
+            playlists: Object.freeze({
+                list: () => call('playlists.list', {}),
+            }),
+
+            channels: Object.freeze({
+                list: (filter = {}) => call('channels.list', filter),
+                update: (id, fields) => call('channels.update', { id, fields }),
+                updateMany: (rows) => call('channels.updateMany', { rows }),
+                /** The channels this plugin made (marked with its id in their info). */
+                listOwned: () => call('channels.listOwned', {}),
+                create: (fields) => call('channels.create', fields),
+                updateOwned: (id, fields) => call('channels.updateOwned', { id, fields }),
+                deleteOwned: (ids) => call('channels.deleteOwned', { ids }),
+            }),
+
+            /** The plugin's own EPG (one per user), its channels and its XMLTV file. */
+            epg: Object.freeze({
+                ensure: (name) => call('epg.ensure', { name }),
+                upsertChannel: (channel) => call('epg.upsertChannel', channel),
+                deleteChannel: (id) => call('epg.deleteChannel', { id }),
+                writeXmltv: (xml, counts = {}) => call('epg.writeXmltv', { xml: text(xml), ...counts }),
+                delete: () => call('epg.delete', {}),
+            }),
+
+            /** yt-dlp's metadata for a YouTube URL, or null when it couldn't say. */
+            youtube: Object.freeze({
+                metadata: (url, options = {}) => call('youtube.metadata', { ...options, url }),
+            }),
+        });
+
+    // A plugin returns ctx.success()/ctx.failure(), an object of that shape, a string (a
+    // success's summary) or nothing.
+    globalThis.__normalizeResult = (value) => {
+        if (value === undefined || value === null) {
+            return JSON.stringify({ success: true, summary: 'Done.', data: {} });
+        }
+        if (typeof value === 'string') {
+            return JSON.stringify({ success: true, summary: value, data: {} });
+        }
+        return JSON.stringify({
+            success: value.success !== false,
+            summary: String(value.summary ?? value.message ?? ''),
+            data: value.data ?? {},
+            status: value.status,
+        });
+    };
+
+    globalThis.__isCancelled = (error) => error instanceof PluginCancelled;
+})();

@@ -1,0 +1,20 @@
+{
+    "timezone": "America/Denver",
+    "channels_json_sha256": "7eb18e181e4c62b20f6581a8cbce75c414411118f8cebba2bd3a8e07ccd943cc",
+    "channels_json_bytes": 1067710,
+    "programmes": [
+        [
+            "ch1",
+            "2025-12-31",
+            1767225600,
+            null,
+            "{\"title\":\"Only Show\"}"
+        ]
+    ],
+    "total_channels": 10510,
+    "total_programmes": 1,
+    "date_range": {
+        "min_date": "2025-12-31",
+        "max_date": "2025-12-31"
+    }
+}

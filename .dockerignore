@@ -9,19 +9,15 @@ Dockerfile*
 .github
 
 # Build artifacts & dependencies (will be built inside container)
-vendor
 node_modules
 .npm
-.composer
 
 # Storage directories with user data
 storage/app/private/*
 storage/app/public/*
-storage/framework/cache/*
-storage/framework/sessions/*
-storage/framework/testing/*
-storage/framework/views/*
 storage/logs/*
+# The PHP app's caches, left in checkouts from before the Rust app
+storage/framework
 
 # Data directories
 data/
@@ -31,12 +27,9 @@ database/*.sqlite*
 
 # Testing
 tests/
-stubs/blueprint/
-.phpunit*
-phpunit.xml
-Pest.php
+parity/
 
-# Scripts (keep artisan, exclude build scripts)
+# Scripts (exclude build scripts)
 *.sh
 rebuild.sh
 refresh.sh
@@ -75,6 +68,10 @@ Thumbs.db
 # Logs
 *.log
 
-# Build outputs (already built by multi-stage)
-public/build/*
+# The app's build output (built inside the image)
+target
+
+# The Rust app UI's local dependencies and build (built in the ui_builder stage)
+node_modules
+public/build
 public/hot

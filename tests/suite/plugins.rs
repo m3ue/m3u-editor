@@ -1,0 +1,735 @@
+//! Plugins: a plugin found on disk, trusted, enabled and configured from its page, its action
+//! queued and run in the JavaScript runtime (writing channels, a dry run writing nothing, its own
+//! files), a permission it didn't ask for refused, a file change taking its trust away, and a hook
+//! queuing a run.
+
+use std::path::Path;
+
+use app::jobs::ExecutePluginInvocation;
+use app::models::{ExtensionPlugin, User};
+use app::plugins::manager;
+use laravel::db::{self, Values, col};
+use laravel::http::client;
+use laravel::queue;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+async fn insert(table: &str, values: Values) -> laravel::Result<i64> {
+    db::table(table).insert_get_id(values, "id").await
+}
+
+async fn user(email: &str, admin: bool) -> laravel::Result<User> {
+    let id = insert(
+        "users",
+        Values::new()
+            .set("name", email)
+            .set("email", email)
+            .set("password", "unused")
+            .set("is_admin", admin)
+            .set("created_at", laravel::now())
+            .set("updated_at", laravel::now()),
+    )
+    .await?;
+    User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
+}
+
+async fn channel(user: &User, playlist: i64, title: &str, station: Option<&str>, vod: bool) -> laravel::Result<i64> {
+    insert(
+        "channels",
+        Values::new()
+            .set("title", title)
+            .set("name", title)
+            .set("url", format!("http://provider.test/{title}"))
+            .set("user_id", user.id)
+            .set("playlist_id", playlist)
+            .set("enabled", true)
+            .set("is_vod", vod)
+            .set("station_id", station),
+    )
+    .await
+}
+
+async fn station(id: i64) -> laravel::Result<Option<String>> {
+    db::table("channels")
+        .filter(col("id").eq(id))
+        .value::<Option<String>>("station_id")
+        .await
+        .map(Option::flatten)
+}
+
+/// A small station mapper: the guide's call signs matched to channel titles.
+const SCRIPT: &str = r#"
+export function runAction(action, payload, ctx) {
+    if (action === 'files') {
+        ctx.files.write('cache/matches.json', { hits: 3 });
+        const back = ctx.files.readJson('cache/matches.json');
+        let escaped = 'refused';
+        try {
+            ctx.files.write('../escape.json', 'x');
+            escaped = 'written';
+        } catch (error) {
+            escaped = String(error.message);
+        }
+        const missing = ctx.files.read('missing.json');
+        const deleted = ctx.files.delete('cache/matches.json');
+        return ctx.success(`${back.hits} ${missing === null} ${deleted} ${ctx.files.read('cache/matches.json') === null}`, { escaped });
+    }
+    if (action === 'write_anyway') {
+        ctx.channels.updateMany([{ id: Number(payload.channel_id), station_id: 'x' }]);
+        return ctx.success('wrote');
+    }
+    const response = ctx.http.get(`http://${ctx.settings.dvr_host}:${ctx.settings.dvr_port}/dvr/guide/stations`);
+    if (!response.ok) {
+        return ctx.failure(`HTTP ${response.status}`);
+    }
+    const lookup = new Map();
+    for (const stations of Object.values(response.json())) {
+        for (const [key, station] of Object.entries(stations)) {
+            lookup.set(String(station.callSign).toLowerCase(), String(station.stationId ?? key));
+        }
+    }
+    const channels = ctx.channels.list({ playlist_id: Number(payload.playlist_id), enabled: true, is_vod: false, missing: 'station_id' });
+    const changes = [];
+    for (const channel of channels) {
+        const id = lookup.get(channel.title.replace(/\s+HD$/i, '').toLowerCase());
+        if (id) {
+            changes.push({ id: channel.id, station_id: id });
+        }
+    }
+    ctx.heartbeat({ progress: 50, message: 'Matched' });
+    if (!ctx.dryRun) {
+        ctx.channels.updateMany(changes);
+    }
+    console.log(`matched ${changes.length}`);
+    return ctx.success(`${changes.length} of ${channels.length} channel(s) matched`, { matched: changes.length });
+}
+
+export function runHook(hook, payload, ctx) {
+    return ctx.success(`hook ${hook} for #${payload.playlist_id}`);
+}
+"#;
+
+fn manifest(id: &str, permissions: &[&str]) -> Value {
+    json!({
+        "id": id,
+        "name": "Station Mapper",
+        "version": "1.0.0",
+        "api_version": "2.0.0",
+        "description": "Maps station IDs.",
+        "entrypoint": "plugin.js",
+        "capabilities": ["channel_processor"],
+        "hooks": ["playlist.synced"],
+        "permissions": permissions,
+        "settings": [
+            {"id": "dvr_host", "label": "DVR Host", "type": "text", "required": true},
+            {"id": "dvr_port", "label": "DVR Port", "type": "number", "default": 8089},
+            {
+                "id": "default_playlist_id",
+                "label": "Default Playlist(s)",
+                "type": "model_select",
+                "model": "App\\Models\\Playlist",
+                "label_attribute": "name",
+                "multiple": true,
+            },
+        ],
+        "actions": [
+            {
+                "id": "sync",
+                "label": "Sync Station IDs",
+                "fields": [{
+                    "id": "playlist_id",
+                    "label": "Playlist",
+                    "type": "model_select",
+                    "model": "App\\Models\\Playlist",
+                    "required": true,
+                }],
+            },
+            {"id": "preview", "label": "Preview", "dry_run": true, "fields": [
+                {"id": "playlist_id", "label": "Playlist", "type": "model_select", "model": "App\\Models\\Playlist", "required": true},
+            ]},
+            {"id": "files", "label": "Files", "fields": []},
+            {"id": "write_anyway", "label": "Write anyway", "fields": [
+                {"id": "channel_id", "label": "Channel", "type": "number"},
+            ]},
+        ],
+    })
+}
+
+fn write_plugin(dir: &Path, manifest: &Value) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(manifest).unwrap()).unwrap();
+    std::fs::write(dir.join("plugin.js"), SCRIPT).unwrap();
+}
+
+async fn run(id: i64) -> laravel::Result<(String, Option<String>, i16)> {
+    db::table("extension_plugin_runs")
+        .filter(col("id").eq(id))
+        .select(["status", "summary", "progress"])
+        .first::<(String, Option<String>, i16)>()
+        .await?
+        .or_abort(404)
+}
+
+async fn latest_run() -> laravel::Result<i64> {
+    db::table("extension_plugin_runs")
+        .order_by(col("id").desc())
+        .value::<i64>("id")
+        .await?
+        .or_abort(404)
+}
+
+#[laravel::test]
+async fn a_plugin_is_trusted_configured_and_run(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let _http = client::fake()
+        .with(
+            "http://dvr.test:8089/dvr/guide/stations",
+            json!({"USA-OTA": {
+                "10179": {"callSign": "ESPN", "stationId": "10179"},
+                "10142": {"callSign": "CNN", "stationId": "10142"},
+            }}),
+        )
+        .with("*", client::response().status(404));
+    let admin = user("admin@example.com", true).await?;
+    let bob = user("bob@example.com", false).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let others = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Bob's")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", bob.id),
+    )
+    .await?;
+    let espn = channel(&admin, playlist, "ESPN HD", None, false).await?;
+    let cnn = channel(&admin, playlist, "CNN", Some("kept"), false).await?;
+    let movie = channel(&admin, playlist, "ESPN", None, true).await?;
+
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("station-mapper");
+    write_plugin(
+        &dir,
+        &manifest(
+            "station-mapper",
+            &[
+                "db_read",
+                "db_write",
+                "network_egress",
+                "hook_subscriptions",
+                "queue_jobs",
+            ],
+        ),
+    );
+    let plugin = manager::register(&dir, "local_dev").await?;
+    assert_eq!(plugin.validation_status, "valid", "{:?}", plugin.validation_errors);
+    assert_eq!(plugin.trust_state, "pending_review");
+    assert_eq!(plugin.installation_status, "uninstalled");
+
+    // Admins only
+    app.get("/plugins").acting_as(&bob).await.assert_forbidden();
+    app.get("/plugins")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("plugins/Index")
+        .equals("table.rows.0.cells.name", "Station Mapper")
+        .equals("table.rows.0.cells.trust_state", "Pending review")
+        .equals("table.rows.0.disabled.0", "enabled");
+
+    // Not until it's trusted
+    let base = format!("/plugins/{}", plugin.id);
+    app.put(format!("{base}/enabled"))
+        .acting_as(&admin)
+        .json(json!({"enabled": true}))
+        .await
+        .assert_redirect();
+    assert!(!manager::reload(plugin.id).await?.enabled);
+
+    app.post(format!("{base}/trust"))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    app.put(format!("{base}/enabled"))
+        .acting_as(&admin)
+        .json(json!({"enabled": true}))
+        .await
+        .assert_redirect();
+    let plugin = manager::reload(plugin.id).await?;
+    assert!(plugin.can_run());
+
+    // The settings: another user's playlist isn't offered or accepted
+    app.get(&base)
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("plugins/Show")
+        .equals("settings.values.dvr_port", 8089)
+        .equals("actions.0.name", "sync");
+    app.put(format!("{base}/settings"))
+        .acting_as(&admin)
+        .json(json!({"dvr_host": "dvr.test", "dvr_port": 8089, "default_playlist_id": [others.to_string()]}))
+        .await
+        .assert_invalid(&["default_playlist_id"]);
+    app.put(format!("{base}/settings"))
+        .acting_as(&admin)
+        .json(json!({"dvr_host": "", "dvr_port": 8089}))
+        .await
+        .assert_invalid(&["dvr_host"]);
+    app.put(format!("{base}/settings"))
+        .acting_as(&admin)
+        .json(json!({"dvr_host": "dvr.test", "dvr_port": "8089", "default_playlist_id": [playlist.to_string()]}))
+        .await
+        .assert_redirect();
+    let settings = manager::settings_for(&manager::reload(plugin.id).await?);
+    assert_eq!(settings["dvr_port"], json!(8089));
+    assert_eq!(settings["default_playlist_id"], json!([playlist]));
+
+    // A dry run writes nothing
+    app.post(format!("{base}/actions/preview"))
+        .acting_as(&admin)
+        .json(json!({"playlist_id": playlist.to_string()}))
+        .await
+        .assert_redirect();
+    let preview = latest_run().await?;
+    queue.assert_pushed_where::<ExecutePluginInvocation>(|job| job.run_id == preview);
+    manager::execute(preview).await?;
+    let (status, summary, _) = run(preview).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("1 of 1 channel(s) matched"));
+    assert_eq!(station(espn).await?, None);
+
+    // The action itself: only the live channel missing its station ID changes
+    app.post(format!("{base}/actions/sync"))
+        .acting_as(&admin)
+        .json(json!({"playlist_id": others.to_string()}))
+        .await
+        .assert_invalid(&["playlist_id"]);
+    app.post(format!("{base}/actions/sync"))
+        .acting_as(&admin)
+        .json(json!({"playlist_id": playlist.to_string()}))
+        .await
+        .assert_redirect();
+    let sync = latest_run().await?;
+    manager::execute(sync).await?;
+    let (status, summary, progress) = run(sync).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(progress, 100);
+    assert_eq!(station(espn).await?.as_deref(), Some("10179"));
+    assert_eq!(station(cnn).await?.as_deref(), Some("kept"));
+    assert_eq!(station(movie).await?, None);
+    let logs: Vec<String> = db::table("extension_plugin_run_logs")
+        .filter(col("extension_plugin_run_id").eq(sync))
+        .pluck("message")
+        .await?;
+    assert!(logs.contains(&"matched 1".to_owned()), "{logs:?}");
+
+    app.get(format!("{base}/runs/{sync}"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("plugins/Run")
+        .equals("active", false);
+
+    // A channel of another user's can't be written
+    let bobs = channel(&bob, others, "Theirs", None, false).await?;
+    app.post(format!("{base}/actions/write_anyway"))
+        .acting_as(&admin)
+        .json(json!({"channel_id": bobs}))
+        .await
+        .assert_redirect();
+    let denied = latest_run().await?;
+    manager::execute(denied).await?;
+    let (status, summary, _) = run(denied).await?;
+    assert_eq!(status, "failed");
+    assert!(summary.unwrap_or_default().contains("aren't in this user's playlists"));
+    assert_eq!(station(bobs).await?, None);
+
+    // A hook queues a run of each enabled plugin that subscribes to it
+    manager::dispatch_hook(
+        "playlist.synced",
+        admin.id,
+        json!({"playlist_id": playlist}),
+        &json!({}),
+    )
+    .await?;
+    let hooked = latest_run().await?;
+    let (hook, dry_run): (Option<String>, bool) = db::table("extension_plugin_runs")
+        .filter(col("id").eq(hooked))
+        .select(["hook", "dry_run"])
+        .first::<(Option<String>, bool)>()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(hook.as_deref(), Some("playlist.synced"));
+    assert!(dry_run);
+    manager::execute(hooked).await?;
+    assert_eq!(
+        run(hooked).await?.1.as_deref(),
+        Some(format!("hook playlist.synced for #{playlist}").as_str())
+    );
+
+    // A changed file takes the trust away until it's trusted again
+    std::fs::write(dir.join("plugin.js"), format!("{SCRIPT}\n// changed")).unwrap();
+    app.post(format!("{base}/verify"))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let plugin = manager::reload(plugin.id).await?;
+    assert_eq!(plugin.integrity_status, "changed");
+    assert!(!plugin.can_run());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_plugin_can_only_use_what_it_declares(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let espn = channel(&admin, playlist, "ESPN", None, false).await?;
+
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("reader");
+    write_plugin(
+        &dir,
+        &manifest("reader", &["db_read", "hook_subscriptions", "queue_jobs"]),
+    );
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("write_anyway".to_owned()),
+        json!({"channel_id": espn}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "failed");
+    assert!(summary.unwrap_or_default().contains("db_write"));
+    assert_eq!(station(espn).await?, None);
+
+    // Nor reach the network
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("sync".to_owned()),
+        json!({"playlist_id": playlist}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "failed");
+    assert!(summary.unwrap_or_default().contains("network_egress"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_manifest_for_the_old_php_host_is_refused(_app: Application) -> laravel::Result<()> {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("old");
+    let mut old = manifest("old", &["db_read", "hook_subscriptions", "queue_jobs"]);
+    old["api_version"] = json!("1.0.0");
+    old["entrypoint"] = json!("Plugin.php");
+    write_plugin(&dir, &old);
+    let plugin = manager::register(&dir, "local_dev").await?;
+    assert_eq!(plugin.validation_status, "invalid");
+    let errors = plugin.validation_errors.clone().unwrap_or_default().to_string();
+    assert!(errors.contains("api_version"), "{errors}");
+    assert!(manager::trust(&plugin, 1, None).await.is_err());
+    Ok(())
+}
+
+/// Runs the test plugin's `files` action, which writes, reads and deletes its own files.
+async fn run_files(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Result<i64> {
+    let id = manager::queue_run(
+        plugin,
+        manager::Kind::Action("files".to_owned()),
+        json!({}),
+        "manual",
+        false,
+        Some(user_id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    Ok(id)
+}
+
+#[laravel::test]
+async fn a_plugin_keeps_files_in_its_own_folder(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let folder = tempfile::tempdir().unwrap();
+
+    let dir = folder.path().join("cacher");
+    write_plugin(
+        &dir,
+        &manifest(
+            "cacher",
+            &[
+                "filesystem_read",
+                "filesystem_write",
+                "hook_subscriptions",
+                "queue_jobs",
+            ],
+        ),
+    );
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    let id = run_files(&plugin, admin.id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    // Written, read back, a missing file is null, and deleted
+    assert_eq!(summary.as_deref(), Some("3 true true true"));
+    let result = app::models::ExtensionPluginRun::query()
+        .filter(app::models::ExtensionPluginRun::id.eq(id))
+        .first()
+        .await?
+        .and_then(|run| run.result)
+        .unwrap_or_default();
+    assert!(result.to_string().contains("valid plugin file name"), "{result}");
+
+    // Without the permissions, it can't
+    let dir = folder.path().join("nofiles");
+    write_plugin(&dir, &manifest("nofiles", &["hook_subscriptions", "queue_jobs"]));
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    let id = run_files(&plugin, admin.id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "failed");
+    assert!(summary.unwrap_or_default().contains("filesystem_write"));
+    Ok(())
+}
+
+/// A YouTubearr-like plugin: a guide of its own, the channels it made, and a scheduled refresh.
+const MANAGED_SCRIPT: &str = r#"
+export function runAction(action, payload, ctx) {
+    if (action === 'refresh') {
+        return ctx.success(`scheduled ${payload.source}`);
+    }
+    if (action === 'cleanup') {
+        const ids = ctx.channels.listOwned().map((channel) => channel.id);
+        ctx.channels.deleteOwned(ids);
+        ctx.epg.delete();
+        return ctx.success(`removed ${ids.length}`);
+    }
+    const epg = ctx.epg.ensure('YouTubearr');
+    const again = ctx.epg.ensure('YouTubearr');
+    const guide = ctx.epg.upsertChannel({ channel_id: 'yt.nasa', display_name: 'NASA Live' });
+    const channel = ctx.channels.create({
+        title: 'NASA Live',
+        url: 'https://www.youtube.com/watch?v=abcdefghijk',
+        playlist_id: Number(payload.playlist_id),
+        group: 'YouTube Live',
+        channel: 5,
+        epg_channel_id: guide.id,
+    });
+    ctx.channels.updateOwned(channel.id, { title: 'NASA TV', sort: 7 });
+    let foreign = 'refused';
+    try {
+        ctx.channels.updateOwned(Number(payload.other_id), { title: 'Taken' });
+        foreign = 'updated';
+    } catch (error) {
+        foreign = 'refused';
+    }
+    let lookup = 'refused';
+    try {
+        ctx.youtube.metadata('https://example.com/watch?v=abcdefghijk');
+        lookup = 'looked up';
+    } catch (error) {
+        lookup = String(error.message);
+    }
+    ctx.epg.writeXmltv('<?xml version="1.0"?><tv><channel id="yt.nasa"/></tv>', { channels: 1, programmes: 0 });
+    const owned = ctx.channels.listOwned();
+    return ctx.success(`${epg.created} ${again.created} ${owned.length} ${owned[0].title} ${foreign}`, { lookup });
+}
+
+export function runHook(hook, payload, ctx) {
+    return ctx.success('none');
+}
+"#;
+
+fn managed_manifest(id: &str) -> Value {
+    json!({
+        "id": id,
+        "name": "YouTubearr",
+        "version": "2.0.0",
+        "api_version": "2.0.0",
+        "description": "YouTube live channels.",
+        "entrypoint": "plugin.js",
+        "capabilities": ["scheduled"],
+        "permissions": ["db_read", "db_write", "yt_dlp", "scheduled_runs", "queue_jobs"],
+        "settings": [
+            {"id": "auto_refresh", "label": "Auto refresh", "type": "boolean", "default": false},
+            {"id": "refresh_cron", "label": "Refresh schedule", "type": "cron", "default": "* * * * *"},
+        ],
+        "schedules": [
+            {"action": "refresh", "enabled_setting": "auto_refresh", "cron_setting": "refresh_cron"},
+        ],
+        "actions": [
+            {"id": "build", "label": "Build", "fields": [
+                {"id": "playlist_id", "label": "Playlist", "type": "number"},
+                {"id": "other_id", "label": "Other", "type": "number"},
+            ]},
+            {"id": "refresh", "label": "Refresh", "fields": []},
+            {"id": "cleanup", "label": "Clean up", "fields": []},
+        ],
+    })
+}
+
+#[laravel::test]
+async fn a_plugin_manages_its_own_channels_guide_and_schedule(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let other = channel(&admin, playlist, "ESPN", None, false).await?;
+
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("youtubearr");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        serde_json::to_string_pretty(&managed_manifest("youtubearr")).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("plugin.js"), MANAGED_SCRIPT).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    assert_eq!(plugin.validation_status, "valid", "{:?}", plugin.validation_errors);
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("build".to_owned()),
+        json!({"playlist_id": playlist, "other_id": other}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    // The guide made once, its channel renamed, and a channel it didn't make left alone
+    assert_eq!(summary.as_deref(), Some("true false 1 NASA TV refused"));
+    let result = app::models::ExtensionPluginRun::query()
+        .filter(app::models::ExtensionPluginRun::id.eq(id))
+        .first()
+        .await?
+        .and_then(|run| run.result)
+        .unwrap_or_default();
+    assert!(result.to_string().contains("https YouTube URLs"), "{result}");
+    let epg_status = db::table("epgs")
+        .filter(col("url").eq("https://youtubearr.local/epg"))
+        .value::<String>("status")
+        .await?;
+    assert_eq!(epg_status.as_deref(), Some("completed"));
+    let group = db::table("groups")
+        .filter(col("playlist_id").eq(playlist))
+        .value::<String>("name")
+        .await?;
+    assert_eq!(group.as_deref(), Some("YouTube Live"));
+
+    // A cron setting must be a cron expression
+    let fields = plugin.settings_fields();
+    let mut submitted = serde_json::Map::new();
+    submitted.insert("refresh_cron".to_owned(), json!("every minute"));
+    let errors = manager::validate_fields(&fields, &submitted, admin.id)
+        .await?
+        .unwrap_err();
+    assert_eq!(errors[0].0, "refresh_cron");
+    submitted.insert("refresh_cron".to_owned(), json!(" */5 * * * * "));
+    let saved = manager::validate_fields(&fields, &submitted, admin.id).await?.unwrap();
+    assert_eq!(saved["refresh_cron"], json!("*/5 * * * *"));
+
+    // The schedule waits for its setting
+    assert_eq!(manager::run_due_schedules().await?, 0);
+    let mut settings = serde_json::Map::new();
+    settings.insert("auto_refresh".to_owned(), json!(true));
+    settings.insert("refresh_cron".to_owned(), json!("* * * * *"));
+    manager::save_settings(&plugin, settings).await?;
+    assert_eq!(manager::run_due_schedules().await?, 1);
+    // A run still pending isn't queued twice
+    assert_eq!(manager::run_due_schedules().await?, 0);
+    let scheduled = latest_run().await?;
+    manager::execute(scheduled).await?;
+    let (status, summary, _) = run(scheduled).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("scheduled schedule"));
+
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("cleanup".to_owned()),
+        json!({}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("removed 1"));
+    assert!(
+        !db::table("epgs")
+            .filter(col("url").eq("https://youtubearr.local/epg"))
+            .exists()
+            .await?
+    );
+    assert!(db::table("channels").filter(col("id").eq(other)).exists().await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_schedule_must_name_a_declared_action(_app: Application) -> laravel::Result<()> {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("badschedule");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bad = managed_manifest("badschedule");
+    bad["schedules"] = json!([{"action": "missing", "cron": "not a cron"}]);
+    std::fs::write(dir.join("plugin.json"), serde_json::to_string_pretty(&bad).unwrap()).unwrap();
+    std::fs::write(dir.join("plugin.js"), MANAGED_SCRIPT).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    assert_eq!(plugin.validation_status, "invalid");
+    let errors = plugin.validation_errors.clone().unwrap_or_default().to_string();
+    assert!(errors.contains("missing"), "{errors}");
+    Ok(())
+}

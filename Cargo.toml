@@ -1,0 +1,91 @@
+[package]
+name = "m3ue-worker"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lib]
+name = "app"
+
+[dependencies]
+flate2 = "1.1.11"
+futures-util = "0.3"
+hex = "0.4.3"
+hmac = "0.13.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+# Pinned exactly while Laravel for Rust is pre-1.0 (releases may break APIs); upgrade deliberately.
+# Community port of laravel/fortify (pinned exactly while pre-1.0): sign-in, two-factor
+# authentication, and the profile's password and information updates.
+laravel-fortify = { version = "=0.7.0", default-features = false, features = ["postgres"] }
+# Community port of laravel/horizon (pinned exactly; the official crate replaces it when it ships).
+laravel-horizon = "=0.4.0"
+# Community port of laravel/sanctum (pinned exactly; token model only, the guard is not registered).
+laravel-sanctum = { version = "=0.4.1", default-features = false, features = ["postgres"] }
+# Community port of dedoc/scramble (pinned exactly while pre-1.0): the API docs at `/docs/api`.
+laravel-openapi = "=0.4.0"
+# Community port of lab404/laravel-impersonate (pinned exactly while pre-1.0): Users' "Impersonate".
+laravel-impersonate = "=0.4.0"
+laravel-rust = { version = "=0.4.0", default-features = false, features = ["database-postgres", "inertia", "minijinja", "redis", "reverb"] }
+# Community port of laravel/wayfinder (pinned exactly): typed TypeScript routes and Inertia page
+# props for the UI (`wayfinder:generate`). tighten-ziggy needs laravel-rust 0.2.
+laravel-rust-wayfinder = "=0.4.0"
+# The framework's HTTP crate directly, for the relative signed URLs `patches/laravel-rust-http`
+# adds, which `laravel::url` doesn't re-export yet
+laravel_http = { package = "laravel-rust-http", version = "=0.4.0", default-features = false }
+# SMTP for the framework's mail (it ships no SMTP transport): rustls with ring and the platform
+# verifier, as reqwest already uses, so no second TLS stack.
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "rustls-platform-verifier"] }
+md-5 = "0.11.0"
+mimalloc = "0.1"
+pcre2 = "0.2"
+quick-xml = "0.42.0"
+regex = "1.13.2"
+# Only to turn on the framework HTTP client's gzip: reqwest then asks for compressed responses
+# and decodes them, as PHP's Guzzle (curl) did. SchedulesDirect's JSON is ~10x smaller with it.
+reqwest = { version = "0.13", default-features = false, features = ["gzip"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Port of spatie/laravel-backup (pinned exactly while pre-1.0): the editor's backups.
+spatie-laravel-backup = { version = "=0.1.8", default-features = false, features = ["database-postgres"] }
+# The backup crate's own date and archive types, for listing and restoring its archives
+bzip2 = "0.6"
+chrono = "0.4"
+chrono-tz = "0.10"
+spatie-db-dumper = "1"
+tempfile = "3"
+zip = { version = "9.8", default-features = false, features = ["deflate", "bzip2", "aes-crypto"] }
+sha2 = "0.11.3"
+# Cron expressions (the version the framework's scheduler uses): when a playlist syncs next
+cronexpr = "1.7.2"
+# The TypeScript of the UI's page props (Wayfinder's `#[derive(Page)]` builds on it)
+ts-rs = { version = "12", features = ["serde-compat", "serde-json-impl"] }
+tokio = { version = "1.54.1", features = ["fs", "io-util", "sync", "time"] }
+tracing = "0.1"
+unicode-normalization = "0.1"
+rquickjs = "0.15.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The one local build: `laravel dev`, `laravel <command>`, `cargo test` and CI all share it.
+# Dependencies are fully optimized (compiled once, then cached), so the database, XML and JSON
+# parsing, regex and HTTP run near release speed; the app's own code isn't, which keeps its
+# rebuilds to seconds. Shipped builds keep release.
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[dev-dependencies]
+sha2 = "0.11"
+
+# Fixes the framework doesn't have yet, kept until it does (see patches/README.md)
+[patch.crates-io]
+laravel-rust-http = { path = "patches/laravel-rust-http" }

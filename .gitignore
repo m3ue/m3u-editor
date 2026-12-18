@@ -1,4 +1,3 @@
-/.phpunit.cache
 /node_modules
 /public/build
 /public/hot
@@ -6,19 +5,16 @@
 /public/m3u-tv
 /storage/*.key
 /storage/logs
-/storage/pail
+# The PHP app's caches, sessions and compiled views, left in checkouts from before the Rust app
+/storage/framework
 /vendor
-/docker/sail-mariadb
+/storage/pail
+.rr.yaml
 docker-config/
 .env
-.env.backup
+.env.backup*
 .env.docker
 .env.production
-.phpactor.json
-.phpunit.result.cache
-Homestead.json
-Homestead.yaml
-auth.json
 npm-debug.log
 yarn-error.log
 /.fleet
@@ -33,8 +29,6 @@ yarn-error.log
 *.m3u
 docker-compose.yml
 DockerfileDev
-.rr.yaml
-rr
 websockets.sh
 config/database
 config/logs
@@ -50,7 +44,6 @@ data/
 *ANALYSIS*.md
 *SUMMARY*.md
 *FIXES*.md
-app/context.md
 docs/provider-profiles-plan.md
 npm_output.log
 .github/agents
@@ -82,3 +75,13 @@ Caddyfile.local
 golden.zip
 
 serve-local.sh
+
+# The app's build output, the parity runs' goldens and the parity scripts' bytecode
+/target
+/parity/golden
+__pycache__/
+# The UI's pre-commit hook's own files (`npx vp hooks enable`)
+/.vite-hooks/_
+# The test database schema and the test fixtures, made-up playlists (ignored above as *.sql and *.m3u)
+!/database/schema/postgres-schema.sql
+!/tests/Fixtures/**/*.m3u

@@ -1,7 +1,9 @@
-# Caddyfile for M3U Editor with external services
-# This config proxies requests to:
-# - m3u-editor PHP-FPM (port 9000) for the main application
-# - m3u-proxy (port 38085) for streaming endpoints
+# Caddyfile for M3U Editor with external services (docker-compose.external-all-caddy.yml)
+#
+# The m3u-editor container runs its own web server on APP_PORT, which routes the app,
+# its websockets (/app, /apps) and m3u-proxy (/m3u-proxy/) itself, so this Caddy only
+# forwards to it. EDITOR_PORT must match the editor's APP_PORT (the compose file sets both
+# from APP_PORT).
 
 {
     # Global options
@@ -16,12 +18,6 @@
 
 # Main server block
 :80 {
-    # Root directory for static files
-    root * /var/www/html/public
-
-    # Encode responses
-    encode gzip zstd
-
     # Security headers
     header {
         X-Frame-Options "SAMEORIGIN"
@@ -44,89 +40,10 @@
         respond "healthy" 200
     }
 
-    # M3U Proxy endpoints - Route to external m3u-proxy service
-    # Match /m3u-proxy/* paths (not /m3u-proxy-stream-monitor which should go to PHP)
-    @m3u_proxy {
-        path /m3u-proxy/*
+    # Everything else goes to the editor, streams included (no buffering)
+    reverse_proxy m3u-editor:{$EDITOR_PORT:8080} {
+        flush_interval -1
     }
-    handle @m3u_proxy {
-        # Remove /m3u-proxy prefix when forwarding to proxy
-        uri strip_prefix /m3u-proxy
-
-        reverse_proxy m3u-proxy:38085 {
-            # Headers for streaming
-            header_up Host {host}
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-
-            # ✅ FIX: Preserve X-Forwarded-Proto from upstream reverse proxy
-            # Caddy automatically preserves incoming headers, but we ensure it's set
-            # If not present from upstream, use current scheme
-            header_up X-Forwarded-Proto {header.X-Forwarded-Proto:$scheme}
-
-            # Also preserve other HTTPS detection headers for universal support
-            header_up X-Forwarded-Ssl {header.X-Forwarded-Ssl}
-            header_up X-Forwarded-Port {header.X-Forwarded-Port}
-
-            # Disable buffering for streaming
-            flush_interval -1
-
-            # Timeouts for streaming
-            transport http {
-                read_timeout 300s
-                write_timeout 300s
-                dial_timeout 10s
-            }
-        }
-    }
-
-    # WebSocket reverse proxy for Reverb
-    # Reverb listens for WebSocket connections at /app and API requests at /apps
-    @websocket_app {
-        path /app /app/*
-    }
-    handle @websocket_app {
-        reverse_proxy m3u-editor:36800 {
-            header_up Host {host}
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-
-    @websocket_apps {
-        path /apps /apps/*
-    }
-    handle @websocket_apps {
-        reverse_proxy m3u-editor:36800 {
-            header_up Host {host}
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
-        }
-    }
-
-    # Deny access to sensitive files
-    @dotfiles {
-        path /.*
-        not path /.well-known/*
-    }
-    handle @dotfiles {
-        respond 403
-    }
-
-    # PHP-FPM handling for Laravel
-    # This must come after specific route handlers
-    php_fastcgi m3u-editor:9000 {
-        root /var/www/html/public
-        # Covers clients downloading large generated playlists/EPG via player_api.php,
-        # get.php, xmltv.php, etc. Configurable via NGINX_READ_TIMEOUT, default 900s (15 min).
-        read_timeout {$NGINX_READ_TIMEOUT:900}s
-        write_timeout {$NGINX_READ_TIMEOUT:900}s
-    }
-
-    # Enable file serving for static assets
-    file_server
 }
 
 # Optional: HTTPS configuration
@@ -134,10 +51,10 @@
 # https://your-domain.com {
 #     # TLS certificate paths (if using manual certificates)
 #     # tls /path/to/cert.pem /path/to/key.pem
-#     
+#
 #     # Or use automatic HTTPS with Let's Encrypt (default)
 #     # tls your-email@example.com
-#     
+#
 #     # Include all the configuration from above
 #     # ...
 # }

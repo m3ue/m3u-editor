@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="{{ page.props.locale | replace("_", "-") }}" data-locale="{{ page.props.locale }}" data-version="{{ page.version }}">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="icon" href="/favicon.png">
+        <script>
+            // Dark mode before the first paint, from the saved choice or the system's
+            (function () {
+                const theme = localStorage.getItem('theme') ?? 'system';
+                const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+                document.documentElement.classList.toggle('dark', dark);
+            })();
+        </script>
+
+        {{ vite_react_refresh() }}
+        {{ vite(["resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx"]) }}
+        {{ inertia_head }}
+    </head>
+    <body class="antialiased">
+        {{ inertia }}
+    </body>
+</html>

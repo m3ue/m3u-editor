@@ -1,0 +1,12 @@
+{#-
+    AlertMail's HTML part (the editor's mail/alert view): the forwarded log line or job failure
+    in a preformatted block, so it's shown as written.
+-#}
+{% extends "editor::mail.layout" %}
+{% import "editor::mail.styles" as css %}
+
+{% block content %}
+{{ css.h1(__("Alert")) }}
+<pre class="message-block" style="box-sizing: border-box; position: relative; background-color: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 6px; color: #27272a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 13px; line-height: 1.5; margin: 0 0 16px; padding: 14px 16px; white-space: pre-wrap; word-break: break-word;">{{ body }}</pre>
+<p class="sub" {{ css.s("line-height: 1.5em; margin-top: 0; text-align: left; font-size: 12px;") }}>{{ __("You are receiving this because email alerts are enabled in Settings > Alerts.") }}</p>
+{% endblock %}

@@ -10,7 +10,6 @@
 #           --build-arg M3U_PROXY_BRANCH=dev
 ARG M3U_PROXY_REPO=https://github.com/m3ue/m3u-proxy.git
 ARG M3U_PROXY_BRANCH=master
-ARG INSTALL_DEV_DEPENDENCIES=false
 ARG INSTALL_CLAMAV=false
 
 # Optional: use a local m3u-proxy directory instead of cloning from git.
@@ -21,74 +20,7 @@ ARG INSTALL_CLAMAV=false
 ARG M3U_PROXY_LOCAL_DIR=""
 
 ########################################
-# Stage 1: Composer builder - installs PHP dependencies
-########################################
-FROM composer:2 AS composer_builder
-WORKDIR /app
-ARG INSTALL_DEV_DEPENDENCIES=false
-
-# Copy composer metadata first for better layer caching
-COPY composer.json composer.lock ./
-
-# Install dependencies first (cached if composer files unchanged)
-# Some platform requirements (ext-intl, ext-pcntl) are provided by the runtime image
-RUN if [ "${INSTALL_DEV_DEPENDENCIES}" = "true" ]; then \
-        composer install --no-interaction --no-progress -o --prefer-dist --ignore-platform-reqs --no-scripts --no-autoloader; \
-    else \
-        composer install --no-dev --no-interaction --no-progress -o --prefer-dist --ignore-platform-reqs --no-scripts --no-autoloader; \
-    fi
-
-# Copy application code for autoload generation
-COPY app/ ./app/
-COPY bootstrap/ ./bootstrap/
-COPY config/ ./config/
-COPY database/ ./database/
-COPY routes/ ./routes/
-COPY artisan ./
-
-# Generate optimized autoloader
-RUN if [ "${INSTALL_DEV_DEPENDENCIES}" = "true" ]; then \
-        composer dump-autoload --optimize; \
-    else \
-        composer dump-autoload --no-dev --optimize --classmap-authoritative; \
-    fi
-
-########################################
-# Stage 2: Node builder - builds frontend assets
-########################################
-FROM node:22-alpine AS node_builder
-WORKDIR /app
-
-# Copy package files first for better layer caching
-# Docker will automatically invalidate this layer when package*.json files change
-COPY package.json package-lock.json ./
-
-# Install all dependencies including dev deps (Vite is needed for build)
-# Note: NODE_ENV must NOT be set to production here, or npm ci will skip devDependencies
-# npm ci uses the lock file, which may contain only the glibc optional dep
-# (@rollup/rollup-linux-x64-gnu). Running npm rebuild afterwards forces npm to
-# resolve and install the correct musl variant for this Alpine environment.
-RUN npm ci --silent && npm rebuild
-
-# Copy only files needed for the build
-COPY vite.config.js postcss.config.js ./
-COPY resources/ ./resources/
-COPY public/ ./public/
-
-# Copy app/ so Tailwind v4 can scan @source '../../app/Filament' for used classes
-COPY app/ ./app/
-
-# Copy vendor built by composer stage for Vite to resolve vendor CSS
-COPY --from=composer_builder /app/vendor ./vendor
-
-# Run the frontend build (Vite) with production optimizations
-# NODE_ENV=production enables minification and tree-shaking
-RUN NODE_ENV=production npm run build && \
-    # Clean up node_modules after build - not needed in final image
-    rm -rf node_modules
-
-########################################
-# Stage 3: m3u-proxy builder - prepares Python proxy service
+# Stage 1: m3u-proxy builder - prepares Python proxy service
 ########################################
 FROM alpine:3.24.2 AS proxy_builder
 
@@ -132,7 +64,7 @@ RUN --mount=type=bind,target=/build-context \
     rm -rf .git
 
 ########################################
-# Stage 3.5: Comskip builder — compiles commercial detection tool
+# Stage 2: Comskip builder - compiles commercial detection tool
 ########################################
 FROM alpine:3.24.2 AS comskip_builder
 
@@ -161,7 +93,71 @@ RUN apk add --no-cache ffmpeg-dev && \
     apk del builddeps ffmpeg-dev && rm -rf /var/cache/apk/* /tmp/*
 
 ########################################
-# Stage 4: Runtime image
+# Stage 3: App builder - the app's binary: the HTTP server, jobs, Horizon,
+# Reverb and the schedule
+########################################
+# Built on Debian, not Alpine: the compiler itself on musl (rust:alpine) runs on musl's
+# allocator, which makes a crate this size far slower and more memory hungry to compile. It
+# still targets musl, so the binary is static and runs on the Alpine runtime below.
+FROM rust:1.100-slim AS rust_worker_builder
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends musl-tools && \
+    rm -rf /var/lib/apt/lists/* && \
+    rustup target add "$(uname -m)-unknown-linux-musl"
+
+# The C the dependencies build (ring, SQLite, PCRE2, QuickJS, mimalloc) against musl too
+ENV CC_x86_64_unknown_linux_musl=musl-gcc \
+    CC_aarch64_unknown_linux_musl=musl-gcc
+
+WORKDIR /build
+
+COPY Cargo.toml Cargo.lock build.rs ./
+# The framework fixes Cargo.toml patches in (patches/README.md)
+COPY patches ./patches
+COPY src ./src
+# Embedded in the binary: the UI's root view and the mail and error views (laravel::embed!,
+# include_str!), the schema (laravel::db::schema!), the version and links (config/editor.json)
+# and make:resource's stubs
+COPY resources/views ./resources/views
+COPY database ./database
+COPY config/editor.json ./config/editor.json
+COPY stubs ./stubs
+
+# The release profile's single codegen unit compiles the app as one LLVM job, which needs more
+# memory than a typical Docker host gives a build. Sixteen units build in parallel instead, much
+# faster, at a small cost in run-time speed. BUILD_JOBS caps how many compile at once (one
+# per CPU by default; each holds its share of the app in memory), for a host short of memory.
+ARG CARGO_CODEGEN_UNITS=16
+# (Not named CARGO_BUILD_JOBS: a build arg is in the environment, which cargo reads too.)
+ARG BUILD_JOBS=
+ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_CODEGEN_UNITS}
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    target="$(uname -m)-unknown-linux-musl" && \
+    cargo build --release --locked --target "${target}" ${BUILD_JOBS:+--jobs "${BUILD_JOBS}"} && \
+    cp "target/${target}/release/m3ue-worker" /usr/local/bin/m3ue-worker
+
+########################################
+# Stage 4: UI builder - the app's Inertia, React and shadcn/ui frontend (resources/js)
+########################################
+FROM node:22-alpine AS ui_builder
+WORKDIR /ui
+
+COPY package.json package-lock.json ./
+# npm ci uses the lock file, which may hold only the glibc variants of the native build tools
+# (@rollup/rollup-linux-x64-gnu); npm rebuild installs the musl ones for this Alpine image
+RUN npm ci --silent && npm rebuild
+
+COPY vite.config.ts tsconfig.json components.json ./
+COPY resources ./resources
+COPY public ./public
+
+RUN NODE_ENV=production npm run build
+
+########################################
+# Stage 5: Runtime image
 ########################################
 FROM alpine:3.24.2 AS runtime
 
@@ -186,10 +182,8 @@ ENV GIT_BRANCH=${GIT_BRANCH} \
     WWWGROUP="m3ue" \
     WWWUSER="m3ue"
 
-# Install ALL system packages in a single layer, all from the base image's own
-# Alpine release. Never mix in edge: it moves ahead of the release and drags in
-# libraries other packages here can't use (FFmpeg 9 needs libxml2.so.16, which
-# PostgreSQL here can't use). This maximizes layer caching and reduces image size.
+# Install ALL system packages in a single layer
+# This maximizes layer caching and reduces image size
 RUN apk add --no-cache \
     coreutils \
     openssl \
@@ -204,17 +198,15 @@ RUN apk add --no-cache \
     ca-certificates \
     bash \
     tzdata \
-    nodejs \
-    npm \
     redis \
-    # FFmpeg 8.1 from the image's own Alpine release.
+    # FFmpeg 8.1 from the image's own Alpine release. Never mix in edge's: it moves
+    # ahead (FFmpeg 9 needs edge's libxml2.so.16, which PostgreSQL here can't use).
     ffmpeg \
-    # >=1.30.7 for the Nov 2026 HTTP/2 + resolver CVEs (CVE-2026-123007 et al). The
-    # version constraint also busts the cached apk layer in CI so it gets refetched.
-    "nginx>=1.30.7" \
+    # The web server in front of the app (docker/Caddyfile)
+    caddy \
     # Both full server generations ship side by side so start-container can
     # opt an existing install into PostgreSQL 18 (POSTGRES_VERSION=18) and
-    # pg_upgrade it in place - see docker/8.4/pg-cluster.sh. Everything always
+    # pg_upgrade it in place - see docker/pg-cluster.sh. Everything always
     # runs from the explicit /usr/libexec/postgresql<N>/ binaries, never the
     # unversioned /usr/bin ones, so the apk-chosen PATH default below only
     # matters for anything that still shells out to a bare `psql`/`pg_dump`.
@@ -225,40 +217,7 @@ RUN apk add --no-cache \
     postgresql18-client \
     postgresql18-contrib \
     python3 \
-    py3-pip \
-    # >=8.4.28 for the phpAfterShell security release (CVE-2026-126714 et al). The
-    # version constraint also busts the cached apk layer in CI so it gets refetched.
-    "php84>=8.4.28" \
-    "php84-common>=8.4.28" \
-    php84-cli \
-    php84-fpm \
-    php84-posix \
-    php84-openssl \
-    php84-sqlite3 \
-    php84-gd \
-    php84-curl \
-    php84-intl \
-    php84-imap \
-    php84-mbstring \
-    php84-xml \
-    php84-zip \
-    php84-bcmath \
-    php84-soap \
-    php84-xmlreader \
-    php84-xmlwriter \
-    php84-iconv \
-    php84-ldap \
-    php84-tokenizer \
-    php84-msgpack \
-    php84-opcache \
-    php84-pdo_sqlite \
-    php84-pdo_pgsql \
-    php84-phar \
-    php84-fileinfo \
-    php84-pecl-igbinary \
-    php84-pecl-imagick \
-    php84-pecl-redis \
-    php84-pcntl && \
+    py3-pip && \
     if [ "${INSTALL_CLAMAV}" = "true" ]; then \
         apk add --no-cache \
         clamav \
@@ -268,7 +227,6 @@ RUN apk add --no-cache \
             sed -i 's/^\s*NotifyClamd/# NotifyClamd/' /etc/clamav/freshclam.conf; \
         fi; \
     fi && \
-    ln -s /usr/bin/php84 /usr/bin/php && \
     # Installing both server generations flips Alpine's unversioned /usr/bin
     # default (postgres, initdb, pg_dump, ...) to the newest one (18). Pin it
     # back to 17 so anything that still shells out to a bare `psql`/`pg_dump`
@@ -282,36 +240,27 @@ RUN apk add --no-cache \
 RUN addgroup ${WWWGROUP} && \
     adduser -h /var/www/html -s /bin/bash -G ${WWWGROUP} -D ${WWWUSER}
 
-# Setup cron for Laravel scheduler. PHP_INI_SCAN_DIR adds docker/8.4/php-scheduler.ini (an
-# opcache file cache) to this run and the commands it starts; start-container clears the cache on boot.
-RUN echo '* * * * * cd /var/www/html && mkdir -p /tmp/opcache-cli && PHP_INI_SCAN_DIR=:/etc/php84/scheduler.d /usr/bin/php artisan schedule:run >> /dev/null 2>&1' | crontab -
-
 # Create required directories with proper ownership
 RUN mkdir -p \
     /etc/supervisor.d/conf.d \
+    /etc/caddy \
     /var/log/supervisor \
     /var/lib/postgresql \
     /run/postgresql && \
     touch /var/run/supervisord.pid \
     /var/log/supervisor/supervisord.log && \
     chown -R ${WWWUSER}:${WWWGROUP} \
-    /var/lib/nginx \
     /var/lib/postgresql \
     /run/postgresql
 
 # Copy configuration files (these change less frequently)
-COPY --chown=${WWWUSER}:${WWWGROUP} ./docker/8.4/redis.conf /etc/redis/redis.tmpl
-COPY --chown=root:root ./docker/8.4/php.ini /etc/php84/conf.d/99-m3ue.ini
-COPY --chown=root:root ./docker/8.4/php-scheduler.ini /etc/php84/scheduler.d/opcache.ini
-COPY --chown=root:root ./docker/8.4/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
-COPY --chown=root:root ./docker/8.4/nginx/nginx.conf /etc/nginx/nginx.tmpl
-COPY --chown=root:root ./docker/8.4/nginx/laravel.conf /etc/nginx/conf.d/laravel.tmpl
-COPY --chown=root:root ./docker/8.4/nginx/xtream.conf /etc/nginx/conf.d/xtream.tmpl
-COPY --chown=root:root ./docker/8.4/www.conf /etc/php84/php-fpm.d/www.tmpl
+COPY --chown=${WWWUSER}:${WWWGROUP} ./docker/redis.conf /etc/redis/redis.tmpl
+COPY --chown=root:root ./docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+COPY --chown=root:root ./docker/Caddyfile /etc/caddy/Caddyfile
 
-# Copy container startup script
+# Copy container startup script, and `m3ue`, which runs the app's commands in the container
 COPY --chmod=755 start-container /usr/local/bin/start-container
-COPY --chmod=755 docker/run-tests /usr/local/bin/run-tests
+COPY --chmod=755 docker/m3ue /usr/local/bin/m3ue
 
 # Copy m3u-proxy from builder stage
 COPY --from=proxy_builder --chown=${WWWUSER}:${WWWGROUP} /opt/m3u-proxy /opt/m3u-proxy
@@ -327,6 +276,11 @@ COPY --from=comskip_builder /opt/comskip/comskip /usr/local/bin/comskip
 # Copy libargtable2.so* that comskip depends on at runtime (Alpine musl loader)
 COPY --from=comskip_builder /usr/local/lib/libargtable2.so.* /usr/lib/
 
+# The app's binary, started by docker/app.sh
+COPY --from=rust_worker_builder /usr/local/bin/m3ue-worker /usr/local/bin/m3ue-worker
+# The UI's built assets, served from the worker's directory (docker/app.sh)
+COPY --from=ui_builder /ui/public /opt/m3ue-worker/public
+
 # Copy application code (changes more frequently)
 COPY --chown=${WWWUSER}:${WWWGROUP} . /var/www/html
 
@@ -337,23 +291,13 @@ RUN echo "GIT_BRANCH=${GIT_BRANCH}" > /var/www/html/.git-info && \
     echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /var/www/html/.git-info && \
     chown ${WWWUSER}:${WWWGROUP} /var/www/html/.git-info
 
-# Copy build artifacts from builder stages (overwrite source files)
-# Vendor directory from composer builder
-COPY --from=composer_builder --chown=${WWWUSER}:${WWWGROUP} /app/vendor /var/www/html/vendor
-
-# Built frontend assets from node builder
-COPY --from=node_builder --chown=${WWWUSER}:${WWWGROUP} /app/public/build /var/www/html/public/build
-
-# Create artisan command alias
-RUN echo -e '#!/bin/bash\nphp artisan app:"$@"' > /usr/bin/m3ue && \
+# The app's `app:` commands with the container's settings (`m3ue configure-pg-trgm` runs
+# `app:configure-pg-trgm`)
+RUN printf '#!/bin/sh\nexec /bin/sh /var/www/html/docker/app.sh "app:$@"\n' > /usr/bin/m3ue && \
     chmod +x /usr/bin/m3ue
 
-# Set write permissions on storage and cache directories.
-# chown is intentionally omitted here — all COPY statements above already use
-# --chown=${WWWUSER}:${WWWGROUP}, so ownership is set at copy time without an
-# extra layer walk. A redundant chown -R /var/www/html would re-traverse the
-# entire vendor tree and is the primary cause of slow builds.
-RUN chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache 2>/dev/null || true
+# Set write permissions on the storage directory (the COPY above already set its owner)
+RUN chmod -R 775 /var/www/html/storage 2>/dev/null || true
 
 # Note: Ports are configured via environment variables (APP_PORT, REVERB_PORT, etc.)
 # and should be exposed in docker-compose.yml or via -p flags as needed.

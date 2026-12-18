@@ -3,6 +3,7 @@ updates:
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     groups:
@@ -10,29 +11,36 @@ updates:
         patterns:
           - "*"
     commit-message:
-      prefix: "ci"
+      prefix: "chore"
 
-  # Composer (PHP dependencies)
-  - package-ecosystem: "composer"
+  # Cargo (the Rust app)
+  - package-ecosystem: "cargo"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     groups:
-      php-minor:
+      cargo-minor:
         update-types:
           - "minor"
           - "patch"
     open-pull-requests-limit: 5
     commit-message:
-      prefix: "deps"
+      prefix: "chore"
     ignore:
       # Ignore major version updates - review manually
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Laravel for Rust and its packages are pinned and upgraded together with the
+      # upgrading-laravel-rust skill (its upgrade guide, and patches/ rebuilt on the new version)
+      - dependency-name: "laravel*"
+      - dependency-name: "inertia-laravel-rust*"
+      - dependency-name: "spatie-*"
 
-  # NPM (JavaScript dependencies)
+  # NPM (the UI)
   - package-ecosystem: "npm"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     groups:
@@ -42,7 +50,7 @@ updates:
           - "patch"
     open-pull-requests-limit: 5
     commit-message:
-      prefix: "deps"
+      prefix: "chore"
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
@@ -50,7 +58,8 @@ updates:
   # Docker base images
   - package-ecosystem: "docker"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "docker"
+      prefix: "chore"

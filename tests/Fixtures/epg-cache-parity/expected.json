@@ -1,0 +1,61 @@
+{
+    "timezone": "America/Denver",
+    "channels_json": "{\"news.us\":{\"id\":\"news.us\",\"display_name\":\"News Again\",\"icon\":\"\",\"lang\":\"en\"},\"0\":{\"id\":\"0\",\"display_name\":\"Zero Real\",\"icon\":\"\",\"lang\":\"fr\"},\"101\":{\"id\":\"101\",\"display_name\":\"One Oh One\",\"icon\":\"\",\"lang\":\"en\"},\"007\":{\"id\":\"007\",\"display_name\":\"Bond <HD>\",\"icon\":\"http:\\/\\/img.test\\/007b.png\",\"lang\":\"en\"},\"102\":{\"id\":\"102\",\"display_name\":\"\",\"icon\":\"\",\"lang\":\"en\"},\"spaced\":{\"id\":\"spaced\",\"display_name\":\"Spaced\",\"icon\":\"\",\"lang\":\"en\"}}",
+    "programmes": [
+        [
+            "news.us",
+            "2026-01-01",
+            1767268800,
+            1767272400,
+            "{\"title\":\"Morning \\/ Evening News\",\"subtitle\":\"Part 1\",\"desc\":\"Headlines & weather.\\u2028Line two é\",\"category\":\"News\",\"episode_num\":\"1 . 4\\/10 . 0\\/1\",\"episode_nums\":[{\"system\":\"xmltv_ns\",\"value\":\"1 . 4\\/10 . 0\\/1\"},{\"system\":\"onscreen\",\"value\":\"S02E05\"}],\"rating\":\"PG\",\"icon\":\"http:\\/\\/img.test\\/first.png\",\"images\":[{\"url\":\"http:\\/\\/img.test\\/second.png\",\"type\":\"\",\"width\":640,\"height\":360,\"orient\":\"\",\"size\":0},{\"url\":\"http:\\/\\/img.test\\/poster.jpg\",\"type\":\"poster\",\"width\":0,\"height\":0,\"orient\":\"P\",\"size\":3}],\"new\":true,\"previously_shown\":true,\"premiere\":true,\"urls\":[{\"system\":\"imdb\",\"value\":\"https:\\/\\/www.imdb.com\\/title\\/tt0000001\\/\"}],\"production_year\":2019}"
+        ],
+        [
+            "news.us",
+            "2026-01-01",
+            1767322800,
+            null,
+            "{\"title\":\"Last Title Wins\",\"rating\":\"3\\/5\",\"new\":true}"
+        ],
+        [
+            "0",
+            "2026-01-01",
+            1767252600,
+            1767256200,
+            "{\"title\":\"Zero Channel Show\",\"icon\":\"http:\\/\\/img.test\\/z.png\",\"images\":[{\"url\":\"http:\\/\\/img.test\\/z.png\",\"type\":\"backdrop\",\"width\":0,\"height\":0,\"orient\":\"L\",\"size\":2}]}"
+        ],
+        [
+            "101",
+            "2026-03-03",
+            1772532000,
+            1772535600,
+            "{\"title\":\"Rolled Over\"}"
+        ],
+        [
+            "101",
+            "2025-12-31",
+            1767225600,
+            null,
+            "{\"title\":\"Date Only Start\"}"
+        ],
+        [
+            "007",
+            "2026-01-01",
+            1767268800,
+            null,
+            "{\"title\":\"Odd Stop Digits\"}"
+        ],
+        [
+            "spaced",
+            "2026-01-03",
+            1767423600,
+            1767427200,
+            "{\"title\":\"CDATA <Title>\",\"episode_num\":\".5.\",\"episode_nums\":[{\"system\":\"xmltv_ns\",\"value\":\".5.\"}]}"
+        ]
+    ],
+    "total_channels": 7,
+    "total_programmes": 14,
+    "date_range": {
+        "min_date": "2025-12-24",
+        "max_date": "2026-03-03"
+    }
+}

@@ -1,0 +1,88 @@
+# M3U Editor's web server: the app's port in front of its processes. Static files come from
+# public/ (and uploads from storage/app/public under /storage), Reverb has /app and /apps,
+# m3u-proxy has /m3u-proxy, and everything else goes to the app's HTTP server (m3ue-worker
+# serve).
+{
+	auto_https off
+	admin off
+	servers {
+		# A reverse proxy in front (NPM, Traefik, another Caddy) on the local network keeps its
+		# X-Forwarded-* headers, so links and redirects use its scheme and host
+		trusted_proxies static private_ranges
+	}
+	log {
+		output stdout
+		format console
+		level ERROR
+	}
+}
+
+:{$APP_PORT:36400} {
+	root * {$PUBLIC_ROOT:/var/www/html/public}
+
+	# Compress text, never streams (their content types aren't listed)
+	encode {
+		gzip 6
+		minimum_length 256
+		match {
+			header Content-Type text/*
+			header Content-Type application/json*
+			header Content-Type application/javascript*
+			header Content-Type application/xml*
+			header Content-Type application/rss+xml*
+			header Content-Type application/vnd.ms-fontobject*
+			header Content-Type font/*
+			header Content-Type image/svg+xml*
+		}
+	}
+
+	route {
+		respond /internal/* 404
+
+		@dotfiles {
+			path /.*
+			not path /.well-known/*
+		}
+		respond @dotfiles 403
+
+		redir /m3u-proxy /m3u-proxy/ 302
+		handle_path /m3u-proxy/* {
+			header {
+				Cache-Control "no-cache, no-store, must-revalidate"
+				Pragma "no-cache"
+				Access-Control-Allow-Origin "*"
+				Access-Control-Expose-Headers "Content-Length,Content-Range"
+				Access-Control-Allow-Headers "Range,DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type"
+				Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			}
+			reverse_proxy {$M3U_PROXY_UPSTREAM:127.0.0.1:8085} {
+				flush_interval -1
+				transport http {
+					dial_timeout 75s
+				}
+			}
+		}
+
+		@reverb path /app /app/* /apps /apps/*
+		reverse_proxy @reverb 127.0.0.1:{$REVERB_PORT:36800}
+
+		# Uploaded files (the Assets' placeholders and logos)
+		handle_path /storage/* {
+			root * {$STORAGE_PUBLIC_ROOT:/var/www/html/storage/app/public}
+			file_server
+		}
+
+		@static file {path}
+		file_server @static
+
+		# The app's HTTP server (docker/supervisord.conf starts it on this port)
+		reverse_proxy 127.0.0.1:36402 {
+			# Streams, playlists and EPGs go out as they're written
+			flush_interval -1
+		}
+	}
+}
+
+# The Xtream API on a port of its own (XTREAM_ONLY_ENABLED=true): only the Xtream routes and
+# the artwork they link to, passed to the app's port
+import /etc/caddy/xtream.caddy*

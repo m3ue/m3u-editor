@@ -154,9 +154,7 @@ services:
       - APP_URL=${APP_URL:-http://localhost}
       - APP_PORT=${APP_PORT:-8080}
 
-      # Web Server Configuration - DISABLE embedded NGINX
-      - NGINX_ENABLED=false # Disable embedded NGINX, using external Caddy service
-      - FPMPORT=9000 # FPM port for external Caddy to connect to
+      # The editor's own web server listens on APP_PORT, which the Caddy service forwards to
 
       # Postgres Configuration - DISABLE embedded Postgres
       - ENABLE_POSTGRES=false # Disable embedded Postgres, using external postgres service
@@ -185,16 +183,12 @@ services:
     volumes:
       # Persistent configuration data
       - ./data:/var/www/config
-      # NOTE: Might not be required if Caddy proxies requests to PHP-FPM directly
-      # Share public directory with caddy for static file serving
-      #- Uncomment the line below if needed
-      #- app-public:/var/www/html/public
       # User-uploaded assets (logos, images, etc.)
       # Without this, uploaded assets are lost on container recreation
       - ./storage:/var/www/html/storage/app/public
     restart: unless-stopped
     # Don't expose port externally - only accessible via caddy
-    # Expose FPM port 9000 to caddy via internal network only
+    # Reachable on APP_PORT through the internal network only
     networks:
       - m3u-network
     depends_on:
@@ -205,7 +199,7 @@ services:
       m3u-proxy:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "php-fpm-healthcheck || nc -z 127.0.0.1 9000 || exit 1"]
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:$${APP_PORT:-8080}/up || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -226,13 +220,10 @@ services:
     image: caddy:2-alpine
     container_name: m3u-caddy
     environment:
-      # How long Caddy waits for Laravel to finish generating a response - covers
-      # clients downloading large generated playlists/EPG. Default 900s (15 min).
-      NGINX_READ_TIMEOUT: "${NGINX_READ_TIMEOUT:-900}"
+      # The editor's web server port (its APP_PORT), which the Caddyfile forwards to
+      EDITOR_PORT: "${APP_PORT:-8080}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # Share public directory from m3u-editor container for static file serving
-      - app-public:/var/www/html/public:ro
       # Caddy data for certificates and other persistent data
       - caddy-data:/data
       - caddy-config:/config
@@ -273,8 +264,6 @@ volumes:
   postgres-data:
     driver: local
   redis-data:
-    driver: local
-  app-public:
     driver: local
   caddy-data:
     driver: local

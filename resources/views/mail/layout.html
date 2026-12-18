@@ -1,0 +1,80 @@
+{#-
+    The editor's branded mail frame (PHP's vendor/mail/html/layout, header and message views):
+    the wordmark header, the accent bar, the body in `content`, and the documentation footer.
+-#}
+{%- import "editor::mail.styles" as css -%}
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="{{ locale }}">
+<head>
+<title>M3U Editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<style>
+@media only screen and (max-width: 600px) {
+.inner-body {
+width: 100% !important;
+}
+
+.footer {
+width: 100% !important;
+}
+}
+
+@media only screen and (max-width: 500px) {
+.button {
+width: 100% !important;
+}
+}
+</style>
+</head>
+<body {{ css.s("-webkit-text-size-adjust: none; background-color: #ffffff; color: #52525b; height: 100%; line-height: 1.4; margin: 0; padding: 0; width: 100% !important;") }}>
+
+<table class="wrapper" width="100%" cellpadding="0" cellspacing="0" role="presentation" {{ css.s("background-color: #fafafa; margin: 0; padding: 0; width: 100%;") }}>
+<tr>
+<td align="center" {{ css.s() }}>
+<table class="content" width="100%" cellpadding="0" cellspacing="0" role="presentation" {{ css.s("margin: 0; padding: 0; width: 100%;") }}>
+<tr>
+<td class="header" {{ css.s("padding: 25px 0; text-align: center;") }}>
+<a href="{{ app_url }}" {{ css.s("color: #18181b; font-size: 19px; font-weight: bold; text-decoration: none; display: inline-block;") }}>
+<span class="brand-name" {{ css.s("color: #18181b; display: block; font-size: 20px; letter-spacing: -0.01em; font-weight: bold;") }}>M3U Editor</span>
+</a>
+</td>
+</tr>
+
+<!-- Email Body -->
+<tr>
+<td class="body" width="100%" cellpadding="0" cellspacing="0" {{ css.s("background-color: #fafafa; border-bottom: 1px solid #fafafa; border-top: 1px solid #fafafa; margin: 0; padding: 0; width: 100%; border: hidden !important;") }}>
+<table class="inner-body" align="center" width="570" cellpadding="0" cellspacing="0" role="presentation" {{ css.s("background-color: #ffffff; border-color: #e4e4e7; border-radius: 8px; border-width: 1px; overflow: hidden; box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1); margin: 0 auto; padding: 0; width: 570px;") }}>
+<!-- Brand accent bar -->
+<tr>
+<td class="accent-bar" height="4" {{ css.s("background-color: #b3509f; background-image: linear-gradient(90deg, #f43f5e 0%, #b3509f 50%, #6366f1 100%); font-size: 0; height: 4px; line-height: 4px;") }}>&nbsp;</td>
+</tr>
+<!-- Body content -->
+<tr>
+<td class="content-cell" {{ css.s("max-width: 100vw; padding: 32px;") }}>
+{% block content %}{% endblock %}
+</td>
+</tr>
+</table>
+</td>
+</tr>
+
+<tr>
+<td {{ css.s() }}>
+<table class="footer" align="center" width="570" cellpadding="0" cellspacing="0" role="presentation" {{ css.s("margin: 0 auto; padding: 0; text-align: center; width: 570px;") }}>
+<tr>
+<td class="content-cell" align="center" {{ css.s("max-width: 100vw; padding: 32px;") }}>
+<p {{ css.s("line-height: 1.5em; margin-top: 0; color: #a1a1aa; font-size: 12px; text-align: center;") }}>{{ __("Sent by your M3U Editor instance.") }} <a href="{{ docs_url }}" {{ css.s("color: #a1a1aa; text-decoration: underline;") }}>{{ __("Documentation") }}</a></p>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</body>
+</html>

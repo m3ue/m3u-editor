@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>{title}</title>
+    <style{nonce}>{upstream_style}</style>
+    <style{nonce}>{style}</style>
+</head>
+<body>
+<div class="laravel-error debug font-sans antialiased bg-neutral-50 dark:bg-neutral-900 dark:text-white scheme-light-dark">
+    <main class="min-h-dvh">
+        <section class="w-full max-w-7xl mx-auto px-6 border-x border-dashed border-neutral-300 dark:border-white/[9%]">
+            <div class="flex items-center gap-2 h-[56px]">
+                <div class="w-[18px] h-[18px] flex items-center justify-center bg-rose-500 rounded-md" aria-hidden="true">
+                    <svg width="2" height="10" class="text-white" viewBox="0 0 2 10" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M1.00006 6.3188C1.41416 6.3188 1.75006 5.98295 1.75006 5.56885V1.43115C1.75006 1.01705 1.41416 0.681152 1.00006 0.681152C0.585961 0.681152 0.250061 1.01705 0.250061 1.43115V5.56885C0.250061 5.98295 0.585961 6.3188 1.00006 6.3188Z" fill="currentColor"/>
+                        <path d="M1.00006 9.41699C1.55235 9.41699 2.00007 8.96929 2.00007 8.41699C2.00007 7.86469 1.55235 7.41699 1.00006 7.41699C0.447781 7.41699 6.10352e-05 7.86469 6.10352e-05 8.41699C6.10352e-05 8.96929 0.447781 9.41699 1.00006 9.41699Z" fill="currentColor"/>
+                    </svg>
+                </div>
+                <div class="font-medium text-sm text-neutral-900 dark:text-white">{status_title}</div>
+            </div>
+        </section>
+        <div class="separator border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div>
+        <section class="w-full max-w-7xl mx-auto p-4 sm:p-14 border-x border-dashed border-neutral-300 dark:border-white/[9%] header-section">
+            <header class="flex flex-col pt-8 sm:pt-16">
+                <div class="flex flex-col gap-5 mb-8">
+                    <h1 class="text-3xl font-semibold text-neutral-950 dark:text-white">{error_type}</h1>
+                    <div class="font-mono text-xs text-neutral-500 dark:text-neutral-400 location">{location}</div>
+                    <p class="text-xl font-light text-neutral-800 dark:text-neutral-300">{message}</p>
+                </div>
+                <div class="flex items-start gap-2 mb-8 sm:mb-16 badges">
+                    <div class="bg-white dark:bg-white/[3%] border border-neutral-200 dark:border-white/10 rounded-md shadow-xs flex items-center">
+                        <div class="flex items-center gap-1.5 h-6 px-[6px] font-mono text-[13px]">
+                            <span class="text-neutral-400 dark:text-neutral-500">LARAVEL RUST</span>
+                            <span class="text-neutral-500 dark:text-neutral-300">{version}</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="request-url bg-white dark:bg-[#1a1a1a] border border-neutral-200 dark:border-white/10 rounded-lg flex items-center gap-3 px-2 shadow-xs">
+                    <span class="badge bg-rose-600 text-white dark:border-rose-500 dark:bg-rose-600">{status}</span>
+                    <span class="badge bg-black/8 text-neutral-900 dark:border-neutral-700 dark:bg-white/10 dark:text-neutral-100">{method}</span>
+                    <span class="text-sm font-light text-neutral-950 dark:text-white">{url}</span>
+                </div>
+            </header>
+        </section>
+        <div class="separator border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div>
+        <section class="w-full max-w-7xl mx-auto p-4 sm:p-14 border-x border-dashed border-neutral-300 dark:border-white/[9%] flex flex-col gap-8 diagnostics-section">
+            {diagnostics}
+        </section>
+        <div class="separator border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div>
+        <section class="w-full max-w-7xl mx-auto p-4 sm:p-14 border-x border-dashed border-neutral-300 dark:border-white/[9%] flex flex-col gap-12">
+            {context}
+        </section>
+        <div class="separator border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div>
+    </main>
+</div>
+<script{nonce}>{script}</script>
+</body>
+</html>

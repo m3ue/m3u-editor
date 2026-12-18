@@ -10,13 +10,6 @@ export REDIS_HOST="${REDIS_HOST:-localhost}"
 export REDIS_SERVER_PORT="${REDIS_SERVER_PORT:-36790}" # Default 36790
 export REDIS_PASSWORD="${REDIS_PASSWORD}" # May be set later if empty
 
-# Run NGINX/FPM as root
-export NGINX_ENABLED="${NGINX_ENABLED:-true}"
-export NGINX_USER="root"
-export FPMUSER="root"
-export FPMGROUP="root"
-export FPMPORT="${FPMPORT:-9000}" # Default 9000
-
 # Check if PostgreSQL enabled
 # PG_MOUNT is the single volume compose files mount (pgdata:/var/lib/postgresql/data).
 # PGDATA is re-exported by pg-cluster.sh to whichever cluster inside it is
@@ -30,7 +23,7 @@ export PG_PASSWORD="${PG_PASSWORD:-root}"
 export PG_PORT="${PG_PORT:-5432}" # Default 5432
 # Which embedded Postgres major to run. Never auto-detected - bumping this
 # and restarting upgrades the existing data directory in place (see
-# docker/8.4/pg-cluster.sh); the previous version's cluster is retained for
+# docker/pg-cluster.sh); the previous version's cluster is retained for
 # rollback. Lowering it after an upgrade does nothing unless paired with
 # POSTGRES_ROLLBACK=true, since that discards any writes made since.
 export POSTGRES_VERSION="${POSTGRES_VERSION:-17}"
@@ -41,7 +34,7 @@ export POSTGRES_ROLLBACK="${POSTGRES_ROLLBACK:-false}"
 export POSTGRES_BIN_DIR="${POSTGRES_BIN_DIR:-/usr/libexec/postgresql17}"
 export POSTGRES_ACTIVE_VERSION="${POSTGRES_ACTIVE_VERSION:-17}"
 # pg_trgm similarity threshold for EPG candidate-recall matching (embedded
-# Postgres only - see docker/8.4/db-init.sh). Lower = more typo-tolerant
+# Postgres only - see docker/db-init.sh). Lower = more typo-tolerant
 # candidates surface for review, at the cost of a larger candidate pool.
 export TRGM_THRESHOLD="${TRGM_THRESHOLD:-0.35}"
 # Tells supervisord whether to start [program:postgresql] and [program:db-init].
@@ -50,8 +43,17 @@ export POSTGRES_LOCAL_ENABLED="false"
 
 # Network Broadcast Worker
 # Enables continuous broadcasting for Networks (pseudo-TV channels)
-# When enabled, supervisor runs `php artisan network:broadcast` continuously
+# When enabled, supervisor runs `network:broadcast` continuously
 export NETWORK_BROADCAST_ENABLED="${NETWORK_BROADCAST_ENABLED:-false}"
+
+# PostgreSQL only: the app doesn't support SQLite. An
+# existing SQLite install moves over with SQLITE_MIGRATE=true (see the guide below).
+if [ "${DB_CONNECTION:-sqlite}" != "pgsql" ]; then
+    echo "❌ M3U Editor needs PostgreSQL (DB_CONNECTION=pgsql); SQLite is no longer supported."
+    echo "   Move an existing SQLite install over with SQLITE_MIGRATE=true:"
+    echo "   https://m3ue.sparkison.dev/docs/advanced/sqlite-to-postgres"
+    exit 1
+fi
 
 # M3U Proxy configuration
 # If M3U_PROXY_ENABLED=true, enable embedded proxy
@@ -62,29 +64,23 @@ export M3U_PROXY_START_EMBEDDED="true" # Will be set to false if external proxy 
 export M3U_PROXY_HOST="${M3U_PROXY_HOST:-127.0.0.1}" # Bind to localhost for embedded
 export M3U_PROXY_PORT="${M3U_PROXY_PORT:-8085}"
 export M3U_PROXY_LOG_LEVEL="${M3U_PROXY_LOG_LEVEL:-ERROR}" # Default ERROR
-export M3U_PROXY_NGINX_TARGET="" # Will be set based on mode for nginx proxy_pass
+export M3U_PROXY_UPSTREAM="" # Set below from the mode: where Caddy sends /m3u-proxy/
 
-# Run PHP as root (or m3ue)
-export SUPERVISOR_PHP_USER="root"
+# The user supervisord runs the app's processes as
+export SUPERVISOR_USER="root"
 
 # Application URL and port
 export APP_URL="${APP_URL:-http://localhost}"
 export APP_PORT="${APP_PORT:-36400}" # Default 36400
 
-# Xtream API endpoint port (separate nginx instance for Xtream-only access)
+# Xtream API endpoint port (a separate Caddy site for Xtream-only access)
 export XTREAM_PORT="${XTREAM_PORT:-36401}" # Default 36401
 export XTREAM_ONLY_ENABLED="${XTREAM_ONLY_ENABLED:-false}" # Default disabled
 
-# How long nginx waits for Laravel to finish generating a response (fastcgi_read_timeout)
-# and for proxy_pass'd requests (proxy_read_timeout/proxy_send_timeout) - covers clients
-# downloading large generated playlists/EPG via player_api.php, get.php, xmltv.php, etc.
-# Default 900s (15 min), matches PLAYLIST_DOWNLOAD_TIMEOUT/EPG_DOWNLOAD_TIMEOUT.
-export NGINX_READ_TIMEOUT="${NGINX_READ_TIMEOUT:-900}"
-
 # Set proxy reverse proxy target and token based on mode
 if [ "${M3U_PROXY_INTEGRATION_ENABLED}" = "true" ] && [ "${M3U_PROXY_ENABLED}" = "true" ]; then
-    # Embedded mode - proxy through nginx to localhost
-    export M3U_PROXY_NGINX_TARGET="127.0.0.1:${M3U_PROXY_PORT}"
+    # Embedded mode - proxy through Caddy to localhost
+    export M3U_PROXY_UPSTREAM="127.0.0.1:${M3U_PROXY_PORT}"
 
     # M3U Proxy API key (for embedded proxy only)
     # Generate if not set
@@ -95,21 +91,17 @@ if [ "${M3U_PROXY_INTEGRATION_ENABLED}" = "true" ] && [ "${M3U_PROXY_ENABLED}" =
         export M3U_PROXY_TOKEN="${M3U_PROXY_TOKEN}"
         echo "🔑 Using provided m3u proxy API token."
     fi
-    if [ "$NGINX_ENABLED" = "true" ]; then
-       echo "🔗 Embedded m3u-proxy mode enabled. Nginx will proxy /m3u-proxy/ to ${M3U_PROXY_NGINX_TARGET}"
-    fi
+    echo "🔗 Embedded m3u-proxy mode enabled. /m3u-proxy/ goes to ${M3U_PROXY_UPSTREAM}"
 else
-    # External mode - proxy through nginx to external container
+    # External mode - proxy through Caddy to the external container
     export M3U_PROXY_START_EMBEDDED="false"
 
     # Should be in the format: m3u-proxy:38085
-    export M3U_PROXY_NGINX_TARGET="${M3U_PROXY_HOST}:${M3U_PROXY_PORT}"
+    export M3U_PROXY_UPSTREAM="${M3U_PROXY_HOST}:${M3U_PROXY_PORT}"
 
     # For external proxy, use provided token
     export M3U_PROXY_TOKEN="${M3U_PROXY_TOKEN}"
-    if [ "$NGINX_ENABLED" = "true" ]; then
-       echo "🔗 External m3u-proxy mode enabled. Nginx will proxy /m3u-proxy/ to ${M3U_PROXY_NGINX_TARGET}"
-    fi
+    echo "🔗 External m3u-proxy mode enabled. /m3u-proxy/ goes to ${M3U_PROXY_UPSTREAM}"
 fi
 
 # Check if embedded mode is enabled but HOST is not localhost
@@ -251,8 +243,7 @@ export REVERB_PORT="${REVERB_PORT:-36800}" # Default 36800
 export REVERB_HOST="${REVERB_HOST:-localhost}"
 export REVERB_SCHEME="${REVERB_SCHEME:-http}"
 
-# REVERB_APP_KEY is fixed for now so we can pre-compile assets on build
-# See resources/js/echo.js and config/broadcasting.php
+# The Reverb app key is fixed (src/app.rs, REVERB_APP_KEY), so the built UI has it
 
 # Using reverse proxy, port not needed in client
 if [ -z "$REVERB_APP_ID" ]; then
@@ -268,51 +259,26 @@ fi
 export TZ="${TZ:-UTC}"
 export APP_TIMEZONE="${TZ}"
 
-# Define the php-fpm command (add "-R" flag to allow php-fpm to run as root)
-export SUPERVISOR_PHP_COMMAND="/usr/sbin/php-fpm84 -F -R"
-
-# The queue and websockets
-export QUEUE_PHP_COMMAND="/usr/bin/php /var/www/html/artisan horizon"
-export WEBSOCKET_PHP_COMMAND="/usr/bin/php /var/www/html/artisan reverb:start --host=0.0.0.0 --port=$REVERB_PORT --no-interaction --no-ansi"
-
-# Make sure the laravel project is installed
-if [ ! -f "artisan" ]; then
-    echo "Laravel artisan not found! Make sure project is installed."
-    exit 1
-fi
-
 # Update template files with variable values
-if [ -f /etc/php84/php-fpm.d/www.tmpl ]; then
-    # Variables set in container
-    envsubst '${FPMUSER} ${FPMGROUP} ${FPMPORT}' < /etc/php84/php-fpm.d/www.tmpl > /etc/php84/php-fpm.d/www.conf
-fi
-if [ -f /etc/nginx/nginx.tmpl ]; then
-    envsubst '${NGINX_USER} ${NGINX_READ_TIMEOUT}' < /etc/nginx/nginx.tmpl > /etc/nginx/nginx.conf
-fi
 if [ -f /etc/redis/redis.tmpl ]; then
     envsubst '${REDIS_SERVER_PORT}' < /etc/redis/redis.tmpl > /etc/redis/redis.conf
     if [ -n "$REDIS_PASSWORD" ]; then
         echo "requirepass ${REDIS_PASSWORD}" >> /etc/redis/redis.conf
     fi
 fi
-if [ -f /etc/nginx/conf.d/laravel.tmpl ]; then
-    # If app url contains https, don't show port
-    if [[ "$APP_URL" == *"https"* ]]; then
-        echo "⚡️ Starting app at: $APP_URL"
-    else
-        echo "⚡️ Starting app at: $APP_URL:$APP_PORT"
-    fi
-    envsubst '${APP_PORT} ${APP_URL} ${FPMPORT} ${M3U_PROXY_PORT} ${REVERB_PORT} ${M3U_PROXY_NGINX_TARGET}' < /etc/nginx/conf.d/laravel.tmpl > /etc/nginx/conf.d/laravel.conf
+# If app url contains https, don't show port
+if [[ "$APP_URL" == *"https"* ]]; then
+    echo "⚡️ Starting app at: $APP_URL"
+else
+    echo "⚡️ Starting app at: $APP_URL:$APP_PORT"
 fi
-if [ -f /etc/nginx/conf.d/xtream.tmpl ]; then
-    if [ "${XTREAM_ONLY_ENABLED}" = "true" ]; then
-        echo "⚡️ Starting Xtream API only endpoint at port: $XTREAM_PORT (proxying to 127.0.0.1:$APP_PORT)"
-        envsubst '${APP_PORT} ${XTREAM_PORT}' < /etc/nginx/conf.d/xtream.tmpl > /etc/nginx/conf.d/xtream.conf
-    else
-        echo "⚠️  Xtream API only endpoint disabled (set XTREAM_ONLY_ENABLED=true to enable)"
-        # Remove any existing xtream config if disabled
-        rm -f /etc/nginx/conf.d/xtream.conf
-    fi
+# The Xtream-only site (docker/xtream.caddy), which the Caddyfile imports when it's there
+if [ "${XTREAM_ONLY_ENABLED}" = "true" ]; then
+    echo "⚡️ Starting Xtream API only endpoint at port: $XTREAM_PORT (proxying to 127.0.0.1:$APP_PORT)"
+    cp /var/www/html/docker/xtream.caddy /etc/caddy/xtream.caddy
+else
+    echo "⚠️  Xtream API only endpoint disabled (set XTREAM_ONLY_ENABLED=true to enable)"
+    rm -f /etc/caddy/xtream.caddy
 fi
 
 # Check for configuration directories and files
@@ -320,7 +286,6 @@ config_dir="/var/www/config"
 env_file="${config_dir}/env"
 db_dir="${config_dir}/database"
 db_file="${db_dir}/database.sqlite"
-db_file_jobs="${db_dir}/jobs.sqlite"
 epg_dir="${config_dir}/epg"
 epg_cache_dir="${config_dir}/epg-cache"
 logo_cache_dir="${config_dir}/cached-logos"
@@ -373,33 +338,32 @@ fi
 [ ! -d "${user_plugins_dir}" ] && mkdir -p "${user_plugins_dir}"
 [ ! -d "${plugin_data_dir}" ] && mkdir -p "${plugin_data_dir}"
 
-# Start the CLI opcache file cache (docker/8.4/php-scheduler.ini, used by the scheduler and
-# Horizon) clean on every boot. Created here so Horizon, which starts before the first cron
-# run, has the directory; opcache skips the file cache when it is missing.
-rm -rf /tmp/opcache-cli
-mkdir -p /tmp/opcache-cli
-
-# Create environment file if missing
-if [ ! -f "${env_file}" ]; then
-    echo "-- Missing environment file, creating now..."
-    cp /var/www/html/.env.example "${env_file}"
+# The app key signs and encrypts what the app hands out (sessions, signed URLs). Set APP_KEY,
+# else the one kept in the config volume's env file is used, else one is made and kept there.
+[ ! -f "${env_file}" ] && touch "${env_file}"
+if [ -z "${APP_KEY}" ]; then
+    APP_KEY=$(grep -E '^APP_KEY=' "${env_file}" | tail -1 | cut -d= -f2- | tr -d '"'"'"'\r')
 fi
-
-# Create database files if missing
-[ ! -f "${db_file}" ] && touch "${db_file}"
-[ ! -f "${db_file_jobs}" ] && touch "${db_file_jobs}"
+if [ -z "${APP_KEY}" ]; then
+    echo "🔑 App key not found, generating one now..."
+    APP_KEY="base64:$(openssl rand -base64 32)"
+    if grep -qE '^APP_KEY=' "${env_file}"; then
+        sed -i "s|^APP_KEY=.*|APP_KEY=${APP_KEY}|" "${env_file}"
+    else
+        echo "APP_KEY=${APP_KEY}" >> "${env_file}"
+    fi
+else
+    echo "🔑 App key check confirmed"
+fi
+export APP_KEY
 
 # Create log files
 [ ! -f "${queue_log_file}" ] && touch "${queue_log_file}"
 [ ! -f "${websockets_log_file}" ] && touch "${websockets_log_file}"
-[ ! -f "${nginx_log_file}" ] && touch "${nginx_log_file}"
 
 # Clear out the log content (could build up over time, clean on container reboot)
-echo "" > "/var/log/cron.out.log"
-echo "" > "/var/log/cron.err.log"
 echo "" > "${queue_log_file}"
 echo "" > "${websockets_log_file}"
-echo "" > "${nginx_log_file}"
 
 # Cleanup
 [ -f "${swoole_log_file}" ] && rm -f "${swoole_log_file}"
@@ -408,19 +372,7 @@ echo "" > "${nginx_log_file}"
 [ -f "${laravel_log_file}" ] && rm -f "${laravel_log_file}"
 [ -f "${ffmpeg_log_file}" ] && rm -f "${ffmpeg_log_file}"
 [ -f "${startup_log_file}" ] && rm -f "${startup_log_file}"
-
-# Link environment file
-ln -sf "${env_file}" .env
-
-# Remove any stale Laravel bootstrap cache files that might reference dev-only
-# service providers (e.g. beyondcode/laravel-dump-server). These files can be
-# created during build stages and copied into the image; remove them here so
-# the runtime doesn't try to load providers that are not present in vendor.
-[ -d "bootstrap/cache" ] && rm -f bootstrap/cache/*.php || true
-
-# Link db files
-ln -sf "${db_file}" "database/database.sqlite"
-ln -sf "${db_file_jobs}" "database/jobs.sqlite"
+[ -f "${nginx_log_file}" ] && rm -f "${nginx_log_file}"
 
 # Link logs
 rm -rf storage/logs
@@ -447,25 +399,13 @@ else
 fi
 
 # Link user-installed plugins and plugin runtime data (persisted across container rebuilds)
-# Note: bundled (first-party) plugins live in plugins-bundled/ inside the image and are NOT symlinked.
 [ ! -d "plugins" ] && ln -sf "${user_plugins_dir}" plugins
 [ ! -d "storage/app/private/plugin-data" ] && ln -sf "${plugin_data_dir}" storage/app/private/plugin-data
 
-# Link Laravel storage
-if [ ! -d "public/storage" ]; then
-    php artisan storage:link
-fi
-
-# Set app key if not set
-php artisan app:generate-key
-
-# Check for updates
-php artisan app:update-check
-
 # If local embedded Postgres is enabled, pick/initialize/upgrade the data
-# directory before caching config below, so a resolved PG_CLIENT_VERSION is
-# part of the cache. Role/database setup and migrations are deferred to
-# [program:db-init] in supervisord.
+# directory now, so a resolved PG_CLIENT_VERSION reaches the app's processes.
+# Role/database setup and migrations are deferred to [program:db-init] in
+# supervisord.
 if [ "${ENABLE_POSTGRES}" = "true" ]; then
   if [ -n "${DB_HOST}" ] && [ "${DB_HOST}" != "localhost" ] && [ "${DB_HOST}" != "127.0.0.1" ]; then
     echo "📡 External Postgres configured at ${DB_HOST}. Skipping local data directory setup."
@@ -490,8 +430,8 @@ if [ "${ENABLE_POSTGRES}" = "true" ]; then
     # on that surviving into every runtime (e.g. a tmpfs-mounted /run).
     mkdir -p /run/postgresql && chown $WWWUSER:$WWWGROUP /run/postgresql
 
-    # shellcheck source=docker/8.4/pg-cluster.sh
-    . /var/www/html/docker/8.4/pg-cluster.sh
+    # shellcheck source=docker/pg-cluster.sh
+    . /var/www/html/docker/pg-cluster.sh
     pg_cluster_prepare
 
     export POSTGRES_LOCAL_ENABLED="true"
@@ -500,38 +440,14 @@ if [ "${ENABLE_POSTGRES}" = "true" ]; then
   fi
 fi
 
-# Optimize Laravel
-php artisan optimize
-
-# Optimize Filament
-php artisan filament:optimize
-
-# Make sure app is "up"
-php artisan up
-
-# Set Sqlite WAL mode
-echo "🗂️ Enabling SQLite WAL mode..."
-if [ "${ENABLE_POSTGRES}" != "true" ]; then
-  # If postgres not enabled, enable WAL on main SQLite database
-  php artisan sqlite:wal-enable sqlite
-fi
-# Always enable WAL on jobs database
-php artisan sqlite:wal-enable jobs
-echo ""
-
-# Register webhook for real-time cache invalidation
-# This works for both embedded and external m3u-proxy modes
-# The command will check if m3u-proxy is configured before attempting registration
-# Command will be run automatically via `supervisor` since it's included in the supervisord.conf as a one-time command
-# Note: This command is also scheduled to run every 5 minutes in app/Console/Kernel.php to handle proxy restarts, delayed startup, etc.
-
-# Ensure composer dir is writable
-[ ! -d /.composer ] && mkdir /.composer
-chmod -R ugo+rw /.composer
+# The environment the app's processes start with, for `m3ue` (docker/m3ue) to run commands
+# in. Only root may read it, as it holds the generated secrets.
+mkdir -p /run/m3ue
+(umask 077 && export -p > /run/m3ue/env)
 
 # If passed custom commands, execute them, else run supervisord
 if [ $# -gt 0 ]; then
-    if [ "$SUPERVISOR_PHP_USER" = "root" ]; then
+    if [ "$SUPERVISOR_USER" = "root" ]; then
         exec "$@"
     else
         su-exec $WWWUSER "$@"
