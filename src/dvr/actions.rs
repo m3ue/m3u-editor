@@ -215,3 +215,135 @@ pub async fn create_rule(clock: &Clock<'_>, attributes: Values) -> laravel::Resu
     }
     Ok(rule)
 }
+
+/// Keeps the rules and scheduled recordings pinned to channels about to be deleted on a channel
+/// (#1928). The foreign keys' `ON DELETE SET NULL` would unpin them, and a series rule without a
+/// pin matches every channel of its playlist. Each moves to the channel of the same playlist that
+/// a series rule's scope matches it by (the same title, else name), preferring the same tvg-id: a
+/// sync gives a channel whose group or name changed a new row. A series rule left with no pin at
+/// all is switched off instead, and its owner told.
+pub async fn release_channels(ids: &[i64], timezone: &TimeZone) -> laravel::Result<()> {
+    use crate::models::Channel;
+    use std::collections::{HashMap, HashSet};
+
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let deleted: HashSet<i64> = ids.iter().copied().collect();
+    let mut rules = Vec::new();
+    let mut recordings = Vec::new();
+    for chunk in ids.chunks(1000) {
+        rules.extend(
+            DvrRecordingRule::query()
+                .filter(col("channel_id").is_in(chunk.to_vec()) | col("source_channel_id").is_in(chunk.to_vec()))
+                .get()
+                .await?,
+        );
+        recordings.extend(
+            db::table("dvr_recordings")
+                .select(["id", "channel_id"])
+                .filter(col("channel_id").is_in(chunk.to_vec()) & col("status").eq("scheduled"))
+                .get::<(i64, Option<i64>)>()
+                .await?,
+        );
+    }
+    if rules.is_empty() && recordings.is_empty() {
+        return Ok(());
+    }
+
+    let label = |channel: &Channel| {
+        channel
+            .title
+            .clone()
+            .filter(|title| !crate::support::strings::falsy(title))
+            .or_else(|| channel.name.clone())
+            .unwrap_or_default()
+    };
+    // The deleted channel's stand-in (None when there's none), and its name for the notification
+    let mut replacements: HashMap<i64, (Option<i64>, String)> = HashMap::new();
+    let pinned = rules
+        .iter()
+        .flat_map(|rule| [rule.channel_id, rule.source_channel_id])
+        .chain(recordings.iter().map(|(_, channel_id)| *channel_id))
+        .flatten()
+        .filter(|id| deleted.contains(id));
+    for channel_id in pinned.collect::<HashSet<_>>() {
+        let Some(channel) = Channel::query().filter(Channel::id.eq(channel_id)).first().await? else {
+            continue;
+        };
+        let name = label(&channel);
+        let mut stand_in = None;
+        if let (Some(playlist_id), false) = (channel.playlist_id, name.is_empty()) {
+            stand_in = Channel::query()
+                .filter(
+                    Channel::playlist_id.eq(playlist_id)
+                        & Channel::is_aio_failover_clone.eq(false)
+                        & (Channel::title.eq(name.clone()) | Channel::name.eq(name.clone())),
+                )
+                .get()
+                .await?
+                .into_iter()
+                .filter(|candidate| !deleted.contains(&candidate.id) && label(candidate) == name)
+                .max_by_key(|candidate| {
+                    (
+                        candidate.stream_id.is_some() && candidate.stream_id == channel.stream_id,
+                        candidate.enabled.unwrap_or(false),
+                        std::cmp::Reverse(candidate.id),
+                    )
+                })
+                .map(|candidate| candidate.id);
+        }
+        replacements.insert(channel_id, (stand_in, name));
+    }
+    let moved = |id: Option<i64>| match id {
+        Some(id) if deleted.contains(&id) => (true, replacements.get(&id).and_then(|(stand_in, _)| *stand_in)),
+        _ => (false, id),
+    };
+
+    let now = app_time::now(timezone);
+    for rule in rules {
+        let (channel_moved, channel_id) = moved(rule.channel_id);
+        let (source_moved, source_channel_id) = moved(rule.source_channel_id);
+        let mut values = Values::new().set("updated_at", now);
+        if channel_moved {
+            values = values.set("channel_id", channel_id);
+        }
+        if source_moved {
+            values = values.set("source_channel_id", source_channel_id);
+        }
+        let unpinned = channel_id.is_none() && source_channel_id.is_none() && rule.epg_channel_id.is_none();
+        let paused = unpinned && rule.enabled && rule.r#type == "series";
+        if paused {
+            values = values.set("enabled", false);
+        }
+        DvrRecordingRule::query()
+            .filter(col("id").eq(rule.id))
+            .update_values(values)
+            .await?;
+        if paused && let Some(user_id) = rule.user_id {
+            let channel = rule
+                .channel_id
+                .or(rule.source_channel_id)
+                .and_then(|id| replacements.get(&id))
+                .map(|(_, name)| name.as_str())
+                .unwrap_or_default();
+            crate::notifications::Notification::warning()
+                .title("Recording rule switched off")
+                .body(format!(
+                    "\"{}\" recorded only on {channel}, which was removed. Without a channel it would record on every channel, so it was switched off: pick its channel and switch it back on.",
+                    rule.series_title.as_deref().unwrap_or_default()
+                ))
+                .send_to(user_id)
+                .await?;
+        }
+    }
+    for (recording_id, pinned) in recordings {
+        if let (true, Some(channel_id)) = moved(pinned) {
+            DvrRecording::query()
+                .filter(col("id").eq(recording_id))
+                .update_values(Values::new().set("channel_id", channel_id).set("updated_at", now))
+                .await?;
+        }
+    }
+    Ok(())
+}

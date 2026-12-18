@@ -198,17 +198,19 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
         updated_at: Some(timestamp),
     })
     .await?;
-    sets.removed_channels.delete().await?;
     // Orphaned channels: non-custom channels without a group
-    Channel::query()
-        .filter(
-            Channel::playlist_id.eq(options.playlist_id)
-                & Channel::is_custom.eq(false)
-                & Channel::group_id.is_null()
-                & Channel::is_aio_failover_clone.eq(false),
-        )
-        .delete()
-        .await?;
+    let orphans = Channel::query().filter(
+        Channel::playlist_id.eq(options.playlist_id)
+            & Channel::is_custom.eq(false)
+            & Channel::group_id.is_null()
+            & Channel::is_aio_failover_clone.eq(false),
+    );
+    // The DVR rules and recordings pinned to them move to their stand-ins first (#1928)
+    let mut going = sets.removed_channels.clone().pluck(Channel::id).await?;
+    going.extend(orphans.clone().pluck(Channel::id).await?);
+    crate::dvr::actions::release_channels(&going, &timezone).await?;
+    sets.removed_channels.delete().await?;
+    orphans.delete().await?;
     // `Group::onlyTrashed()->where('deleted_at', '<', now()->subDays(30))->forceDelete()`:
     // calendar days in the app timezone
     let thirty_days_ago = now

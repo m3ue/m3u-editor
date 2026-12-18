@@ -247,6 +247,9 @@ pub async fn delete(ids: &[i64]) -> laravel::Result<()> {
         timezone: settings.timezone(),
         settings: &settings,
     };
+    // The DVR rules and recordings pinned to them move to their stand-ins first (#1928)
+    let deleting: Vec<i64> = channels.iter().map(|channel| channel.id).collect();
+    crate::dvr::actions::release_channels(&deleting, &clock.timezone).await?;
     for channel in channels {
         if channel.is_custom.unwrap_or(false) && channel.aio_integration_id.is_some() {
             let clones = ChannelFailover::query()
