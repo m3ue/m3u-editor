@@ -187,6 +187,20 @@ impl<'a> Download<'a> {
             let _ = tokio::fs::remove_file(partial).await;
             return self.fail("The provider returned an empty file.", false).await;
         }
+        // A body that ended before its declared length isn't playable to the end, so it's
+        // tried again rather than published (#1940). A longer one isn't refused: a compressed
+        // response's length counts its compressed bytes.
+        if let Some(expected) = self.bytes_expected
+            && size < u64::try_from(expected).unwrap_or(0)
+        {
+            let _ = tokio::fs::remove_file(partial).await;
+            return self
+                .fail(
+                    format!("The transfer ended early: {size} of {expected} bytes were received."),
+                    true,
+                )
+                .await;
+        }
 
         let destination = self.options.disk_root.join(&self.options.relative_path);
         if tokio::fs::rename(partial, &destination).await.is_err() {
