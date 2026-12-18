@@ -80,6 +80,10 @@ pub fn configure() -> ApplicationBuilder {
             // Besides the channels `LOG_CHANNEL` lists (stderr, which the container's logs
             // collect), every line goes to a daily file in the editor's log directory, as the PHP
             // app's did, in JSON lines that Debug Logs reads
+            config.logging.level = quiet_redis(&config.logging.level);
+            for channel in &mut config.logging.channels {
+                channel.level = channel.level.as_ref().map(quiet_redis);
+            }
             let base = crate::support::version::base_path_in(config);
             config.logging.path = config.section::<crate::config::editor::Editor>().log_dir_under(&base);
             config
@@ -245,4 +249,43 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
         ));
     }
     horizon.environment("*", supervisors);
+}
+
+/// Keeps the framework's Redis client, which logs every command at debug, at info under a plain
+/// `debug` or `trace` level, so `LOG_LEVEL=debug` stays readable. A filter that names
+/// `laravel::redis` itself (`debug,laravel::redis=debug`) is left as written.
+fn quiet_redis(level: &laravel::config::logging::LogLevel) -> laravel::config::logging::LogLevel {
+    let filter = level.as_str();
+    let directives = || filter.split(',').map(str::trim);
+    let verbose = directives().any(|directive| {
+        !directive.contains('=') && (directive.eq_ignore_ascii_case("debug") || directive.eq_ignore_ascii_case("trace"))
+    });
+    if !verbose || directives().any(|directive| directive.starts_with("laravel::redis")) {
+        return level.clone();
+    }
+    format!("{filter},laravel::redis=info")
+        .parse()
+        .unwrap_or_else(|_| level.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quiet_redis;
+
+    fn quieted(filter: &str) -> String {
+        quiet_redis(&filter.parse().unwrap()).to_string()
+    }
+
+    #[test]
+    fn quiets_redis_under_a_plain_debug_or_trace_level() {
+        assert_eq!(quieted("debug"), "debug,laravel::redis=info");
+        assert_eq!(quieted("trace,app=warn"), "trace,app=warn,laravel::redis=info");
+    }
+
+    #[test]
+    fn leaves_other_levels_and_named_redis_filters_alone() {
+        assert_eq!(quieted("info"), "info");
+        assert_eq!(quieted("warn,app=debug"), "warn,app=debug");
+        assert_eq!(quieted("debug,laravel::redis=debug"), "debug,laravel::redis=debug");
+    }
 }
