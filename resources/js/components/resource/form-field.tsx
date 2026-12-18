@@ -351,7 +351,8 @@ export function FormField({
             context={context ?? {}}
             onCreated={(option) => {
                 setCreated((current) => [...current, option]);
-                onChange([...(Array.isArray(value) ? (value as string[]) : []), option.value]);
+                // A multi-select adds it to its picks, a select picks it
+                onChange(field.input.type === 'multi_select' ? [...(Array.isArray(value) ? (value as string[]) : []), option.value] : option.value);
             }}
         />
     );
@@ -737,7 +738,7 @@ export function FormField({
                             {selectOptions(
                                 field.input.options_field,
                                 context,
-                                remoteOptions ?? optionsFor(field, field.input.options, context ?? {}),
+                                withCreated(remoteOptions ?? optionsFor(field, field.input.options, context ?? {}), created),
                             ).map((option) => (
                                 <SelectItem key={option.value} value={option.value}>
                                     {__(option.label)}

@@ -18,7 +18,8 @@ use super::{
 };
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{
-    Action, Choice, Field, Form, FormSection, FormTab, Icon, Method, Table, TableQuery, toast,
+    Action, Choice, CreateOption, CreatedOption, Field, Form, FormSection, FormTab, Icon, Method, Table, TableQuery,
+    toast,
 };
 use crate::models::User;
 use crate::network::channels;
@@ -184,6 +185,11 @@ fn schedule_fields(creating: bool, playlists: Vec<(String, String)>) -> Vec<Fiel
             .help("Space between consecutive programmes during cascade bump (0 = no gap)"),
         Field::toggle("loop_content", "Loop Content").help("Restart from beginning when all content has played"),
         Field::select("network_playlist_id", "Output Playlist", playlists)
+            .create_option(CreateOption::new(
+                "Create output playlist",
+                "/networks/output-playlists",
+                vec![Field::text("name", "Playlist Name").placeholder("e.g., My Networks").required()],
+            ))
             .column_span_full()
             .help("Select a network output playlist. Only playlists created for Networks are eligible. New playlists created here are marked for network output."),
         Field::toggle("enabled", "Enabled").column_span_full().help(if creating {
@@ -1016,4 +1022,38 @@ pub async fn update(
         toast("success", "Saved", None)?;
     }
     Ok(Redirect::back())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewOutputPlaylist {
+    #[validate(required, max_length(255), label = "Playlist Name")]
+    name: String,
+}
+
+/// A network output playlist made from the Output Playlist select (`createOptionUsing()`), as
+/// the select's new option.
+pub async fn create_output_playlist(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewOutputPlaylist>,
+) -> laravel::Result<Json<CreatedOption>> {
+    let now = fresh_timestamp().await?;
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", input.name.as_str())
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", user.id)
+                .set("is_network_playlist", true)
+                .set("id_channel_by", "stream_id")
+                .set("created_at", now)
+                .set("updated_at", now),
+            "id",
+        )
+        .await?;
+    Ok(Json(CreatedOption {
+        option: Choice::new(&playlist.to_string(), &input.name),
+        title: lang::get("Output playlist created"),
+        description: None,
+    }))
 }

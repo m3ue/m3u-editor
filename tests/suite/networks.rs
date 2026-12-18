@@ -421,3 +421,45 @@ async fn a_networks_content_is_added_edited_chained_and_removed(app: Application
     );
     Ok(())
 }
+
+/// The Output Playlist select's Create (`createOptionUsing()`): a network output playlist of the
+/// user's own, as the select's new option.
+#[laravel::test]
+async fn an_output_playlist_is_created_from_the_select(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let carol = user("carol@example.com", json!([])).await?;
+
+    app.post("/networks/output-playlists")
+        .acting_as(&carol)
+        .json(json!({"name": "Not Mine"}))
+        .await
+        .assert_forbidden();
+    app.post("/networks/output-playlists")
+        .acting_as(&alice)
+        .json(json!({"name": ""}))
+        .await
+        .assert_status(422);
+
+    let response = app
+        .post("/networks/output-playlists")
+        .acting_as(&alice)
+        .json(json!({"name": "My Networks"}))
+        .await;
+    response.assert_ok();
+    let playlist: i64 = db::table("playlists")
+        .filter(col("user_id").eq(alice.id) & col("name").eq("My Networks"))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    response
+        .assert_json_path("option.value", playlist.to_string())
+        .assert_json_path("option.label", "My Networks")
+        .assert_json_path("title", "Output playlist created");
+    app.assert_database_has(
+        "playlists",
+        json!({"id": playlist, "is_network_playlist": true, "id_channel_by": "stream_id"}),
+    )
+    .await;
+
+    Ok(())
+}

@@ -43,6 +43,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/networks/refresh-logos", refresh_logos_selected);
     route.get("/networks/create", form::create);
     route.post("/networks", form::store);
+    route.post("/networks/output-playlists", form::create_output_playlist);
     route.get("/networks/{record}/edit", form::edit);
     route.put("/networks/{record}", form::update);
     route.delete("/networks/{record}", destroy);

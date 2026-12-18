@@ -392,7 +392,8 @@ regex_tester: RegexTester | null,
  */
 copyable: boolean, 
 /**
- * A "Create" button beside a select's label (Filament's `createOptionForm()`).
+ * A "Create" button beside a select's or multi-select's label (Filament's
+ * `createOptionForm()`): a multi-select adds the new option to its picks, a select picks it.
  */
 create_option: CreateOption | null, };
 

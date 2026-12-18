@@ -999,7 +999,8 @@ pub struct Field {
     pub regex_tester: Option<RegexTester>,
     /// A button beside a text input that copies its value (the `copy-to-clipboard` hint).
     pub copyable: bool,
-    /// A "Create" button beside a select's label (Filament's `createOptionForm()`).
+    /// A "Create" button beside a select's or multi-select's label (Filament's
+    /// `createOptionForm()`): a multi-select adds the new option to its picks, a select picks it.
     pub create_option: Option<CreateOption>,
 }
 

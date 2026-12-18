@@ -11,6 +11,14 @@ export const create = $action<void, ['get', 'head']>({
     segments: ['networks', 'create'],
 });
 
+/** `POST /networks/output-playlists`: `app::http::handlers::ui::networks::form::create_output_playlist` */
+export const createOutputPlaylist = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::networks::form::create_output_playlist',
+    methods: ['post'],
+    uri: '/networks/output-playlists',
+    segments: ['networks', 'output-playlists'],
+});
+
 /** `GET|HEAD /networks/{record}/edit`: `app::http::handlers::ui::networks::form::edit` */
 export const edit = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
     handler: 'app::http::handlers::ui::networks::form::edit',
@@ -35,4 +43,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['networks', ['', { name: 'record' }]],
 });
 
-export default { create, edit, store, update };
+export default { create, createOutputPlaylist, edit, store, update };
