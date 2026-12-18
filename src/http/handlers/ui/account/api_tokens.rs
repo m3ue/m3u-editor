@@ -193,20 +193,20 @@ fn expiry(input: &TokenForm, timezone: &TimeZone) -> laravel::Result<Option<Time
     };
     let attribute = lang::get("Expiration Date");
     let Ok(picked) = date.get(..10).unwrap_or(date).parse::<Date>() else {
-        laravel::validation::invalid!(expires_at => lang::trans("validation.date", &[("attribute", &attribute)]));
+        laravel::validation::invalid!(expires_at => lang::trans("The :attribute field must be a valid date.", &[("attribute", &attribute)]));
     };
     let today = app_time::instant().to_zoned_datetime(timezone.clone()).date();
     let earliest = today.tomorrow().unwrap_or(today);
     let latest = today.checked_add(10.years()).unwrap_or(today);
     if picked < earliest {
         laravel::validation::invalid!(expires_at => lang::trans(
-            "validation.after_or_equal",
+            "The :attribute field must be a date after or equal to :date.",
             &[("attribute", &attribute), ("date", &earliest.to_string())],
         ));
     }
     if picked > latest {
         laravel::validation::invalid!(expires_at => lang::trans(
-            "validation.before_or_equal",
+            "The :attribute field must be a date before or equal to :date.",
             &[("attribute", &attribute), ("date", &latest.to_string())],
         ));
     }

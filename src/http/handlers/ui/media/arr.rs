@@ -566,14 +566,14 @@ fn prepare(input: ArrForm, existing: Option<&ArrIntegration>) -> laravel::Result
         {
             Some(kind) => values = values.set("type", kind.to_owned()),
             None => {
-                errors.add("type", message("validation.required", "Type"));
+                errors.add("type", message("The :attribute field is required.", "Type"));
             }
         }
     }
     match input.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
         Some(key) => values = values.set("api_key", crypt::encrypt_string(key)?),
         None if existing.is_none() => {
-            errors.add("api_key", message("validation.required", "API Key"));
+            errors.add("api_key", message("The :attribute field is required.", "API Key"));
         }
         None => {}
     }

@@ -774,7 +774,7 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                 None => {
                     errors.add(
                         "media_server_integration_id",
-                        message("validation.exists", "Media Server", &[]),
+                        message("The selected :attribute is invalid.", "Media Server", &[]),
                     );
                 }
             }
@@ -795,7 +795,7 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                 if owned.is_none() {
                     errors.add(
                         "network_playlist_id",
-                        message("validation.exists", "Output Playlist", &[]),
+                        message("The selected :attribute is invalid.", "Output Playlist", &[]),
                     );
                 }
                 owned
@@ -853,7 +853,11 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                     Some(at) if at < wall_clock().await?.with().second(0).build().unwrap_or(at) => {
                         errors.add(
                             "broadcast_scheduled_start",
-                            message("validation.after_or_equal", "Scheduled Start Time", &[("date", &"now")]),
+                            message(
+                                "The :attribute field must be a date after or equal to :date.",
+                                "Scheduled Start Time",
+                                &[("date", &"now")],
+                            ),
                         );
                         None
                     }
@@ -861,7 +865,11 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                     None => {
                         errors.add(
                             "broadcast_scheduled_start",
-                            message("validation.date", "Scheduled Start Time", &[]),
+                            message(
+                                "The :attribute field must be a valid date.",
+                                "Scheduled Start Time",
+                                &[],
+                            ),
                         );
                         None
                     }

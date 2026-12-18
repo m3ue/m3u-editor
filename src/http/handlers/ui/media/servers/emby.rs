@@ -1570,10 +1570,10 @@ pub async fn update(
     ]
     .contains(&source_kind.as_str())
     {
-        invalid!("source_kind" => lang::trans("validation.in", &[("attribute", &"source kind")]));
+        invalid!("source_kind" => lang::trans("The selected :attribute is invalid.", &[("attribute", &"source kind")]));
     }
     if !COLLECTION_TYPES.contains(&collection_type.as_str()) {
-        invalid!("collection_type" => lang::trans("validation.in", &[("attribute", &"collection type")]));
+        invalid!("collection_type" => lang::trans("The selected :attribute is invalid.", &[("attribute", &"collection type")]));
     }
     if name.trim().is_empty() {
         invalid!("target_library_name" => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Library name"))]));
@@ -1603,7 +1603,7 @@ pub async fn update(
     let naming = input.naming.clone().unwrap_or_else(|| "media-year".to_owned());
     let cleanup = input.cleanup.clone().unwrap_or_else(|| "replace".to_owned());
     if naming.chars().count() > 64 || !["replace", "keep", "disabled"].contains(&cleanup.as_str()) {
-        invalid!("cleanup" => lang::trans("validation.in", &[("attribute", &"cleanup")]));
+        invalid!("cleanup" => lang::trans("The selected :attribute is invalid.", &[("attribute", &"cleanup")]));
     }
 
     values = values

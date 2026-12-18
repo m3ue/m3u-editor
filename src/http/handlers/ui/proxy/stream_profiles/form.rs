@@ -446,7 +446,7 @@ pub struct ProfileForm {
 
 /// A required field's message.
 fn required(label: &str) -> String {
-    lang::trans("validation.required", &[("attribute", &lang::get(label))])
+    lang::trans("The :attribute field is required.", &[("attribute", &lang::get(label))])
 }
 
 /// A profile id the form may point at: one of the user's other non-adaptive profiles.

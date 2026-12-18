@@ -735,7 +735,10 @@ async fn prepare(user: &User, alias: &AliasRow, request: &Request) -> laravel::R
             after.custom_playlist_id = id.filter(|_| table == "custom_playlists");
             after.merged_playlist_id = id.filter(|_| table == "merged_playlists");
         } else {
-            errors.add("source_id".to_owned(), message("validation.exists", "Playlist", &[]));
+            errors.add(
+                "source_id".to_owned(),
+                message("The selected :attribute is invalid.", "Playlist", &[]),
+            );
         }
     }
 
@@ -775,7 +778,11 @@ async fn prepare(user: &User, alias: &AliasRow, request: &Request) -> laravel::R
                 Err(_) => {
                     errors.add(
                         "expires_at".to_owned(),
-                        message("validation.date", "Expiration (date & time)", &[]),
+                        message(
+                            "The :attribute field must be a valid date.",
+                            "Expiration (date & time)",
+                            &[],
+                        ),
                     );
                     None
                 }
@@ -822,19 +829,19 @@ async fn prepare(user: &User, alias: &AliasRow, request: &Request) -> laravel::R
             if (!replaces || filled(&provider.password)) && !filled(&provider.username) {
                 errors.add(
                     format!("xtream_config.{index}.username"),
-                    message("validation.required", "Xtream API Username", &[]),
+                    message("The :attribute field is required.", "Xtream API Username", &[]),
                 );
             }
             if (!replaces || filled(&provider.username)) && !filled(&provider.password) {
                 errors.add(
                     format!("xtream_config.{index}.password"),
-                    message("validation.required", "Xtream API Password", &[]),
+                    message("The :attribute field is required.", "Xtream API Password", &[]),
                 );
             }
             if replaces && !filled(&provider.replace_url) {
                 errors.add(
                     format!("xtream_config.{index}.replace_url"),
-                    message("validation.required", "Replacement URL", &[]),
+                    message("The :attribute field is required.", "Replacement URL", &[]),
                 );
             }
         }

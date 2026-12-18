@@ -353,7 +353,7 @@ pub struct Upload {
 pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<Upload>) -> laravel::Result<Redirect> {
     access(&user)?;
     let Some(file) = input.file else {
-        laravel::validation::invalid!(file => lang::trans("validation.required", &[("attribute", &lang::get("Asset file"))]));
+        laravel::validation::invalid!(file => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Asset file"))]));
     };
     // Only the name: a client's name can't reach outside the folder
     let name = std::path::Path::new(file.client_name())

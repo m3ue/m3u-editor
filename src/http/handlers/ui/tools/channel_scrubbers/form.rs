@@ -258,10 +258,16 @@ async fn saved(user: &User, input: ScrubberForm, stored: Option<&ChannelScrubber
         None => false,
     };
     if !owned {
-        errors.add("playlist_id", message("validation.exists", "Playlist"));
+        errors.add(
+            "playlist_id",
+            message("The selected :attribute is invalid.", "Playlist"),
+        );
     }
     if !matches!(input.check_method.as_str(), "http" | "ffprobe") {
-        errors.add("check_method", message("validation.in", "Check Method"));
+        errors.add(
+            "check_method",
+            message("The selected :attribute is invalid.", "Check Method"),
+        );
     }
     if !errors.is_empty() {
         return Err(errors.into());

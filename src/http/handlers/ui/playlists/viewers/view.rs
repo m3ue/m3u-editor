@@ -813,7 +813,12 @@ mod tests {
 /// `progressAttributes()`: the position and duration in seconds, the position clamped to a known
 /// duration, or the fields' errors.
 fn progress_attributes(position: &str, duration: Option<&str>) -> laravel::Result<(i64, Option<i64>)> {
-    let invalid = |field: &str| lang::trans("validation.regex", &[("attribute", &lang::get(field))]);
+    let invalid = |field: &str| {
+        lang::trans(
+            "The :attribute field format is invalid.",
+            &[("attribute", &lang::get(field))],
+        )
+    };
     if !is_timestamp(position.trim()) {
         laravel::validation::invalid!(position => invalid("Position"));
     }
@@ -857,10 +862,10 @@ pub async fn add_progress(
     let media_type = manual_progress::MediaType::parse(&input.media_type);
     let series = media_type == manual_progress::MediaType::Tv;
     if series && input.season_number.is_none_or(|season| season < 0) {
-        laravel::validation::invalid!(season_number => lang::trans("validation.required", &[("attribute", &lang::get("Season"))]));
+        laravel::validation::invalid!(season_number => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Season"))]));
     }
     if series && input.episode_number.is_none() {
-        laravel::validation::invalid!(episode_number => lang::trans("validation.required", &[("attribute", &lang::get("Episode"))]));
+        laravel::validation::invalid!(episode_number => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Episode"))]));
     }
     let (position, duration) = progress_attributes(&input.position, input.duration.as_deref())?;
     let Some(tmdb) = tmdb_client().await? else {

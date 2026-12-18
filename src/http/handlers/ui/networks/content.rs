@@ -844,7 +844,7 @@ pub async fn update(
     let mut errors = InvalidInput::new();
     let required_with = |label: &str, other: &str| {
         lang::trans(
-            "validation.required_with",
+            "The :attribute field is required when :values is present.",
             &[
                 ("attribute", &lang::trans(label, &[])),
                 ("values", &lang::trans(other, &[])),
@@ -908,7 +908,7 @@ pub async fn weight(
             errors.add(
                 "weight",
                 lang::trans(
-                    "validation.min.numeric",
+                    "The :attribute field must be at least :min.",
                     &[("attribute", &lang::trans("Weight", &[])), ("min", &1)],
                 ),
             );

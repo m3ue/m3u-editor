@@ -527,7 +527,7 @@ pub struct SettingForm {
 
 /// A required field's message.
 fn required(label: &str) -> String {
-    lang::trans("validation.required", &[("attribute", &lang::get(label))])
+    lang::trans("The :attribute field is required.", &[("attribute", &lang::get(label))])
 }
 
 /// The columns the form saves: the fields it sent (a hidden one keeps its column).

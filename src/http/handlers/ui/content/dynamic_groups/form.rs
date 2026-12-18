@@ -274,7 +274,7 @@ async fn save(
 async fn store(kind: Kind, user: &User, rule: rules::DynamicGroupRule) -> laravel::Result<Redirect> {
     laravel::abort_if(!super::available().await?, 404)?;
     let Some(playlist_id) = rule.playlist_id() else {
-        laravel::validation::invalid!(playlist_id => lang::trans("validation.required", &[("attribute", &lang::get("Playlist"))]));
+        laravel::validation::invalid!(playlist_id => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Playlist"))]));
     };
     let playlist = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))

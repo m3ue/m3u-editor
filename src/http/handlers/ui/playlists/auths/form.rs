@@ -467,7 +467,10 @@ async fn prepare(
             .exists()
             .await?;
     if taken {
-        errors.add("username", message("validation.unique", "Username"));
+        errors.add(
+            "username",
+            message("The :attribute has already been taken.", "Username"),
+        );
     }
 
     let mut values = Values::new()
@@ -486,7 +489,10 @@ async fn prepare(
             {
                 Ok(at) => at.to_zoned_datetime(TimeZone::UTC).ok().map(|at| at.timestamp()),
                 Err(_) => {
-                    errors.add("expires_at", message("validation.date", "Expiration (date & time)"));
+                    errors.add(
+                        "expires_at",
+                        message("The :attribute field must be a valid date.", "Expiration (date & time)"),
+                    );
                     None
                 }
             },
@@ -532,7 +538,7 @@ async fn prepare(
         if picked.is_empty() {
             errors.add(
                 "proxy_stream_profile_ids",
-                message("validation.required", "Allowed Profiles"),
+                message("The :attribute field is required.", "Allowed Profiles"),
             );
         }
         values = values.set("proxy_stream_profile_ids", json!(picked));
@@ -546,7 +552,10 @@ async fn prepare(
                     .exists()
                     .await?;
                 if !owned {
-                    errors.add("tv_client_profile_id", message("validation.in", "Settings Profile"));
+                    errors.add(
+                        "tv_client_profile_id",
+                        message("The selected :attribute is invalid.", "Settings Profile"),
+                    );
                 }
                 owned.then_some(id)
             }
@@ -567,7 +576,10 @@ async fn prepare(
                 match parsed.filter(|_| offered.iter().any(|(key, _)| key == picked)) {
                     Some(playlist) => Some(Some(playlist)),
                     None => {
-                        errors.add("assigned_playlist", message("validation.in", "Assigned to Playlist"));
+                        errors.add(
+                            "assigned_playlist",
+                            message("The selected :attribute is invalid.", "Assigned to Playlist"),
+                        );
                         None
                     }
                 }

@@ -683,39 +683,48 @@ fn posted_sections(cards: &[Value]) -> Result<Value, InvalidInput> {
             };
             let filled = |field: &str| row.get(field).is_some_and(php_json::filled);
             if !filled("title") {
-                errors.add(path("title"), message("validation.required", "Title"));
+                errors.add(path("title"), message("The :attribute field is required.", "Title"));
             } else if php_json::to_string(&row["title"]).chars().count() > 100 {
                 errors.add(
                     path("title"),
                     lang::trans(
-                        "validation.max.string",
+                        "The :attribute field must not be greater than :max characters.",
                         &[("attribute", &lang::get("Title")), ("max", &"100")],
                     ),
                 );
             }
             let params = if kind == "category" {
                 if !filled("category_id") {
-                    errors.add(path("category_id"), message("validation.required", "Category"));
+                    errors.add(
+                        path("category_id"),
+                        message("The :attribute field is required.", "Category"),
+                    );
                 }
                 json!({ "category_id": row.get("category_id").cloned().unwrap_or(Value::Null) })
             } else {
                 let leagues = row.get("leagues").and_then(Value::as_array);
                 if leagues.is_none_or(Vec::is_empty) {
-                    errors.add(path("leagues"), message("validation.required", "Leagues"));
+                    errors.add(path("leagues"), message("The :attribute field is required.", "Leagues"));
                 }
                 let limit = row.get("limit").filter(|limit| php_json::filled(limit));
                 match limit {
                     None => {
-                        errors.add(path("limit"), message("validation.required", "Games to show"));
+                        errors.add(
+                            path("limit"),
+                            message("The :attribute field is required.", "Games to show"),
+                        );
                     }
                     Some(limit) if !php_json::is_numeric(limit) => {
-                        errors.add(path("limit"), message("validation.numeric", "Games to show"));
+                        errors.add(
+                            path("limit"),
+                            message("The :attribute field must be a number.", "Games to show"),
+                        );
                     }
                     Some(limit) if php_json::float(limit) < 1.0 => {
                         errors.add(
                             path("limit"),
                             lang::trans(
-                                "validation.min.numeric",
+                                "The :attribute field must be at least :min.",
                                 &[("attribute", &lang::get("Games to show")), ("min", &"1")],
                             ),
                         );
@@ -724,7 +733,7 @@ fn posted_sections(cards: &[Value]) -> Result<Value, InvalidInput> {
                         errors.add(
                             path("limit"),
                             lang::trans(
-                                "validation.max.numeric",
+                                "The :attribute field must not be greater than :max.",
                                 &[
                                     ("attribute", &lang::get("Games to show")),
                                     ("max", &SPORTS_MAX_LIMIT.to_string()),
@@ -743,10 +752,16 @@ fn posted_sections(cards: &[Value]) -> Result<Value, InvalidInput> {
             // Each end is required while the other is picked
             match (filled("window_from"), filled("window_to")) {
                 (true, false) => {
-                    errors.add(path("window_to"), message("validation.required", "Show until"));
+                    errors.add(
+                        path("window_to"),
+                        message("The :attribute field is required.", "Show until"),
+                    );
                 }
                 (false, true) => {
-                    errors.add(path("window_from"), message("validation.required", "Show from"));
+                    errors.add(
+                        path("window_from"),
+                        message("The :attribute field is required.", "Show from"),
+                    );
                 }
                 _ => {}
             }
@@ -798,9 +813,9 @@ pub async fn store(
         errors.add(
             "target_key",
             if input.target_key.as_deref().is_none_or(str::is_empty) {
-                message("validation.required", "Playlist")
+                message("The :attribute field is required.", "Playlist")
             } else {
-                message("validation.in", "Playlist")
+                message("The selected :attribute is invalid.", "Playlist")
             },
         );
         return Err(errors.into());
@@ -913,7 +928,7 @@ pub async fn duplicate(
     };
     let Some((column, kind, target_id)) = target else {
         let mut errors = InvalidInput::new();
-        errors.add("target_key", message("validation.required", "Playlist"));
+        errors.add("target_key", message("The :attribute field is required.", "Playlist"));
         return Err(errors.into());
     };
     let categories = section_categories(kind, target_id, &root_url).await?;

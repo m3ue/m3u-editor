@@ -210,7 +210,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
     // `required(fn () => copilot_enabled)`, and the key while the provider needs one
     if enabled && provider.is_none() {
         laravel::validation::invalid!(copilot_provider => crate::support::lang::trans(
-            "validation.required",
+            "The :attribute field is required.",
             &[("attribute", &crate::support::lang::get("Provider"))],
         ));
     }
@@ -228,7 +228,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
         && !stored_key
     {
         laravel::validation::invalid!(copilot_api_key => crate::support::lang::trans(
-            "validation.required",
+            "The :attribute field is required.",
             &[("attribute", &crate::support::lang::get("API Key"))],
         ));
     }

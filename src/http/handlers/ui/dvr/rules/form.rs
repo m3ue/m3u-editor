@@ -388,14 +388,20 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
         None => false,
     };
     if !setting_owned {
-        errors.add("dvr_setting_id", message("validation.in", "DVR Setting (Playlist)"));
+        errors.add(
+            "dvr_setting_id",
+            message("The selected :attribute is invalid.", "DVR Setting (Playlist)"),
+        );
     }
     if !TYPES.iter().any(|(value, ..)| *value == input.r#type) {
-        errors.add("type", message("validation.in", "Rule Type"));
+        errors.add("type", message("The selected :attribute is invalid.", "Rule Type"));
     }
     let series_mode = input.series_mode.clone().unwrap_or_else(|| "unique_se".to_owned());
     if !DVR_SERIES_MODES.iter().any(|(value, _)| *value == series_mode) {
-        errors.add("series_mode", message("validation.in", "Record Episodes"));
+        errors.add(
+            "series_mode",
+            message("The selected :attribute is invalid.", "Record Episodes"),
+        );
     }
     let is_manual = input.r#type == "manual";
     let is_series = input.r#type == "series";
@@ -407,10 +413,10 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
     ] {
         match parsed {
             Err(()) => {
-                errors.add(field, message("validation.date", label));
+                errors.add(field, message("The :attribute field must be a valid date.", label));
             }
             Ok(None) if is_manual => {
-                errors.add(field, message("validation.required", label));
+                errors.add(field, message("The :attribute field is required.", label));
             }
             Ok(_) => {}
         }
@@ -422,7 +428,7 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
         errors.add(
             "manual_end",
             lang::trans(
-                "validation.after",
+                "The :attribute field must be a date after :date.",
                 &[
                     ("attribute", &lang::get("Manual End")),
                     ("date", &lang::get("Manual Start")),
@@ -437,7 +443,10 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
         .filter(|title| !title.is_empty())
         .map(str::to_owned);
     if is_series && series_title.is_none() {
-        errors.add("series_title", message("validation.required", "Series Title"));
+        errors.add(
+            "series_title",
+            message("The :attribute field is required.", "Series Title"),
+        );
     }
     // The channel: one of the setting's owner's, or the rule's original source
     let picked = input
@@ -455,7 +464,7 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
                 _ => false,
             };
             if !owned {
-                errors.add("channel_id", message("validation.in", "Channel"));
+                errors.add("channel_id", message("The selected :attribute is invalid.", "Channel"));
             }
             (id, None)
         }
@@ -479,7 +488,7 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
             errors.add(
                 format!("{field}_amount"),
                 lang::trans(
-                    "validation.min.numeric",
+                    "The :attribute field must be at least :min.",
                     &[("attribute", &lang::get("Amount")), ("min", &"0")],
                 ),
             );

@@ -772,11 +772,17 @@ async fn prepare(user: &User, bouquet: &BouquetRow, input: BouquetForm) -> larav
                     after.custom_playlist_id = id.filter(|_| table == "custom_playlists");
                     after.merged_playlist_id = id.filter(|_| table == "merged_playlists");
                 } else {
-                    errors.add("target_id".to_owned(), message("validation.exists", "Playlist"));
+                    errors.add(
+                        "target_id".to_owned(),
+                        message("The selected :attribute is invalid.", "Playlist"),
+                    );
                 }
             }
             _ => {
-                errors.add("target_id".to_owned(), message("validation.required", "Playlist"));
+                errors.add(
+                    "target_id".to_owned(),
+                    message("The :attribute field is required.", "Playlist"),
+                );
             }
         }
     }

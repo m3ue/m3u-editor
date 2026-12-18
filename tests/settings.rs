@@ -631,6 +631,29 @@ async fn admins_edit_the_backup_smtp_and_api_settings(app: Application) -> larav
         .await
         .assert_inertia()
         .flash("toast.message", "Missing SMTP Fields");
+    // A malformed recipient names the field, not the rule's key
+    let response = app
+        .post("/settings/smtp/test-email")
+        .acting_as(&admin)
+        .from("/settings/smtp")
+        .json(json!({
+            "smtp_host": "smtp.example.test",
+            "smtp_port": 465,
+            "smtp_from_address": "from@example.test",
+            "to_email": "bad-address",
+        }))
+        .await;
+    response.assert_redirect();
+    app.get("/settings/smtp")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Error Sending Test Email")
+        .flash(
+            "toast.description",
+            "The To Email Address field must be a valid email address.",
+        );
 
     app.put("/settings/api")
         .acting_as(&admin)

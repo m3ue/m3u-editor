@@ -489,7 +489,10 @@ pub async fn store(
     let Some(provider) = provider else {
         let field = lang::get("Service");
         let mut errors = InvalidInput::new();
-        errors.add("provider", lang::trans("validation.required", &[("attribute", &field)]));
+        errors.add(
+            "provider",
+            lang::trans("The :attribute field is required.", &[("attribute", &field)]),
+        );
         return Err(errors.into());
     };
     let auths = picked_auths(&user, &input.playlist_auths).await?;

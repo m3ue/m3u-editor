@@ -677,7 +677,7 @@ fn alpha_dash(text: &str) -> bool {
 fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Result<Values> {
     let mut errors = InvalidInput::new();
     if !EVENTS.iter().any(|(value, _)| *value == input.event) {
-        errors.add("event", message("validation.in", "Event"));
+        errors.add("event", message("The selected :attribute is invalid.", "Event"));
     }
     let allowed: &[&str] = if user.is_admin {
         &["url", "path", "email"]
@@ -685,7 +685,7 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
         &["url", "email"]
     };
     if !allowed.contains(&input.local.as_str()) {
-        errors.add("local", message("validation.in", "Type"));
+        errors.add("local", message("The selected :attribute is invalid.", "Type"));
     }
     let path = input.path.trim().to_owned();
     let label = match input.local.as_str() {
@@ -699,7 +699,10 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
                 !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
             }) && !path.contains(char::is_whitespace);
             if !valid {
-                errors.add("path", message("validation.email", label));
+                errors.add(
+                    "path",
+                    message("The :attribute field must be a valid email address.", label),
+                );
             }
         }
         // `CheckIfUrlOrLocalPath(urlOnly: true)`
@@ -732,7 +735,10 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
     for (index, header) in headers.iter().enumerate() {
         for (key, label) in [("header_name", "Header name"), ("header_value", "Header value")] {
             if item_text(header, key).is_none() {
-                errors.add(format!("headers.{index}.{key}"), message("validation.required", label));
+                errors.add(
+                    format!("headers.{index}.{key}"),
+                    message("The :attribute field is required.", label),
+                );
             }
         }
     }
@@ -742,13 +748,16 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
             None => {
                 errors.add(
                     format!("post_vars.{index}.variable_name"),
-                    message("validation.required", "Variable name"),
+                    message("The :attribute field is required.", "Variable name"),
                 );
             }
             Some(name) if !alpha_dash(name) => {
                 errors.add(
                     format!("post_vars.{index}.variable_name"),
-                    message("validation.alpha_dash", "Variable name"),
+                    message(
+                        "The :attribute field must only contain letters, numbers, dashes, and underscores.",
+                        "Variable name",
+                    ),
                 );
             }
             Some(_) => {}
@@ -756,7 +765,7 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
         if !is_variable(item_text(variable, "value")) {
             errors.add(
                 format!("post_vars.{index}.value"),
-                message("validation.required", "Value"),
+                message("The :attribute field is required.", "Value"),
             );
         }
     }
@@ -766,13 +775,16 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
             None => {
                 errors.add(
                     format!("script_vars.{index}.export_name"),
-                    message("validation.required", "Export name"),
+                    message("The :attribute field is required.", "Export name"),
                 );
             }
             Some(name) if !alpha_dash(name) => {
                 errors.add(
                     format!("script_vars.{index}.export_name"),
-                    message("validation.alpha_dash", "Export name"),
+                    message(
+                        "The :attribute field must only contain letters, numbers, dashes, and underscores.",
+                        "Export name",
+                    ),
                 );
             }
             Some(_) => {}
@@ -780,7 +792,7 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
         if !is_variable(item_text(variable, "value")) {
             errors.add(
                 format!("script_vars.{index}.value"),
-                message("validation.required", "Value"),
+                message("The :attribute field is required.", "Value"),
             );
         }
     }
@@ -789,7 +801,7 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
         if !is_variable(item_text(variable, "value")) {
             errors.add(
                 format!("email_vars.{index}.value"),
-                message("validation.required", "Value"),
+                message("The :attribute field is required.", "Value"),
             );
         }
     }
@@ -798,20 +810,20 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
         if !is_variable(item_text(condition, "field")) {
             errors.add(
                 format!("conditions.{index}.field"),
-                message("validation.required", "Field"),
+                message("The :attribute field is required.", "Field"),
             );
         }
         let operator = item_text(condition, "operator");
         if !operator.is_some_and(|operator| OPERATORS.iter().any(|(option, _)| *option == operator)) {
             errors.add(
                 format!("conditions.{index}.operator"),
-                message("validation.required", "Condition"),
+                message("The :attribute field is required.", "Condition"),
             );
         }
         if !operator.is_some_and(|operator| UNARY.contains(&operator)) && item_text(condition, "value").is_none() {
             errors.add(
                 format!("conditions.{index}.value"),
-                message("validation.required", "Value"),
+                message("The :attribute field is required.", "Value"),
             );
         }
     }
@@ -917,7 +929,10 @@ pub async fn assign(
         EPG_MORPH => ("epgs", "epg_id", "EPG", input.epg_id),
         _ => {
             return Err(InvalidInput::new()
-                .with("processable_type", message("validation.in", "Item type"))
+                .with(
+                    "processable_type",
+                    message("The selected :attribute is invalid.", "Item type"),
+                )
                 .into());
         }
     };
@@ -933,7 +948,7 @@ pub async fn assign(
     };
     let Some(item) = item.filter(|_| owned) else {
         return Err(InvalidInput::new()
-            .with(field, message("validation.required", label))
+            .with(field, message("The :attribute field is required.", label))
             .into());
     };
     let now = fresh_timestamp().await?;

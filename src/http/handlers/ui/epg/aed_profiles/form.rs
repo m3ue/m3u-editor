@@ -456,13 +456,19 @@ fn saved(input: ProfileForm) -> laravel::Result<Values> {
     if !known(&input.source_timezone) {
         errors.add(
             "source_timezone",
-            lang::trans("validation.in", &[("attribute", &lang::get("Timezone of Source"))]),
+            lang::trans(
+                "The selected :attribute is invalid.",
+                &[("attribute", &lang::get("Timezone of Source"))],
+            ),
         );
     }
     if !known(&input.output_timezone) {
         errors.add(
             "output_timezone",
-            lang::trans("validation.in", &[("attribute", &lang::get("Output Timezone"))]),
+            lang::trans(
+                "The selected :attribute is invalid.",
+                &[("attribute", &lang::get("Output Timezone"))],
+            ),
         );
     }
     if !errors.is_empty() {

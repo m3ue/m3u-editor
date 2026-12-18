@@ -94,7 +94,7 @@ async fn source(user: &User, id: Option<i64>) -> laravel::Result<Playlist> {
 async fn import(user: &User, input: ImportForm, content: Content) -> laravel::Result<Redirect> {
     let playlist = source(user, input.playlist).await?;
     let Some(file) = input.file else {
-        laravel::validation::invalid!(file => lang::trans("validation.required", &[("attribute", &lang::get("File"))]));
+        laravel::validation::invalid!(file => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("File"))]));
     };
     let text = String::from_utf8_lossy(&file.bytes().await?).into_owned();
     let mut rows = csv::parse(&text).into_iter();
