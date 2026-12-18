@@ -158,6 +158,20 @@ pub fn releases_path() -> PathBuf {
         .join("m3u_releases.json")
 }
 
+/// The branch a release's tag was published from: `experimental` is the alpha channel
+/// (`1.0.0-alpha.4`, or an older `-exp` tag), `dev` the beta channel (`1.0.0-beta.1`, or an
+/// older `-dev` tag), and every other tag is a `master` release.
+pub fn release_branch(tag: &str) -> &'static str {
+    let tag = tag.trim().trim_start_matches(['v', 'V']).to_ascii_lowercase();
+    if tag.ends_with("-exp") || tag.contains("-alpha") {
+        "experimental"
+    } else if tag.ends_with("-dev") || tag.contains("-beta") {
+        "dev"
+    } else {
+        "master"
+    }
+}
+
 /// `fetchReleases($perBranchLimit, refresh: true)`: pages of releases until each kind has
 /// `per_kind` of them, saved to the releases file. Falls back to the saved file when GitHub
 /// has none to give.
@@ -184,12 +198,10 @@ pub async fn fetch_releases(per_kind: usize) -> Vec<Value> {
         let count = results.len();
         for release in results {
             let tag = release.get("tag_name").and_then(Value::as_str).unwrap_or_default();
-            let kind = if tag.ends_with("-dev") {
-                1
-            } else if tag.ends_with("-exp") {
-                2
-            } else {
-                0
+            let kind = match release_branch(tag) {
+                "dev" => 1,
+                "experimental" => 2,
+                _ => 0,
             };
             if kinds[kind].len() < per_kind {
                 kinds[kind].push(release);
@@ -313,7 +325,7 @@ fn special_rank(word: &str) -> u8 {
 mod tests {
     use std::cmp::Ordering::{Equal, Greater, Less};
 
-    use super::version_compare;
+    use super::{release_branch, version_compare};
 
     #[test]
     fn compares_versions_as_php_does() {
@@ -326,5 +338,26 @@ mod tests {
         assert_eq!(version_compare("1.0", "1.0.0"), Less);
         assert_eq!(version_compare("1.0.0-beta", "1.0.0-rc1"), Less);
         assert_eq!(version_compare("1.0.0-exp", "1.0.0-dev"), Less);
+        // The channels: alpha, then beta, then the release
+        assert_eq!(version_compare("1.0.0-alpha.4", "1.0.0-beta.1"), Less);
+        assert_eq!(version_compare("1.0.0-beta.1", "1.0.0"), Less);
+        assert_eq!(version_compare("1.0.0-alpha.3", "1.0.0-alpha.4"), Less);
+        assert_eq!(version_compare("1.0.0-alpha.3-exp", "1.0.0-alpha.4"), Less);
+    }
+
+    #[test]
+    fn a_release_belongs_to_the_branch_of_its_channel() {
+        for (tag, branch) in [
+            ("v1.0.0-alpha.4", "experimental"),
+            ("v1.0.0-alpha.3-exp", "experimental"),
+            ("0.15.0-exp", "experimental"),
+            ("v1.0.0-beta.1", "dev"),
+            ("v0.14.10-dev", "dev"),
+            ("v1.0.0", "master"),
+            ("v0.14.10", "master"),
+            ("v1.0.0-rc1", "master"),
+        ] {
+            assert_eq!(release_branch(tag), branch, "{tag}");
+        }
     }
 }

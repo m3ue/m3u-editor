@@ -47,17 +47,14 @@ pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> 
     laravel::abort_if(!user.has_permission("view_release_logs"), 403)
 }
 
-/// `loadReleases()`: a saved release with its kind (by its tag's suffix) and whether it's the
-/// installed version.
+/// `loadReleases()`: a saved release with its kind (the branch its tag was published from:
+/// `experimental` for alpha, `dev` for beta, else `master`) and whether it's the installed
+/// version.
 fn release(release: &Value, current: &str, now: Timestamp) -> Release {
     let text = |key: &str| release.get(key).and_then(Value::as_str).map(str::to_owned);
     let tag = text("tag_name").or_else(|| text("name"));
     let normalized = tag.as_deref().map(|tag| tag.trim_start_matches('v'));
-    let kind = match normalized {
-        Some(tag) if tag.ends_with("-dev") => "dev",
-        Some(tag) if tag.ends_with("-exp") => "experimental",
-        _ => "master",
-    };
+    let kind = normalized.map_or("master", crate::support::update_check::release_branch);
     let published = text("published_at").and_then(|at| at.parse::<Timestamp>().ok());
     Release {
         is_current: normalized == Some(current),
@@ -164,6 +161,12 @@ mod tests {
             ("experimental", false)
         );
         assert_eq!(experimental.published, None);
+
+        // The alpha and beta channels' tags
+        let alpha = release(&json!({"tag_name": "v1.0.0-alpha.4"}), "1.0.0-alpha.4", now);
+        assert_eq!((alpha.kind.as_str(), alpha.is_current), ("experimental", true));
+        let beta = release(&json!({"tag_name": "v1.0.0-beta.1"}), "1.0.0-alpha.4", now);
+        assert_eq!((beta.kind.as_str(), beta.is_current), ("dev", false));
 
         let latest = release(&json!({"tag_name": "v0.14.0", "body": "## Notes"}), "0.14.0", now);
         assert_eq!(

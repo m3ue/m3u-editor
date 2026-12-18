@@ -1,4 +1,6 @@
-name: Dev
+# The dev branch is the beta channel: `:beta`, with `:dev` following it for setups from
+# before the channels were renamed, and `:<version>` pinned.
+name: Dev (beta)
 on:
   push:
     branches: [dev]
@@ -36,6 +38,7 @@ jobs:
       - name: Extract dev version from config
         id: version
         run: |
+          # Releases before the beta channel had a `-dev` suffix
           VERSION=$(jq -r '.dev_version // empty' config/editor.json | sed 's/-dev$//')
           if [ -z "$VERSION" ]; then
             echo "::error::Could not extract dev_version from config/editor.json"
@@ -44,9 +47,9 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "📦 Dev version: $VERSION"
 
-          if git ls-remote --tags origin "refs/tags/v${VERSION}-dev" | grep -q .; then
+          if git ls-remote --tags origin "refs/tags/v${VERSION}" | grep -q .; then
             echo "tag_exists=true" >> $GITHUB_OUTPUT
-            echo "⚠️  Tag v${VERSION}-dev already exists — Docker build will be skipped"
+            echo "⚠️  Tag v${VERSION} already exists, so the Docker build is skipped"
           else
             echo "tag_exists=false" >> $GITHUB_OUTPUT
           fi
@@ -90,8 +93,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.REGISTRY_IMAGE }}:dev-amd64
-            ${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }}-amd64
+            ${{ env.REGISTRY_IMAGE }}:beta-amd64
+            ${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }}-amd64
           build-args: |
             GIT_BRANCH=${{ github.ref_name }}
             GIT_COMMIT=${{ github.sha }}
@@ -132,8 +135,8 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: |
-            ${{ env.REGISTRY_IMAGE }}:dev-arm64
-            ${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }}-arm64
+            ${{ env.REGISTRY_IMAGE }}:beta-arm64
+            ${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }}-arm64
           build-args: |
             GIT_BRANCH=${{ github.ref_name }}
             GIT_COMMIT=${{ github.sha }}
@@ -162,25 +165,28 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Create and push dev manifest
+      # `:dev` is an alias of `:beta`, so setups from before the channels were renamed keep
+      # updating
+      - name: Create and push beta manifest
         run: |
-          docker buildx imagetools create -t ${{ env.REGISTRY_IMAGE }}:dev \
-            ${{ env.REGISTRY_IMAGE }}:dev-amd64 \
-            ${{ env.REGISTRY_IMAGE }}:dev-arm64
+          docker buildx imagetools create -t ${{ env.REGISTRY_IMAGE }}:beta \
+            -t ${{ env.REGISTRY_IMAGE }}:dev \
+            ${{ env.REGISTRY_IMAGE }}:beta-amd64 \
+            ${{ env.REGISTRY_IMAGE }}:beta-arm64
 
       - name: Create and push versioned manifest
         run: |
-          docker buildx imagetools create -t ${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }} \
-            ${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }}-amd64 \
-            ${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }}-arm64
+          docker buildx imagetools create -t ${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }} \
+            ${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }}-amd64 \
+            ${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }}-arm64
 
       - name: Inspect manifests
         run: |
-          echo "📦 Dev (latest) manifest:"
-          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:dev
+          echo "📦 Beta (latest) manifest:"
+          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:beta
           echo ""
-          echo "📦 Versioned manifest (dev-${{ needs.get-version.outputs.version }}):"
-          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }}
+          echo "📦 Versioned manifest (${{ needs.get-version.outputs.version }}):"
+          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }}
 
       - name: Summary
         run: |
@@ -188,13 +194,14 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Tag | Description |" >> $GITHUB_STEP_SUMMARY
           echo "|-----|-------------|" >> $GITHUB_STEP_SUMMARY
-          echo "| \`${{ env.REGISTRY_IMAGE }}:dev\` | Latest dev build |" >> $GITHUB_STEP_SUMMARY
-          echo "| \`${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }}\` | Pinned version |" >> $GITHUB_STEP_SUMMARY
+          echo "| \`${{ env.REGISTRY_IMAGE }}:beta\` | Latest beta build |" >> $GITHUB_STEP_SUMMARY
+          echo "| \`${{ env.REGISTRY_IMAGE }}:dev\` | Same as beta |" >> $GITHUB_STEP_SUMMARY
+          echo "| \`${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }}\` | Pinned version |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Commit:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
 
   create-release:
-    name: Create Dev Pre-release
+    name: Create Beta Pre-release
     runs-on: ubuntu-latest
     needs: [get-version, push-manifest]
     if: always() && needs.get-version.result == 'success' && needs.push-manifest.result == 'success' && needs.get-version.outputs.tag_exists != 'true'
@@ -209,15 +216,15 @@ jobs:
       - name: Find release range via config/dev.php history
         id: prev_tag
         run: |
-          VERSION="${{ needs.get-version.outputs.version }}-dev"
+          VERSION="${{ needs.get-version.outputs.version }}"
 
           # Build version map: scan config/dev.php first-parent history on dev.
           # Each distinct version → the oldest commit that first introduced it.
           prev_ver="" last_hash="" curr_commit="" prev_commit="" prev_prev_commit=""
           while IFS= read -r hash; do
+            # The whole version (`1.0.0-beta.1`), without the `-dev` the older ones had
             ver=$(git show "${hash}:config/dev.php" 2>/dev/null \
-                  | grep "dev_version" \
-                  | grep -oE "[0-9]+(\.[0-9]+){2,}[-a-z0-9]*" | head -1 || true)
+                  | grep -oP "'dev_version'\s*=>\s*'\K[^']+" | sed 's/-dev$//' | head -1 || true)
             [ -z "$ver" ] && continue
 
             if [ "$ver" != "$prev_ver" ]; then
@@ -330,17 +337,17 @@ jobs:
             echo "---"
             echo "### Docker Image"
             echo '```'
-            echo "docker pull ${{ env.REGISTRY_IMAGE }}:dev-${{ needs.get-version.outputs.version }}"
+            echo "docker pull ${{ env.REGISTRY_IMAGE }}:${{ needs.get-version.outputs.version }}"
             echo '```'
           } > changelog.md
 
           rm -f *.tmp commits.txt seen.tmp prev_msgs.tmp
 
-      - name: Create dev pre-release
+      - name: Create beta pre-release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.get-version.outputs.version }}-dev
-          name: "Dev ${{ needs.get-version.outputs.version }}"
+          tag_name: v${{ needs.get-version.outputs.version }}
+          name: "${{ needs.get-version.outputs.version }}"
           body_path: changelog.md
           prerelease: true
           generate_release_notes: false
@@ -350,9 +357,9 @@ jobs:
         run: |
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
-          git tag -f v${{ needs.get-version.outputs.version }}-dev ${{ github.sha }}
+          git tag -f v${{ needs.get-version.outputs.version }} ${{ github.sha }}
           git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git \
-            "refs/tags/v${{ needs.get-version.outputs.version }}-dev" --force
+            "refs/tags/v${{ needs.get-version.outputs.version }}" --force
 
   notify-failure:
     name: Notify on Failure
@@ -362,7 +369,7 @@ jobs:
     steps:
       - name: Report failure
         run: |
-          echo "::error::Dev deployment failed! Check the workflow logs."
+          echo "::error::Beta deployment failed! Check the workflow logs."
           echo "Failed job: ${{ github.workflow }}"
           echo "Commit: ${{ github.sha }}"
           echo "Branch: ${{ github.ref_name }}"

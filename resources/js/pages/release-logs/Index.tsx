@@ -15,9 +15,10 @@ import { type PageProps, type Release } from '@/wayfinder/pages';
 
 const kinds: Record<string, { label: string; tone: keyof typeof tones }> = {
     all: { label: 'All Releases', tone: 'gray' },
-    master: { label: 'Latest', tone: 'primary' },
-    dev: { label: 'Dev', tone: 'warning' },
-    experimental: { label: 'Experimental', tone: 'danger' },
+    // By the branch a release came from: master is stable, dev the beta channel, experimental the alpha
+    master: { label: 'Stable', tone: 'primary' },
+    dev: { label: 'Beta', tone: 'warning' },
+    experimental: { label: 'Alpha', tone: 'danger' },
 };
 
 /** A release's row: its name, badges and date, opening to its notes (the installed one starts open). */
