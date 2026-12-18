@@ -968,7 +968,7 @@ pub async fn update(
 /// `$record->update($data)`: the columns `after` changes, with the model's `updating` hooks (the
 /// short URLs remade for a new UUID, a new default login rotating the internal token, and a new
 /// target clearing the cached guide). Nothing happens when nothing changed.
-async fn save(before: &AliasRow, after: &AliasRow, root: &str, now: Timestamp) -> laravel::Result<()> {
+pub(crate) async fn save(before: &AliasRow, after: &AliasRow, root: &str, now: Timestamp) -> laravel::Result<()> {
     macro_rules! changed {
         ($after:expr, $($column:ident),* $(,)?) => {{
             let mut values = Values::new();

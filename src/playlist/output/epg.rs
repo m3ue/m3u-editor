@@ -1010,6 +1010,19 @@ pub async fn clear_cache_for_channel_ids(channel_ids: &[i64]) -> laravel::Result
     clear_with_dependents(&sources, &customs).await
 }
 
+/// `EpgCacheService::clearForGroup()`: the cached EPG files of the group's playlist and the
+/// custom playlists holding its channels, with those of the merged playlists and aliases that
+/// output them (after a change to the AED profile its channels inherit).
+pub async fn clear_cache_for_group(group_id: i64, playlist_id: i64) -> laravel::Result<()> {
+    let customs: Vec<i64> = db::table("channel_custom_playlist as ccp")
+        .join("channels as c", col("c.id").eq(col("ccp.channel_id")))
+        .filter(col("c.group_id").eq(group_id))
+        .distinct()
+        .pluck("ccp.custom_playlist_id")
+        .await?;
+    clear_with_dependents(&[playlist_id], &customs).await
+}
+
 /// `EpgCacheService::clearForAedProfile()`: the cached EPG files of every playlist whose
 /// guide uses the AED profile, through a channel or its group. The guide builds the profile's
 /// programmes, so a cached file keeps the old ones until it's cleared (after a save, #1930).

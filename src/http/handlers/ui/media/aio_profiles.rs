@@ -720,7 +720,7 @@ pub async fn destroy(
     Query(query): Query<AfterDeleteQuery>,
 ) -> laravel::Result<Redirect> {
     let profile = find(&user, id).await?;
-    db::table(TABLE).filter(col("id").eq(profile.id)).delete().await?;
+    delete(user.id, &[profile.id]).await?;
     toast("success", "Deleted", None)?;
     Ok(if query.to.as_deref() == Some("index") {
         Redirect::to(PATH)
@@ -735,12 +735,29 @@ pub async fn destroy_selected(
 ) -> laravel::Result<Redirect> {
     access(&user)?;
     let ids: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
-    db::table(TABLE)
-        .filter(col("user_id").eq(user.id) & col("id").is_in(ids))
-        .delete()
-        .await?;
+    delete(user.id, &ids).await?;
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
+}
+
+/// The user's profiles deleted, with the model's `deleting` hook: the movies and series that
+/// picked one go back to the default (their column has no foreign key to clear it).
+async fn delete(user_id: i64, ids: &[i64]) -> laravel::Result<()> {
+    let ids: Vec<i64> = db::table(TABLE)
+        .filter(col("user_id").eq(user_id) & col("id").is_in(ids.iter().copied()))
+        .pluck("id")
+        .await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    for table in ["channels", "series"] {
+        db::table(table)
+            .filter(col("user_id").eq(user_id) & col("aio_match_profile_id").is_in(ids.iter().copied()))
+            .update(Values::new().set("aio_match_profile_id", None::<i64>))
+            .await?;
+    }
+    db::table(TABLE).filter(col("id").is_in(ids)).delete().await?;
+    Ok(())
 }
 
 #[laravel::query]

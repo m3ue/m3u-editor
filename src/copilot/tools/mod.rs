@@ -8,6 +8,7 @@ mod database;
 mod docs;
 mod dvr;
 mod epg;
+mod record_hooks;
 pub mod records;
 
 use serde_json::Value;

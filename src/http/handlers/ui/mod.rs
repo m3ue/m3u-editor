@@ -18,7 +18,7 @@ mod nav_badges;
 pub(crate) mod networks;
 mod not_ported;
 mod player;
-mod playlists;
+pub(crate) mod playlists;
 mod plugins;
 mod proxy;
 pub mod resource;

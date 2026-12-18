@@ -10,7 +10,9 @@ use serde_json::{Map, Value, json};
 
 use laravel::time::Timestamp;
 
+use super::record_hooks;
 use crate::copilot::{Context, Tool, integer, json_argument, schema, string};
+use crate::models::User;
 use crate::support::app_time;
 
 /// What the record tools may write to a resource. A row written here skips the app's own create
@@ -447,7 +449,7 @@ impl Tool for Records {
                 Kind::Search => search(&scoped, &arguments).await,
                 Kind::View => view(&scoped, &arguments).await,
                 Kind::Create => create(&scoped, &columns, &arguments).await,
-                Kind::Update => update(&scoped, &columns, &arguments).await,
+                Kind::Update => update(&scoped, &context.user, &columns, &arguments).await,
                 Kind::Delete => delete(&scoped, &arguments).await,
             }
         })
@@ -652,15 +654,20 @@ async fn create(scoped: &Scoped, columns: &[String], arguments: &Value) -> larav
     }
 }
 
-async fn update(scoped: &Scoped, columns: &[String], arguments: &Value) -> laravel::Result<String> {
+async fn update(scoped: &Scoped, user: &User, columns: &[String], arguments: &Value) -> laravel::Result<String> {
     let id = integer(arguments, "id").unwrap_or_default();
-    if scoped.find(id).await?.is_none() {
+    let Some(row) = scoped.find(id).await? else {
         return Ok(format!("{} #{id} not found.", scoped.resource.label));
-    }
+    };
     let fields = match writable(columns, arguments) {
         Ok(fields) => fields,
         Err(message) => return Ok(message),
     };
+    let table = scoped.resource.table;
+    if let Some(message) = record_hooks::refused(table, &fields).await? {
+        return Ok(message);
+    }
+    let before = record_hooks::before(table, user, id, row).await?;
     let mut values = Values::new();
     for (column, value) in fields {
         values = values.set(column.as_str(), value);
@@ -668,16 +675,10 @@ async fn update(scoped: &Scoped, columns: &[String], arguments: &Value) -> larav
     if columns.iter().any(|column| column == "updated_at") {
         values = values.set("updated_at", scoped.now);
     }
-    match db::table(scoped.resource.table)
-        .filter(col("id").eq(id))
-        .update(values)
-        .await
-    {
+    match db::table(table).filter(col("id").eq(id)).update(values).await {
         Ok(_) => {
-            // The model's `saved` hook: the cached guides with its programmes (#1930)
-            if scoped.resource.table == "aed_profiles" {
-                crate::playlist::output::epg::clear_cache_for_aed_profile(id).await?;
-            }
+            let after = scoped.find(id).await?.unwrap_or_default();
+            record_hooks::updated(table, user, id, before, &after, scoped.now).await?;
             Ok(format!("Updated {} #{id} successfully.", scoped.resource.label))
         }
         Err(error) => Ok(format!("{} #{id} couldn't be updated: {error}", scoped.resource.label)),

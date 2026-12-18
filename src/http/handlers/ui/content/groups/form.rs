@@ -329,10 +329,12 @@ async fn update_kind(kind: Kind, user: &User, id: i64, input: GroupForm) -> lara
     let group = find(user, kind, id).await?;
     let mut values = Values::new();
     let mut dirty = false;
+    let mut changes = crate::playlist::groups::Changes::default();
     if let Sometimes::Present(Some(name)) = input.name
         && Some(&name) != group.name.as_ref()
     {
-        values = values.set("name", name);
+        values = values.set("name", name.clone());
+        changes.name = Some(Some(name));
         dirty = true;
     }
     if let Sometimes::Present(Some(order)) = input.sort_order
@@ -362,6 +364,7 @@ async fn update_kind(kind: Kind, user: &User, id: i64, input: GroupForm) -> lara
             }
             if profile != group.aed_profile_id {
                 values = values.set("aed_profile_id", profile);
+                changes.aed_profile = true;
                 dirty = true;
             }
         }
@@ -381,10 +384,12 @@ async fn update_kind(kind: Kind, user: &User, id: i64, input: GroupForm) -> lara
         }
     }
     if dirty {
+        let now = fresh_timestamp().await?;
         groups()
             .filter(Group::id.eq(group.id))
-            .update_values(values.set("updated_at", fresh_timestamp().await?))
+            .update_values(values.set("updated_at", now))
             .await?;
+        crate::playlist::groups::updated(&group, changes, now).await?;
     }
     toast("success", "Saved", None)?;
     Ok(Redirect::back())

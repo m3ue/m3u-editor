@@ -20,6 +20,32 @@ fn channels() -> Builder<Channel> {
     Channel::query().filter(Channel::is_aio_failover_clone.eq(false))
 }
 
+/// What a group save changed, for [`updated`].
+#[derive(Default)]
+pub struct Changes {
+    /// The new name, when it changed.
+    pub name: Option<Option<String>>,
+    pub aed_profile: bool,
+}
+
+/// `Group::updated` (`AppServiceProvider`): a renamed group's channels carry its new name, and a
+/// new AED profile, which its channels without their own inherit, clears the cached guides that
+/// build its programmes.
+pub async fn updated(group: &Group, changes: Changes, now: Timestamp) -> laravel::Result<()> {
+    if let Some(name) = changes.name {
+        channels()
+            .filter(Channel::group_id.eq(group.id))
+            .update_values(Values::new().set("group", name).set("updated_at", now))
+            .await?;
+    }
+    if changes.aed_profile
+        && let Some(playlist_id) = group.playlist_id
+    {
+        crate::playlist::output::epg::clear_cache_for_group(group.id, playlist_id).await?;
+    }
+    Ok(())
+}
+
 /// Whether any of the groups is a live one.
 async fn any_live(ids: &[i64]) -> laravel::Result<bool> {
     Ok(groups()

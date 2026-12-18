@@ -6,7 +6,7 @@
 
 mod bouquets;
 mod filter;
-mod form;
+pub(crate) mod form;
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
@@ -52,7 +52,7 @@ pub(super) fn routes(route: &mut Router) {
 
 /// A `playlist_aliases` row: the columns the pages read and save.
 #[derive(db::FromRow, Clone, Debug, PartialEq)]
-pub(super) struct AliasRow {
+pub(crate) struct AliasRow {
     pub id: i64,
     pub user_id: i64,
     pub playlist_id: Option<i64>,
@@ -113,7 +113,7 @@ pub async fn show(
 }
 
 /// The user's alias, else a 404.
-pub(super) async fn find(user: &User, id: i64) -> laravel::Result<AliasRow> {
+pub(crate) async fn find(user: &User, id: i64) -> laravel::Result<AliasRow> {
     db::table(TABLE)
         .filter(col("id").eq(id) & col("user_id").eq(user.id))
         .first::<AliasRow>()

@@ -895,6 +895,7 @@ async fn save_cells(kind: Kind, user: &User, id: i64, input: Cells) -> laravel::
     let group = find(user, kind, id).await?;
     let mut values = db::Values::new();
     let mut dirty = false;
+    let mut changes = crate::playlist::groups::Changes::default();
     if let Sometimes::Present(name) = input.name {
         // `RestoresProviderNameWhenCleared`: a cleared name goes back to the provider's
         let name = name
@@ -902,7 +903,8 @@ async fn save_cells(kind: Kind, user: &User, id: i64, input: Cells) -> laravel::
             .or_else(|| group.name_internal.clone().filter(|name| !name.is_empty()))
             .or_else(|| group.name.clone());
         if name != group.name {
-            values = values.set("name", name);
+            values = values.set("name", name.clone());
+            changes.name = Some(name);
             dirty = true;
         }
     }
@@ -925,10 +927,12 @@ async fn save_cells(kind: Kind, user: &User, id: i64, input: Cells) -> laravel::
         }
     }
     if dirty {
+        let now = fresh_timestamp().await?;
         groups()
             .filter(Group::id.eq(group.id))
-            .update_values(values.set("updated_at", fresh_timestamp().await?))
+            .update_values(values.set("updated_at", now))
             .await?;
+        crate::playlist::groups::updated(&group, changes, now).await?;
     }
     Ok(Redirect::back())
 }

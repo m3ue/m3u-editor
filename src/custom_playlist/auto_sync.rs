@@ -387,21 +387,26 @@ pub async fn create_tag(name: &str, tag_type: &str) -> laravel::Result<i64> {
 }
 
 /// A tag renamed in the app locale (HasTranslations' `setTranslation()`, keeping its other
-/// locales), its slug following (HasSlug's `saving`).
+/// locales), its slug following (HasSlug's `saving`), then `Tag::updated`: the new name carried
+/// into the bouquets and alias filters that list it (`TagRenamePropagationService`).
 pub async fn rename_tag(tag_id: i64, name: &str) -> laravel::Result<()> {
     let locale = lang::locale();
-    let Some((names, slugs)) = db::table("tags")
-        .select(["name", "slug"])
+    let Some((names, slugs, tag_type)) = db::table("tags")
+        .select(["name", "slug", "type"])
         .filter(col("id").eq(tag_id))
-        .first::<(Value, Value)>()
+        .first::<(Value, Value, Option<String>)>()
         .await?
     else {
         return Ok(());
     };
+    // The service compares the English names
+    let english = |names: &serde_json::Map<String, Value>| names.get("en").and_then(Value::as_str).map(str::to_owned);
+    let old_name = names.as_object().and_then(english);
     let mut names = names.as_object().cloned().unwrap_or_default();
     let mut slugs = slugs.as_object().cloned().unwrap_or_default();
     names.insert(locale.clone(), json!(name));
     slugs.insert(locale, json!(strings::slug(name)));
+    let new_name = english(&names);
     let encoded_name = php_json::json_encode_ascii(&Value::Object(names));
     let encoded_slug = php_json::json_encode_unescaped(&Value::Object(slugs));
     let now = app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone()));
@@ -414,6 +419,11 @@ pub async fn rename_tag(tag_id: i64, name: &str) -> laravel::Result<()> {
                 .set("updated_at", now),
         )
         .await?;
+    if let (Some(tag_type), Some(old_name), Some(new_name)) =
+        (tag_type.filter(|kind| !kind.is_empty()), old_name, new_name)
+    {
+        crate::custom_playlist::tag_rename::propagate(&tag_type, &old_name, &new_name, now).await?;
+    }
     Ok(())
 }
 

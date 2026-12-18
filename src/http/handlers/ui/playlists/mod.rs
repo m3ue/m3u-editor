@@ -2,9 +2,9 @@
 //! File Settings (`stream_file_settings`), and what the playlist forms share (`default_auth`,
 //! `tabs`).
 
-mod aliases;
+pub(crate) mod aliases;
 mod auths;
-mod combined;
+pub(crate) mod combined;
 mod custom;
 mod default_auth;
 mod merged;

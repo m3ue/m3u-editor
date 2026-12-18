@@ -29,7 +29,7 @@ const USER_AGENT: &str =
 
 /// Which of the two a page is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Custom,
     Merged,
 }
@@ -83,7 +83,7 @@ impl Kind {
 
 /// A custom or merged playlist's row: the columns the two tables share.
 #[derive(db::FromRow, Clone, Debug, PartialEq)]
-pub(super) struct CombinedPlaylist {
+pub(crate) struct CombinedPlaylist {
     pub id: i64,
     pub name: String,
     pub uuid: String,
@@ -166,7 +166,7 @@ macro_rules! saved_columns {
 }
 
 /// The user's playlist of this kind (`HasUserFiltering`), else a 404.
-pub(super) async fn find(kind: Kind, user: &User, id: i64) -> laravel::Result<CombinedPlaylist> {
+pub(crate) async fn find(kind: Kind, user: &User, id: i64) -> laravel::Result<CombinedPlaylist> {
     db::table(kind.table())
         .filter(col("id").eq(id) & col("user_id").eq(user.id))
         .first::<CombinedPlaylist>()
@@ -815,7 +815,7 @@ pub(super) async fn prepare(
 /// login rotating the internal token), then its `updated` hook
 /// (`EpgCacheService::clearIfTvgIdsRenumbered()`). Nothing happens when nothing changed.
 /// Returns the saved playlist.
-pub(super) async fn save(
+pub(crate) async fn save(
     kind: Kind,
     before: &CombinedPlaylist,
     after: &CombinedPlaylist,
