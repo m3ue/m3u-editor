@@ -393,14 +393,36 @@ export function arrangedNavigation(layout: NavLayout | null | undefined, withHid
     });
 }
 
-/** The sections and entries a user sees. */
-export function visibleNavigation(isAdmin: boolean, autoLogin: boolean, layout?: NavLayout | null, withHidden = false): NavSection[] {
+/**
+ * An entry without the tabs the user can't open (`unavailable`, the server's `unavailable_pages`),
+ * going to its first tab left, or null when none is.
+ */
+function availableItem(item: NavItem, unavailable: string[]): NavItem | null {
+    if (!item.tabs) {
+        return unavailable.includes(item.href) ? null : item;
+    }
+    const tabs = item.tabs.filter((tab) => !unavailable.includes(tab.href));
+    if (tabs.length === 0) {
+        return null;
+    }
+    return { ...item, href: tabs[0].href, ported: tabs[0].ported, tabs };
+}
+
+/** The sections and entries a user sees, without the pages they can't open (`unavailable`). */
+export function visibleNavigation(
+    isAdmin: boolean,
+    autoLogin: boolean,
+    unavailable: string[],
+    layout?: NavLayout | null,
+    withHidden = false,
+): NavSection[] {
     return arrangedNavigation(layout, withHidden)
         .map((section) => ({
             ...section,
-            items: section.items.filter(
-                (item) => (isAdmin || !item.adminOnly) && !(isAdmin && item.nonAdminOnly) && !(autoLogin && item.hiddenWithAutoLogin),
-            ),
+            items: section.items
+                .filter((item) => (isAdmin || !item.adminOnly) && !(isAdmin && item.nonAdminOnly) && !(autoLogin && item.hiddenWithAutoLogin))
+                .map((item) => availableItem(item, unavailable))
+                .filter((item): item is NavItem => item !== null),
         }))
         .filter((section) => section.items.length > 0);
 }

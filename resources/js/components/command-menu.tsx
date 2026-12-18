@@ -12,7 +12,7 @@ function visit(page: NavPage) {
 
 /** Jump to any page by name (Cmd+K or Ctrl+K), tabs included. */
 export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-    const { user, auto_login, nav_layout } = usePage().props;
+    const { user, auto_login, nav_layout, unavailable_pages } = usePage().props;
     const isAdmin = user?.is_admin ?? false;
 
     useEffect(() => {
@@ -37,7 +37,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                 <CommandInput placeholder={__('Go to a page')} />
                 <CommandList>
                     <CommandEmpty>{__('No pages found.')}</CommandEmpty>
-                    {visibleNavigation(isAdmin, auto_login, nav_layout, true).map((section) => (
+                    {visibleNavigation(isAdmin, auto_login, unavailable_pages, nav_layout, true).map((section) => (
                         <CommandGroup key={section.title ?? ''} heading={section.title && __(section.title)}>
                             {section.items.flatMap((item) =>
                                 (item.tabs ?? [item]).map((page) => {
@@ -53,12 +53,14 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                         </CommandGroup>
                     ))}
                     <CommandGroup heading={__('Account')}>
-                        {accountPages.map((page) => (
-                            <CommandItem key={page.href} value={__(page.title)} onSelect={() => go(page)}>
-                                <UserRound />
-                                {__(page.title)}
-                            </CommandItem>
-                        ))}
+                        {accountPages
+                            .filter((page) => !unavailable_pages.includes(page.href))
+                            .map((page) => (
+                                <CommandItem key={page.href} value={__(page.title)} onSelect={() => go(page)}>
+                                    <UserRound />
+                                    {__(page.title)}
+                                </CommandItem>
+                            ))}
                     </CommandGroup>
                 </CommandList>
             </Command>

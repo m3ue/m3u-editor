@@ -480,7 +480,7 @@ fn settings_sections() -> Vec<FormSection> {
 }
 
 /// `canAccess()`: admins, while the enhanced Xtream API output is on.
-pub(super) async fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) async fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.is_admin, 403)?;
     let settings = GeneralSettings::load().await?;
     laravel::abort_if(!settings.bool("app_output_enabled", true), 403)

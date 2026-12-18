@@ -45,7 +45,7 @@ pub struct Index {
 }
 
 /// `canAccess()`: users who may use stream file sync.
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.has_permission("use_stream_file_sync"), 403)
 }
 

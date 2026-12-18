@@ -62,7 +62,7 @@ fn selected_ids(selected: &Selected) -> Vec<i64> {
     selected.keys.iter().filter_map(|key| key.parse().ok()).collect()
 }
 
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.is_admin, 403)
 }
 

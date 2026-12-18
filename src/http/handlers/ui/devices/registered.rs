@@ -62,7 +62,7 @@ impl Device {
 }
 
 /// `canAccess()`: admins, while the push relay is on.
-pub(super) async fn access(user: &User) -> laravel::Result<GeneralSettings> {
+pub(in crate::http::handlers::ui) async fn access(user: &User) -> laravel::Result<GeneralSettings> {
     laravel::abort_if(!user.is_admin, 403)?;
     let settings = GeneralSettings::load().await?;
     laravel::abort_if(!super::push_relay_enabled(&settings), 403)?;

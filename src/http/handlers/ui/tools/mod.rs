@@ -1,13 +1,13 @@
 //! The old panel's Tools: Assets, Post Processing, Channel Scrubbers, Release Logs, System
 //! Health, Debug Logs and the Job Monitor.
 
-mod assets;
-mod channel_scrubbers;
-mod log_viewer;
-mod post_processes;
+pub(super) mod assets;
+pub(super) mod channel_scrubbers;
+pub(super) mod log_viewer;
+pub(super) mod post_processes;
 pub(in crate::http::handlers::ui) mod queue_monitor;
-mod release_logs;
-mod system_health;
+pub(super) mod release_logs;
+pub(super) mod system_health;
 
 use laravel::prelude::*;
 

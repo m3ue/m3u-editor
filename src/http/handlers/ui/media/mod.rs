@@ -1,8 +1,8 @@
 //! The media libraries: Media Servers (`servers/`) and the Download Queue (`download_queue`).
 
-mod aio_profiles;
-mod arr;
-mod download_queue;
+pub(super) mod aio_profiles;
+pub(super) mod arr;
+pub(super) mod download_queue;
 pub(super) mod request_content;
 pub(crate) mod servers;
 

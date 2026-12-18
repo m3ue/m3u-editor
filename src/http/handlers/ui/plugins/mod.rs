@@ -33,7 +33,7 @@ pub(super) fn routes(route: &mut Router) {
 }
 
 /// `canManagePlugins()`: admins, while plugins are on.
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.is_admin || !crate::config::editor().plugins_enabled(), 403)
 }
 

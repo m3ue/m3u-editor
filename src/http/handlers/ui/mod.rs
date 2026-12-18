@@ -14,6 +14,7 @@ mod epg;
 mod lang;
 mod live_status;
 pub(crate) mod media;
+mod nav_access;
 mod nav_badges;
 pub(crate) mod networks;
 mod not_ported;
@@ -139,6 +140,8 @@ pub struct Shared {
     copilot: Option<copilot::CopilotProps>,
     /// The sidebar entries' counts by `href`, only those with something going on.
     nav_badges: std::collections::BTreeMap<String, u64>,
+    /// The pages the user can't open, by `href`, which the sidebar, search and user menu leave out.
+    unavailable_pages: Vec<String>,
 }
 
 /// Settings > General's content width when none is saved: wide enough for the tables.
@@ -199,6 +202,14 @@ impl inertia::Middleware for HandleInertiaRequests {
             nav_badges: match &user {
                 Some(user) => nav_badges::for_user(user).await?,
                 None => Default::default(),
+            },
+            unavailable_pages: match (&user, &settings) {
+                (Some(user), Some(settings)) => nav_access::unavailable(user, settings)
+                    .await?
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                _ => Vec::new(),
             },
         }
         .into_props())

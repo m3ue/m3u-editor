@@ -119,7 +119,7 @@ impl Recording {
 }
 
 /// `canAccess()`: the DVR is on and the user may use it.
-pub(super) fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(
         !(crate::xtream::features::dvr_enabled()
             && crate::xtream::features::proxy_integration_enabled()

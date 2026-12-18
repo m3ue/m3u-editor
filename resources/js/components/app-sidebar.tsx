@@ -71,7 +71,7 @@ export function AppSidebar() {
                 </SidebarMenu>
             </SidebarHeader>
             <SidebarContent>
-                {visibleNavigation(props.user?.is_admin ?? false, props.auto_login, props.nav_layout).map((section) => (
+                {visibleNavigation(props.user?.is_admin ?? false, props.auto_login, props.unavailable_pages, props.nav_layout).map((section) => (
                     <NavSectionGroup key={section.title ?? ''} section={section} url={url} />
                 ))}
             </SidebarContent>

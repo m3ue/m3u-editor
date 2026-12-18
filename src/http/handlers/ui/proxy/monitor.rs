@@ -128,7 +128,7 @@ pub struct NowNext {
     next_start: Option<String>,
 }
 
-async fn authorize(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) async fn authorize(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.can_use_proxy(), 403)
 }
 

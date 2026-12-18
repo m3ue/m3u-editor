@@ -12,7 +12,9 @@ const messages: Record<number, string> = {
     503: 'Service Unavailable',
 };
 
-export default function Error({ status }: { status: number }) {
+/** The framework's error page props: the error's `status` and message. */
+export default function Error({ error }: { error?: { status: number; message?: string } }) {
+    const status = error?.status ?? 500;
     const message = __(messages[status] ?? 'Server Error');
 
     return (

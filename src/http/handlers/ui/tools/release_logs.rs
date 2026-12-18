@@ -43,7 +43,7 @@ pub struct Release {
 }
 
 /// `canViewReleaseLogs()`.
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.has_permission("view_release_logs"), 403)
 }
 

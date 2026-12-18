@@ -44,7 +44,7 @@ pub struct Index {
 }
 
 /// `canAccess()`: users who may use the proxy.
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.can_use_proxy(), 403)
 }
 

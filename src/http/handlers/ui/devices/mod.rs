@@ -5,9 +5,9 @@
 //! Profiles are).
 
 mod home_screens;
-mod pairing;
-mod profiles;
-mod registered;
+pub(super) mod pairing;
+pub(super) mod profiles;
+pub(super) mod registered;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;

@@ -90,7 +90,7 @@ pub struct DetailsQuery {
 }
 
 /// `canAccess()`: Sports is on.
-fn access(settings: &GeneralSettings) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(settings: &GeneralSettings) -> laravel::Result<()> {
     laravel::abort_unless(crate::xtream::sports::is_enabled(settings), 403)
 }
 

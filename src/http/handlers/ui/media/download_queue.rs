@@ -32,7 +32,7 @@ pub struct DownloadQueue {
 }
 
 /// `canAccess()`.
-fn authorize(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn authorize(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.has_permission("use_integrations"), 403)
 }
 

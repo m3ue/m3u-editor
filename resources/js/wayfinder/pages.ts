@@ -1977,6 +1977,8 @@ export type SharedData = {
     copilot: CopilotProps | null;
     /** The sidebar entries' counts by `href`, only those with something going on. */
     nav_badges: { [key in string]: number };
+    /** The pages the user can't open, by `href`, which the sidebar, search and user menu leave out. */
+    unavailable_pages: Array<string>;
 };
 
 /** Each page's props, by the page's component. */

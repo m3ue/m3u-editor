@@ -61,7 +61,7 @@ fn in_flight(file: &CachedContentFile) -> bool {
 }
 
 /// `canAccess()`: caching is on in Settings.
-async fn access() -> laravel::Result<GeneralSettings> {
+pub(in crate::http::handlers::ui) async fn access() -> laravel::Result<GeneralSettings> {
     let settings = GeneralSettings::load().await?;
     laravel::abort_if(!crate::proxy::cached::is_enabled(&settings), 403)?;
     Ok(settings)

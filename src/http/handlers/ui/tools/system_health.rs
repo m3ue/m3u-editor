@@ -38,7 +38,7 @@ pub struct SystemHealth {
     sections: Vec<HealthSection>,
 }
 
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.is_admin, 403)
 }
 

@@ -43,7 +43,7 @@ pub(super) fn routes(route: &mut Router) {
 }
 
 /// `canUseScrubber()`.
-pub(super) fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.has_permission("use_scrubber"), 403)
 }
 

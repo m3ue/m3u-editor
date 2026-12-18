@@ -36,7 +36,7 @@ pub struct Index {
 }
 
 /// `canAccess()`: admins and users who may use the tools.
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.has_permission("use_tools"), 403)
 }
 

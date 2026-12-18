@@ -268,7 +268,7 @@ fn end_reason(reason: Option<&str>) -> Option<String> {
 }
 
 /// `canAccess()`: the proxy, and watch history tracking, on.
-async fn access(user: &User) -> laravel::Result<GeneralSettings> {
+pub(in crate::http::handlers::ui) async fn access(user: &User) -> laravel::Result<GeneralSettings> {
     laravel::abort_if(!user.can_use_proxy(), 403)?;
     let settings = GeneralSettings::load().await?;
     laravel::abort_if(!settings.bool("proxy_track_watch_history", false), 403)?;

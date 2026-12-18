@@ -39,7 +39,7 @@ function initials(name: string): string {
 }
 
 export function UserMenu() {
-    const { user, locale, auto_login } = usePage().props;
+    const { user, locale, auto_login, unavailable_pages } = usePage().props;
     const { isMobile } = useSidebar();
     const [theme, setTheme] = useState<Theme>(currentTheme);
 
@@ -83,12 +83,14 @@ export function UserMenu() {
                                 {__('Profile')}
                             </Link>
                         </DropdownMenuItem>
-                        <DropdownMenuItem asChild>
-                            <a href="/personal-access-tokens">
-                                <KeyRound />
-                                {__('API Tokens')}
-                            </a>
-                        </DropdownMenuItem>
+                        {!unavailable_pages.includes('/personal-access-tokens') && (
+                            <DropdownMenuItem asChild>
+                                <a href="/personal-access-tokens">
+                                    <KeyRound />
+                                    {__('API Tokens')}
+                                </a>
+                            </DropdownMenuItem>
+                        )}
                         <DropdownMenuSeparator />
                         <DropdownMenuRadioGroup
                             value={theme}

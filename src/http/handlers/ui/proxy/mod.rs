@@ -1,10 +1,10 @@
 //! Streaming: the Stream Monitor (`monitor`), Stream Profiles (`stream_profiles`), Watch
 //! History (`watch_history`) and Watch Tracking (`watch_tracking`).
 
-mod monitor;
-mod stream_profiles;
-mod watch_history;
-mod watch_tracking;
+pub(super) mod monitor;
+pub(super) mod stream_profiles;
+pub(super) mod watch_history;
+pub(super) mod watch_tracking;
 
 use laravel::prelude::*;
 

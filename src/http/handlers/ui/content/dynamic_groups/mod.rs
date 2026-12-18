@@ -99,7 +99,7 @@ pub(super) async fn find(user: &User, id: i64) -> laravel::Result<DynamicGroup> 
 }
 
 /// `shouldRegisterNavigation()`: the feature is on and TMDB is configured.
-pub(super) async fn available() -> laravel::Result<bool> {
+pub(in crate::http::handlers::ui) async fn available() -> laravel::Result<bool> {
     let settings = GeneralSettings::load().await?;
     Ok(rules::enabled() && crate::media::on_demand::tmdb_config(&settings).is_some())
 }

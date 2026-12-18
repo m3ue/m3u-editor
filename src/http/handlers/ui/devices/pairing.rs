@@ -24,7 +24,7 @@ pub(super) fn routes(route: &mut Router) {
 }
 
 /// `canAccess()`.
-async fn access() -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) async fn access() -> laravel::Result<()> {
     let settings = GeneralSettings::load().await?;
     laravel::abort_if(!super::pairing_enabled(&settings), 403)
 }

@@ -1,7 +1,7 @@
 //! The signed-in user's own pages: signing in (`auth`, over `laravel-fortify`), their profile and
 //! their API tokens.
 
-mod api_tokens;
+pub(super) mod api_tokens;
 pub(crate) mod auth;
 mod external_ip;
 mod notifications;

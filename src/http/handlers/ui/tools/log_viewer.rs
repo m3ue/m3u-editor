@@ -87,7 +87,7 @@ pub struct FileQuery {
     file: Option<String>,
 }
 
-fn access(user: &User) -> laravel::Result<()> {
+pub(in crate::http::handlers::ui) fn access(user: &User) -> laravel::Result<()> {
     laravel::abort_if(!user.is_admin, 403)
 }
 
