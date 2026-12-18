@@ -403,7 +403,9 @@ async fn channels_are_attached_numbered_grouped_and_detached(app: Application) -
     );
     assert_eq!(
         db::table("taggables")
-            .filter(col("taggable_id").eq(news) & col("tag_id").eq(tag))
+            .filter(
+                col("taggable_type").eq("App\\Models\\Channel") & col("taggable_id").eq(news) & col("tag_id").eq(tag)
+            )
             .count()
             .await?,
         0
@@ -479,5 +481,36 @@ async fn series_are_attached_sorted_and_detached(app: Application) -> laravel::R
             .await?,
         0
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_create_buttons_open_their_forms_with_the_playlist_picked(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let (id, _) = custom_playlist(&alice, "Favorites").await?;
+
+    for (tab, url, title) in [
+        (
+            "live",
+            format!("/channels/create?custom_playlist={id}"),
+            "New Custom Channel",
+        ),
+        ("vod", format!("/vods/create?custom_playlist={id}"), "New Custom VOD"),
+    ] {
+        app.get(format!("/custom-playlists/{id}/edit?activeTab={tab}"))
+            .acting_as(&alice)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("table.header_actions.0.name", "create")
+            .equals("table.header_actions.0.url", url.as_str());
+        app.get(url)
+            .acting_as(&alice)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("title", title)
+            .equals("form.values.custom_playlist_id", id.to_string());
+    }
     Ok(())
 }

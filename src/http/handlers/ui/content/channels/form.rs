@@ -149,7 +149,10 @@ pub(in crate::http::handlers::ui::content) async fn create_page(
             .insert("custom_playlist_id".to_owned(), json!(id.to_string()));
     }
     Ok(Edit {
-        title: lang::get("New Custom Channel"),
+        title: lang::get(match kind {
+            Kind::Live => "New Custom Channel",
+            Kind::Vod => "New Custom VOD",
+        }),
         actions: Vec::new(),
         form,
     }

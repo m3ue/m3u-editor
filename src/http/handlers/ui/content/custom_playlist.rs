@@ -364,7 +364,7 @@ impl CustomScope {
         let mut actions = Vec::new();
         let create = match self.members {
             Members::Live => Some(("Create Custom Channel", "/channels")),
-            Members::Vod => Some(("Create Custom VOD", "/vod")),
+            Members::Vod => Some(("Create Custom VOD", "/vods")),
             Members::Series => None,
         };
         if let Some((label, path)) = create {
