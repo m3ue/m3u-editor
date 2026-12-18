@@ -249,8 +249,7 @@ fn hdhr_credentials(path: &Option<(String, String)>, request: &Request) -> (Opti
 }
 
 /// `GET /{uuid}/hdhr[/{username}/{password}]` (`hdhrOverview()`): the page on adding the
-/// tuner to Plex, `resources/views/hdhr.blade.php` (copied beside this file, as the Docker
-/// build sees only `src`) with its three echoes filled in.
+/// tuner to Plex (`resources/views/hdhr.html`).
 async fn hdhr_overview(uuid: String, path: Option<(String, String)>, request: Request) -> laravel::Result<Response> {
     let (playlist, environment) = match hdhr_playlist(&uuid, &request).await? {
         Ok(found) => found,
@@ -267,24 +266,16 @@ async fn hdhr_overview(uuid: String, path: Option<(String, String)>, request: Re
         // `getUrls()` throws for a playlist it has no URLs for
         return Ok(crate::http::exceptions::server_error(&request));
     };
-    let body = include_str!("hdhr.blade.php")
-        .replacen("{{ $playlist->name }}", &xml::escape_html(&playlist.name), 1)
-        .replacen(
-            "{{ \\App\\Facades\\PlaylistFacade::getUrls($playlist)['hdhr'] }}",
-            &xml::escape_html(hdhr.as_deref().unwrap_or_default()),
-            1,
-        )
-        .replacen(
-            "{{ \\App\\Facades\\PlaylistFacade::getUrls($playlist)['epg'] }}",
-            &xml::escape_html(epg.as_deref().unwrap_or_default()),
-            1,
-        );
-    let mut response = Response::new(body);
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    Ok(response)
+    // Escaped as Blade's `{{ }}` escapes them (MiniJinja's own escaping also encodes `/`)
+    Ok(view(
+        "editor::hdhr",
+        data! {
+            name => xml::escape_html(&playlist.name),
+            hdhr_url => xml::escape_html(hdhr.as_deref().unwrap_or_default()),
+            epg_url => xml::escape_html(epg.as_deref().unwrap_or_default()),
+        },
+    )
+    .into_response())
 }
 
 #[derive(Serialize)]
