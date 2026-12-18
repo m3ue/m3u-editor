@@ -315,7 +315,8 @@ pub async fn dvr_recording(id: i64, user_id: i64) -> laravel::Result<Option<Play
         }
     }
     let format = if recording.status == "completed" {
-        setting.as_ref().map_or("mp4", Setting::output_format).to_owned()
+        let configured = setting.as_ref().map_or("mp4", Setting::output_format);
+        Setting::file_format(recording.file_path.as_deref(), configured).to_owned()
     } else {
         "m3u8".to_owned()
     };

@@ -106,6 +106,7 @@ struct RecordingRow {
     actual_end: Option<Timestamp>,
     duration_seconds: Option<i32>,
     file_size_bytes: Option<i64>,
+    file_path: Option<String>,
     proxy_network_id: Option<String>,
     metadata: Option<Value>,
     epg_programme_data: Option<Value>,
@@ -151,6 +152,7 @@ fn recording_query() -> Builder {
         "actual_end",
         "duration_seconds",
         "file_size_bytes",
+        "file_path",
         "proxy_network_id",
         "metadata",
         "epg_programme_data",
@@ -195,7 +197,8 @@ fn format_recording(row: RecordingRow, context: &Context, full: bool) -> Value {
     let has_live_playlist =
         is_recording || (row.proxy_network_id.is_some() && matches!(status, "recording" | "post_processing"));
     let format = if is_completed {
-        row.dvr_output_format.clone().unwrap_or_else(|| "mp4".into())
+        let configured = row.dvr_output_format.as_deref().unwrap_or("mp4");
+        crate::dvr::recording::Setting::file_format(row.file_path.as_deref(), configured).to_owned()
     } else {
         "mp4".into()
     };

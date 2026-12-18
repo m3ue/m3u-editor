@@ -14,7 +14,7 @@ use crate::dvr::programmes::normalize;
 use crate::models::DvrRecordingRule;
 use crate::playlist::strm_sync::{is_scalar, key};
 use crate::support::pcre::Pattern;
-use crate::support::{app_time, json, lang, strings};
+use crate::support::{app_time, json, lang, php_url, strings};
 use crate::tv_notifications::{Audience, Recipient, TvNotification};
 
 /// The `dvr_recordings` columns post-processing reads: the capture, comskip and the NFOs.
@@ -101,6 +101,19 @@ impl Setting {
     /// `$setting->dvr_output_format ?? 'mp4'`: `mp4`, `mkv` or `ts`.
     pub fn output_format(&self) -> &str {
         self.dvr_output_format.as_deref().unwrap_or("mp4")
+    }
+
+    /// A finished recording's format: its file's extension (as `serveRecording()` picks the
+    /// file's MIME type), else this setting's. The setting only names the format of recordings
+    /// still to come, so changing it must not change how a recorded file plays.
+    pub fn file_format<'a>(file_path: Option<&str>, fallback: &'a str) -> &'a str {
+        let extension = file_path.map(php_url::extension).unwrap_or_default().to_lowercase();
+        match extension.as_str() {
+            "mp4" => "mp4",
+            "mkv" => "mkv",
+            "ts" => "ts",
+            _ => fallback,
+        }
     }
 
     /// `HasPolymorphicPlaylistOwner::owner()`: the playlist, else the custom playlist, else the

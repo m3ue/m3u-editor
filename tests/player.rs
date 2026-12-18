@@ -219,3 +219,49 @@ async fn closing_a_player_stops_its_stream_and_the_popout_checks_what_it_plays(
         .assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn a_finished_recording_plays_in_its_files_format(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let playlist = playlist(&alice).await?;
+    let setting = db::table("dvr_settings")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", alice.id)
+                .set("playlist_id", playlist)
+                .set("dvr_output_format", "ts"),
+            "id",
+        )
+        .await?;
+    let recording = |file_path: Option<&str>| {
+        db::table("dvr_recordings").insert_get_id(
+            Values::new()
+                .set("uuid", laravel::str::uuid())
+                .set("user_id", alice.id)
+                .set("dvr_setting_id", setting)
+                .set("title", "Evening News")
+                .set("status", "completed")
+                .set("file_path", file_path.map(str::to_owned))
+                .set("scheduled_start", laravel::now())
+                .set("scheduled_end", laravel::now()),
+            "id",
+        )
+    };
+
+    // Recorded as MP4 before the setting changed to MPEG-TS: still played as the MP4 it is
+    let mp4 = recording(Some("News/Evening.MP4")).await?;
+    app.get(format!("/player/items/dvr-recording/{mp4}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("format", "mp4");
+
+    // A file of no known extension falls back to the setting's format
+    let unnamed = recording(None).await?;
+    app.get(format!("/player/items/dvr-recording/{unnamed}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("format", "ts");
+    Ok(())
+}
