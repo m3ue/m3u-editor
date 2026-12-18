@@ -182,7 +182,9 @@ pub async fn fetch_playlist(
         abort_on_failure: sync_run_id.is_some(),
         throttle: xtream_connection::provider_throttle(&settings),
         series_ids: None,
-        refresh: false,
+        // `fetchMetadata(refresh: $this->overwrite_existing)`: an overwrite also takes the
+        // provider's plot, cover and other columns, not just the metadata (#1938)
+        refresh: request.overwrite_existing,
         prefer_tmdb: false,
     };
     options.total = series_metadata::eligible_series(&options).count().await? as usize;

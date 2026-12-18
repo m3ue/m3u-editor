@@ -445,6 +445,7 @@ async fn a_series_playlist_fetches_its_eligible_series(_app: Application) -> lar
     let job = pushed[0].job();
     assert_eq!(job.options.total, 1);
     assert!(!job.options.abort_on_failure);
+    assert!(!job.options.refresh);
     assert_eq!(job.context["sync_run_id"], Value::Null);
     assert_eq!(job.context["notify"], json!(true));
     // The playlist's own STRM setting
@@ -457,6 +458,23 @@ async fn a_series_playlist_fetches_its_eligible_series(_app: Application) -> lar
             "Processing 1 series in 1 chain(s) of 10 jobs each...".to_owned()
         )]
     );
+    Ok(())
+}
+
+/// `fetchMetadata(refresh: $this->overwrite_existing)`: an overwrite takes the provider's plot
+/// and the other series columns too, not just the metadata (#1938).
+#[laravel::test]
+async fn an_overwriting_series_run_refreshes_the_series_columns(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let fixture = fixture().await?;
+    let playlist_id = fixture.playlist(Values::new()).await?;
+    fixture.series(playlist_id, "Show", true).await?;
+
+    series_sync::process_playlist(&playlist(playlist_id).await?, None, true, None).await?;
+    let pushed = queue.pushed::<FetchSeriesMetadata>();
+    assert_eq!(pushed.len(), 1);
+    assert!(pushed[0].job().options.overwrite_existing);
+    assert!(pushed[0].job().options.refresh);
     Ok(())
 }
 
