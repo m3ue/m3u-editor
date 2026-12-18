@@ -215,7 +215,8 @@ jobs:
   build-check:
     name: Docker Build Validation
     runs-on: ubuntu-latest
-    needs: [lint, security, ui, test]
+    # Runs beside the other jobs rather than after them: it uses nothing they make, and as the
+    # longest job it would otherwise add its whole build to every PR's wait
     if: github.event_name == 'pull_request'
     steps:
       - name: Checkout
