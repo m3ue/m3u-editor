@@ -162,9 +162,12 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # Until the Rust app lands on master, `next` follows every experimental build too, so
+      # `:next` and `:experimental` are the same image. Drop the `:next` tag here once it does.
       - name: Create and push experimental manifest
         run: |
           docker buildx imagetools create -t ${{ env.REGISTRY_IMAGE }}:experimental \
+            -t ${{ env.REGISTRY_IMAGE }}:next \
             ${{ env.REGISTRY_IMAGE }}:experimental-amd64 \
             ${{ env.REGISTRY_IMAGE }}:experimental-arm64
 
@@ -189,6 +192,7 @@ jobs:
           echo "| Tag | Description |" >> $GITHUB_STEP_SUMMARY
           echo "|-----|-------------|" >> $GITHUB_STEP_SUMMARY
           echo "| \`${{ env.REGISTRY_IMAGE }}:experimental\` | Latest experimental build |" >> $GITHUB_STEP_SUMMARY
+          echo "| \`${{ env.REGISTRY_IMAGE }}:next\` | Same as experimental, until the Rust app lands on master |" >> $GITHUB_STEP_SUMMARY
           echo "| \`${{ env.REGISTRY_IMAGE }}:experimental-${{ needs.get-version.outputs.version }}\` | Pinned version |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Commit:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
