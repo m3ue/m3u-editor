@@ -199,7 +199,6 @@ async fn application_info() -> Value {
             .ok()
             .map(|settings| settings.timezone().iana_name().unwrap_or("UTC").to_owned()),
         "url": app.url,
-        "worker_version": env!("CARGO_PKG_VERSION"),
     })
 }
 

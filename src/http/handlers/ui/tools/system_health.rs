@@ -319,7 +319,6 @@ fn sections(report: &Value) -> Vec<HealthSection> {
                 toggle(report, "application.debug", "Debug mode", None, true, Tone::Gray),
                 entry(report, "application.timezone", "Timezone"),
                 entry(report, "application.url", "URL"),
-                entry(report, "application.worker_version", "Rust app"),
             ],
         ),
         section(

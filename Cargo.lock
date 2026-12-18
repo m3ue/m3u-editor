@@ -3232,7 +3232,7 @@ dependencies = [
 
 [[package]]
 name = "m3ue-worker"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bzip2",
  "chrono",
