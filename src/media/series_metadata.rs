@@ -70,6 +70,10 @@ pub struct Options {
 #[serde(default)]
 pub struct Outcome {
     pub processed: usize,
+    /// Series whose fetch failed in a run that carries on past them (counted in `processed`
+    /// too), which the completion notification reports (#1939).
+    #[serde(default)]
+    pub failed: usize,
     /// The series whose fetch failed, which aborts the run as the batch's exception does.
     pub failed_series: Option<FailedSeries>,
     pub rate_limited: bool,
@@ -152,7 +156,10 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
                 match result {
                     Ok(()) => outcome.processed += 1,
                     // `fetchMetadataForSeries()` only throws in a pipeline sync run
-                    Err(Stop::Failed) if !options.abort_on_failure => outcome.processed += 1,
+                    Err(Stop::Failed) if !options.abort_on_failure => {
+                        outcome.processed += 1;
+                        outcome.failed += 1;
+                    }
                     Err(Stop::Failed) => {
                         outcome.failed_series = Some(FailedSeries {
                             id: series.id,

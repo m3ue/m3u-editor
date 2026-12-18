@@ -286,17 +286,21 @@ pub async fn fetched(playlist_id: i64, context: &Value, outcome: Result<&Outcome
     };
     match failure {
         Some(message) => failed(playlist_id, sync_run_id, &message, &timezone).await,
-        None => progressed(playlist.as_ref(), sync_run_id, context, &timezone).await,
+        None => {
+            let failed = outcome.map_or(0, |outcome| outcome.failed);
+            progressed(playlist.as_ref(), sync_run_id, context, failed, &timezone).await
+        }
     }
 }
 
 /// `CheckSeriesImportProgress::handle()`: a sync run's phase completes, or the playlist's TMDB
-/// lookup and STRM sync follow; the user hears how long it took, and the playlist's series
-/// status completes.
+/// lookup and STRM sync follow; the user hears how long it took, and how many of the series
+/// (`failed`) the provider couldn't give, and the playlist's series status completes.
 async fn progressed(
     playlist: Option<&Playlist>,
     sync_run_id: Option<i64>,
     context: &Value,
+    failed: usize,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
     let total = context.get("total").map_or(0, php::int);
@@ -346,14 +350,25 @@ async fn progressed(
     {
         let started_at = context.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
         let now = app_time::instant().as_millisecond() as f64 / 1000.0;
-        Notification::success()
-            .title("Series Metadata Sync Complete")
-            .body(format!(
-                "Successfully processed {total} series in {}.",
-                duration_text(now - started_at)
+        let notification = if failed > 0 && failed as i64 >= total {
+            Notification::danger().title("Series Metadata Sync Complete").body(lang::trans(
+                "All :count series metadata fetch(es) failed. Previously fetched metadata was kept; nothing new was retrieved.",
+                &[("count", &failed)],
             ))
-            .send_to(user_id)
-            .await?;
+        } else if failed > 0 {
+            Notification::warning().title("Series Metadata Sync Complete").body(lang::trans(
+                ":failed of :total series metadata fetch(es) failed. Successful series were kept; failed ones will be retried on the next sync.",
+                &[("failed", &failed), ("total", &total)],
+            ))
+        } else {
+            Notification::success()
+                .title("Series Metadata Sync Complete")
+                .body(format!(
+                    "Successfully processed {total} series in {}.",
+                    duration_text(now - started_at)
+                ))
+        };
+        notification.send_to(user_id).await?;
     }
 
     if let Some(playlist) = playlist {

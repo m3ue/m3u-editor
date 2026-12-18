@@ -515,6 +515,35 @@ async fn a_finished_series_run_looks_up_tmdb_then_syncs_strm_files(_app: Applica
     Ok(())
 }
 
+/// A run's failed fetches are reported, not counted as processed: every one failing is an
+/// error, some of them a warning (#1939).
+#[laravel::test]
+async fn a_finished_series_run_reports_its_failed_fetches(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let fixture = fixture().await?;
+    let playlist_id = fixture.playlist(Values::new()).await?;
+    let context = json!({"sync_run_id": null, "total": 2, "notify": true, "sync_stream_files": false});
+
+    let outcome = |failed| series_metadata::Outcome {
+        processed: 2,
+        failed,
+        ..series_metadata::Outcome::default()
+    };
+    series_sync::fetched(playlist_id, &context, Ok(&outcome(2))).await?;
+    series_sync::fetched(playlist_id, &context, Ok(&outcome(1))).await?;
+    // Both land in the same second, so in either order
+    let mut bodies: Vec<String> = fixture.bell().await?.into_iter().map(|(_, body)| body).collect();
+    bodies.sort();
+    assert_eq!(
+        bodies,
+        [
+            "1 of 2 series metadata fetch(es) failed. Successful series were kept; failed ones will be retried on the next sync.",
+            "All 2 series metadata fetch(es) failed. Previously fetched metadata was kept; nothing new was retrieved.",
+        ]
+    );
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_finished_series_run_without_tmdb_syncs_strm_files(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake();
