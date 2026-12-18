@@ -612,14 +612,11 @@ pub async fn add_movies(
 ) -> laravel::Result<Redirect> {
     access(&user)?;
     let network = find(&user, id).await?;
-    add(&network, CHANNEL_CLASS, &input.movies).await?;
+    let added = add(&network, CHANNEL_CLASS, &input.movies).await?;
     toast(
         "success",
         "Movies added",
-        Some(&format!(
-            "{} movie(s) have been added to the network.",
-            input.movies.len()
-        )),
+        Some(&format!("{added} movie(s) have been added to the network.")),
     )?;
     Ok(Redirect::back())
 }
@@ -631,14 +628,11 @@ pub async fn add_episodes(
 ) -> laravel::Result<Redirect> {
     access(&user)?;
     let network = find(&user, id).await?;
-    add(&network, EPISODE_CLASS, &input.episodes).await?;
+    let added = add(&network, EPISODE_CLASS, &input.episodes).await?;
     toast(
         "success",
         "Episodes added",
-        Some(&format!(
-            "{} episode(s) have been added to the network.",
-            input.episodes.len()
-        )),
+        Some(&format!("{added} episode(s) have been added to the network.")),
     )?;
     Ok(Redirect::back())
 }
