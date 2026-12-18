@@ -224,6 +224,19 @@ pub async fn active_live_streams() -> Vec<LiveStream> {
         .collect()
 }
 
+/// The ids of every stream the proxy has, `None` when it didn't answer, so a caller never takes
+/// an unreachable proxy for an idle one.
+pub async fn stream_ids() -> Option<Vec<String>> {
+    let data = get_json("/streams", &[], 5).await?;
+    Some(
+        items(data.get("streams"))
+            .iter()
+            .filter_map(|stream| stream.get("stream_id").map(json::to_string))
+            .filter(|id| !id.is_empty())
+            .collect(),
+    )
+}
+
 /// `streamExists()`: whether the proxy still has the stream.
 pub async fn stream_exists(stream_id: &str) -> bool {
     let Some(url) = endpoint(&format!("/streams/{stream_id}")) else {

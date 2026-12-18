@@ -7,6 +7,7 @@ use app::jobs::{
 use app::support::app_time;
 use app::support::php_cache::CacheLock;
 use laravel::db::{self, Values, col};
+use laravel::http::client;
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::civil::DateTime;
@@ -57,6 +58,44 @@ async fn sessions_open_for_a_day_are_closed_without_a_length(_app: Application) 
     };
     assert_eq!(reason(abandoned).await?.as_deref(), Some("no_disconnect"));
     assert_eq!(reason(watching).await?, None);
+    Ok(())
+}
+
+/// A proxy that restarted never reports its clients' disconnects, so the sessions on streams it
+/// no longer has are closed without waiting a day, but only once it answers.
+#[laravel::test]
+async fn sessions_on_streams_the_proxy_dropped_are_closed(_app: Application) -> laravel::Result<()> {
+    let alice = user().await?;
+    let session = |stream: &'static str, started: DateTime| {
+        db::table("stream_watch_sessions").insert_get_id(
+            Values::new()
+                .set("user_id", alice)
+                .set("content_type", "live")
+                .set("proxy_stream_id", stream)
+                .set("proxy_client_id", stream)
+                .set("started_at", started),
+            "id",
+        )
+    };
+    let dropped: i64 = session("dropped", hours_from_now(-2)).await?;
+    let playing: i64 = session("playing", hours_from_now(-2)).await?;
+    // Started after the proxy may have listed its streams
+    let starting: i64 = session("starting", hours_from_now(0)).await?;
+    let reason = |id: i64| {
+        db::table("stream_watch_sessions")
+            .filter(col("id").eq(id))
+            .value::<String>("end_reason")
+    };
+
+    let http = client::fake().with("*/streams", client::response().status(500));
+    assert_eq!(app::proxy::history::close_gone(&TimeZone::UTC).await?, 0);
+    drop(http);
+
+    let _http = client::fake().with("*/streams", json!({"streams": [{"stream_id": "playing"}]}));
+    assert_eq!(app::proxy::history::close_gone(&TimeZone::UTC).await?, 1);
+    assert_eq!(reason(dropped).await?.as_deref(), Some("no_disconnect"));
+    assert_eq!(reason(playing).await?, None);
+    assert_eq!(reason(starting).await?, None);
     Ok(())
 }
 

@@ -94,7 +94,7 @@ fn schedule(schedule: &mut Schedule) {
         .when(plugins_enabled);
 
     // `app:close-abandoned-stream-history`: end the watch history sessions the proxy never
-    // reported closed (a single indexed query; nothing to do while tracking is off)
+    // reported closed, a day old or with a stream the proxy no longer has
     schedule
         .call(close_abandoned_stream_history)
         .name("app:close-abandoned-stream-history")
@@ -316,7 +316,8 @@ async fn proxy_integration_enabled() -> bool {
 
 async fn close_abandoned_stream_history() -> laravel::Result<()> {
     let timezone = GeneralSettings::load().await?.timezone();
-    let closed = crate::proxy::history::close_abandoned(&timezone).await?;
+    let closed =
+        crate::proxy::history::close_abandoned(&timezone).await? + crate::proxy::history::close_gone(&timezone).await?;
     if closed > 0 {
         tracing::info!("Closed {closed} abandoned watch history sessions.");
     }

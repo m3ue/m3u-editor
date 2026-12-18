@@ -135,6 +135,8 @@ pub(in crate::http::handlers::ui) async fn authorize(user: &User) -> laravel::Re
 pub async fn show(user: Authenticated<User>, request: Request) -> laravel::Result<laravel::inertia::Page> {
     authorize(&user).await?;
     let settings = GeneralSettings::load().await?;
+    // The sessions a restarted proxy never reported closed, which the sidebar's badge counts
+    crate::proxy::history::close_gone(&settings.timezone()).await?;
     Ok(Monitor {
         monitor: monitor_data(&user, &settings, &request).await?,
         privacy_mode: settings.bool("privacy_mode", false),

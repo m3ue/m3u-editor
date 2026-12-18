@@ -413,8 +413,6 @@ pub(crate) struct Content {
     pub(crate) media_info: Option<Map<String, Value>>,
 }
 
-/// `recordProgramme()`: what was on a live channel when the session started, from the
-/// channel's cached guide.
 /// `closeAbandoned()` (`app:close-abandoned-stream-history`, hourly): sessions still open a
 /// day after they started, whose disconnect the proxy never reported (a proxy restart), ended
 /// now without a length. Returns how many it closed.
@@ -438,6 +436,32 @@ pub async fn close_abandoned(timezone: &TimeZone) -> laravel::Result<u64> {
 /// `ABANDONED_AFTER_HOURS`.
 const ABANDONED_AFTER_HOURS: i64 = 24;
 
+/// Ends the open sessions whose stream the proxy no longer has, as `close_abandoned()` does but
+/// without waiting a day: a proxy that restarted or crashed never reports its clients'
+/// disconnects. Only when the proxy answers, and only sessions older than a minute, so one whose
+/// stream started after the proxy listed its streams stays open. Returns how many it closed.
+pub async fn close_gone(timezone: &TimeZone) -> laravel::Result<u64> {
+    let Some(streams) = crate::proxy::client::stream_ids().await else {
+        return Ok(0);
+    };
+    let now = app_time::to_second(app_time::now(timezone));
+    StreamWatchSession::query()
+        .filter(
+            StreamWatchSession::ended_at.is_null()
+                & StreamWatchSession::started_at.lt(now - laravel::time::ToSpan::minutes(1))
+                & StreamWatchSession::proxy_stream_id.is_not_in(streams),
+        )
+        .update_values(values! {
+            ended_at: now,
+            duration_seconds: None::<i32>,
+            end_reason: "no_disconnect",
+            updated_at: now,
+        })
+        .await
+}
+
+/// `recordProgramme()`: what was on a live channel when the session started, from the
+/// channel's cached guide.
 pub(crate) async fn record_programme(session_id: i64, timezone: &TimeZone) -> laravel::Result<()> {
     let Some(session) = StreamWatchSession::query().find(session_id).await? else {
         return Ok(());
