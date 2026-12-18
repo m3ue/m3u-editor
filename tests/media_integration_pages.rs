@@ -154,6 +154,62 @@ async fn sonarr_and_radarr_servers_are_added_discovered_and_edited(app: Applicat
 }
 
 #[laravel::test]
+async fn syncing_profiles_and_folders_reports_the_lists_it_could_not_read(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let unset = arr_values(&alice, "radarr")?
+        .set("quality_profile_id", None::<i32>)
+        .set("root_folder_path", None::<String>);
+    let id = db::table("arr_integrations").insert_get_id(unset, "id").await?;
+    let sync = async || {
+        let response = app
+            .post(format!("/media-server-integrations/arr/{id}/sync-profiles"))
+            .acting_as(&alice)
+            .from("/media-server-integrations/arr")
+            .await;
+        app.get("/media-server-integrations/arr")
+            .acting_as(&alice)
+            .with_cookies_from(&response)
+            .await
+    };
+
+    // Both lists down: a failed sync, not "found 0", and nothing set
+    let http = client::fake()
+        .with("radarr.test/api/v3/qualityprofile", 503)
+        .with("radarr.test/api/v3/rootfolder", 503);
+    sync()
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Sync Failed")
+        .flash(
+            "toast.description",
+            "The quality profiles and root folders could not be read: the HTTP request to http://radarr.test/api/v3/qualityprofile returned 503 Service Unavailable",
+        );
+    drop(http);
+
+    // Only the folders read: they're saved, and the toast names the profiles it couldn't read
+    let _http = client::fake()
+        .with("radarr.test/api/v3/qualityprofile", 503)
+        .with("radarr.test/api/v3/rootfolder", json!([{"path": "/movies"}]));
+    sync()
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Partially Synced")
+        .flash(
+            "toast.description",
+            "The quality profiles could not be read: the HTTP request to http://radarr.test/api/v3/qualityprofile returned 503 Service Unavailable. Found 0 profiles and 1 root folders.",
+        );
+    let (profile, folder): (Option<i32>, Option<String>) = db::table("arr_integrations")
+        .select(["quality_profile_id", "root_folder_path"])
+        .filter(col("id").eq(id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(profile, None);
+    assert_eq!(folder.as_deref(), Some("/movies"));
+    Ok(())
+}
+
+#[laravel::test]
 async fn aiostreams_profiles_are_created_summarized_and_edited(app: Application) -> laravel::Result<()> {
     let alice = user("alice@example.com", json!(["use_integrations"])).await?;
     let bob = user("bob@example.com", json!(["use_integrations"])).await?;

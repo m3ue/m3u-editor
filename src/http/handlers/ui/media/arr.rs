@@ -745,15 +745,43 @@ pub async fn test(Authenticated(user): Authenticated<User>, Params(id): Params<i
     Ok(Redirect::back())
 }
 
-/// Sync Profiles & Folders: the first profile and folder saved where none is set.
+/// Which of the quality profiles and root folders couldn't be read, and why, so a server that's
+/// down isn't reported as one with nothing set up.
+fn unread<P, F>(profiles: &Result<P, String>, folders: &Result<F, String>) -> Option<String> {
+    match (profiles, folders) {
+        (Err(error), Err(_)) => Some(lang::trans(
+            "The quality profiles and root folders could not be read: :error",
+            &[("error", error)],
+        )),
+        (Err(error), Ok(_)) => Some(lang::trans(
+            "The quality profiles could not be read: :error",
+            &[("error", error)],
+        )),
+        (Ok(_), Err(error)) => Some(lang::trans(
+            "The root folders could not be read: :error",
+            &[("error", error)],
+        )),
+        (Ok(_), Ok(_)) => None,
+    }
+}
+
+/// Sync Profiles & Folders: the first profile and folder saved where none is set. A list that
+/// couldn't be read sets nothing and is named in the toast: both failing is a failed sync.
 pub async fn sync_profiles(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
 ) -> laravel::Result<Redirect> {
     let integration = find(&user, id).await?;
     let arr = Arr::make(&integration)?;
-    let profiles = arr.quality_profiles().await;
-    let folders = arr.root_folders().await;
+    let profiles_read = arr.quality_profiles().await;
+    let folders_read = arr.root_folders().await;
+    let failure = unread(&profiles_read, &folders_read);
+    if profiles_read.is_err() && folders_read.is_err() {
+        toast("error", "Sync Failed", failure.as_deref())?;
+        return Ok(Redirect::back());
+    }
+    let profiles = profiles_read.unwrap_or_default();
+    let folders = folders_read.unwrap_or_default();
     let mut values = Values::new();
     let mut changed = false;
     if let Some((id, name)) = profiles.first()
@@ -776,14 +804,14 @@ pub async fn sync_profiles(
             .update(values)
             .await?;
     }
-    toast(
-        "success",
-        "Synced",
-        Some(&lang::trans(
-            "Found :profiles profiles and :folders root folders.",
-            &[("profiles", &profiles.len()), ("folders", &folders.len())],
-        )),
-    )?;
+    let found = lang::trans(
+        "Found :profiles profiles and :folders root folders.",
+        &[("profiles", &profiles.len()), ("folders", &folders.len())],
+    );
+    match failure {
+        Some(failure) => toast("warning", "Partially Synced", Some(&format!("{failure}. {found}")))?,
+        None => toast("success", "Synced", Some(&found))?,
+    }
     Ok(Redirect::back())
 }
 
@@ -861,8 +889,11 @@ pub async fn discover(
             return Ok(Redirect::back());
         }
     };
-    let profiles = arr.quality_profiles().await;
-    let folders = arr.root_folders().await;
+    let profiles_read = arr.quality_profiles().await;
+    let folders_read = arr.root_folders().await;
+    let failure = unread(&profiles_read, &folders_read);
+    let profiles = profiles_read.unwrap_or_default();
+    let folders = folders_read.unwrap_or_default();
     let mut filled = BTreeMap::from([
         (
             "quality_profiles_options".to_owned(),
@@ -892,14 +923,14 @@ pub async fn discover(
     if let Some(saved) = &saved {
         mark_tested(saved.id).await?;
     }
-    toast(
-        "success",
-        "Connection Successful",
-        Some(&lang::trans(
-            "Connected to v:version - found :p profiles, :f folders.",
-            &[("version", &version), ("p", &profiles.len()), ("f", &folders.len())],
-        )),
-    )?;
+    let found = lang::trans(
+        "Connected to v:version - found :p profiles, :f folders.",
+        &[("version", &version), ("p", &profiles.len()), ("f", &folders.len())],
+    );
+    match failure {
+        Some(failure) => toast("warning", "Connection Successful", Some(&format!("{found} {failure}.")))?,
+        None => toast("success", "Connection Successful", Some(&found))?,
+    }
     Ok(Redirect::back())
 }
 

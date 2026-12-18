@@ -283,15 +283,23 @@ impl<'a> Arr<'a> {
         }
     }
 
-    /// `fetchQualityProfiles()`: id and name (`Unnamed` without one), none on an error.
-    pub async fn quality_profiles(&self) -> Vec<(i64, String)> {
-        let Ok(request) = self.client() else {
-            return Vec::new();
-        };
-        let Ok(body) = Self::json(request.get("/qualityprofile")).await else {
-            return Vec::new();
-        };
-        items(&body)
+    /// A list endpoint's body, or why it couldn't be read: a failed status is an error, not an
+    /// empty list (PHP's `fetch*()` returned `[]` for one, so a down server read as empty).
+    async fn list(&self, path: &str) -> Result<Value, String> {
+        let request = self.client().map_err(|error| error.to_string())?;
+        match request.get(path).send().await {
+            Ok(response) if response.successful() => Ok(serde_json::from_slice(response.bytes())
+                .map(php::decoded_as_array)
+                .unwrap_or(Value::Null)),
+            Ok(response) => Err(format!("Server returned status: {}", response.status().as_u16())),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// `fetchQualityProfiles()`: id and name (`Unnamed` without one).
+    pub async fn quality_profiles(&self) -> Result<Vec<(i64, String)>, String> {
+        let body = self.list("/qualityprofile").await?;
+        Ok(items(&body)
             .iter()
             .map(|profile| {
                 (
@@ -302,18 +310,13 @@ impl<'a> Arr<'a> {
                         .to_owned(),
                 )
             })
-            .collect()
+            .collect())
     }
 
-    /// `fetchRootFolders()`: the folders' paths, none on an error.
-    pub async fn root_folders(&self) -> Vec<String> {
-        let Ok(request) = self.client() else {
-            return Vec::new();
-        };
-        let Ok(body) = Self::json(request.get("/rootfolder")).await else {
-            return Vec::new();
-        };
-        items(&body)
+    /// `fetchRootFolders()`: the folders' paths.
+    pub async fn root_folders(&self) -> Result<Vec<String>, String> {
+        let body = self.list("/rootfolder").await?;
+        Ok(items(&body)
             .iter()
             .map(|folder| {
                 get(folder, "path")
@@ -321,7 +324,7 @@ impl<'a> Arr<'a> {
                     .unwrap_or_default()
                     .to_owned()
             })
-            .collect()
+            .collect())
     }
 
     /// `testWebhook()`: the arr sends its test event to `url`, or says why it can't.
