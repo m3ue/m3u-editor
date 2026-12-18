@@ -36,7 +36,11 @@ fn an_explicit_connection_or_missing_credentials_keep_the_default() {
     ]);
     assert_eq!(picked.default, "log");
 
-    assert_eq!(broadcasting(&[("REVERB_APP_ID", "editor")]).default, "discard");
+    // Blanked, since these builds read the .env, which may hold a secret
+    assert_eq!(
+        broadcasting(&[("REVERB_APP_ID", "editor"), ("REVERB_APP_SECRET", "")]).default,
+        "discard"
+    );
 }
 
 #[test]
