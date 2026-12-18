@@ -664,3 +664,21 @@ async fn searching_tmdb_by_hand_and_applying_a_pick(app: Application) -> laravel
     assert_eq!(info.as_ref().map(|info| info["tmdb_id"].clone()), Some(json!(603)));
     Ok(())
 }
+
+/// The page's Find & Replace offers the movie metadata the bulk action does (the panel's
+/// `ListVod` header), not the live channels' logo and URL.
+#[laravel::test]
+async fn the_header_find_and_replace_offers_the_movie_metadata(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    playlist(&alice, "Provider").await?;
+    app.get("/vods")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("table.header_actions", |actions: serde_json::Value| {
+            let text = actions.to_string();
+            text.contains("info->description") && text.contains("info->genre")
+        });
+    Ok(())
+}

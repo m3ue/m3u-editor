@@ -942,11 +942,11 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             "/channels/find-replace",
             "Select what you would like to find and replace in your channels list.",
             playlists,
-&[
+            &[
                 ("title", "Channel Title"),
                 ("name", "Channel Name (tvg-name)"),
-                ("logo", "Channel Logo (tvg-logo)"),
-                ("url", "Custom URL (tvg-url)"),
+                ("info->description", "Description (metadata)"),
+                ("info->genre", "Genre (metadata)"),
             ],
         )
         .await?,
