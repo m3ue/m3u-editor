@@ -14,6 +14,10 @@ pub fn create() -> Application {
 }
 
 pub fn configure() -> ApplicationBuilder {
+    // Every test's application keeps its Redis keys (the editor's cache, the rate limits, the
+    // proxy's counts) under prefixes of its own, since the tests run side by side on one
+    // Redis database and their records' ids repeat from one test database to the next
+    let prefix = format!("test_{}_", laravel::str::uuid().simple());
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         // The app keeps its cache in Redis (`crate::configure()`); each test keeps its own
@@ -60,6 +64,10 @@ pub fn configure() -> ApplicationBuilder {
                 "DVR_FFMPEG_PATH",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake-ffmpeg.sh"),
             ),
+        ])
+        .with_envs([
+            ("REDIS_PREFIX", format!("{prefix}database_")),
+            ("CACHE_PREFIX", format!("{prefix}cache_")),
         ])
         .refresh_database()
 }

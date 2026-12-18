@@ -158,11 +158,11 @@ jobs:
           - 6379:6379
 
     env:
-      # Each file in tests/ is its own binary with the whole app linked in. Without debug info
-      # they're a fraction of the size (a panic still names its file and line).
+      # The test binary (tests/suite) has the whole app linked in. Without debug info it's a
+      # fraction of the size (a panic still names its file and line).
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
-      # The test binaries outgrew the runner's free disk, and a full disk takes the runner down
+      # The build outgrew the runner's free disk, and a full disk takes the runner down
       # with no log ("lost communication with the server"). Drop toolchains this job never uses.
       - name: Free disk space
         working-directory: /

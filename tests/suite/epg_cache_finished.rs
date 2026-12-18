@@ -11,9 +11,6 @@ use laravel::db::{self, Values, col};
 use laravel::queue;
 use laravel::testing::prelude::*;
 
-/// The plugin hooks fake is process-wide, so these tests take turns.
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 struct Fixture {
     user_id: i64,
     epg_id: i64,
@@ -126,9 +123,8 @@ async fn titles(fixture: &Fixture) -> laravel::Result<Vec<String>> {
 
 #[laravel::test]
 async fn completes_the_cache_and_rescans_the_playlists_dvr_rules(_app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let queue = queue::fake().only::<DvrDeepScan>();
-    let hooks = plugin_hooks::fake();
+    let hooks = plugin_hooks::fake().await?;
     let fixture = fixture().await?;
     let playlist_id = mapped_playlist(&fixture).await?;
     build(&fixture, false, true).dispatch_sync().await?;
@@ -169,9 +165,8 @@ async fn completes_the_cache_and_rescans_the_playlists_dvr_rules(_app: Applicati
 
 #[laravel::test]
 async fn populates_the_dvr_programmes_before_completing(_app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let queue = queue::fake().only::<PopulateDvrProgrammes>();
-    let _hooks = plugin_hooks::fake();
+    let _hooks = plugin_hooks::fake().await?;
     let fixture = fixture().await?;
 
     build(&fixture, true, true).dispatch_sync().await?;
@@ -210,9 +205,8 @@ async fn populates_the_dvr_programmes_before_completing(_app: Application) -> la
 async fn only_completes_the_progress_when_the_dvr_rows_were_repopulated_alone(
     _app: Application,
 ) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let queue = queue::fake().only::<PopulateDvrProgrammes>();
-    let _hooks = plugin_hooks::fake();
+    let _hooks = plugin_hooks::fake().await?;
     let fixture = fixture().await?;
     build(&fixture, true, false).dispatch_sync().await?;
     let populate = queue.pushed::<PopulateDvrProgrammes>()[0].job().store.clone();

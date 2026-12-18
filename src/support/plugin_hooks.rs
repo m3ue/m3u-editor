@@ -9,28 +9,47 @@ use serde_json::{Value, json};
 /// The hooks a [`fake`] records instead of sending them: `{hook, payload, options}`.
 type Recorded = Arc<Mutex<Vec<Value>>>;
 
-static FAKE: Mutex<Option<Recorded>> = Mutex::new(None);
+/// The application's hook dispatcher (`src/app.rs` registers one per application), which holds
+/// the [`fake`] recording, if any, so each test application records its own hooks.
+#[derive(Default)]
+pub struct PluginHooks {
+    fake: Mutex<Option<Recorded>>,
+}
+
+impl PluginHooks {
+    fn recording(&self) -> Option<Recorded> {
+        self.fake.lock().expect("plugin hooks fake lock").clone()
+    }
+}
 
 /// Records the hooks fired from here on instead of sending them (the parity consoles, which
 /// must not reach the editor). Dropping it stops recording.
-pub struct Fake(Recorded);
+pub struct Fake {
+    hooks: Arc<PluginHooks>,
+    recorded: Recorded,
+}
 
-pub fn fake() -> Fake {
+pub async fn fake() -> laravel::Result<Fake> {
+    let hooks: Arc<PluginHooks> = laravel::resolve::<PluginHooks>().await?.into();
     let recorded = Recorded::default();
-    *FAKE.lock().expect("plugin hooks fake lock") = Some(recorded.clone());
-    Fake(recorded)
+    *hooks.fake.lock().expect("plugin hooks fake lock") = Some(recorded.clone());
+    Ok(Fake { hooks, recorded })
 }
 
 impl Fake {
     /// The hooks so far, emptying the record.
     pub fn take(&self) -> Vec<Value> {
-        self.0.lock().expect("plugin hooks fake lock").drain(..).collect()
+        self.recorded
+            .lock()
+            .expect("plugin hooks fake lock")
+            .drain(..)
+            .collect()
     }
 }
 
 impl Drop for Fake {
     fn drop(&mut self) {
-        *FAKE.lock().expect("plugin hooks fake lock") = None;
+        *self.hooks.fake.lock().expect("plugin hooks fake lock") = None;
     }
 }
 
@@ -38,8 +57,7 @@ impl Drop for Fake {
 /// hook fires for). A failure is logged, not returned: a missed hook shouldn't fail the sync
 /// that fired it.
 pub async fn dispatch(hook: &str, user_id: i64, payload: Value, options: Value) -> laravel::Result<()> {
-    let recording = FAKE.lock().expect("plugin hooks fake lock").clone();
-    if let Some(recorded) = recording {
+    if let Some(recorded) = laravel::resolve::<PluginHooks>().await?.recording() {
         recorded
             .lock()
             .expect("plugin hooks fake lock")

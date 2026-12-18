@@ -42,9 +42,9 @@ pub struct Oidc {
 }
 
 impl Oidc {
-    pub fn new() -> Self {
+    pub fn new(config: &laravel::config::Config) -> Self {
         let mut scopes = vec!["openid", "email", "profile"];
-        for scope in crate::config::oidc().scopes {
+        for scope in config.section::<crate::config::editor::Editor>().oidc().scopes {
             if !scopes.contains(&scope.as_str()) {
                 // Built once, when the application starts
                 scopes.push(Box::leak(scope.into_boxed_str()));

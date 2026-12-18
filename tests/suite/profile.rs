@@ -245,7 +245,7 @@ async fn the_user_menu_switches_the_language(app: Application) -> laravel::Resul
     let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-storage/lang");
     std::fs::create_dir_all(&lang)?;
     std::fs::write(lang.join("de.json"), r#"{"Download Queue": "Download-Warteschlange"}"#)?;
-    let admin = crate::user(
+    let admin = self::user(
         "admin@example.com",
         Values::new().set("is_admin", true).set("locale", "de"),
     )

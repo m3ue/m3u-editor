@@ -179,6 +179,45 @@ pub struct Editor {
     #[env("AUTO_LOGIN")]
     pub auto_login: Option<String>,
 
+    /// `env('AUTO_LOGIN_EMAIL', 'admin@test.com')`: the user `AUTO_LOGIN` signs in as.
+    #[env("AUTO_LOGIN_EMAIL")]
+    pub auto_login_email: Option<String>,
+
+    /// `env('LOGIN_PATH')`: the sign-in page's path, else `login`.
+    #[env("LOGIN_PATH")]
+    pub login_path: Option<String>,
+
+    /// `env('REDIRECT_GUEST_TO_LOGIN', true)`.
+    #[env("REDIRECT_GUEST_TO_LOGIN")]
+    pub redirect_guest_to_login: Option<String>,
+
+    /// `env('OIDC_ENABLED', false)`: the SSO sign-in (`config('services.oidc')`, with the
+    /// `OIDC_*` options below; social login reads `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`).
+    #[env("OIDC_ENABLED")]
+    pub oidc_enabled: Option<String>,
+
+    #[env("OIDC_ISSUER_URL")]
+    pub oidc_issuer_url: Option<String>,
+
+    #[env("OIDC_SCOPES")]
+    pub oidc_scopes: Option<String>,
+
+    #[env("OIDC_AUTO_REDIRECT")]
+    pub oidc_auto_redirect: Option<String>,
+
+    #[env("OIDC_AUTO_CREATE_USERS")]
+    pub oidc_auto_create_users: Option<String>,
+
+    #[env("OIDC_BUTTON_LABEL")]
+    pub oidc_button_label: Option<String>,
+
+    #[env("OIDC_HIDE_LOGIN_FORM")]
+    pub oidc_hide_login_form: Option<String>,
+
+    /// `env('MEDIA_SERVER_SYNC_TIMEOUT', 7200)`: a media server sync's job timeout, in seconds.
+    #[env("MEDIA_SERVER_SYNC_TIMEOUT")]
+    pub media_server_sync_timeout: Option<String>,
+
     /// `env('APP_LOCALE', 'en')`: the locale Spatie tag names are translated into.
     #[env("APP_LOCALE")]
     pub app_locale: Option<String>,

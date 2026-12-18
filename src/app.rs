@@ -68,7 +68,11 @@ pub fn configure() -> ApplicationBuilder {
             config.mail.from = crate::mail::SmtpSettings::default().from();
             // The editor's session cookie has the name `APP_NAME` gives this one too
             config.session.cookie = "m3u_editor_ui_session".into();
-            crate::http::handlers::ui::account::auth::configure(config.section_mut::<laravel_fortify::FortifyConfig>());
+            let editor = config.section::<crate::config::editor::Editor>().clone();
+            crate::http::handlers::ui::account::auth::configure(
+                config.section_mut::<laravel_fortify::FortifyConfig>(),
+                &editor,
+            );
             crate::http::handlers::api_docs::configure(config);
             // Sanctum's settings (`config/sanctum.php`), which the API Tokens page creates tokens
             // with; its provider isn't registered, since the editor doesn't use its guard or routes
@@ -93,8 +97,9 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_services(|app| {
             app.mail().extend("smtp", async |_, _| Ok(crate::mail::SmtpTransport));
+            app.instance(crate::support::plugin_hooks::PluginHooks::default());
             app.social()
-                .extend("oidc", |_| crate::http::handlers::ui::account::oidc::Oidc::new());
+                .extend("oidc", crate::http::handlers::ui::account::oidc::Oidc::new);
         })
         .with_views(|views, _| {
             // Embedded, since the worker runs from a directory without the source tree.

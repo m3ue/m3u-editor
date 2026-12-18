@@ -12,9 +12,6 @@ use laravel::http::client;
 use laravel::testing::prelude::*;
 use laravel::{broadcast, queue};
 
-/// The plugin hooks fake is process-wide, so these tests take turns.
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 const GUIDE: &str = r#"<tv><channel id="news"><display-name>News</display-name></channel><programme channel="news" start="20260101000000 +0000"><title>Bulletin</title></programme></tv>"#;
 
 struct Fixture {
@@ -94,9 +91,8 @@ async fn downloads_the_guide_and_queues_its_channel_import(_app: Application) ->
 
 #[laravel::test]
 async fn fails_the_import_and_drops_a_refused_download(_app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let _broadcasts = broadcast::fake();
-    let _hooks = plugin_hooks::fake();
+    let _hooks = plugin_hooks::fake().await?;
     let queue = queue::fake().except::<ProcessEpgImport>();
     let _http = client::fake().with("guide.example.test/*", 404);
     let fixture = epg(
@@ -197,9 +193,8 @@ async fn leaves_other_imports_on_the_main_queue(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn builds_a_merged_guide_from_its_sources(_app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let _broadcasts = broadcast::fake();
-    let _hooks = plugin_hooks::fake();
+    let _hooks = plugin_hooks::fake().await?;
     let queue = queue::fake().except::<ProcessEpgImport>();
     let user_id = user().await?;
     let merged = epg(user_id, Values::new().set("is_merged", true)).await?;
@@ -258,9 +253,8 @@ async fn builds_a_merged_guide_from_its_sources(_app: Application) -> laravel::R
 
 #[laravel::test]
 async fn fails_a_merged_epg_without_sources_and_keeps_its_guide(_app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let _broadcasts = broadcast::fake();
-    let _hooks = plugin_hooks::fake();
+    let _hooks = plugin_hooks::fake().await?;
     let _queue = queue::fake().except::<ProcessEpgImport>();
     let merged = epg(user().await?, Values::new().set("is_merged", true)).await?;
     std::fs::create_dir_all(guide_dir(&merged))?;
@@ -300,9 +294,8 @@ async fn hands_a_local_xmltv_file_to_the_channel_import(_app: Application) -> la
 
 #[laravel::test]
 async fn fails_without_a_readable_xmltv_file_and_keeps_the_channels(app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let _broadcasts = broadcast::fake();
-    let _hooks = plugin_hooks::fake();
+    let _hooks = plugin_hooks::fake().await?;
     let queue = queue::fake().except::<ProcessEpgImport>();
     let fixture = epg(user().await?, Values::new()).await?;
     let channel_id: i64 = db::table("epg_channels")

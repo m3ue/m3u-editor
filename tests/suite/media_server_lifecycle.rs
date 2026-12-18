@@ -497,20 +497,22 @@ async fn reads_aiostreams_and_local_settings(_app: Application) -> laravel::Resu
     Ok(())
 }
 
-#[laravel::test]
+fn app_with_sync_timeout() -> Application {
+    app::testing::configure()
+        .with_env("MEDIA_SERVER_SYNC_TIMEOUT", "3600")
+        .create()
+}
+
+#[laravel::test(app = app_with_sync_timeout)]
 async fn queues_the_sync_with_the_configured_timeout(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<SyncMediaServer>();
     let fixture = fixture().await?;
     let integration_id = fixture
         .integration("emby", Values::new().set("host", "emby.test").set("api_key", "key"))
         .await?;
-    // SAFETY: the variable is only read by the start job, in this test
-    unsafe { std::env::set_var("MEDIA_SERVER_SYNC_TIMEOUT", "3600") };
 
     StartMediaServerSync { integration_id }.dispatch_sync().await?;
 
-    // SAFETY: as above
-    unsafe { std::env::remove_var("MEDIA_SERVER_SYNC_TIMEOUT") };
     assert_eq!(queue.pushed::<SyncMediaServer>()[0].job().timeout, Some(3600));
     Ok(())
 }

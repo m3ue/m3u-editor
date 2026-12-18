@@ -43,8 +43,8 @@ impl StartMediaServerSync {
 
 /// `config('dev.media_server_sync_timeout')`: `MEDIA_SERVER_SYNC_TIMEOUT` (7200), capped.
 fn sync_timeout() -> u64 {
-    std::env::var("MEDIA_SERVER_SYNC_TIMEOUT")
-        .ok()
+    crate::config::editor()
+        .media_server_sync_timeout
         .map_or(7200, |timeout| crate::support::numbers::int(&timeout).max(0) as u64)
         .min(MAX_TIMEOUT_SECONDS)
 }

@@ -40,7 +40,10 @@ async fn row(movie: i64) -> laravel::Result<i64> {
 
 #[laravel::test]
 async fn a_body_shorter_than_its_length_is_tried_again(_app: Application) -> laravel::Result<()> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-storage/cache-transfer");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-storage/cache-transfer")
+        // The file is named for the row, whose id the tests beside this one repeat
+        .join(laravel::str::uuid().to_string());
     let _http = client::fake().with(
         "127.0.0.1/*",
         client::response()

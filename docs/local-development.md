@@ -61,7 +61,7 @@ The container's boot commands run the same way: `app:create-default-admin` (the 
 
 In the Docker image, Caddy sits in front of these processes on one port (`docker/Caddyfile`), routing `/app` to Reverb and `/m3u-proxy/` to m3u-proxy. Locally there's no proxy in front: the app serves `public/` (and `/storage` through the link above) itself, the browser reaches Reverb on `VITE_REVERB_PORT`, and m3u-proxy is reached at its own address (Settings > Proxy).
 
-When the app reads a new environment variable, add it to `docker/app-env.list`, which the container's `docker/app.sh` passes through (`cargo test --test app_env_list` fails until you do), and document it in `.env.example`.
+When the app reads a new environment variable, add it to `docker/app-env.list`, which the container's `docker/app.sh` passes through (`cargo test --test suite app_env_list::` fails until you do), and document it in `.env.example`.
 
 ## Testing
 
@@ -71,7 +71,7 @@ Run the tests your change touches, not the whole suite:
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test --lib                                   # unit tests (filter: --lib epg)
-cargo test --test <name>                           # one integration test file (tests/<name>.rs)
+cargo test --test suite <name>::                   # one integration test file (tests/suite/<name>.rs)
 npm run types:check                                # the UI's TypeScript
 npm run format                                     # format the UI (CI runs npm run format:check)
 ```
@@ -88,7 +88,7 @@ DB_PASSWORD=
 REDIS_SERVER_PORT=6379
 ```
 
-Each test gets its own copy of a database built from the schema, and Redis tests use database 15. The copies rebuild after every compile, many at once, which overflows PostgreSQL's default lock table ("out of shared memory"). Raise the test server's limit once, as CI does (`ALTER SYSTEM SET max_locks_per_transaction = 256;` as a superuser, then restart it), or run tests with `-- --test-threads=4`.
+The integration tests are one binary (`tests/suite/main.rs` declares a module per file), so the app links once and every test runs side by side in one process. A test therefore never sets process environment variables or other process-wide state: one that needs a setting starts an application of its own (`#[laravel::test(app = ...)]` with `app::testing::configure().with_env(...)`), and fakes and container services (`app.swap(...)`) are per application. Each test gets its own copy of a database built from the schema, and Redis tests use database 15, under key prefixes of their own (`src/testing.rs`), since their records' ids repeat from one test database to the next. Files a test writes go in a folder of its own for the same reason. The copies rebuild after every compile, many at once, which overflows PostgreSQL's default lock table ("out of shared memory"). Raise the test server's limit once, as CI does (`ALTER SYSTEM SET max_locks_per_transaction = 256;` as a superuser, then restart it), or run tests with `-- --test-threads=4`.
 
 **Before pushing**, `tools/ci.sh` runs what CI runs (`.github/workflows/ci.yml`):
 

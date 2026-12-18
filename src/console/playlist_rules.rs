@@ -1226,7 +1226,7 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     }
 
     let cases: Vec<Case> = serde_json::from_slice(&std::fs::read(cases)?)?;
-    let hooks = crate::support::plugin_hooks::fake();
+    let hooks = crate::support::plugin_hooks::fake().await?;
     for case in cases {
         let queue = laravel::queue::fake();
         sync_listener::completed(case.model, case.id, case.sync_run_id).await?;

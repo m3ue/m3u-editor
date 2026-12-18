@@ -58,12 +58,12 @@ pub struct ConfirmPassword {}
 /// the password, plus the profile's password and information updates), signing in at
 /// `LOGIN_PATH` by username or email. `AUTO_LOGIN` turns two-factor authentication off, as the
 /// panel left its multi-factor authentication out.
-pub fn configure(fortify: &mut FortifyConfig) {
+pub fn configure(fortify: &mut FortifyConfig, editor: &crate::config::editor::Editor) {
     fortify.username = "login".to_owned();
     fortify.home = "/".to_owned();
-    fortify.paths.login = Some(format!("/{}", crate::config::login_path()));
+    fortify.paths.login = Some(format!("/{}", editor.login_path()));
     fortify.features = vec![Feature::UpdateProfileInformation, Feature::UpdatePasswords];
-    if !crate::config::auto_login() {
+    if !crate::config::flag(editor.auto_login.as_deref(), false) {
         fortify.features.push(Feature::TwoFactorAuthentication(
             TwoFactorOptions::new().confirm(true).confirm_password(true),
         ));

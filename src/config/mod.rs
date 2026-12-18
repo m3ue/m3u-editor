@@ -67,8 +67,8 @@ pub(crate) fn schedules_direct_enabled() -> bool {
 
 /// PHP's `env()` truthiness of a flag: `true` and `(true)` are true; `false`, `(false)`,
 /// `empty` and `(empty)` are false; any other text is truthy unless it's empty or `0`.
-fn env_flag(name: &str, default: bool) -> bool {
-    std::env::var(name).map_or(default, |value| {
+pub(crate) fn flag(value: Option<&str>, default: bool) -> bool {
+    value.map_or(default, |value| {
         !matches!(
             value.to_lowercase().as_str(),
             "" | "0" | "false" | "(false)" | "empty" | "(empty)"
@@ -78,27 +78,23 @@ fn env_flag(name: &str, default: bool) -> bool {
 
 /// `auth.auto_login` (`env('AUTO_LOGIN', false)`).
 pub(crate) fn auto_login() -> bool {
-    env_flag("AUTO_LOGIN", false)
+    flag(editor().auto_login.as_deref(), false)
 }
 
 /// `app.redirect_guest_to_login` (`env('REDIRECT_GUEST_TO_LOGIN', true)`): off, a guest is sent
 /// to `/not-found` rather than shown where the sign-in page is (`DashboardMiddleware`).
 pub(crate) fn redirect_guest_to_login() -> bool {
-    env_flag("REDIRECT_GUEST_TO_LOGIN", true)
+    flag(editor().redirect_guest_to_login.as_deref(), true)
 }
 
 /// `app.login_path` (`LOGIN_PATH`, else `login`): the sign-in page's path, without slashes.
 pub(crate) fn login_path() -> String {
-    let path = std::env::var("LOGIN_PATH").unwrap_or_default();
-    match path.trim_matches('/') {
-        "" => "login".to_owned(),
-        path => path.to_owned(),
-    }
+    editor().login_path()
 }
 
 /// `services.oidc.enabled` (`OIDC_ENABLED`).
 pub(crate) fn oidc_enabled() -> bool {
-    env_flag("OIDC_ENABLED", false)
+    flag(editor().oidc_enabled.as_deref(), false)
 }
 
 /// `config('services.oidc')`: the OIDC sign-in's options beyond its client (`OIDC_CLIENT_ID` and
@@ -117,28 +113,45 @@ pub(crate) struct Oidc {
 
 /// The `services.oidc` section.
 pub(crate) fn oidc() -> Oidc {
-    let scopes = std::env::var("OIDC_SCOPES").unwrap_or_else(|_| "openid,profile,email".to_owned());
-    Oidc {
-        issuer_url: std::env::var("OIDC_ISSUER_URL").unwrap_or_default(),
-        scopes: scopes
-            .split(',')
-            .map(str::trim)
-            .filter(|scope| !scope.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        auto_redirect: env_flag("OIDC_AUTO_REDIRECT", false),
-        auto_create_users: env_flag("OIDC_AUTO_CREATE_USERS", true),
-        button_label: std::env::var("OIDC_BUTTON_LABEL").unwrap_or_else(|_| "Login with SSO".to_owned()),
-        hide_login_form: env_flag("OIDC_HIDE_LOGIN_FORM", false),
+    editor().oidc()
+}
+
+impl editor::Editor {
+    /// `app.login_path` (`LOGIN_PATH`, else `login`), without slashes.
+    pub(crate) fn login_path(&self) -> String {
+        match self.login_path.as_deref().unwrap_or_default().trim_matches('/') {
+            "" => "login".to_owned(),
+            path => path.to_owned(),
+        }
+    }
+
+    /// The `services.oidc` section.
+    pub(crate) fn oidc(&self) -> Oidc {
+        let scopes = self.oidc_scopes.as_deref().unwrap_or("openid,profile,email");
+        Oidc {
+            issuer_url: self.oidc_issuer_url.clone().unwrap_or_default(),
+            scopes: scopes
+                .split(',')
+                .map(str::trim)
+                .filter(|scope| !scope.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            auto_redirect: flag(self.oidc_auto_redirect.as_deref(), false),
+            auto_create_users: flag(self.oidc_auto_create_users.as_deref(), true),
+            button_label: self
+                .oidc_button_label
+                .clone()
+                .unwrap_or_else(|| "Login with SSO".to_owned()),
+            hide_login_form: flag(self.oidc_hide_login_form.as_deref(), false),
+        }
     }
 }
 
 /// `auth.auto_login_email` (`AUTO_LOGIN_EMAIL`, else the default install's `admin@test.com`).
 pub(crate) fn auto_login_email() -> String {
-    std::env::var("AUTO_LOGIN_EMAIL").unwrap_or_else(|_| "admin@test.com".into())
+    editor().auto_login_email.unwrap_or_else(|| "admin@test.com".into())
 }
 
-/// A whole-number setting from the environment, or `default` when unset or invalid.
 /// `API_VERSION` (`config('scramble.info.version')`): the API docs' version, when set.
 pub(crate) fn api_version() -> Option<String> {
     std::env::var("API_VERSION")
@@ -146,6 +159,7 @@ pub(crate) fn api_version() -> Option<String> {
         .filter(|version| !version.trim().is_empty())
 }
 
+/// A whole-number setting from the environment, or `default` when unset or invalid.
 pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name)
         .ok()

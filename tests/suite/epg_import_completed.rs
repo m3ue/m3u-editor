@@ -15,9 +15,6 @@ use laravel::time::ToSpan;
 use laravel::time::tz::TimeZone;
 use laravel::{broadcast, queue, storage};
 
-/// The plugin hooks fake is process-wide, so these tests take turns.
-static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 struct Fixture {
     user_id: i64,
     epg_id: i64,
@@ -99,9 +96,8 @@ async fn titles(fixture: &Fixture) -> laravel::Result<Vec<String>> {
 
 #[laravel::test]
 async fn completes_the_import_and_installs_the_download(app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let _broadcasts = broadcast::fake();
-    let _hooks = plugin_hooks::fake();
+    let _hooks = plugin_hooks::fake().await?;
     let queue = queue::fake().except::<ImportEpgChannels>();
     let local = storage::fake("local")?;
     let fixture = fixture(Values::new()).await?;
@@ -154,7 +150,6 @@ async fn completes_the_import_and_installs_the_download(app: Application) -> lar
 
 #[laravel::test]
 async fn retries_a_guide_that_came_back_empty(app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let _broadcasts = broadcast::fake();
     let queue = queue::fake();
     let fixture = fixture(
@@ -198,7 +193,6 @@ async fn retries_a_guide_that_came_back_empty(app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn drops_the_completion_after_a_reset(app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let _broadcasts = broadcast::fake();
     let queue = queue::fake().except::<ImportEpgChannels>();
     let local = storage::fake("local")?;
@@ -229,7 +223,6 @@ async fn drops_the_completion_after_a_reset(app: Application) -> laravel::Result
 
 #[laravel::test]
 async fn refuses_a_first_guide_that_isnt_xmltv(_app: Application) -> laravel::Result<()> {
-    let _serial = SERIAL.lock().await;
     let fixture = fixture(Values::new()).await?;
     let file = |body: &str| -> laravel::Result<PathBuf> {
         let path = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));

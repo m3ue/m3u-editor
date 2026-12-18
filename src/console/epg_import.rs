@@ -26,7 +26,7 @@ pub async fn import(
     let imported = match epg::import::import(epg_id, file, &timezone).await {
         Ok(imported) => imported,
         Err(error) => {
-            let (_queue, _broadcasts, _hooks) = (queue::fake(), broadcast::fake(), plugin_hooks::fake());
+            let (_queue, _broadcasts, _hooks) = (queue::fake(), broadcast::fake(), plugin_hooks::fake().await?);
             epg::import::fail_import(epg_id, &error.to_string(), &timezone).await?;
             return Err(error);
         }
@@ -37,6 +37,6 @@ pub async fn import(
         imported.channels, imported.programmes, imported.removed, imported.total, imported.parsed_in,
     ));
 
-    let (_queue, _broadcasts, _hooks) = (queue::fake(), broadcast::fake(), plugin_hooks::fake());
+    let (_queue, _broadcasts, _hooks) = (queue::fake(), broadcast::fake(), plugin_hooks::fake().await?);
     epg::import::complete(epg_id, &imported.batch_no, started_at, &timezone).await
 }
