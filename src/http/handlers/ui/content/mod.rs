@@ -21,12 +21,15 @@ pub(super) mod series;
 pub(crate) mod tmdb;
 pub(super) mod vods;
 
+use super::gate::{Section, gate};
 use laravel::prelude::*;
 
 /// The content pages.
 pub(super) fn routes(route: &mut Router) {
     actor_filmography::routes(route);
-    cached_downloads::routes(route);
+    route
+        .middleware(gate(Section::CachedDownloads))
+        .group(cached_downloads::routes);
     detail::routes(route);
     dynamic_groups::routes(route);
     easy_editor::routes(route);

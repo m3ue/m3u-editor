@@ -6,12 +6,19 @@ pub(super) mod stream_profiles;
 pub(super) mod watch_history;
 pub(super) mod watch_tracking;
 
+use super::gate::{Section, gate};
 use laravel::prelude::*;
 
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
-    monitor::routes(route);
-    stream_profiles::routes(route);
-    watch_history::routes(route);
-    watch_tracking::routes(route);
+    route.middleware(gate(Section::StreamMonitor)).group(monitor::routes);
+    route
+        .middleware(gate(Section::StreamProfiles))
+        .group(stream_profiles::routes);
+    route
+        .middleware(gate(Section::WatchHistory))
+        .group(watch_history::routes);
+    route
+        .middleware(gate(Section::WatchTracking))
+        .group(watch_tracking::routes);
 }

@@ -15,6 +15,7 @@ mod tabs;
 mod view;
 mod viewers;
 
+use super::gate::{Section, gate};
 use laravel::prelude::*;
 
 /// The playlists' pages.
@@ -118,8 +119,10 @@ pub(super) fn routes(route: &mut Router) {
     auths::routes(route);
     custom::routes(route);
     merged::routes(route);
-    sports::routes(route);
-    stream_file_settings::routes(route);
+    route.middleware(gate(Section::Sports)).group(sports::routes);
+    route
+        .middleware(gate(Section::StreamFileSettings))
+        .group(stream_file_settings::routes);
     viewers::routes(route);
     // make:resource adds routes above this line
 }

@@ -24,6 +24,8 @@ async fn user(email: &str) -> laravel::Result<User> {
             .set("name", email)
             .set("email", email)
             .set("password", "unused")
+            // Media Servers are for users who may use integrations
+            .set("permissions", json!(["use_integrations"]))
             .set("created_at", laravel::now())
             .set("updated_at", laravel::now()),
     )

@@ -11,6 +11,7 @@ pub(crate) mod dashboard;
 mod devices;
 pub(crate) mod dvr;
 mod epg;
+mod gate;
 mod lang;
 mod live_status;
 pub(crate) mod media;
@@ -62,15 +63,19 @@ pub fn routes(route: &mut Router) {
                     content::routes(route);
                     tools::routes(route);
                     epg::routes(route);
-                    dvr::routes(route);
+                    route.middleware(gate::gate(gate::Section::Dvr)).group(dvr::routes);
                     playlists::routes(route);
                     player::routes(route);
                     media::routes(route);
                     proxy::routes(route);
                     settings::routes(route);
-                    networks::routes(route);
+                    route
+                        .middleware(gate::gate(gate::Section::Networks))
+                        .group(networks::routes);
                     devices::routes(route);
-                    plugins::routes(route);
+                    route
+                        .middleware(gate::gate(gate::Section::Plugins))
+                        .group(plugins::routes);
                     copilot::routes(route);
                     // make:resource adds domains above this line
                 });
@@ -203,13 +208,13 @@ impl inertia::Middleware for HandleInertiaRequests {
                 Some(user) => nav_badges::for_user(user).await?,
                 None => Default::default(),
             },
-            unavailable_pages: match (&user, &settings) {
-                (Some(user), Some(settings)) => nav_access::unavailable(user, settings)
+            unavailable_pages: match &user {
+                Some(user) => nav_access::unavailable(user)
                     .await?
                     .into_iter()
                     .map(str::to_owned)
                     .collect(),
-                _ => Vec::new(),
+                None => Vec::new(),
             },
         }
         .into_props())

@@ -42,7 +42,9 @@ async fn fixture() -> laravel::Result<Fixture> {
             Values::new()
                 .set("name", "owner")
                 .set("email", laravel::str::uuid().to_string() + "@example.test")
-                .set("password", "secret"),
+                .set("password", "secret")
+                // The Media Servers' pages are for users who may use integrations
+                .set("permissions", serde_json::json!(["use_integrations"])),
             "id",
         )
         .await?;

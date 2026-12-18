@@ -9,6 +9,7 @@ pub(crate) mod oidc;
 pub(super) mod profile;
 pub(super) mod table_preferences;
 
+use super::gate::{Section, gate};
 use laravel::prelude::*;
 
 /// The account's pages.
@@ -24,9 +25,11 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/profile/locale", profile::update_locale);
     route.put("/table-preferences", table_preferences::save);
     route.post("/table-preferences/reset", table_preferences::reset);
-    route.get("/personal-access-tokens", api_tokens::index);
-    route.post("/personal-access-tokens", api_tokens::store);
-    route.delete("/personal-access-tokens", api_tokens::destroy_selected);
-    route.put("/personal-access-tokens/{record}", api_tokens::update);
-    route.delete("/personal-access-tokens/{record}", api_tokens::destroy);
+    route.middleware(gate(Section::ApiTokens)).group(|route| {
+        route.get("/personal-access-tokens", api_tokens::index);
+        route.post("/personal-access-tokens", api_tokens::store);
+        route.delete("/personal-access-tokens", api_tokens::destroy_selected);
+        route.put("/personal-access-tokens/{record}", api_tokens::update);
+        route.delete("/personal-access-tokens/{record}", api_tokens::destroy);
+    });
 }

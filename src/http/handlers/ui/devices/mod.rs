@@ -12,16 +12,21 @@ pub(super) mod registered;
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
+use super::gate::{Section, gate};
 use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
     route.get("/devices", index);
-    registered::routes(route);
-    pairing::routes(route);
-    profiles::routes(route);
-    home_screens::routes(route);
+    route
+        .middleware(gate(Section::RegisteredDevices))
+        .group(registered::routes);
+    route.middleware(gate(Section::DevicePairing)).group(pairing::routes);
+    route.middleware(gate(Section::DeviceProfiles)).group(|route| {
+        profiles::routes(route);
+        home_screens::routes(route);
+    });
 }
 
 /// `TvDeviceResource::isPushRelayEnabled()`.

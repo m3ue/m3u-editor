@@ -15,6 +15,8 @@ async fn user(email: &str) -> laravel::Result<User> {
                 .set("name", email)
                 .set("email", email)
                 .set("password", "unused")
+                // Media Servers are for users who may use integrations
+                .set("permissions", json!(["use_integrations"]))
                 .set("created_at", laravel::now())
                 .set("updated_at", laravel::now()),
             "id",
@@ -376,17 +378,8 @@ async fn page_after(
 
 #[laravel::test]
 async fn editing_a_media_server(app: Application) -> laravel::Result<()> {
+    // The Requests tab is for users who may use integrations, as every user here may
     let alice = user("alice@example.com").await?;
-    // The Requests tab is for users who may use integrations
-    db::table("users")
-        .filter(col("id").eq(alice.id))
-        .update(Values::new().set("permissions", json!(["use_integrations"])))
-        .await?;
-    let alice = User::query()
-        .filter(col("id").eq(alice.id))
-        .first()
-        .await?
-        .or_abort(404)?;
     let bob = user("bob@example.com").await?;
     let library = playlist(&alice, "Library").await?;
     let den = server(

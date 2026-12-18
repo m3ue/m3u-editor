@@ -6,14 +6,24 @@ pub(super) mod download_queue;
 pub(super) mod request_content;
 pub(crate) mod servers;
 
+use super::gate::{Section, gate};
 use laravel::prelude::*;
 
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
-    download_queue::routes(route);
-    aio_profiles::routes(route);
-    arr::routes(route);
-    request_content::routes(route);
+    route
+        .middleware(gate(Section::DownloadQueue))
+        .group(download_queue::routes);
+    route.middleware(gate(Section::AioProfiles)).group(aio_profiles::routes);
+    route.middleware(gate(Section::Arr)).group(arr::routes);
+    route
+        .middleware(gate(Section::RequestContent))
+        .group(request_content::routes);
+    route.middleware(gate(Section::MediaServers)).group(servers_routes);
+}
+
+/// The Media Servers' own pages.
+fn servers_routes(route: &mut Router) {
     route.get("/media-server-integrations", servers::index);
     servers::aio::routes(route);
     servers::emby::routes(route);
