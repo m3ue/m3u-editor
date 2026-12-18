@@ -5910,6 +5910,7 @@
     "Password": "Password",
     "Password for WebDAV authentication": "Password for WebDAV authentication",
     "Password for playlist access.": "Password for playlist access.",
+    "Password sign-in is turned off. Sign in with SSO.": "Password sign-in is turned off. Sign in with SSO.",
     "Password updated successfully": "Password updated successfully",
     "Paste sample values here, one per line\\ne.g.\\nUS: BBC One HD\\nUK: Sky News\\nSport FHD": "Paste sample values here, one per line\\ne.g.\\nUS: BBC One HD\\nUK: Sky News\\nSport FHD",
     "Paste your AIOStreams manifest URL. The auth tokens are embedded in the URL - no API key needed.": "Paste your AIOStreams manifest URL. The auth tokens are embedded in the URL - no API key needed.",

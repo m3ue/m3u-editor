@@ -4893,6 +4893,7 @@
     "Password": "Passwort",
     "Password for WebDAV authentication": "Passwort für die WebDAV-Authentifizierung",
     "Password for playlist access.": "Passwort für den Zugriff auf die Playlist.",
+    "Password sign-in is turned off. Sign in with SSO.": "Die Anmeldung mit Passwort ist deaktiviert. Melden Sie sich mit SSO an.",
     "Password updated successfully": "Passwort erfolgreich aktualisiert",
     "Paste sample values here, one per line\\ne.g.\\nUS: BBC One HD\\nUK: Sky News\\nSport FHD": "Fügen Sie hier Beispielwerte ein, einen pro Zeile\\nz.B.\\nUS: BBC One HD\\nUK: Sky News\\nSport FHD",
     "Paste your AIOStreams manifest URL. The auth tokens are embedded in the URL - no API key needed.": "Fügen Sie Ihre AIOStreams-Manifest-URL ein. Die Authentifizierungs-Token sind in der URL eingebettet - kein API-Schlüssel erforderlich.",

@@ -4893,6 +4893,7 @@
     "Password": "密码",
     "Password for WebDAV authentication": "WebDAV 身份验证的密码",
     "Password for playlist access.": "访问播放列表的密码。",
+    "Password sign-in is turned off. Sign in with SSO.": "密码登录已关闭。请使用 SSO 登录。",
     "Password updated successfully": "密码已更新",
     "Paste sample values here, one per line\\ne.g.\\nUS: BBC One HD\\nUK: Sky News\\nSport FHD": "在此处粘贴示例值，每行一个\\n例如\\nUS: BBC One HD\\nUK: Sky News\\nSport FHD",
     "Paste your AIOStreams manifest URL. The auth tokens are embedded in the URL - no API key needed.": "粘贴您的 AIOStreams 清单 URL。身份验证令牌已嵌入 URL 中，无需 API 密钥。",

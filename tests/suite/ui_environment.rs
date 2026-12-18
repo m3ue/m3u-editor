@@ -151,10 +151,37 @@ async fn oidc_can_hide_the_form_and_relabel_its_button(app: Application) -> lara
         .assert_inertia()
         .equals("oidc.label", "Company SSO")
         .equals("oidc.hide_form", true);
+    // `?local` no longer brings it back
     app.get("/login?local")
         .await
         .assert_inertia()
-        .equals("oidc.hide_form", false);
+        .equals("oidc.hide_form", true);
+    Ok(())
+}
+
+/// A hidden form turns password sign-in off, so the default administrator's password can't be
+/// posted to it.
+#[laravel::test(app = oidc_custom_button_app)]
+async fn oidc_hidden_form_refuses_passwords(app: Application) -> laravel::Result<()> {
+    user("taylor@example.com", false).await?;
+    app.post("/login?local")
+        .from("/login?local")
+        .form([("login", "taylor@example.com"), ("password", "secret-password")])
+        .await
+        .assert_redirect_back_with_errors(&["login"])
+        .assert_guest();
+    Ok(())
+}
+
+/// With the form shown, local accounts still sign in beside SSO.
+#[laravel::test(app = oidc_app)]
+async fn oidc_shown_form_takes_passwords(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", false).await?;
+    app.post("/login")
+        .form([("login", "taylor@example.com"), ("password", "secret-password")])
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated_as(&user);
     Ok(())
 }
 

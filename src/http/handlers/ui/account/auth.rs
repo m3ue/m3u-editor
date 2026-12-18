@@ -110,8 +110,9 @@ fn back_with_toast(message: &str) -> laravel::Result<Response> {
 }
 
 /// The sign-in page, at `LOGIN_PATH`. With OIDC on it adds the SSO button, may hide the form
-/// (`OIDC_HIDE_LOGIN_FORM`) and goes straight to the issuer (`OIDC_AUTO_REDIRECT`), unless the URL
-/// has `?local` or the last SSO sign-in failed.
+/// (`OIDC_HIDE_LOGIN_FORM`, which also turns password sign-in off) and goes straight to the issuer
+/// (`OIDC_AUTO_REDIRECT`), unless the URL has `?local` or the last SSO sign-in failed. Unlike the
+/// panel's, `?local` doesn't bring a hidden form back.
 fn login_page(request: &Request) -> laravel::Result<Response> {
     let oidc = if crate::config::oidc_enabled() {
         let config = crate::config::oidc();
@@ -125,7 +126,7 @@ fn login_page(request: &Request) -> laravel::Result<Response> {
         }
         Some(OidcLogin {
             label: config.button_label,
-            hide_form: config.hide_login_form && !local,
+            hide_form: config.hide_login_form,
             error,
         })
     } else {
@@ -141,14 +142,43 @@ fn login_page(request: &Request) -> laravel::Result<Response> {
 
 /// Fortify's login pipeline, with the editor's message for a wrong login or password.
 fn login_steps() -> Vec<Arc<dyn LoginStep<User>>> {
-    let mut steps: Vec<Arc<dyn LoginStep<User>>> =
-        vec![Arc::new(FailedLoginMessage), Arc::new(EnsureLoginIsNotThrottled)];
+    let mut steps: Vec<Arc<dyn LoginStep<User>>> = vec![
+        Arc::new(FailedLoginMessage),
+        Arc::new(PasswordSignInEnabled),
+        Arc::new(EnsureLoginIsNotThrottled),
+    ];
     if Features::enabled(Features::TWO_FACTOR_AUTHENTICATION) {
         steps.push(Arc::new(RedirectIfTwoFactorAuthenticatable));
     }
     steps.push(Arc::new(AttemptToAuthenticate));
     steps.push(Arc::new(PrepareAuthenticatedSession));
     steps
+}
+
+/// Refuses every password while `OIDC_HIDE_LOGIN_FORM` is on, so an SSO-only install can't be
+/// signed in to with a local account's password (the default administrator's `admin`, say) by
+/// posting the form it hides. A locked-out admin signs in again from the container
+/// (`OIDC_HIDE_LOGIN_FORM` off, or `app:reset-password` once SSO works).
+struct PasswordSignInEnabled;
+
+impl LoginStep<User> for PasswordSignInEnabled {
+    fn handle<'a>(
+        &'a self,
+        request: LoginRequest<User>,
+        next: LoginNext<'a, User>,
+    ) -> BoxFuture<'a, laravel::Result<Response>> {
+        Box::pin(async move {
+            if crate::config::oidc_enabled() && crate::config::oidc().hide_login_form {
+                return Err(InvalidInput::new()
+                    .with(
+                        "login",
+                        crate::support::lang::get("Password sign-in is turned off. Sign in with SSO."),
+                    )
+                    .into());
+            }
+            next.run(request).await
+        })
+    }
 }
 
 /// Filament's "Invalid login or password" in place of Laravel's `auth.failed`
