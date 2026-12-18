@@ -5651,6 +5651,7 @@
     "None (subtitles disabled)": "None (subtitles disabled)",
     "None - use standard dummy EPG": "None - use standard dummy EPG",
     "None declared": "None declared",
+    "None of the selected series have episodes with stream probing enabled.": "None of the selected series have episodes with stream probing enabled.",
     "Normalize live MPEG-TS output": "Normalize live MPEG-TS output",
     "Normalized name and alias rules": "Normalized name and alias rules",
     "Norway": "Norway",

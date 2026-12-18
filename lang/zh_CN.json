@@ -4635,6 +4635,7 @@
     "None (subtitles disabled)": "无（字幕已禁用）",
     "None - use standard dummy EPG": "无 - 使用标准虚拟 EPG",
     "None declared": "未声明",
+    "None of the selected series have episodes with stream probing enabled.": "所选剧集中没有启用流探测的剧集。",
     "Normalize live MPEG-TS output": "规范化直播 MPEG-TS 输出",
     "Normalized name and alias rules": "规范化名称和别名规则",
     "Norway": "挪威",

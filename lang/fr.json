@@ -4635,6 +4635,7 @@
     "None (subtitles disabled)": "Aucun (sous-titres désactivés)",
     "None - use standard dummy EPG": "Aucun - utilisez un EPG factice standard",
     "None declared": "Aucun déclaré",
+    "None of the selected series have episodes with stream probing enabled.": "Aucune des séries sélectionnées n'a d'épisodes avec l'analyse des flux activée.",
     "Normalize live MPEG-TS output": "Normaliser la sortie MPEG-TS en direct",
     "Normalized name and alias rules": "Nom normalisé et règles d'alias",
     "Norway": "Norvège",

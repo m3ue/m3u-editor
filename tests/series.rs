@@ -443,6 +443,51 @@ async fn running_the_bulk_and_row_actions(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test]
+async fn probing_series_whose_episodes_all_have_probing_off_queues_nothing(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProbeVodStreams>();
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let drama = series(&alice, provider, "Drama", Values::new()).await?;
+    episode(&alice, provider, drama, Values::new().set("probe_enabled", false)).await?;
+
+    // Neither the row nor the bulk action says probing started when nothing was queued
+    for (path, body) in [
+        (format!("/series/{drama}/probe"), json!({})),
+        ("/series/probe".to_owned(), json!({"keys": [drama.to_string()]})),
+    ] {
+        let response = app.post(path).acting_as(&alice).from("/series").json(body).await;
+        response.assert_redirect();
+        app.get("/series")
+            .acting_as(&alice)
+            .with_cookies_from(&response)
+            .await
+            .assert_inertia()
+            .flash("toast.message", "No episodes queued");
+    }
+    queue.assert_not_pushed::<ProbeVodStreams>();
+
+    app.post("/series/enable-probing")
+        .acting_as(&alice)
+        .json(json!({"keys": [drama.to_string()]}))
+        .await
+        .assert_redirect();
+    let response = app
+        .post(format!("/series/{drama}/probe"))
+        .acting_as(&alice)
+        .from("/series")
+        .json(json!({}))
+        .await;
+    app.get("/series")
+        .acting_as(&alice)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Stream probing started");
+    queue.assert_pushed::<ProbeVodStreams>();
+    Ok(())
+}
+
+#[laravel::test]
 async fn editing_a_series(app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<ProcessSeriesMetadata>();
     let alice = user("alice@example.com").await?;

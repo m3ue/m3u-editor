@@ -834,7 +834,8 @@ pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Sele
 }
 
 /// `ProbeSeries`: the series' episodes that may be probed (not AIOStreams-managed, probing
-/// on), probed again.
+/// on), probed again, then the toast saying whether any were. PHP said probing started even
+/// when every episode had probing off and nothing was queued.
 async fn probe_series(user: &User, ids: &[i64]) -> laravel::Result<()> {
     let mut episode_ids = Vec::new();
     for chunk in ids.chunks(1000) {
@@ -848,10 +849,17 @@ async fn probe_series(user: &User, ids: &[i64]) -> laravel::Result<()> {
                 .await?,
         );
     }
-    if !episode_ids.is_empty() {
-        probe_items(user, Vec::new(), episode_ids).await?;
+    if episode_ids.is_empty() {
+        return toast(
+            "warning",
+            "No episodes queued",
+            Some(&lang::get(
+                "None of the selected series have episodes with stream probing enabled.",
+            )),
+        );
     }
-    Ok(())
+    probe_items(user, Vec::new(), episode_ids).await?;
+    probing_started()
 }
 
 pub(super) fn probing_started() -> laravel::Result<()> {
@@ -868,7 +876,6 @@ pub(super) fn probing_started() -> laravel::Result<()> {
 pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let series = find(&user, id).await?;
     probe_series(&user, &[series.id]).await?;
-    probing_started()?;
     Ok(Redirect::back())
 }
 
@@ -876,7 +883,6 @@ pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> larave
 pub async fn probe_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
     let ids = ids(&user, &input.keys).await?;
     probe_series(&user, &ids).await?;
-    probing_started()?;
     Ok(Redirect::back())
 }
 
