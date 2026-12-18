@@ -80,7 +80,7 @@ async fn a_new_install_gets_the_default_administrator_once(app: Application) -> 
         .or_abort(404)?;
     app.assert_database_has(
         "users",
-        json!({ "id": admin, "email": "admin@test.com", "is_admin": true }),
+        json!({ "id": admin, "email": "admin@test.com", "is_admin": true, "must_change_password": true }),
     )
     .await;
     assert!(laravel::hash::check("admin", password_hash(admin).await?).await);
@@ -90,5 +90,51 @@ async fn a_new_install_gets_the_default_administrator_once(app: Application) -> 
     user("alice@example.com").await?;
     app.command("app:create-default-admin").await.assert_successful();
     app.assert_database_missing("users", json!({ "name": "admin" })).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn flags_the_default_administrator_while_the_password_is_still_admin(app: Application) -> laravel::Result<()> {
+    let password = laravel::hash::make("admin").await?;
+    let admin: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", "admin")
+                .set("email", "admin@test.com")
+                .set("password", password.as_str())
+                .set("is_admin", true),
+            "id",
+        )
+        .await?;
+    app.command("app:create-default-admin").await.assert_successful();
+    app.assert_database_has("users", json!({ "id": admin, "must_change_password": true }))
+        .await;
+
+    // A changed password is left alone
+    let changed = laravel::hash::make("a-better-password").await?;
+    db::table("users")
+        .filter(col("id").eq(admin))
+        .update(
+            Values::new()
+                .set("password", changed.as_str())
+                .set("must_change_password", false),
+        )
+        .await?;
+    app.command("app:create-default-admin").await.assert_successful();
+    app.assert_database_has("users", json!({ "id": admin, "must_change_password": false }))
+        .await;
+
+    // As is one linked to OIDC, whose password goes unused
+    db::table("users")
+        .filter(col("id").eq(admin))
+        .update(
+            Values::new()
+                .set("password", password.as_str())
+                .set("oidc_id", "sso-subject"),
+        )
+        .await?;
+    app.command("app:create-default-admin").await.assert_successful();
+    app.assert_database_has("users", json!({ "id": admin, "must_change_password": false }))
+        .await;
     Ok(())
 }

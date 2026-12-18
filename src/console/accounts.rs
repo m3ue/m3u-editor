@@ -54,11 +54,13 @@ pub async fn disable_mfa(console: &mut Console) -> laravel::Result<()> {
 
 /// The first administrator of a new install, as PHP's `create_admin_user` and
 /// `add_is_admin_to_users_table` migrations made it: `admin` (`admin@test.com`, password
-/// `admin`). Only while there are no users, so it never touches an install in use.
+/// `admin`), who must choose a new password after signing in. Only while there are no users, so
+/// it never makes one on an install in use. There, it flags the default administrator while the
+/// password is still `admin`, as `add_must_change_password_to_users_table` did.
 #[command("app:create-default-admin")]
 pub async fn create_default_admin(console: &mut Console) -> laravel::Result<()> {
     if User::query().exists().await? {
-        return Ok(());
+        return flag_default_password().await;
     }
     let password = laravel::hash::make("admin").await?;
     db::table("users")
@@ -68,11 +70,33 @@ pub async fn create_default_admin(console: &mut Console) -> laravel::Result<()> 
                 .set("email", "admin@test.com")
                 .set("password", password.as_str())
                 .set("is_admin", true)
+                .set("must_change_password", true)
                 .set("created_at", laravel::now())
                 .set("updated_at", laravel::now()),
         )
         .await?;
     console.info("Created the default administrator \"admin\" (admin@test.com, password \"admin\").");
+    Ok(())
+}
+
+/// Flags `admin@test.com` to change its password while it's still `admin`, unless it signs in
+/// with OIDC, which leaves the password unused.
+async fn flag_default_password() -> laravel::Result<()> {
+    let Some(mut admin) = User::query()
+        .filter(User::email.eq("admin@test.com"))
+        .filter(User::must_change_password.eq(false))
+        .filter(User::oidc_id.is_null())
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    if laravel::hash::check("admin", admin.password.as_str()).await {
+        update!(admin {
+            must_change_password: true
+        })
+        .await?;
+    }
     Ok(())
 }
 
