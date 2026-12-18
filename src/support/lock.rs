@@ -11,8 +11,14 @@ pub struct RedisLock {
 
 impl RedisLock {
     /// Takes the lock for up to `ttl_seconds`, or `None` when someone else holds it.
+    /// The key goes under the editor's Redis prefix (`REDIS_PREFIX`), which each test's
+    /// application has its own of, since the ids in these keys repeat from one test database to
+    /// the next.
     pub async fn acquire(key: impl Into<String>, ttl_seconds: u64) -> laravel::Result<Option<Self>> {
-        let key = key.into();
+        let prefix = crate::config::editor()
+            .redis_prefix
+            .unwrap_or_else(|| "m3u_editor_database_".into());
+        let key = format!("{prefix}{}", key.into());
         let owner = str::uuid().to_string();
         let acquired: bool = redis::default_connection()?
             .eval("return redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) and 1 or 0")

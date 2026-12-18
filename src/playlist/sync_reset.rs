@@ -1,5 +1,5 @@
 //! The `SkipIfSyncReset` guard: each reset is recorded on the Redis connection, which every
-//! process shares (`sync-reset:{database}:{Model}:{id}`, holding the reset's
+//! process shares (`{REDIS_PREFIX}sync-reset:{database}:{Model}:{id}`, holding the reset's
 //! `microtime(true)`), so queued work for the model stops like a guarded PHP chain did.
 
 use laravel::redis;
@@ -8,15 +8,20 @@ use laravel::time::Timestamp;
 /// `SkipIfSyncReset::RESET_TTL_HOURS`, in seconds.
 const RESET_TTL: i64 = 24 * 3600;
 
-/// A model's reset key. It names the database, since ids are only unique within one: the tests
-/// share a Redis database while each has its own copy of the database, numbered from 1.
+/// A model's reset key, under the editor's Redis prefix (`REDIS_PREFIX`). It names the
+/// database, since ids are only unique within one. The tests share a Redis database while each
+/// has a copy of the database numbered from 1, which later tests reuse, so each test's own
+/// prefix keeps one test's resets from another's.
 async fn key(model: &str, id: i64) -> laravel::Result<String> {
     // The catalog has no model
     let database: String = laravel::db::query!("SELECT current_database()")
         .scalar()
         .await?
         .unwrap_or_default();
-    Ok(format!("sync-reset:{database}:{model}:{id}"))
+    let prefix = crate::config::editor()
+        .redis_prefix
+        .unwrap_or_else(|| "m3u_editor_database_".into());
+    Ok(format!("{prefix}sync-reset:{database}:{model}:{id}"))
 }
 
 /// Whether the model's sync was reset after `queued_at` (a `microtime(true)` value).
