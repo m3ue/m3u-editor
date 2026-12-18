@@ -33,7 +33,9 @@ pub enum Added {
 
 /// `AddGroupsToBouquet`: merges the records' stable names into the user's bouquet's
 /// selections (`selected_groups`, `selected_vod_groups` or `selected_categories` for `live`,
-/// `vod` or `category`), once the records are all on the bouquet's playlist.
+/// `vod` or `category`), once the records are all on the bouquet's playlist. The bouquet's row
+/// stays locked from reading its selections to writing them, so two additions at once both
+/// land instead of the later one writing over the earlier (#1936).
 pub async fn add(
     user_id: i64,
     bouquet_id: i64,
@@ -41,12 +43,28 @@ pub async fn add(
     records: Vec<Named>,
     now: Timestamp,
 ) -> laravel::Result<Added> {
+    let (added, changed) = db::transaction(async |_| merge(user_id, bouquet_id, kind, records, now).await).await?;
+    if changed {
+        clear_alias_epg_caches(bouquet_id).await?;
+    }
+    Ok(added)
+}
+
+/// `add`'s merge, in its transaction: the outcome, and whether the selections changed.
+async fn merge(
+    user_id: i64,
+    bouquet_id: i64,
+    kind: &str,
+    records: Vec<Named>,
+    now: Timestamp,
+) -> laravel::Result<(Added, bool)> {
     let bouquet = Bouquet::query()
-        .filter(Bouquet::user_id.eq(user_id))
-        .find(bouquet_id)
+        .filter(Bouquet::user_id.eq(user_id) & Bouquet::id.eq(bouquet_id))
+        .lock_for_update()
+        .first()
         .await?;
     let Some(mut bouquet) = bouquet.filter(|bouquet| bouquet.playlist_id.is_some()) else {
-        return Ok(Added::NotFound);
+        return Ok((Added::NotFound, false));
     };
 
     let mut playlists: Vec<Option<i64>> = Vec::new();
@@ -56,7 +74,7 @@ pub async fn add(
         }
     }
     if playlists.len() != 1 || playlists[0].unwrap_or(0) != bouquet.playlist_id.unwrap_or(0) {
-        return Ok(Added::Mismatch);
+        return Ok((Added::Mismatch, false));
     }
 
     let key = match kind {
@@ -80,7 +98,7 @@ pub async fn add(
         None | Some(Value::Null) => Map::new(),
         Some(Value::Array(list)) if list.is_empty() => Map::new(),
         Some(Value::Object(map)) => map.clone(),
-        Some(_) => return Ok(Added::Malformed),
+        Some(_) => return Ok((Added::Malformed, false)),
     };
     let current: Vec<String> = match selections.get(key) {
         None | Some(Value::Null) => Vec::new(),
@@ -90,9 +108,9 @@ pub async fn add(
             .collect::<Option<_>>()
         {
             Some(current) => current,
-            None => return Ok(Added::Malformed),
+            None => return Ok((Added::Malformed, false)),
         },
-        Some(_) => return Ok(Added::Malformed),
+        Some(_) => return Ok((Added::Malformed, false)),
     };
 
     // `array_values(array_unique(array_merge($current, $names)))`
@@ -106,19 +124,22 @@ pub async fn add(
     selections.insert(key.into(), json!(updated));
 
     let selections = Value::Object(selections);
-    if bouquet.group_selections.as_ref() != Some(&selections) {
+    let changed = bouquet.group_selections.as_ref() != Some(&selections);
+    if changed {
         bouquet
             .update()
             .group_selections(Some(selections))
             .updated_at(Some(now))
             .await?;
-        clear_alias_epg_caches(bouquet.id).await?;
     }
 
-    Ok(Added::Added {
-        added,
-        existing: names.len() as i64 - added,
-    })
+    Ok((
+        Added::Added {
+            added,
+            existing: names.len() as i64 - added,
+        },
+        changed,
+    ))
 }
 
 /// The `Bouquet::updated` hook: attached aliases' cached EPG files were generated against the
