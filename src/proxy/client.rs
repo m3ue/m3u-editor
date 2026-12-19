@@ -174,10 +174,13 @@ pub async fn counts_by_metadata(field: &str, values: &[String]) -> Vec<(String, 
 pub async fn active_live_ids(playlist_uuid: &str, kind: &str) -> Vec<i64> {
     let mut ids: Vec<i64> = Vec::new();
     let id_field = format!("{kind}_id");
-    for field in ["playlist_uuid", "source_playlist_uuid"] {
-        let Some(streams) = streams_by_metadata(field, playlist_uuid).await else {
-            continue;
-        };
+    // Both lookups at once: they're independent, and this runs on every start on a capped
+    // playlist (#1904)
+    let (under, sourced) = laravel::task::join!(
+        streams_by_metadata("playlist_uuid", playlist_uuid),
+        streams_by_metadata("source_playlist_uuid", playlist_uuid),
+    );
+    for streams in [under, sourced].into_iter().flatten() {
         for stream in streams {
             let metadata = stream.get("metadata").cloned().unwrap_or(Value::Null);
             if metadata.get("type").and_then(Value::as_str) != Some(kind) {

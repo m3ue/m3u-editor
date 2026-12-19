@@ -662,10 +662,11 @@ async fn enforce_resolver_limit(profile: &StreamProfile) {
     let id = profile.id.to_string();
     let mut active = client::count_by_metadata("profile_id", &id).await;
     while active >= max {
+        // The proxy has dropped the stream by the time it answers, so the count already
+        // reflects it (#1904)
         if client::stop_oldest_by_metadata("profile_id", &id, None).await == 0 {
             break;
         }
-        laravel::task::sleep(Duration::from_millis(100)).await;
         active = client::count_by_metadata("profile_id", &id).await;
     }
 }
@@ -686,7 +687,6 @@ async fn viewer_within_limit(playlist_auth_id: i64, exclude: i64, proxy: &Settin
     if (auth.stop_oldest_on_limit.unwrap_or(false) || proxy.stop_oldest_on_limit)
         && client::stop_oldest_by_metadata("playlist_auth_id", &id, Some(exclude)).await > 0
     {
-        laravel::task::sleep(Duration::from_millis(100)).await;
         active = client::count_by_metadata("playlist_auth_id", &id).await;
     }
     Ok(active < max)
@@ -725,9 +725,45 @@ async fn evict_oldest_live(playlist_uuid: &str, kind: &str, exclude: i64, protec
     let Some(oldest) = candidates.first() else {
         return false;
     };
+    // The proxy has dropped the stream by the time it answers, so a recount reflects it
     client::stop_stream(&oldest.stream_id).await;
-    laravel::task::sleep(Duration::from_millis(100)).await;
     true
+}
+
+/// How often, and how many times, a provider profile is picked again after evicting a stream:
+/// its slot frees once the proxy's stop webhook reaches us, which lands after the stop itself
+/// answers (#1904).
+const RESELECT_INTERVAL: Duration = Duration::from_millis(100);
+const RESELECT_ATTEMPTS: u32 = 5;
+
+/// `selectAndReserveProfile()` again after an eviction, until a slot frees or the attempts
+/// run out.
+async fn reselect_after_eviction(
+    pool: &Pool,
+    key: Option<(i64, &str)>,
+    force: bool,
+    client_id: Option<&str>,
+    stream_type: &str,
+) -> laravel::Result<Option<(PlaylistProfile, String)>> {
+    poll(RESELECT_ATTEMPTS, RESELECT_INTERVAL, || {
+        profiles::select_and_reserve(pool, key, force, client_id, stream_type)
+    })
+    .await
+}
+
+/// `attempt` up to `attempts` times, each after waiting `interval`, until it finds something.
+async fn poll<T, F, Fut>(attempts: u32, interval: Duration, mut attempt: F) -> laravel::Result<Option<T>>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = laravel::Result<Option<T>>>,
+{
+    for _ in 0..attempts {
+        laravel::task::sleep(interval).await;
+        if let Some(found) = attempt().await? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// The playlists a request counts against: the item's source and the requested one (once
@@ -1020,9 +1056,7 @@ pub async fn channel_url(
             if proxy.stop_oldest_on_limit
                 && client::stop_oldest_by_metadata("playlist_uuid", playlist.uuid(), Some(id)).await > 0
             {
-                laravel::task::sleep(Duration::from_millis(200)).await;
-                selected =
-                    profiles::select_and_reserve(pool, channel_key, force, client_id.as_deref(), "channel").await?;
+                selected = reselect_after_eviction(pool, channel_key, force, client_id.as_deref(), "channel").await?;
             }
             if selected.is_none() {
                 return Err(Failure::Unavailable(PROFILES_FULL));
@@ -1389,8 +1423,7 @@ pub async fn episode_url(
                 && proxy.stop_oldest_on_limit
                 && client::stop_oldest_by_metadata("playlist_uuid", playlist.uuid(), Some(id)).await > 0
             {
-                laravel::task::sleep(Duration::from_millis(200)).await;
-                selected = profiles::select_and_reserve(pool, key, force, client_id.as_deref(), "episode").await?;
+                selected = reselect_after_eviction(pool, key, force, client_id.as_deref(), "episode").await?;
             }
             if selected.is_none() {
                 return Err(Failure::Unavailable(PROFILES_FULL));
@@ -1525,4 +1558,37 @@ pub async fn episode_url(
         format = "raw".into();
     }
     Ok(proxy_url(request, &proxy, &stream_id, &format, username))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    use super::poll;
+
+    #[tokio::test]
+    async fn polling_stops_once_a_slot_frees() {
+        let tries = Cell::new(0);
+        let found = poll(5, Duration::from_millis(1), || {
+            tries.set(tries.get() + 1);
+            let freed = tries.get() == 3;
+            async move { Ok(freed.then_some("profile")) }
+        })
+        .await
+        .unwrap();
+        assert_eq!((found, tries.get()), (Some("profile"), 3));
+    }
+
+    #[tokio::test]
+    async fn polling_gives_up_after_its_attempts() {
+        let tries = Cell::new(0);
+        let found = poll(5, Duration::from_millis(1), || {
+            tries.set(tries.get() + 1);
+            async { Ok(None::<&str>) }
+        })
+        .await
+        .unwrap();
+        assert_eq!((found, tries.get()), (None, 5));
+    }
 }
