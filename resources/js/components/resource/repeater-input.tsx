@@ -214,7 +214,8 @@ export function RepeaterInput({
                             }}
                             onDragEnd={endDrag}
                         >
-                            <CardHeader className={cn('flex items-center gap-2', expandable ? 'py-3' : 'py-2')}>
+                            {/* On a phone its switches wrap to a row of their own, so the title keeps its room */}
+                            <CardHeader className={cn('flex flex-wrap items-center gap-x-2 gap-y-1', expandable ? 'py-3' : 'py-2')}>
                                 {reorderable && (
                                     <Button
                                         type="button"
@@ -235,25 +236,25 @@ export function RepeaterInput({
                                         </Button>
                                     </CollapsibleTrigger>
                                 )}
-                                <CardTitle className="truncate text-sm">{title(item)}</CardTitle>
-                                <CardAction className="flex items-center gap-1">
-                                    {header.length > 0 && (
-                                        <div className="mr-2 flex items-center gap-4">
-                                            {header.map((field) => (
-                                                <label
-                                                    key={field.name}
-                                                    className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
-                                                >
-                                                    <Switch
-                                                        size="sm"
-                                                        checked={item[field.name] === true}
-                                                        onCheckedChange={(checked) => set(index, field, checked)}
-                                                    />
-                                                    {__(field.label)}
-                                                </label>
-                                            ))}
-                                        </div>
-                                    )}
+                                <CardTitle className="min-w-0 flex-1 truncate text-sm">{title(item)}</CardTitle>
+                                {header.length > 0 && (
+                                    <div className="flex items-center gap-x-5 gap-y-2 max-md:order-last max-md:basis-full max-md:flex-wrap max-md:pt-1 md:mr-2">
+                                        {header.map((field) => (
+                                            <label
+                                                key={field.name}
+                                                className="flex cursor-pointer items-center gap-2 text-sm whitespace-nowrap text-muted-foreground"
+                                            >
+                                                <Switch
+                                                    size="sm"
+                                                    checked={item[field.name] === true}
+                                                    onCheckedChange={(checked) => set(index, field, checked)}
+                                                />
+                                                {__(field.label)}
+                                            </label>
+                                        ))}
+                                    </div>
+                                )}
+                                <CardAction className="flex items-center gap-1 self-center">
                                     {showAction && (
                                         <Button
                                             type="button"
