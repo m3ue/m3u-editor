@@ -16,7 +16,9 @@ export function useRemoteOptions(field: FieldDefinition, data: Record<string, un
             query.append(name, String(value));
         }
     }
-    const url = source ? `${source.url}?${query}` : null;
+    // A route may carry its own query (an edit form's fixed playlist), so join onto it
+    const separator = source?.url.includes('?') ? '&' : '?';
+    const url = source ? (query.size > 0 ? `${source.url}${separator}${query}` : source.url) : null;
 
     useEffect(() => {
         if (url === null) {
