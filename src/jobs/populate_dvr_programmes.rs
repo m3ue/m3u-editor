@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use laravel::model::{row, update};
+use laravel::db::{self, col};
+use laravel::model::row;
 use laravel::queue::{Queueable, job};
 use laravel::task;
 use laravel::time::Timestamp;
@@ -74,7 +75,16 @@ impl PopulateDvrProgrammes {
 
 impl PopulateDvrProgrammes {
     /// Rebuilds the EPG's rows in the DVR window around `now` from the store: (inserted, skipped).
+    ///
+    /// One transaction, so the rebuild commits (and syncs to disk) once rather than per batch,
+    /// which on slow storage (a NAS) was most of a large guide's refresh; and the DVR sees the
+    /// old rows until the new ones are all in, never a half-filled guide. Each batch is a
+    /// savepoint of its own, so a failed insert still only skips its batch.
     pub async fn populate(&self, now: Timestamp, timezone: &TimeZone) -> laravel::Result<(i64, i64)> {
+        db::transaction(async |_| self.rebuild(now, timezone).await).await
+    }
+
+    async fn rebuild(&self, now: Timestamp, timezone: &TimeZone) -> laravel::Result<(i64, i64)> {
         // A clean refresh: this EPG's rows are rebuilt from the store
         let started = std::time::Instant::now();
         let deleted = EpgProgramme::query()
@@ -133,7 +143,8 @@ impl PopulateDvrProgrammes {
                 }
 
                 let count = batch.rows.len() as i64;
-                match self.insert(batch.rows, timezone).await {
+                let rows = batch.rows;
+                match db::transaction(async |_| self.insert(rows, timezone).await).await {
                     Ok(()) => inserted += count,
                     Err(error) => {
                         tracing::error!("DVR programme batch insert failed (EPG {}): {error}", self.epg_id);
@@ -146,12 +157,16 @@ impl PopulateDvrProgrammes {
                     let progress = (PROGRESS_START
                         + (processed as f64 / self.estimated_total as f64 * (99.0 - PROGRESS_START)).round())
                     .min(99.0);
-                    let epg = Epg::query().filter(Epg::id.eq(self.epg_id));
-                    update!(epg {
-                        cache_progress: progress,
-                        updated_at: Some(app_time::now(timezone)),
-                    })
-                    .await?;
+                    // Outside the rebuild's transaction, so the cache's progress shows as it goes
+                    db::default_connection()?
+                        .outside_transaction()
+                        .table("epgs")
+                        .filter(col("id").eq(self.epg_id))
+                        .update(db::values! {
+                            cache_progress: progress,
+                            updated_at: app_time::now(timezone),
+                        })
+                        .await?;
                 }
             }
             Ok::<_, laravel::Error>((inserted, skipped))
