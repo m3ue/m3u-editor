@@ -184,23 +184,21 @@ export function ResourceForm({ form }: { form: Form }) {
                             const managed = settings.filter((field) => state.data[field.name]).length;
                             const header = (section.label || section.description) && (
                                 <CardHeader>
-                                    <div className="flex items-center gap-2">
-                                        {section.label && <CardTitle>{__(section.label)}</CardTitle>}
-                                        {managed > 0 && <Badge variant="secondary">{__(':count managed', { count: managed })}</Badge>}
-                                        {section.collapsible && (
-                                            <CollapsibleTrigger asChild>
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="icon-sm"
-                                                    className="ml-auto"
-                                                    aria-label={__('Toggle section')}
-                                                >
-                                                    <ChevronDown className="transition-transform group-data-[state=closed]/section:-rotate-90" />
-                                                </Button>
-                                            </CollapsibleTrigger>
-                                        )}
-                                    </div>
+                                    {section.collapsible ? (
+                                        // The whole header folds the section, not just its arrow
+                                        <CollapsibleTrigger className="-m-2 flex items-center gap-2 rounded-md p-2 text-left focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
+                                            {section.label && <span className="font-heading text-base font-medium">{__(section.label)}</span>}
+                                            {managed > 0 && <Badge variant="secondary">{__(':count managed', { count: managed })}</Badge>}
+                                            <span className="ml-auto flex size-8 items-center justify-center rounded-md text-muted-foreground">
+                                                <ChevronDown className="size-4 transition-transform group-data-[state=closed]/section:-rotate-90" />
+                                            </span>
+                                        </CollapsibleTrigger>
+                                    ) : (
+                                        <div className="flex items-center gap-2">
+                                            {section.label && <CardTitle>{__(section.label)}</CardTitle>}
+                                            {managed > 0 && <Badge variant="secondary">{__(':count managed', { count: managed })}</Badge>}
+                                        </div>
+                                    )}
                                     {section.description && <CardDescription>{__(section.description)}</CardDescription>}
                                 </CardHeader>
                             );
