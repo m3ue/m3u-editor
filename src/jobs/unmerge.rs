@@ -21,7 +21,7 @@ impl Unmerge {
         match unmerge::unmerge(&self.options, &timezone).await {
             Ok(reactivated) => unmerge::notify(&self.options, reactivated).await,
             Err(error) => {
-                tracing::error!("Rust worker {} unmerge run failed: {error}", self.options.kind);
+                tracing::error!("Rust worker {} unmerge run failed: {error}", self.options.kind.as_str());
                 Ok(())
             }
         }

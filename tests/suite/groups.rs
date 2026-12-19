@@ -608,7 +608,7 @@ async fn merging_and_unmerging_a_groups_channels(app: Application) -> laravel::R
         .await
         .assert_redirect_to("/groups");
     queue.assert_pushed_where::<Unmerge>(|job| {
-        job.options.kind == "channels"
+        job.options.kind == app::playlist::unmerge::Kind::Channels
             && job.options.group_id == Some(news)
             && job.options.playlist_id.is_none()
             && job.options.reactivate

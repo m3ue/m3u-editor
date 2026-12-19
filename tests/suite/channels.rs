@@ -288,7 +288,9 @@ async fn running_the_header_actions(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect_to("/channels");
     queue.assert_pushed_where::<Unmerge>(|job| {
-        job.options.kind == "channels" && job.options.playlist_id == Some(provider) && job.options.reactivate
+        job.options.kind == app::playlist::unmerge::Kind::Channels
+            && job.options.playlist_id == Some(provider)
+            && job.options.reactivate
     });
     Ok(())
 }
@@ -764,4 +766,18 @@ async fn viewing_a_channel_and_probing_it(app: Application) -> laravel::Result<(
         .await
         .assert_not_found();
     Ok(())
+}
+
+/// An unmerge of an unknown kind is refused before it changes anything, rather than taken
+/// as channels (#1946).
+#[test]
+fn an_unmerge_of_an_unknown_kind_is_refused() {
+    use app::playlist::unmerge::{Kind, Options};
+    let options = |kind: &str| {
+        serde_json::from_value::<Options>(json!({"kind": kind, "user_id": 1, "playlist_id": 1, "reactivate": true}))
+    };
+    assert!(options("episode").is_err());
+    assert!(options("").is_err());
+    assert_eq!(options("episodes").unwrap().kind, Kind::Episodes);
+    assert_eq!(options("channels").unwrap().kind, Kind::Channels);
 }

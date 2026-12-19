@@ -562,7 +562,7 @@ pub struct UnmergeForm {
 pub async fn unmerge_group(user: &User, form: &UnmergeForm, group: &Group) -> laravel::Result<()> {
     Unmerge {
         options: crate::playlist::unmerge::Options {
-            kind: "channels".to_owned(),
+            kind: crate::playlist::unmerge::Kind::Channels,
             user_id: user.id,
             playlist_id: None,
             group_id: Some(group.id),
@@ -656,7 +656,11 @@ pub async fn unmerge(user: &User, form: &UnmergePlaylistForm, content: Content) 
     };
     Unmerge {
         options: crate::playlist::unmerge::Options {
-            kind: if series { "episodes" } else { "channels" }.to_owned(),
+            kind: if series {
+                crate::playlist::unmerge::Kind::Episodes
+            } else {
+                crate::playlist::unmerge::Kind::Channels
+            },
             user_id: user.id,
             playlist_id,
             group_id: None,

@@ -15,11 +15,28 @@ use crate::support::{app_time, lang};
 /// Master items per chunk, as the PHP jobs collect them.
 const CHUNK: u64 = 100;
 
+/// What an unmerge removes the failovers of. Any other value is refused before anything
+/// changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Channels,
+    Episodes,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Channels => "channels",
+            Kind::Episodes => "episodes",
+        }
+    }
+}
+
 /// What the editor queued.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
-    /// `channels` or `episodes`.
-    pub kind: String,
+    pub kind: Kind,
     pub user_id: i64,
     #[serde(default)]
     pub playlist_id: Option<i64>,
@@ -33,7 +50,7 @@ pub struct Options {
 /// `sendCompletionNotification()` of `UnmergeChannels` (whose text isn't translated) or
 /// `UnmergeEpisodes`.
 pub async fn notify(options: &Options, reactivated: u64) -> laravel::Result<()> {
-    let (title, message) = if options.kind == "episodes" {
+    let (title, message) = if options.kind == Kind::Episodes {
         let mut message = lang::get(if options.playlist_id.is_some() {
             "Episodes in the specified playlist have been unmerged successfully."
         } else {
@@ -70,7 +87,7 @@ pub async fn notify(options: &Options, reactivated: u64) -> laravel::Result<()> 
 
 /// How many failovers were re-enabled, for the notification.
 pub async fn unmerge(options: &Options, timezone: &TimeZone) -> laravel::Result<u64> {
-    if options.kind == "episodes" {
+    if options.kind == Kind::Episodes {
         episodes(options, timezone).await
     } else {
         channels(options, timezone).await
