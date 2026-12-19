@@ -29,6 +29,8 @@
 @source not '../../parity';
 
 @theme inline {
+    /* Below it the sidebar stays its icon rail, giving the page the room (`SIDEBAR_EXPANDS_AT` in hooks/use-mobile.ts) */
+    --breakpoint-nav: 73.125rem;
     --font-heading: var(--font-sans);
     --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
@@ -212,6 +214,18 @@
     }
     [data-slot='dialog-content']::-webkit-scrollbar,
     [data-slot='dialog-body']::-webkit-scrollbar {
+        display: none;
+    }
+}
+
+/*
+ * A row that scrolls sideways without a scrollbar: a swipe or trackpad scrolls it, and a scrollbar
+ * a browser always shows would otherwise squeeze a row as short as a tab list.
+ */
+@utility scrollbar-none {
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
         display: none;
     }
 }

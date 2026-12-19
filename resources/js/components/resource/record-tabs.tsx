@@ -58,8 +58,8 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
     return (
         <Tabs value={view} onValueChange={select} data-full-width className="min-w-0 gap-0">
             {/* On a phone the header may be taller (its tabs on a row of their own), so the tabs scroll with the page, and sideways when they're wider than it */}
-            <div className="border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:sticky md:top-14 md:z-[9] max-md:overflow-x-auto max-md:overflow-y-hidden">
-                <TabsList variant="line" className="mx-auto flex h-11 w-full max-w-(--content-width) justify-start max-md:w-max max-md:min-w-full">
+            <div className="border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 lg:sticky lg:top-14 lg:z-[9] max-lg:overflow-x-auto max-lg:overflow-y-hidden max-lg:scrollbar-none">
+                <TabsList variant="line" className="mx-auto flex h-11 w-full max-w-(--content-width) justify-start max-lg:w-max max-lg:min-w-full">
                     {shown.map((tab) => (
                         <TabsTrigger key={tab.value} value={tab.value} className="gap-2">
                             {tab.icon}

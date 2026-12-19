@@ -21,6 +21,7 @@ import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { SIDEBAR_EXPANDS_AT, useMinWidth } from '@/hooks/use-mobile';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Crumb } from '@/wayfinder/pages';
@@ -38,6 +39,10 @@ const CONTENT_WIDTHS: Record<string, string> = {
 /** The app shell: the sidebar, a header with the page's title and actions, and its content. */
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { flash, props } = usePage();
+    // Below the `nav` breakpoint the sidebar stays its icon rail, so the page keeps the room; the
+    // choice made on a wider window comes back when it's wide again (a phone's sheet is its own)
+    const sidebarFits = useMinWidth(SIDEBAR_EXPANDS_AT);
+    const [sidebarOpen, setSidebarOpen] = useState(true);
     const contentWidth = CONTENT_WIDTHS[props.content_width] ?? CONTENT_WIDTHS['screen-2xl'];
 
     useSaveShortcut();
@@ -56,7 +61,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <NotificationsProvider>
             <CopilotProvider>
                 <LiveStatusProvider>
-                    <SidebarProvider>
+                    <SidebarProvider open={sidebarFits && sidebarOpen} onOpenChange={(open) => sidebarFits && setSidebarOpen(open)}>
                         <AppSidebar />
                         {/*
                          * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
@@ -191,17 +196,18 @@ export function PageHeader({
     breadcrumbs?: Crumb[];
 }) {
     return (
-        // On a phone the logo stands in for the sidebar toggle (the bottom bar's Menu opens it), and
-        // the page's tabs drop to a row of their own below the title
-        <header className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-x-2 border-b bg-background/80 px-4 backdrop-blur md:h-14 md:flex-nowrap max-md:min-h-14 max-md:py-2.5">
+        // On a phone the logo stands in for the sidebar toggle (the bottom bar's Menu opens it). Up to
+        // a wide screen the page's tabs drop to a row of their own below the title, so the title, tabs
+        // and actions never run into each other on one row
+        <header className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-x-2 border-b bg-background/80 px-4 backdrop-blur lg:h-14 lg:flex-nowrap max-lg:min-h-14 max-lg:py-2.5">
             <NavLink href="/" className="-ml-1 shrink-0 md:hidden" aria-label={__('Dashboard')}>
                 <img src="/logo.svg" alt="" className="size-7" />
             </NavLink>
-            <SidebarTrigger className="-ml-1 max-md:hidden" />
-            <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center max-md:hidden" />
+            <SidebarTrigger className="-ml-1 max-nav:hidden" />
+            <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center max-nav:hidden" />
             <PageTabs />
-            {/* On a phone the title takes what's left of its row, so the actions never wrap below it */}
-            <div className="flex min-w-0 flex-1 basis-0 items-center gap-2 md:flex-initial md:basis-auto">
+            {/* With the tabs below it, the title takes what's left of its row, so the actions never wrap below it */}
+            <div className="flex min-w-0 flex-1 basis-0 items-center gap-2 lg:flex-initial lg:basis-auto">
                 <PageTitle title={title} crumbs={crumbs} />
                 {description ? <PageInfo>{description}</PageInfo> : null}
             </div>
@@ -312,10 +318,10 @@ function PageTabs() {
     return (
         <Tabs
             value={shown ?? current.href}
-            className="shrink-0 md:mr-3 max-md:order-last max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:overflow-x-auto max-md:overflow-y-hidden max-md:px-4 max-md:pt-2"
+            className="shrink-0 lg:mr-3 max-lg:order-last max-lg:-mx-4 max-lg:w-[calc(100%+2rem)] max-lg:overflow-x-auto max-lg:overflow-y-hidden max-lg:scrollbar-none max-lg:px-4 max-lg:pt-2"
         >
-            {/* Its full width on a phone, so the row scrolls rather than squeezing the tabs */}
-            <TabsList className="gap-1 max-md:w-max">
+            {/* Its full width on a row of its own, so the row scrolls rather than squeezing the tabs */}
+            <TabsList className="gap-1 max-lg:w-max">
                 {item.tabs.map((tab) => {
                     const open = tab.href === shown;
                     const Icon = tab.icon;
@@ -333,10 +339,10 @@ function PageTabs() {
                                                 <span
                                                     className={cn(
                                                         'grid transition-[grid-template-columns,opacity] duration-300 ease-out',
-                                                        // Every tab's label on a phone, where the tabs have a row of their own
+                                                        // Every tab's label where the tabs have a row of their own
                                                         open
                                                             ? 'grid-cols-[1fr] opacity-100'
-                                                            : 'grid-cols-[0fr] opacity-0 max-md:grid-cols-[1fr] max-md:opacity-100',
+                                                            : 'grid-cols-[0fr] opacity-0 max-lg:grid-cols-[1fr] max-lg:opacity-100',
                                                     )}
                                                 >
                                                     <span className="overflow-hidden pl-1.5">{title}</span>
@@ -346,7 +352,7 @@ function PageTabs() {
                                     </TabsTrigger>
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent className={cn('max-md:hidden', open && 'md:hidden')}>{title}</TooltipContent>
+                            <TooltipContent className={cn('max-lg:hidden', open && 'lg:hidden')}>{title}</TooltipContent>
                         </Tooltip>
                     );
                 })}

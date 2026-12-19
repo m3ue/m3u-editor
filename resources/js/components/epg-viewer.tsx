@@ -507,7 +507,7 @@ export function EpgViewer({ viewer }: { viewer: Viewer }) {
                         </div>
                         <div
                             ref={headerScroll}
-                            className="relative flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                            className="relative flex-1 overflow-x-auto scrollbar-none"
                             onScroll={(event) => {
                                 if (timelineScroll.current) {
                                     timelineScroll.current.scrollLeft = event.currentTarget.scrollLeft;
