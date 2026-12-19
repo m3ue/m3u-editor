@@ -1,6 +1,7 @@
 //! `M3uProxyService::resolveFailoverUrl()` and `resolveEpisodeFailoverUrl()`: the proxy asks
 //! which failover to try next when a stream fails, and gets the first one that isn't already
-//! tried, marked failing, the current URL, or on a playlist at capacity.
+//! tried, marked failing, the current URL, or on a playlist at capacity, with the metadata
+//! that charges the stream to that failover's playlist (#1896).
 
 use laravel::redis;
 use serde_json::{Value, json};
@@ -8,6 +9,7 @@ use serde_json::{Value, json};
 use super::client;
 use super::playlist::Streaming;
 use super::source::{self, StreamChannel, StreamEpisode};
+use crate::playlist::output::Kind;
 use crate::support::app_time;
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
@@ -112,9 +114,30 @@ async fn has_room(playlist: &Streaming) -> bool {
         || client::count_by_metadata("playlist_uuid", playlist.uuid()).await < playlist.available_streams
 }
 
-/// `{"next_url": ..., "error"?: ...}`.
-fn answer(next_url: Option<String>) -> Value {
-    json!({ "next_url": next_url })
+/// The failover picked: its URL and the playlists it streams from.
+struct Next {
+    url: String,
+    playlist_uuid: String,
+    source_playlist_uuid: Option<String>,
+}
+
+/// `{"next_url": ..., "metadata"?: ...}`. The metadata is what the proxy merges into the
+/// stream's once it switches: the playlist the stream counts against (`playlist_uuid`, which
+/// the capacity checks count by), its source playlist, and no provider profile, since a
+/// failover's URL isn't a profile's. The `original_*` keys and `id` stay, so viewers keep
+/// sharing the stream and the next lookup walks the same failover list.
+fn answer(next: Option<Next>) -> Value {
+    match next {
+        Some(next) => json!({
+            "next_url": next.url,
+            "metadata": {
+                "playlist_uuid": next.playlist_uuid,
+                "source_playlist_uuid": next.source_playlist_uuid,
+                "provider_profile_id": null,
+            },
+        }),
+        None => json!({ "next_url": null }),
+    }
 }
 
 fn failed(message: String) -> Value {
@@ -162,7 +185,7 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
         mark_failing(&uuids, lookup, &conditions).await;
     }
 
-    let mut next_url = None;
+    let mut next = None;
     for (index, (failover, playlist)) in failovers.iter().enumerate() {
         let Some(playlist) = playlist else {
             continue;
@@ -175,7 +198,17 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
             continue;
         }
         if has_room(playlist).await {
-            next_url = Some(url);
+            let source_playlist_uuid = match failover.row.playlist_id {
+                Some(id) => Streaming::find(Kind::Standard, id)
+                    .await?
+                    .map(|source| source.uuid().to_owned()),
+                None => None,
+            };
+            next = Some(Next {
+                url,
+                playlist_uuid: playlist.uuid().to_owned(),
+                source_playlist_uuid,
+            });
             break;
         }
         tracing::debug!(
@@ -185,13 +218,10 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
         );
     }
 
-    if next_url.is_none()
-        && channel.aio_integration_id.is_some()
-        && crate::xtream::features::aiostreams_config_enabled()
-    {
+    if next.is_none() && channel.aio_integration_id.is_some() && crate::xtream::features::aiostreams_config_enabled() {
         resolve_aio_later("channel", channel.id()).await;
     }
-    Ok(answer(next_url))
+    Ok(answer(next))
 }
 
 /// `resolveEpisodeFailoverUrl()`.
@@ -234,7 +264,7 @@ async fn resolve_episode_inner(episode_id: i64, lookup: &Lookup<'_>) -> laravel:
         mark_failing(&uuids, lookup, &conditions).await;
     }
 
-    let mut next_url = None;
+    let mut next = None;
     for (index, (failover, playlist)) in failovers.iter().enumerate() {
         let Some(playlist) = playlist else {
             continue;
@@ -247,7 +277,11 @@ async fn resolve_episode_inner(episode_id: i64, lookup: &Lookup<'_>) -> laravel:
             continue;
         }
         if has_room(playlist).await {
-            next_url = Some(url);
+            next = Some(Next {
+                url,
+                playlist_uuid: playlist.uuid().to_owned(),
+                source_playlist_uuid: Some(playlist.uuid().to_owned()),
+            });
             break;
         }
         tracing::debug!(
@@ -258,7 +292,7 @@ async fn resolve_episode_inner(episode_id: i64, lookup: &Lookup<'_>) -> laravel:
     }
 
     let custom = episode.row.is_custom;
-    if next_url.is_none()
+    if next.is_none()
         && custom
         && episode
             .row
@@ -269,7 +303,7 @@ async fn resolve_episode_inner(episode_id: i64, lookup: &Lookup<'_>) -> laravel:
     {
         resolve_aio_later("episode", episode.id()).await;
     }
-    Ok(answer(next_url))
+    Ok(answer(next))
 }
 
 /// The stream's own playlist context (`resolvePlaylistByUuid()`), when it named one.

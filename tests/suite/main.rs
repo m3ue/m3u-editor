@@ -63,6 +63,7 @@ mod epg_view;
 mod epgs;
 mod episode_playback;
 mod external_ip;
+mod failover_resolver;
 mod groups;
 mod hdhr_overview;
 mod import_sqlite;
