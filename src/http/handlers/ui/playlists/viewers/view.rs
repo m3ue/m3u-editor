@@ -190,10 +190,20 @@ struct Recording {
     season: Option<i32>,
     episode: Option<i32>,
     subtitle: Option<String>,
-    epg_programme_icon: Option<String>,
+    epg_programme_data: Option<Value>,
 }
 
 impl Recording {
+    /// `getEpgProgrammeIconAttribute()`: an accessor over the programme data, not a column.
+    fn programme_icon(&self) -> Option<String> {
+        self.epg_programme_data
+            .as_ref()
+            .and_then(|data| data.get("icon"))
+            .and_then(Value::as_str)
+            .filter(|icon| !icon.is_empty())
+            .map(str::to_owned)
+    }
+
     /// `getDisplayTitleAttribute()`.
     fn display_title(&self) -> String {
         let mut title = self.title.clone().unwrap_or_default();
@@ -215,6 +225,11 @@ struct Linked {
     episodes: HashMap<i64, Episode>,
     series: HashMap<i64, Series>,
     recordings: HashMap<i64, Recording>,
+    /// A recording filed into the library: its episode's series, by recording id
+    /// (`vodEpisode.series`)
+    recording_series: HashMap<i64, Series>,
+    /// A recording filed into the library as a movie, by recording id (`vodChannel`)
+    recording_channels: HashMap<i64, Channel>,
 }
 
 impl Linked {
@@ -241,14 +256,50 @@ impl Linked {
             }
             "dvr_recording" => {
                 let recordings: Vec<Recording> = db::table("dvr_recordings")
-                    .select(["id", "title", "season", "episode", "subtitle", "epg_programme_icon"])
-                    .filter(col("id").is_in(ids))
+                    .select(["id", "title", "season", "episode", "subtitle", "epg_programme_data"])
+                    .filter(col("id").is_in(ids.clone()))
                     .get()
                     .await?;
                 linked.recordings = recordings
                     .into_iter()
                     .map(|recording| (recording.id, recording))
                     .collect();
+
+                // What the library filed each recording as, for its poster (each `hasOne`, so the
+                // first by id)
+                let episodes = Episode::query()
+                    .filter(Episode::dvr_recording_id.is_in(ids.clone()))
+                    .order_by(Episode::id.asc())
+                    .get()
+                    .await?;
+                let series_ids: Vec<i64> = episodes.iter().filter_map(|episode| episode.series_id).collect();
+                if !series_ids.is_empty() {
+                    let series: HashMap<i64, Series> = Series::query()
+                        .filter(Series::id.is_in(series_ids))
+                        .get()
+                        .await?
+                        .into_iter()
+                        .map(|series| (series.id, series))
+                        .collect();
+                    for episode in episodes.iter().rev() {
+                        if let (Some(recording), Some(series)) = (
+                            episode.dvr_recording_id,
+                            episode.series_id.and_then(|id| series.get(&id)),
+                        ) {
+                            linked.recording_series.insert(recording, series.clone());
+                        }
+                    }
+                }
+                let channels = Channel::query()
+                    .filter(Channel::dvr_recording_id.is_in(ids))
+                    .order_by(Channel::id.asc())
+                    .get()
+                    .await?;
+                for channel in channels.into_iter().rev() {
+                    if let Some(recording) = channel.dvr_recording_id {
+                        linked.recording_channels.insert(recording, channel);
+                    }
+                }
             }
             "aiostreams" => {}
             _ => {
@@ -267,6 +318,27 @@ impl Linked {
         }
         Ok(linked)
     }
+}
+
+/// `dvrPosterUrl()`: the series a recording was filed under (its cover), else the movie it
+/// was filed as, else the programme's icon.
+async fn recording_poster(
+    id: i64,
+    recording: Option<&Recording>,
+    linked: &Linked,
+    logos: &Logos<'_>,
+) -> laravel::Result<Option<String>> {
+    if let Some(series) = linked
+        .recording_series
+        .get(&id)
+        .filter(|series| filled(&series.cover).is_some())
+    {
+        return Ok(Some(logos.series_logo_url(series).await?));
+    }
+    if let Some(channel) = linked.recording_channels.get(&id) {
+        return Ok(Some(logos.channel_logo_url(channel).await?));
+    }
+    Ok(recording.and_then(Recording::programme_icon))
 }
 
 /// The row's title, details line, plot and poster (`displayTitle()`, `subtitle()`, `plot()`
@@ -362,7 +434,7 @@ async fn describe(
                     .unwrap_or_else(|| format!("Recording #{stream}")),
                 Some(lang::get("DVR Recording")),
                 None,
-                recording.and_then(|recording| recording.epg_programme_icon.clone()),
+                recording_poster(stream, recording, linked, logos).await?,
             )
         }
         kind => {

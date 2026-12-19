@@ -441,3 +441,119 @@ async fn progress_is_added_for_a_title_picked_on_tmdb(app: Application) -> larav
     assert_eq!(episode().value::<i32>("duration_seconds").await?, Some(3360));
     Ok(())
 }
+
+/// A recording's row takes its poster from what the library filed it as: its series' cover,
+/// else the movie's logo, else the programme data's icon (an accessor, not a column of the
+/// recordings).
+#[laravel::test]
+async fn a_viewers_recording_progress_shows_its_poster(app: Application) -> laravel::Result<()> {
+    let bob = user("bob@example.com").await?;
+    let playlist = playlist(&bob, "Provider").await?;
+    let viewer = viewer(playlist, "Kids", false).await?;
+    let setting: i64 = db::table("dvr_settings")
+        .insert_get_id(Values::new().set("playlist_id", playlist).set("user_id", bob.id), "id")
+        .await?;
+    let recording = |title: &'static str| {
+        db::table("dvr_recordings").insert_get_id(
+            Values::new()
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", bob.id)
+                .set("dvr_setting_id", setting)
+                .set("status", "completed")
+                .set("title", title)
+                .set("scheduled_start", laravel::now())
+                .set("scheduled_end", laravel::now())
+                .set(
+                    "epg_programme_data",
+                    json!({"icon": format!("http://guide.test/{title}.jpg")}),
+                ),
+            "id",
+        )
+    };
+    let guide_only: i64 = recording("news").await?;
+    let filed_episode: i64 = recording("nature").await?;
+    let filed_movie: i64 = recording("film").await?;
+
+    // Filed as an episode of a series with a cover, and as a movie with a logo
+    let series: i64 = db::table("series")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Nature Hour")
+                .set("cover", "http://library.test/nature-cover.jpg")
+                .set("import_batch_no", "batch")
+                .set("user_id", bob.id)
+                .set("playlist_id", playlist),
+            "id",
+        )
+        .await?;
+    let season: i64 = db::table("seasons")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Season 1")
+                .set("import_batch_no", "batch")
+                .set("user_id", bob.id)
+                .set("playlist_id", playlist)
+                .set("series_id", series),
+            "id",
+        )
+        .await?;
+    db::table("episodes")
+        .insert_get_id(
+            Values::new()
+                .set("title", "Pilot")
+                .set("import_batch_no", "batch")
+                .set("user_id", bob.id)
+                .set("playlist_id", playlist)
+                .set("series_id", series)
+                .set("season_id", season)
+                .set("dvr_recording_id", filed_episode),
+            "id",
+        )
+        .await?;
+    db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Film")
+                .set("logo", "http://library.test/film-poster.jpg")
+                .set("user_id", bob.id)
+                .set("playlist_id", playlist)
+                .set("is_vod", true)
+                .set("dvr_recording_id", filed_movie),
+            "id",
+        )
+        .await?;
+
+    let mut progress = Vec::new();
+    for recording in [guide_only, filed_episode, filed_movie] {
+        let id: i64 = db::table("viewer_watch_progress")
+            .insert_get_id(
+                Values::new()
+                    .set("playlist_viewer_id", viewer)
+                    .set("content_type", "dvr_recording")
+                    .set("stream_id", recording),
+                "id",
+            )
+            .await?;
+        progress.push(id);
+    }
+
+    let response = app
+        .get(format!("/playlist-viewers/{viewer}?activeTab=dvr_recording"))
+        .acting_as(&bob)
+        .await;
+    let page = response.assert_ok().assert_inertia();
+    let rows = page.page().props["table"]["rows"].clone();
+    let poster = |id: i64| {
+        rows.as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["key"].as_str() == Some(id.to_string().as_str()))
+            })
+            .map(|row| row["cells"]["poster"].clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(poster(progress[0]), "http://guide.test/news.jpg");
+    assert_eq!(poster(progress[1]), "http://library.test/nature-cover.jpg");
+    assert_eq!(poster(progress[2]), "http://library.test/film-poster.jpg");
+    Ok(())
+}
