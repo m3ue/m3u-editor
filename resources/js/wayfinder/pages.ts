@@ -201,6 +201,23 @@ export type Condition = { field: string, value: JsonValue, };
 export type Confirm = { title: string, description: string | null, submit_label: string, };
 
 /**
+ * A title started from the catalog (an AIOStreams progress row), to pick up again.
+ */
+export type ContinueWatching = { id: number, 
+/**
+ * The title's Stremio id and type, which its releases are looked up by.
+ */
+aio_item_id: string, type: string, title: string, episode_title: string | null, season: number | null, episode: number | null, 
+/**
+ * The backdrop, else the thumbnail.
+ */
+image: string | null, year: string | null, rating: string | null, 
+/**
+ * "1h 52m".
+ */
+duration: string | null, percent: number, };
+
+/**
  * The Copilot as every page sees it, while the user may chat with it.
  */
 export type CopilotProps = { quick_actions: Array<QuickAction>, };
@@ -1565,6 +1582,8 @@ export type MediaServerIntegrationsBrowse = {
     max_items: number;
     /** `AddAioStreamsItemsToLibrary::MAX_SERIES_WITH_LATEST_SEASON`. */
     max_series_with_latest_season: number;
+    /** The titles started and not finished, latest first (`getContinueWatchingProperty()`). */
+    continue_watching: Array<ContinueWatching>;
 };
 
 /** A media server's form page. */

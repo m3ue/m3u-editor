@@ -213,6 +213,34 @@ async fn closing_a_player_stops_its_stream_and_the_popout_checks_what_it_plays(
         .component("player/Popout")
         .equals("item.title", "News")
         .equals("client_id", "abc-123");
+    // An AIOStreams title keeps its watch details, which its progress is saved with
+    let details = json!({
+        "aio_item_id": "tt1", "aio_integration_id": 4, "title": "Heat", "episode_title": null,
+        "season_number": null, "episode_number": null, "thumbnail_url": null, "backdrop_url": null,
+        "rating": "8.3", "year": "1995", "plot": null,
+    })
+    .to_string();
+    let query = format!(
+        "url=%2Faiostreams-media%2F4%2Flive%2Ftoken%2Fstream&format=mkv&title=Heat&content_type=aiostreams&aiostreams={}",
+        app::support::url::urlencode(&details)
+    );
+    app.get(format!("/player/popout?{query}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("item.content_type", "aiostreams")
+        .equals("item.type", "aiostreams")
+        .equals("item.aiostreams.aio_item_id", "tt1")
+        .equals("item.aiostreams.year", "1995");
+    // Anything else drops them
+    app.get(format!(
+        "/player/popout?url=%2Flive%2Fu%2Fp%2F1.ts&content_type=live&aiostreams={}",
+        app::support::url::urlencode(&details)
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_inertia()
+    .equals("item.aiostreams", serde_json::Value::Null);
     app.get("/player/popout?url=javascript%3Aalert(1)&title=News")
         .acting_as(&alice)
         .await

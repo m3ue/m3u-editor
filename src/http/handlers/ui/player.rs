@@ -224,6 +224,24 @@ async fn content_playlist(content_type: &str, stream_id: i64) -> laravel::Result
     }
 }
 
+/// `AioStreamsBrowse::resolveViewer()`: the viewer an AIOStreams integration's progress is saved
+/// under (its playlist's admin viewer, which the first watch makes), or none yet.
+pub(in crate::http::handlers::ui) async fn aiostreams_viewer(
+    integration_id: i64,
+) -> laravel::Result<Option<PlaylistViewer>> {
+    let Some(playlist) = aiostreams_playlist(integration_id).await? else {
+        return Ok(None);
+    };
+    PlaylistViewer::query()
+        .filter(
+            PlaylistViewer::viewerable_type.eq(playlist.kind.morph())
+                & PlaylistViewer::viewerable_id.eq(playlist.id)
+                & PlaylistViewer::is_admin.eq(true),
+        )
+        .first()
+        .await
+}
+
 /// `resolveAiostreamsViewer()`'s playlist: the one of the integration's owner it's attached to
 /// (a playlist, custom or merged playlist), else the owner's first playlist.
 async fn aiostreams_playlist(integration_id: i64) -> laravel::Result<Option<output::Playlist>> {
@@ -316,17 +334,23 @@ async fn popout(request: Request) -> laravel::Result<laravel::inertia::Page> {
     let logo = Some(text("logo")).filter(|logo| !logo.is_empty() && allowed_url(logo));
     let edl_url = Some(text("edl_url")).filter(|edl| !edl.is_empty() && edl.starts_with('/'));
     let content_type = Some(text("content_type"))
-        .filter(|kind| ["live", "vod", "episode", "dvr_recording"].contains(&kind.as_str()))
+        .filter(|kind| ["live", "vod", "episode", "dvr_recording", "aiostreams"].contains(&kind.as_str()))
         .unwrap_or_default();
+    // An AIOStreams title's watch details, so the tab saves its progress too (the save checks
+    // the integration is the user's)
+    let aiostreams = input
+        .string("aiostreams")
+        .filter(|_| content_type == "aiostreams")
+        .and_then(|details| serde_json::from_str(&details).ok());
     let title = input
         .string("display_title")
         .or_else(|| input.string("title"))
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| "Channel Player".to_owned());
-    let kind = if content_type == "episode" {
-        "episode"
-    } else {
-        "channel"
+    let kind = match content_type.as_str() {
+        "episode" => "episode",
+        "aiostreams" => "aiostreams",
+        _ => "channel",
     };
     let client_id = input.string("client_id").filter(|id| {
         !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -346,7 +370,7 @@ async fn popout(request: Request) -> laravel::Result<laravel::inertia::Page> {
             format,
             kind: kind.to_owned(),
             edl_url,
-            aiostreams: None,
+            aiostreams,
         },
         client_id,
     }

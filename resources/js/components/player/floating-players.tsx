@@ -116,6 +116,7 @@ function PlayerWindow({ player }: { player: FloatingPlayer }) {
             series_id: item.series_id ? String(item.series_id) : '',
             season_number: item.season_number ? String(item.season_number) : '',
             edl_url: item.edl_url ?? '',
+            aiostreams: item.aiostreams ? JSON.stringify(item.aiostreams) : '',
             client_id: player.key,
         });
         closePlayer(player.key);

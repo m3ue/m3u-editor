@@ -45,7 +45,7 @@ pub struct PlayerItem {
 /// What an AIOStreams title's progress is saved with (`AioStreamsBrowse::buildWatchContext()`):
 /// it has no row of the library's, so the title and artwork travel with it.
 #[typescript]
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct AioWatch {
     pub aio_item_id: String,
     pub aio_integration_id: i64,

@@ -381,3 +381,100 @@ async fn watching_a_title_picks_a_release_for_the_player(app: Application) -> la
         .assert_not_found();
     Ok(())
 }
+
+/// Continue Watching lists the titles started from the catalog and not finished, at least 30
+/// seconds in, latest first, from the viewer the player saves their progress under.
+#[laravel::test]
+async fn continue_watching_lists_the_titles_started(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let library = insert(
+        "playlists",
+        Values::new()
+            .set("name", "AIOStreams")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", alice.id),
+    )
+    .await?;
+    let aio = insert(
+        "media_server_integrations",
+        Values::new()
+            .set("name", "Addon")
+            .set("type", "aiostreams")
+            .set("user_id", alice.id)
+            .set("playlist_id", library)
+            .set("manifest_url", "https://aiostreams.test/abc/manifest.json"),
+    )
+    .await?;
+    let base = format!("/media-server-integrations/{aio}/browse");
+
+    // Nothing watched yet: no viewer, no row
+    app.get(&base)
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .has_count("continue_watching", 0);
+
+    let viewer = insert(
+        "playlist_viewers",
+        Values::new()
+            .set("ulid", "01JABCDEFGHJKMNPQRSTVWXYZ0")
+            .set("name", "alice")
+            .set("is_admin", true)
+            .set("viewerable_type", "playlist")
+            .set("viewerable_id", library),
+    )
+    .await?;
+    let progress = |item: &str, position: i32, completed: bool, integration: i64, minutes_ago: i64| {
+        db::table("viewer_watch_progress").insert_get_id(
+            Values::new()
+                .set("playlist_viewer_id", viewer)
+                .set("content_type", "aiostreams")
+                .set("aio_item_id", item)
+                .set("aio_integration_id", integration)
+                .set("title", item)
+                .set("position_seconds", position)
+                .set("duration_seconds", 6000)
+                .set("completed", completed)
+                .set(
+                    "last_watched_at",
+                    laravel::now() - laravel::time::Span::new().minutes(minutes_ago),
+                ),
+            "id",
+        )
+    };
+    let movie = progress("tt1", 1500, false, aio, 10).await?;
+    let episode = progress("tt2", 600, false, aio, 5).await?;
+    db::table("viewer_watch_progress")
+        .filter(col("id").eq(episode))
+        .update(
+            Values::new()
+                .set("season_number", 2)
+                .set("episode_number", 3)
+                .set("episode_title", "Return")
+                .set("backdrop_url", "https://img.test/show.jpg"),
+        )
+        .await?;
+    // Left out: finished, barely started, another integration's
+    progress("tt3", 3000, true, aio, 1).await?;
+    progress("tt4", 20, false, aio, 1).await?;
+    progress("tt5", 900, false, aio + 1000, 1).await?;
+
+    app.get(&base)
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .has_count("continue_watching", 2)
+        .equals("continue_watching.0.id", episode)
+        .equals("continue_watching.0.type", "series")
+        .equals("continue_watching.0.aio_item_id", "tt2")
+        .equals("continue_watching.0.season", 2)
+        .equals("continue_watching.0.episode", 3)
+        .equals("continue_watching.0.episode_title", "Return")
+        .equals("continue_watching.0.image", "https://img.test/show.jpg")
+        .equals("continue_watching.0.percent", 10)
+        .equals("continue_watching.0.duration", "1h 40m")
+        .equals("continue_watching.1.id", movie)
+        .equals("continue_watching.1.type", "movie")
+        .equals("continue_watching.1.percent", 25);
+    Ok(())
+}

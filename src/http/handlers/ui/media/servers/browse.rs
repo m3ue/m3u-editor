@@ -2,8 +2,8 @@
 //! `AioStreamsBrowse` and `AioStreamsCatalogRow` components): its catalogs as rows that load
 //! as they scroll into view, the search across its searchable catalogs, a title's details
 //! with its seasons and episodes, and "Add to Library" for a title, its picked episodes or a
-//! selection of titles, and the source picker, whose releases play in the in-app player.
-//! Continue Watching isn't ported yet.
+//! selection of titles, the source picker, whose releases play in the in-app player, and
+//! Continue Watching, the titles started from it.
 
 use std::collections::HashSet;
 
@@ -16,13 +16,14 @@ use serde_json::{Map, Value, json};
 
 use super::aio::{notify, profile_options};
 use super::{PATH, find};
+use crate::http::handlers::ui::player::aiostreams_viewer;
 use crate::http::handlers::ui::resource::toast;
 use crate::jobs::{
     AIOSTREAMS_ADD_MAX_ITEMS, AIOSTREAMS_ADD_MAX_SERIES_WITH_LATEST_SEASON, AddAioStreamsItemsToLibrary,
 };
 use crate::media::aiostreams::{AioStreams, get};
 use crate::media::aiostreams_library::Library;
-use crate::models::User;
+use crate::models::{User, ViewerWatchProgress};
 use crate::player::{AioWatch, PlayerItem};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
@@ -46,6 +47,74 @@ pub struct Browse {
     max_items: i64,
     /// `AddAioStreamsItemsToLibrary::MAX_SERIES_WITH_LATEST_SEASON`.
     max_series_with_latest_season: i64,
+    /// The titles started and not finished, latest first (`getContinueWatchingProperty()`).
+    continue_watching: Vec<ContinueWatching>,
+}
+
+/// A title started from the catalog (an AIOStreams progress row), to pick up again.
+#[typescript]
+#[derive(Serialize)]
+pub struct ContinueWatching {
+    id: i64,
+    /// The title's Stremio id and type, which its releases are looked up by.
+    aio_item_id: String,
+    r#type: String,
+    title: String,
+    episode_title: Option<String>,
+    season: Option<i64>,
+    episode: Option<i64>,
+    /// The backdrop, else the thumbnail.
+    image: Option<String>,
+    year: Option<String>,
+    rating: Option<String>,
+    /// "1h 52m".
+    duration: Option<String>,
+    percent: i64,
+}
+
+/// `getContinueWatchingProperty()`: the viewer's unfinished titles of this integration, at
+/// least 30 seconds in, the 12 watched last.
+async fn continue_watching(integration: &Integration) -> laravel::Result<Vec<ContinueWatching>> {
+    let Some(viewer) = aiostreams_viewer(integration.id).await? else {
+        return Ok(Vec::new());
+    };
+    let rows = ViewerWatchProgress::query()
+        .filter(
+            ViewerWatchProgress::playlist_viewer_id.eq(viewer.id)
+                & ViewerWatchProgress::content_type.eq("aiostreams")
+                & ViewerWatchProgress::aio_integration_id.eq(integration.id as i32)
+                & ViewerWatchProgress::completed.eq(false)
+                & ViewerWatchProgress::position_seconds.ge(30),
+        )
+        .order_by(ViewerWatchProgress::last_watched_at.desc())
+        .limit(12)
+        .get()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let aio_item_id = row.aio_item_id.clone().filter(|id| !id.is_empty())?;
+            let duration = row.duration_seconds.filter(|seconds| *seconds > 0).map(i64::from);
+            let filled = |value: Option<String>| value.filter(|value| !value.is_empty());
+            Some(ContinueWatching {
+                id: row.id,
+                aio_item_id,
+                r#type: if row.season_number.is_some() { "series" } else { "movie" }.to_owned(),
+                title: filled(row.title.clone()).unwrap_or_else(|| lang::get("Unknown")),
+                episode_title: filled(row.episode_title.clone()),
+                season: row.season_number.map(i64::from),
+                episode: row.episode_number.map(i64::from),
+                image: filled(row.backdrop_url.clone()).or_else(|| filled(row.thumbnail_url.clone())),
+                year: filled(row.year.clone()),
+                rating: filled(row.rating.clone()),
+                duration: duration.map(|seconds| match (seconds / 3600, (seconds % 3600) / 60) {
+                    (0, minutes) => format!("{minutes}m"),
+                    (hours, minutes) => format!("{hours}h {minutes}m"),
+                }),
+                percent: duration.map_or(0, |total| (i64::from(row.position_seconds) * 100 / total).min(100)),
+            })
+        })
+        .collect())
 }
 
 #[typescript]
@@ -175,6 +244,7 @@ pub async fn show(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
         profiles: profile_options(&user).await?,
         max_items: AIOSTREAMS_ADD_MAX_ITEMS as i64,
         max_series_with_latest_season: AIOSTREAMS_ADD_MAX_SERIES_WITH_LATEST_SEASON as i64,
+        continue_watching: continue_watching(&integration).await?,
     }
     .render())
 }

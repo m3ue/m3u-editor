@@ -1,5 +1,20 @@
 import { Head, router } from '@inertiajs/react';
-import { ArrowLeft, ChevronDown, Clock, Film, Layers, LoaderCircle, Play, PlusCircle, Search, TriangleAlert, Tv, X } from 'lucide-react';
+import {
+    ArrowLeft,
+    ChevronDown,
+    Clock,
+    Film,
+    History,
+    Layers,
+    LoaderCircle,
+    Play,
+    PlusCircle,
+    Search,
+    Star,
+    TriangleAlert,
+    Tv,
+    X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -20,7 +35,7 @@ import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type BrowseCatalog, type PageProps, type PlayerItem } from '@/wayfinder/pages';
+import { type BrowseCatalog, type ContinueWatching, type PageProps, type PlayerItem } from '@/wayfinder/pages';
 
 /** A Stremio meta, as the addon sends it. */
 interface Meta {
@@ -539,6 +554,57 @@ function DetailSheet({
     );
 }
 
+/** A title started from the catalog (`getContinueWatchingProperty()`'s card): where it got to, and a click picks it up again. */
+function ContinueCard({ item, onResume }: { item: ContinueWatching; onResume: (item: ContinueWatching) => void }) {
+    const badge = 'rounded bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white';
+    return (
+        <button
+            type="button"
+            className="group w-64 shrink-0 overflow-hidden rounded-lg border bg-muted text-left shadow-sm transition-shadow hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            onClick={() => onResume(item)}
+        >
+            <div className="relative aspect-video">
+                {item.image ? (
+                    <img data-placeholder="episode" src={item.image} alt={item.title} className="size-full object-cover" loading="lazy" />
+                ) : (
+                    <div className="flex size-full items-center justify-center">
+                        <Film className="size-8 text-muted-foreground" />
+                    </div>
+                )}
+                <span className="absolute top-2 right-2 rounded bg-primary px-1.5 py-0.5 text-xs font-semibold text-primary-foreground">
+                    {item.percent}%
+                </span>
+                <div className="absolute bottom-2 left-2">
+                    {item.season !== null ? (
+                        <span className={badge}>{__('S:s E:e', { s: item.season, e: item.episode ?? 0 })}</span>
+                    ) : (
+                        item.year && <span className={badge}>{item.year}</span>
+                    )}
+                </div>
+                <div className="absolute right-2 bottom-2 flex items-center gap-1">
+                    {item.rating && (
+                        <span className={cn(badge, 'flex items-center gap-0.5 font-semibold text-yellow-400')}>
+                            <Star className="size-3 fill-current" />
+                            {item.rating}
+                        </span>
+                    )}
+                    {item.duration && <span className={badge}>{item.duration}</span>}
+                </div>
+                <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40">
+                    <div className="h-full bg-primary" style={{ width: `${item.percent}%` }} />
+                </div>
+                <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100">
+                    <Play className="size-10 fill-white text-white" />
+                </div>
+            </div>
+            <div className="p-2">
+                <p className="truncate text-sm font-medium">{item.title}</p>
+                {item.episode_title && <p className="truncate text-xs text-muted-foreground">{item.episode_title}</p>}
+            </div>
+        </button>
+    );
+}
+
 /** An AIOStreams server's Browse Catalog page (`ViewAioStreamsCatalog`, `AioStreamsBrowse`). */
 export default function Browse({ server, ...props }: PageProps<'media-server-integrations/Browse'>) {
     return (
@@ -570,6 +636,7 @@ export function CatalogBrowser({
     profiles,
     max_items,
     max_series_with_latest_season,
+    continue_watching,
 }: {
     base: string;
     canAdd: boolean;
@@ -577,6 +644,7 @@ export function CatalogBrowser({
     profiles: [string, string][];
     max_items: number;
     max_series_with_latest_season: number;
+    continue_watching: ContinueWatching[];
 }) {
     const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
     const [term, setTerm] = useState('');
@@ -687,17 +755,13 @@ export function CatalogBrowser({
 
     // `playStream()`: the releases are looked up when asked for, and one is always picked rather
     // than a lone result played, since that's often an addon's placeholder
-    const watch = async (season?: number, episode?: number) => {
-        if (!picked) {
-            return;
-        }
-        const title = detail?.meta?.name ?? '';
+    const watchTitle = async (target: Picked, title: string, season?: number, episode?: number) => {
         const label =
             season !== undefined && episode !== undefined
                 ? `${title} · S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`
                 : title;
         setPicker({ label, loading: true, sources: [], message: null });
-        const query = new URLSearchParams({ type: picked.type, id: picked.id });
+        const query = new URLSearchParams({ type: target.type, id: target.id });
         if (season !== undefined && episode !== undefined) {
             query.set('season', String(season));
             query.set('episode', String(episode));
@@ -718,6 +782,17 @@ export function CatalogBrowser({
 
     // The player floats over the page, so the picker and the title's details close for it
     // (`dispatchPlay()`'s `closeDetail()`)
+    const watch = (season?: number, episode?: number) => {
+        if (picked) {
+            void watchTitle(picked, detail?.meta?.name ?? '', season, episode);
+        }
+    };
+
+    // `resumeWatch()`: straight to the started title's (or episode's) releases; the player then
+    // offers to resume where it got to
+    const resume = (item: ContinueWatching) =>
+        void watchTitle({ type: item.type, id: item.aio_item_id }, item.title, item.season ?? undefined, item.episode ?? undefined);
+
     const play = (source: Source) => {
         openPlayer(source.item);
         setPicker(null);
@@ -843,22 +918,33 @@ export function CatalogBrowser({
                             </div>
                         )}
                     </TitleSection>
-                ) : visible.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-12 text-center">
-                        <Film className="size-10 text-muted-foreground/50" />
-                        <h4 className="mt-2 text-sm font-medium">{__('No catalogs available')}</h4>
-                    </div>
                 ) : (
                     <div className="space-y-6">
-                        {visible.map((catalog) => (
-                            <CatalogRow
-                                key={`${catalog.id}-${catalog.kind}-${typeFilter}`}
-                                base={base}
-                                catalog={catalog}
-                                selection={selection}
-                                onOpen={open}
-                            />
-                        ))}
+                        {continue_watching.length > 0 && (
+                            <TitleSection title={__('Continue Watching')} icon={<History />} count={continue_watching.length}>
+                                <div className="flex gap-3 overflow-x-auto pb-1">
+                                    {continue_watching.map((item) => (
+                                        <ContinueCard key={item.id} item={item} onResume={resume} />
+                                    ))}
+                                </div>
+                            </TitleSection>
+                        )}
+                        {visible.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center py-12 text-center">
+                                <Film className="size-10 text-muted-foreground/50" />
+                                <h4 className="mt-2 text-sm font-medium">{__('No catalogs available')}</h4>
+                            </div>
+                        ) : (
+                            visible.map((catalog) => (
+                                <CatalogRow
+                                    key={`${catalog.id}-${catalog.kind}-${typeFilter}`}
+                                    base={base}
+                                    catalog={catalog}
+                                    selection={selection}
+                                    onOpen={open}
+                                />
+                            ))
+                        )}
                     </div>
                 )}
             </div>
