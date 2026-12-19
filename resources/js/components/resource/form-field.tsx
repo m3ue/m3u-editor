@@ -41,6 +41,7 @@ import { PreviewButton } from './preview-button';
 import { RegexTesterPanel } from './regex-tester';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
 import { SearchSelect } from './search-select';
+import { type Segment, SegmentedControl } from './segmented-control';
 import { StreamPicker } from './stream-picker';
 import { TableSelect } from './table-select';
 import { TagsInput } from './tags-input';
@@ -64,6 +65,8 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'cron':
         case 'buttons':
             return field.input.default ?? '';
+        case 'setting':
+            return '';
         case 'search_select':
         case 'table_select':
         case 'stream_picker':
@@ -402,6 +405,68 @@ export function FormField({
                     {invalid}
                 </FieldContent>
             </Field>
+        );
+    }
+
+    if (field.input.type === 'setting') {
+        const input = field.input;
+        const mode = text;
+        const managed = mode !== '';
+        const current = (context ?? {})[input.value_field];
+        const valueError = errors?.[input.value_field];
+        // A radio needs a value of its own for "not managed", which the form holds as ""
+        const UNMANAGED = '__unmanaged';
+        const segments: Segment[] = [
+            { value: UNMANAGED, label: __(input.unmanaged) },
+            ...input.modes.map((option) => ({
+                value: option.value,
+                label: __(option.label),
+                description: option.description ? __(option.description) : null,
+                emphasis: true,
+            })),
+        ];
+        // Becoming managed starts from the app's default; switching between modes keeps the value
+        const pick = (picked: string) => {
+            const next = picked === UNMANAGED ? '' : picked;
+            if (next !== mode) {
+                onChange(next, !managed && next !== '' ? { [input.value_field]: input.default_value } : undefined);
+            }
+        };
+        const setValue = (next: unknown) => onChange(mode, { [input.value_field]: next });
+        return (
+            <div data-invalid={!!(error || valueError)} className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_20rem] md:items-center md:gap-8">
+                <div className="min-w-0 space-y-0.5">
+                    <p id={`${id}-label`} className="text-sm font-medium">
+                        {label}
+                    </p>
+                    {field.help && <p className="text-xs text-muted-foreground">{__(field.help)}</p>}
+                    {field.note && <p className="text-xs text-muted-foreground">{__(field.note)}</p>}
+                    {(error || valueError) && <FieldError>{error ?? valueError}</FieldError>}
+                </div>
+                <div className="grid gap-2">
+                    <SegmentedControl value={managed ? mode : UNMANAGED} segments={segments} onValueChange={pick} aria-labelledby={`${id}-label`} />
+                    {managed &&
+                        (input.options.length === 0 ? (
+                            <label className="flex h-9 cursor-pointer items-center justify-between rounded-md border px-3 text-sm">
+                                <span className="text-muted-foreground">{__(current === true ? 'On' : 'Off')}</span>
+                                <Switch checked={current === true} onCheckedChange={(on) => setValue(on)} aria-label={__('Value')} />
+                            </label>
+                        ) : (
+                            <Select value={current === null || current === undefined ? '' : String(current)} onValueChange={setValue}>
+                                <SelectTrigger className="w-full" aria-label={__('Value')}>
+                                    <SelectValue placeholder={__('Select an option')} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {input.options.map((option) => (
+                                        <SelectItem key={option.value} value={option.value}>
+                                            {__(option.label)}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        ))}
+                </div>
+            </div>
         );
     }
 

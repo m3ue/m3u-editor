@@ -1,4 +1,5 @@
 import { router, useForm, usePage } from '@inertiajs/react';
+import { ChevronDown } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import {
@@ -11,8 +12,10 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { FieldGroup } from '@/components/ui/field';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
@@ -175,39 +178,76 @@ export function ResourceForm({ form }: { form: Form }) {
                                 return null;
                             }
                             const visible = section.fields.filter((field) => isVisible(field, state.data) && field.input.type !== 'hidden');
-                            return (
+                            // Managed settings' rows sit one under another, divided, with a count of those managed
+                            const settings = visible.filter((field) => field.input.type === 'setting');
+                            const rows = settings.length > 0 && settings.length === visible.length;
+                            const managed = settings.filter((field) => state.data[field.name]).length;
+                            const header = (section.label || section.description) && (
+                                <CardHeader>
+                                    <div className="flex items-center gap-2">
+                                        {section.label && <CardTitle>{__(section.label)}</CardTitle>}
+                                        {managed > 0 && <Badge variant="secondary">{__(':count managed', { count: managed })}</Badge>}
+                                        {section.collapsible && (
+                                            <CollapsibleTrigger asChild>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    className="ml-auto"
+                                                    aria-label={__('Toggle section')}
+                                                >
+                                                    <ChevronDown className="transition-transform group-data-[state=closed]/section:-rotate-90" />
+                                                </Button>
+                                            </CollapsibleTrigger>
+                                        )}
+                                    </div>
+                                    {section.description && <CardDescription>{__(section.description)}</CardDescription>}
+                                </CardHeader>
+                            );
+                            const body = (
+                                <CardContent>
+                                    <FieldGroup
+                                        className={cn(
+                                            'grid items-start',
+                                            gridColumns[section.columns],
+                                            rows && 'gap-0 divide-y [&>div:first-child>div]:pt-0 [&>div:last-child>div]:pb-0',
+                                        )}
+                                    >
+                                        {visible.map((field) => (
+                                            <div key={field.name} className={columnSpan(field.column_span)}>
+                                                <FormField
+                                                    field={field}
+                                                    value={state.data[field.name] ?? null}
+                                                    error={errorFor(field.name)}
+                                                    running={running}
+                                                    context={state.data}
+                                                    errors={errors}
+                                                    onAction={requestAction}
+                                                    onChange={(value, others) =>
+                                                        state.setData((current) => ({
+                                                            ...current,
+                                                            [field.name]: value,
+                                                            ...(effectsOf(field, value, current) as typeof current),
+                                                            ...(others as typeof current),
+                                                        }))
+                                                    }
+                                                />
+                                            </div>
+                                        ))}
+                                    </FieldGroup>
+                                </CardContent>
+                            );
+                            return section.collapsible ? (
+                                <Collapsible key={section.label ?? index} defaultOpen className="group/section" asChild>
+                                    <Card>
+                                        {header}
+                                        <CollapsibleContent>{body}</CollapsibleContent>
+                                    </Card>
+                                </Collapsible>
+                            ) : (
                                 <Card key={section.label ?? index}>
-                                    {(section.label || section.description) && (
-                                        <CardHeader>
-                                            {section.label && <CardTitle>{__(section.label)}</CardTitle>}
-                                            {section.description && <CardDescription>{__(section.description)}</CardDescription>}
-                                        </CardHeader>
-                                    )}
-                                    <CardContent>
-                                        <FieldGroup className={cn('grid items-start', gridColumns[section.columns])}>
-                                            {visible.map((field) => (
-                                                <div key={field.name} className={columnSpan(field.column_span)}>
-                                                    <FormField
-                                                        field={field}
-                                                        value={state.data[field.name] ?? null}
-                                                        error={errorFor(field.name)}
-                                                        running={running}
-                                                        context={state.data}
-                                                        errors={errors}
-                                                        onAction={requestAction}
-                                                        onChange={(value, others) =>
-                                                            state.setData((current) => ({
-                                                                ...current,
-                                                                [field.name]: value,
-                                                                ...(effectsOf(field, value, current) as typeof current),
-                                                                ...(others as typeof current),
-                                                            }))
-                                                        }
-                                                    />
-                                                </div>
-                                            ))}
-                                        </FieldGroup>
-                                    </CardContent>
+                                    {header}
+                                    {body}
                                 </Card>
                             );
                         })}

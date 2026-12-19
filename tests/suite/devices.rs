@@ -295,7 +295,21 @@ async fn settings_profiles_are_created_edited_and_kept_to_one_default(app: Appli
         .assert_inertia()
         .component("devices/ProfileForm")
         .equals("form.values.default_start_page_mode", "enforced")
-        .equals("form.values.default_start_page_value", "movies");
+        .equals("form.values.default_start_page_value", "movies")
+        // A collapsible card per group, a setting row each, its value a hidden field beside it
+        .equals("form.tabs.0.sections.1.label", "Start and Home")
+        .equals("form.tabs.0.sections.1.collapsible", true)
+        .equals("form.tabs.0.sections.1.fields.0.name", "default_start_page_mode")
+        .equals("form.tabs.0.sections.1.fields.0.input.type", "setting")
+        .equals(
+            "form.tabs.0.sections.1.fields.0.input.value_field",
+            "default_start_page_value",
+        )
+        .equals("form.tabs.0.sections.1.fields.0.input.default_value", "home")
+        .equals("form.tabs.0.sections.1.fields.0.input.modes.1.value", "enforced")
+        .equals("form.tabs.0.sections.1.fields.0.note", "App default: Home")
+        .equals("form.tabs.0.sections.1.fields.1.name", "default_start_page_value")
+        .equals("form.tabs.0.sections.1.fields.1.input.type", "hidden");
 
     app.post("/devices/profiles")
         .acting_as(&admin)
@@ -310,7 +324,7 @@ async fn settings_profiles_are_created_edited_and_kept_to_one_default(app: Appli
 
     app.put(format!("/devices/profiles/{first}"))
         .acting_as(&admin)
-        .json(json!({"name": "Kids Room", "default_start_page_mode": null}))
+        .json(json!({"name": "Kids Room", "default_start_page_mode": ""}))
         .await
         .assert_redirect();
     let renamed: Option<String> = db::table("tv_client_profiles")
@@ -318,6 +332,14 @@ async fn settings_profiles_are_created_edited_and_kept_to_one_default(app: Appli
         .value("name")
         .await?;
     assert_eq!(renamed.as_deref(), Some("Kids Room"));
+    // "Not managed" (the row's empty mode) leaves the setting to the app
+    let settings: serde_json::Value = db::table("tv_client_profiles")
+        .filter(col("id").eq(first))
+        .value::<laravel::db::Json<serde_json::Value>>("settings")
+        .await?
+        .expect("settings")
+        .0;
+    assert_eq!(settings, json!({}));
 
     app.delete(format!("/devices/profiles/{first}"))
         .acting_as(&admin)

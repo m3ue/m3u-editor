@@ -476,7 +476,11 @@ hidden_when: Array<Condition>, description: string | null,
 /**
  * Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
  */
-columns: number, fields: Array<Field>, };
+columns: number, 
+/**
+ * Its header folds it away (Filament's `collapsible()`), open to start with.
+ */
+collapsible: boolean, fields: Array<Field>, };
 
 /**
  * A form page's tab.
@@ -591,7 +595,7 @@ clearable: string | null, } | { "type": "tags", default: Array<string>, suggesti
  * A field of the form whose value is the options (a list of [`Choice`]), in place of
  * `options`: for options an action finds (a server's libraries).
  */
-options_field: string | null, } | { "type": "hidden", default: JsonValue, };
+options_field: string | null, } | { "type": "hidden", default: JsonValue, } | { "type": "setting", modes: Array<Choice>, unmanaged: string, value_field: string, options: Array<Choice>, default_value: JsonValue, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 

@@ -1619,6 +1619,18 @@ pub enum Input {
     Hidden {
         default: Value,
     },
+    /// A managed setting, drawn as a row: its label and help on one side, and on the other how
+    /// it's managed and, while it is, its value. The field's value is the mode picked from
+    /// `modes`, `""` while unmanaged (`unmanaged` is that choice's label). The setting's value
+    /// is `value_field`, a hidden field of the form beside it: a switch when `options` is empty,
+    /// else a select of them, set to `default_value` when the setting becomes managed.
+    Setting {
+        modes: Vec<Choice>,
+        unmanaged: String,
+        value_field: String,
+        options: Vec<Choice>,
+        default_value: Value,
+    },
 }
 
 /// A table select's column: `name` keys the rows' cells.
@@ -2467,6 +2479,30 @@ impl Field {
         Self::new(name, label, Input::Buttons { options, default: None })
     }
 
+    /// A managed setting's row (see [`Input::Setting`]); its value is `value_field`, which the
+    /// form needs as a [`Field::hidden`] of its own, shown while the setting is managed.
+    pub fn setting(
+        name: &str,
+        label: &str,
+        value_field: &str,
+        modes: Vec<Choice>,
+        unmanaged: &str,
+        options: Vec<Choice>,
+        default_value: Value,
+    ) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::Setting {
+                modes,
+                unmanaged: unmanaged.to_owned(),
+                value_field: value_field.to_owned(),
+                options,
+                default_value,
+            },
+        )
+    }
+
     /// AIOStreams' manual stream picker over the streams `url` answers.
     pub fn stream_picker(name: &str, label: &str, url: impl Into<String>) -> Self {
         Self::new(name, label, Input::StreamPicker { url: url.into() })
@@ -2547,7 +2583,8 @@ impl Field {
             | Input::SearchSelect { .. }
             | Input::TableSelect { .. }
             | Input::Checkboxes { .. }
-            | Input::Hidden { .. } => {}
+            | Input::Hidden { .. }
+            | Input::Setting { .. } => {}
         }
         self
     }
@@ -2652,6 +2689,8 @@ pub struct FormSection {
     pub description: Option<String>,
     /// Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
     pub columns: u8,
+    /// Its header folds it away (Filament's `collapsible()`), open to start with.
+    pub collapsible: bool,
     pub fields: Vec<Field>,
 }
 
@@ -2679,6 +2718,7 @@ impl FormSection {
             hidden_when: Vec::new(),
             description: None,
             columns: 1,
+            collapsible: false,
             fields,
         }
     }
@@ -2730,6 +2770,12 @@ impl FormSection {
     /// Lays its fields out in `columns` columns (at most four).
     pub fn columns(mut self, columns: u8) -> Self {
         self.columns = columns.clamp(1, 4);
+        self
+    }
+
+    /// Lets its header fold it away (Filament's `collapsible()`).
+    pub fn collapsible(mut self) -> Self {
+        self.collapsible = true;
         self
     }
 }

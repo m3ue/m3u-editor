@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{
-    self, Action, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, Tone, Variant, toast,
+    self, Action, Choice, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, Tone, Variant, toast,
 };
 use crate::models::User;
 use crate::support::lang;
@@ -410,11 +410,12 @@ fn describe(definition: &Definition, value: &str) -> String {
     }
 }
 
-/// The two modes (`modeOptions()`).
-fn modes() -> Vec<(String, String)> {
+/// The two modes (`modeOptions()`), short for the setting rows' switch, each explained in its
+/// tooltip.
+fn modes() -> Vec<Choice> {
     vec![
-        ("default".to_owned(), lang::get("Default (user can change)")),
-        ("enforced".to_owned(), lang::get("Enforced (locked)")),
+        Choice::new("default", &lang::get("Default")).description(&lang::get("Default (user can change)")),
+        Choice::new("enforced", &lang::get("Enforced")).description(&lang::get("Enforced (locked)")),
     ]
 }
 
@@ -427,54 +428,52 @@ fn value_field(key: &str) -> String {
     format!("{key}_value")
 }
 
-/// `settingsSections()`: a section per group, a mode and value per setting.
+/// `settingsSections()`: a card per group, a row per setting (how it's managed and its value,
+/// which starts at the app's default), and the value as a hidden field sent while it's managed.
 fn settings_sections() -> Vec<FormSection> {
     GROUPS
         .iter()
         .map(|(group, label)| {
             let mut fields = Vec::new();
             for definition in DEFINITIONS.iter().filter(|definition| definition.group == *group) {
-                let helper = [
-                    definition.helper.map(lang::get),
-                    definition.platforms.map(lang::get),
-                    Some(lang::trans(
-                        "App default: :value",
-                        &[("value", &describe(definition, definition.app_default))],
-                    )),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ");
-                let default_value = match definition.kind {
-                    Kind::Bool => json!(definition.app_default == "1"),
-                    Kind::Options(_) => json!(definition.app_default),
-                };
-                let mut mode = Field::select(&mode_field(definition.key), definition.label, modes())
-                    .placeholder("Not managed")
-                    .help(&helper);
-                for picked in ["default", "enforced"] {
-                    mode = mode.sets_defaults_on_change(
-                        Some(json!(picked)),
-                        &[(&value_field(definition.key), default_value.clone())],
-                    );
-                }
-                let value = match &definition.kind {
-                    Kind::Bool => Field::toggle(&value_field(definition.key), "Value"),
-                    Kind::Options(options) => Field::select(
-                        &value_field(definition.key),
-                        "Value",
+                let help = [definition.helper.map(lang::get), definition.platforms.map(lang::get)]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let (options, default_value) = match &definition.kind {
+                    Kind::Bool => (Vec::new(), json!(definition.app_default == "1")),
+                    Kind::Options(options) => (
                         options
                             .iter()
-                            .map(|(value, label)| ((*value).to_owned(), option_label(definition, value, label))),
-                    )
-                    .required(),
+                            .map(|(value, label)| Choice::new(value, &option_label(definition, value, label)))
+                            .collect(),
+                        json!(definition.app_default),
+                    ),
+                };
+                let mut row = Field::setting(
+                    &mode_field(definition.key),
+                    definition.label,
+                    &value_field(definition.key),
+                    modes(),
+                    "Not managed",
+                    options,
+                    default_value,
+                )
+                .note(&lang::trans(
+                    "App default: :value",
+                    &[("value", &describe(definition, definition.app_default))],
+                ));
+                if !help.is_empty() {
+                    row = row.help(&help);
                 }
-                .visible_when_equals(&mode_field(definition.key), json!(["default", "enforced"]));
-                fields.push(mode);
-                fields.push(value);
+                fields.push(row);
+                fields.push(
+                    Field::hidden(&value_field(definition.key), Value::Null)
+                        .visible_when_equals(&mode_field(definition.key), json!(["default", "enforced"])),
+                );
             }
-            FormSection::new(Some(label), fields).columns(2)
+            FormSection::new(Some(label), fields).collapsible()
         })
         .collect()
 }
