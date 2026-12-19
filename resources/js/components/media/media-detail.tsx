@@ -17,13 +17,18 @@ export function MediaDetailBody({ media, seasons }: { media: MediaDetail; season
             <div className="relative overflow-hidden rounded-xl border bg-muted">
                 {media.backdrop && (
                     <>
-                        <img src={media.backdrop} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                        <img data-placeholder="none" src={media.backdrop} alt="" className="absolute inset-0 h-full w-full object-cover" />
                         <div className="absolute inset-0 bg-gradient-to-r from-background via-background/85 to-background/30" />
                     </>
                 )}
                 <div className="relative flex flex-col gap-6 p-6 md:flex-row">
                     {media.poster ? (
-                        <img src={media.poster} alt={media.name} className="h-72 w-48 shrink-0 rounded-lg object-cover shadow-xl" />
+                        <img
+                            data-placeholder="poster"
+                            src={media.poster}
+                            alt={media.name}
+                            className="h-72 w-48 shrink-0 rounded-lg object-cover shadow-xl"
+                        />
                     ) : (
                         <div className="flex h-72 w-48 shrink-0 items-center justify-center rounded-lg bg-background/60">
                             <Placeholder className="size-16 text-muted-foreground" />
@@ -31,7 +36,12 @@ export function MediaDetailBody({ media, seasons }: { media: MediaDetail; season
                     )}
                     <div className="flex min-w-0 flex-1 flex-col gap-4">
                         {media.clear_logo ? (
-                            <img src={media.clear_logo} alt={media.name} className="max-h-24 w-auto max-w-md object-contain object-left" />
+                            <img
+                                data-placeholder="none"
+                                src={media.clear_logo}
+                                alt={media.name}
+                                className="max-h-24 w-auto max-w-md object-contain object-left"
+                            />
                         ) : (
                             <h2 className="text-3xl font-bold">{media.name}</h2>
                         )}
@@ -148,6 +158,7 @@ export function MediaDetailBody({ media, seasons }: { media: MediaDetail; season
                                         <div key={episode.id} className="flex gap-4 rounded-lg border p-3">
                                             {episode.image ? (
                                                 <img
+                                                    data-placeholder="episode"
                                                     src={episode.image}
                                                     alt=""
                                                     loading="lazy"

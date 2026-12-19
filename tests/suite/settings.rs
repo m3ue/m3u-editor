@@ -1017,3 +1017,38 @@ async fn admins_arrange_the_sidebar_for_everyone(app: Application) -> laravel::R
     assert_eq!(stored("admin_nav_active_preset").await?, Some(json!("default")));
     Ok(())
 }
+
+/// Every page shares the images a missing or broken one shows: Settings > Assets'
+/// placeholders, stored as a URL, a path on this server or a file on the public disk, else the
+/// bundled defaults.
+#[laravel::test]
+async fn every_page_shares_the_image_placeholders(app: Application) -> laravel::Result<()> {
+    let member = user("member@example.com", false).await?;
+    setting("logo_placeholder_url", json!(""), false).await?;
+    setting("vod_series_poster_placeholder_url", json!(""), false).await?;
+    setting("episode_placeholder_url", json!(""), false).await?;
+    app.get("/")
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .equals("placeholders.logo", "/placeholder.png")
+        .equals("placeholders.poster", "/vod-series-poster-placeholder.png")
+        .equals("placeholders.episode", "/episode-placeholder.png");
+
+    setting("logo_placeholder_url", json!("https://cdn.test/logo.png"), false).await?;
+    setting("vod_series_poster_placeholder_url", json!("/custom/poster.png"), false).await?;
+    setting(
+        "episode_placeholder_url",
+        json!("assets/placeholders/episode.png"),
+        false,
+    )
+    .await?;
+    app.get("/")
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .equals("placeholders.logo", "https://cdn.test/logo.png")
+        .equals("placeholders.poster", "/custom/poster.png")
+        .equals("placeholders.episode", "/storage/assets/placeholders/episode.png");
+    Ok(())
+}

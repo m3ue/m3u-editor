@@ -12,7 +12,7 @@ function CreditTile({ item, onRequest }: { item: Credit; onRequest?: () => void 
     const tile = (
         <div className="relative aspect-[2/3]">
             {item.poster_url ? (
-                <img src={item.poster_url} alt={item.title} className="size-full object-cover" loading="lazy" />
+                <img data-placeholder="poster" src={item.poster_url} alt={item.title} className="size-full object-cover" loading="lazy" />
             ) : (
                 <div className="flex size-full items-center justify-center bg-muted">
                     {isTv ? <Tv className="size-10 text-muted-foreground" /> : <Film className="size-10 text-muted-foreground" />}

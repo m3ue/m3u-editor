@@ -28,6 +28,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { __ } from '@/lib/i18n';
+import { placeholderUrl } from '@/lib/image-fallback';
 import { cn } from '@/lib/utils';
 import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
@@ -739,7 +740,20 @@ function CellContent({ column, row }: { column: Column; row: Row }) {
             </a>
         );
     }
-    if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) {
+    const empty = value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+    // An image without one shows the placeholder, as a broken one does, never an empty cell
+    if (empty && column.kind === 'image') {
+        return (
+            <img
+                src={placeholderUrl()}
+                alt=""
+                loading="lazy"
+                style={{ height: column.image_height ?? 40 }}
+                className="w-auto max-w-24 rounded object-contain"
+            />
+        );
+    }
+    if (empty) {
         return (
             <span className="text-muted-foreground">
                 {column.kind === 'link' && row.placeholders[column.name] ? __(row.placeholders[column.name]) : '-'}

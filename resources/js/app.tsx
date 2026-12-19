@@ -7,6 +7,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import AppLayout from '@/layouts/app-layout';
 import { loadTranslations } from '@/lib/i18n';
+import { installImageFallback } from '@/lib/image-fallback';
 import { installSpotlight } from '@/lib/spotlight';
 
 // The root view names the locale and asset version, so the strings load before the first render
@@ -52,6 +53,7 @@ configureEcho({
 });
 
 installSpotlight();
+installImageFallback();
 
 void createInertiaApp({
     // Live props refresh when their broadcast arrives

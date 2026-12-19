@@ -129,6 +129,7 @@ export function TmdbSearch({
                                 >
                                     {found.poster_path ? (
                                         <img
+                                            data-placeholder="poster"
                                             src={`https://image.tmdb.org/t/p/w92${found.poster_path}`}
                                             alt=""
                                             loading="lazy"

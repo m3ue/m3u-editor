@@ -253,7 +253,14 @@ function ShowTile({
                 className="relative aspect-[2/3] w-full overflow-hidden bg-muted text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
                 {poster ? (
-                    <img src={poster} alt={show.title} className="absolute inset-0 size-full object-cover" loading="lazy" decoding="async" />
+                    <img
+                        data-placeholder="poster"
+                        src={poster}
+                        alt={show.title}
+                        className="absolute inset-0 size-full object-cover"
+                        loading="lazy"
+                        decoding="async"
+                    />
                 ) : postersLoaded && show.epg_icon ? (
                     <img
                         src={show.epg_icon}

@@ -755,6 +755,12 @@ export type Pagination = { page: number, per_page: number, total: number, last_p
 export type Person = { name: string, photo: string | null, bio: string | null, };
 
 /**
+ * The images an image shows in place of a missing or broken one (Settings > Assets'
+ * placeholders, else the bundled defaults; `LogoCacheService::getPlaceholderUrl()`).
+ */
+export type Placeholders = { logo: string, poster: string, episode: string, };
+
+/**
  * A stream the player opens: the floating player's attributes.
  */
 export type PlayerItem = { 
@@ -1980,6 +1986,8 @@ export type SharedData = {
     nav_badges: { [key in string]: number };
     /** The pages the user can't open, by `href`, which the sidebar, search and user menu leave out. */
     unavailable_pages: Array<string>;
+    /** What a missing or broken image shows instead. */
+    placeholders: Placeholders;
 };
 
 /** Each page's props, by the page's component. */

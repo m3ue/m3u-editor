@@ -48,7 +48,7 @@ export function TitleCard({ title, year, poster, series, rating, description, ba
             <div className="relative aspect-[2/3]">
                 {corner ? <div className="absolute top-1 right-1 z-10">{corner}</div> : null}
                 {poster ? (
-                    <img src={poster} alt={title} className="size-full object-cover" loading="lazy" />
+                    <img data-placeholder="poster" src={poster} alt={title} className="size-full object-cover" loading="lazy" />
                 ) : (
                     <div className="flex size-full items-center justify-center">
                         {series ? <Tv className="size-10 text-muted-foreground" /> : <Film className="size-10 text-muted-foreground" />}
@@ -158,7 +158,7 @@ export function TitleDetailSheet({
                     <>
                         {detail.backdrop ? (
                             <div className="relative h-44 shrink-0 overflow-hidden">
-                                <img src={detail.backdrop} alt="" className="size-full object-cover" />
+                                <img data-placeholder="none" src={detail.backdrop} alt="" className="size-full object-cover" />
                                 <div className="absolute inset-0 bg-gradient-to-t from-gray-900 via-gray-900/60 to-gray-900/10" />
                                 <div className="absolute inset-x-0 bottom-0 px-4 pr-12 pb-3">
                                     <h2 className="line-clamp-2 text-base leading-snug font-bold text-white">{detail.title}</h2>
@@ -178,6 +178,7 @@ export function TitleDetailSheet({
                             <div className="flex gap-3 p-4">
                                 {detail.poster ? (
                                     <img
+                                        data-placeholder="poster"
                                         src={detail.poster}
                                         alt={detail.title}
                                         className="w-24 shrink-0 self-start rounded-md object-cover shadow-lg"

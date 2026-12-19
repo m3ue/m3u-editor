@@ -25,7 +25,7 @@ export function SummaryCard({ image, eyebrow, chips, body, facts, copy }: Summar
         <div className="grid gap-5">
             {image && (
                 <div className="relative overflow-hidden rounded-xl border bg-muted">
-                    <img src={image} alt="" loading="lazy" className="aspect-video w-full object-cover" />
+                    <img data-placeholder="episode" src={image} alt="" loading="lazy" className="aspect-video w-full object-cover" />
                     {eyebrow && (
                         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-4 pt-10 pb-3">
                             <p className="text-xs font-medium tracking-wide text-white/90 uppercase">{eyebrow}</p>

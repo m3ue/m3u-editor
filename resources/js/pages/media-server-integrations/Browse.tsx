@@ -449,7 +449,13 @@ function DetailSheet({
                                     <div className={cn('flex min-w-0 flex-1 items-start gap-3', !episode.aired && 'opacity-40')}>
                                         <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-md bg-muted">
                                             {episode.thumbnail ? (
-                                                <img src={episode.thumbnail} alt="" className="size-full object-cover" loading="lazy" />
+                                                <img
+                                                    data-placeholder="episode"
+                                                    src={episode.thumbnail}
+                                                    alt=""
+                                                    className="size-full object-cover"
+                                                    loading="lazy"
+                                                />
                                             ) : (
                                                 <div className="flex size-full items-center justify-center">
                                                     <Tv className="size-6 text-muted-foreground" />

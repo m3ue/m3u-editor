@@ -598,7 +598,13 @@ export default function ScheduleBuilder({ title, network }: PageProps<'networks/
                                             </div>
                                         </div>
                                         {programme.image && (
-                                            <img src={programme.image} alt="" loading="lazy" className="h-14 w-10 shrink-0 rounded object-cover" />
+                                            <img
+                                                data-placeholder="poster"
+                                                src={programme.image}
+                                                alt=""
+                                                loading="lazy"
+                                                className="h-14 w-10 shrink-0 rounded object-cover"
+                                            />
                                         )}
                                         <div className="min-w-0 flex-1">
                                             <div className="flex items-center gap-2">
@@ -754,7 +760,13 @@ export default function ScheduleBuilder({ title, network }: PageProps<'networks/
                                         }}
                                     >
                                         {item.image ? (
-                                            <img src={item.image} alt="" loading="lazy" className="h-10 w-7 shrink-0 rounded object-cover" />
+                                            <img
+                                                data-placeholder="poster"
+                                                src={item.image}
+                                                alt=""
+                                                loading="lazy"
+                                                className="h-10 w-7 shrink-0 rounded object-cover"
+                                            />
                                         ) : (
                                             <div className="flex h-10 w-7 shrink-0 items-center justify-center rounded bg-muted">
                                                 <Film className="size-4 text-muted-foreground" />

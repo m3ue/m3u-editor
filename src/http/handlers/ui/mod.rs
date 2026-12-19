@@ -107,6 +107,29 @@ impl From<&User> for AuthUser {
     }
 }
 
+/// The images an image shows in place of a missing or broken one (Settings > Assets'
+/// placeholders, else the bundled defaults; `LogoCacheService::getPlaceholderUrl()`).
+#[typescript]
+#[derive(Serialize)]
+pub struct Placeholders {
+    logo: String,
+    poster: String,
+    episode: String,
+}
+
+impl Placeholders {
+    fn from_settings(settings: Option<&crate::support::settings::GeneralSettings>) -> Self {
+        // Relative to this server, so the defaults load from wherever the page is opened
+        let environment =
+            crate::playlist::output::m3u::Environment::new(String::new(), settings.cloned().unwrap_or_default());
+        Self {
+            logo: environment.placeholder("logo"),
+            poster: environment.placeholder("poster"),
+            episode: environment.placeholder("episode"),
+        }
+    }
+}
+
 /// The props every page gets.
 #[derive(SharedProps)]
 pub struct Shared {
@@ -147,6 +170,8 @@ pub struct Shared {
     nav_badges: std::collections::BTreeMap<String, u64>,
     /// The pages the user can't open, by `href`, which the sidebar, search and user menu leave out.
     unavailable_pages: Vec<String>,
+    /// What a missing or broken image shows instead.
+    placeholders: Placeholders,
 }
 
 /// Settings > General's content width when none is saved: wide enough for the tables.
@@ -216,6 +241,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     .collect(),
                 None => Vec::new(),
             },
+            placeholders: Placeholders::from_settings(settings.as_ref()),
         }
         .into_props())
     }
