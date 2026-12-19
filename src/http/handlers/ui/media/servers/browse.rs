@@ -2,8 +2,8 @@
 //! `AioStreamsBrowse` and `AioStreamsCatalogRow` components): its catalogs as rows that load
 //! as they scroll into view, the search across its searchable catalogs, a title's details
 //! with its seasons and episodes, and "Add to Library" for a title, its picked episodes or a
-//! selection of titles. Watching (the source picker and Continue Watching) waits for the
-//! in-app player.
+//! selection of titles, and the source picker, whose releases play in the in-app player.
+//! Continue Watching isn't ported yet.
 
 use std::collections::HashSet;
 
@@ -23,9 +23,11 @@ use crate::jobs::{
 use crate::media::aiostreams::{AioStreams, get};
 use crate::media::aiostreams_library::Library;
 use crate::models::User;
+use crate::player::{AioWatch, PlayerItem};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, lang, php_cache};
+use crate::xtream::aiostreams::{live_playback_url, path_extension};
 use crate::xtream::features::Integration;
 
 /// How long a catalog page is kept (`AioStreamsCatalogRow::fetchPage()`).
@@ -69,6 +71,25 @@ pub struct BrowseCatalog {
 #[derive(Serialize)]
 pub struct CatalogPage {
     items: Option<Vec<Value>>,
+}
+
+/// A title's releases to pick from (`playStream()`'s `streamChoices`), or why there are none.
+#[typescript]
+#[derive(Serialize)]
+pub struct TitleStreams {
+    streams: Vec<BrowseStream>,
+    /// Why nothing can be picked: the episode hasn't aired, or the lookup failed or found none.
+    message: Option<String>,
+}
+
+/// A release (a Stremio stream): its addon's name and details, and the player item it opens,
+/// whose URL is a signed live proxy token rather than the resolved URL.
+#[typescript]
+#[derive(Serialize)]
+pub struct BrowseStream {
+    name: String,
+    details: Option<String>,
+    item: PlayerItem,
 }
 
 /// A title's details (`loadDetail()`): its Stremio meta without the episode list, and for a
@@ -441,6 +462,159 @@ pub(in crate::http::handlers::ui) async fn detail_of(
     })
 }
 
+#[laravel::query]
+#[derive(Debug, Default)]
+pub struct StreamsQuery {
+    r#type: String,
+    id: String,
+    #[serde(default)]
+    season: Option<i64>,
+    #[serde(default)]
+    episode: Option<i64>,
+}
+
+/// `playStream()`: the title's (or a series episode's) releases, each proxied before it reaches
+/// the browser, to play in the in-app player.
+pub async fn streams(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(query): Query<StreamsQuery>,
+) -> laravel::Result<Json<TitleStreams>> {
+    let integration = integration(&user, id).await?;
+    let settings = GeneralSettings::load().await?;
+    let kind = if query.r#type == "series" { "series" } else { "movie" };
+    let none = |message: &str| TitleStreams {
+        streams: Vec::new(),
+        message: Some(lang::get(message)),
+    };
+    let meta = cached_meta(&integration, kind, &query.id).await?.unwrap_or_default();
+    let library = Library::new(integration, settings.clone());
+
+    // A series plays an episode, which must have aired to have streams
+    let mut lookup = query.id.clone();
+    let mut video: Option<Map<String, Value>> = None;
+    let episode = match (kind, query.season, query.episode) {
+        ("series", Some(season), Some(episode)) => Some((season, episode)),
+        ("series", ..) => return Ok(Json(none("No playable streams found"))),
+        _ => None,
+    };
+    if let Some((season, episode)) = episode {
+        lookup = format!("{}:{season}:{episode}", query.id);
+        video = videos(&library.integration, &query.id)
+            .await?
+            .into_iter()
+            .filter_map(|video| match video {
+                Value::Object(video) => Some(video),
+                _ => None,
+            })
+            .find(|video| video_number(video, "season") == season && video_number(video, "episode") == episode);
+        if video.as_ref().is_some_and(|video| !library.has_aired(video)) {
+            return Ok(Json(none("This episode has not aired yet")));
+        }
+    }
+
+    let service = AioStreams::new(&library.integration, &settings, app_time::instant());
+    let Some(data) = service.fetch_streams(kind, &lookup).await else {
+        return Ok(Json(none("Failed to load streams")));
+    };
+    let found: Vec<Map<String, Value>> = match data.get("streams") {
+        Some(Value::Array(streams)) => streams
+            .iter()
+            .filter_map(|stream| stream.as_object().cloned())
+            .collect(),
+        Some(Value::Object(streams)) => streams
+            .values()
+            .filter_map(|stream| stream.as_object().cloned())
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    let watch = watch_details(&library.integration, &query.id, &meta, episode, video.as_ref());
+    let mut display_title = watch.title.clone().unwrap_or_else(|| lang::get("Unknown"));
+    let mut player_id = format!("aiostreams-{}", query.id);
+    if let Some((season, episode)) = episode {
+        display_title.push_str(&format!(" - S{season:02}E{episode:02}"));
+        if let Some(title) = &watch.episode_title {
+            display_title.push_str(&format!(" - {title}"));
+        }
+        player_id.push_str(&format!("-{season}x{episode}"));
+    }
+
+    let mut streams = Vec::new();
+    for (index, stream) in found.iter().enumerate() {
+        // A release without a URL (a torrent hash, an external link) can't play here
+        let Some(raw) = text(stream, "url") else {
+            continue;
+        };
+        let extension = path_extension(&raw).to_lowercase();
+        let format = if extension.is_empty() {
+            "mp4".to_owned()
+        } else {
+            extension
+        };
+        let url = live_playback_url("", library.integration.id, &raw).await;
+        let name = text(stream, "name");
+        let details = text(stream, "title").or_else(|| text(stream, "description"));
+        streams.push(BrowseStream {
+            name: name
+                .clone()
+                .or_else(|| details.clone())
+                .unwrap_or_else(|| lang::trans("Source :n", &[("n", &(index + 1))])),
+            details: name.and(details),
+            item: PlayerItem {
+                id: player_id.clone(),
+                stream_id: None,
+                content_type: "aiostreams".to_owned(),
+                playlist_id: None,
+                series_id: None,
+                season_number: episode.map(|(season, _)| season),
+                title: watch.title.clone().unwrap_or_else(|| lang::get("Unknown")),
+                display_title: display_title.clone(),
+                logo: watch.thumbnail_url.clone(),
+                url,
+                format,
+                kind: "aiostreams".to_owned(),
+                edl_url: None,
+                aiostreams: Some(watch.clone()),
+            },
+        });
+    }
+    Ok(Json(TitleStreams {
+        message: streams.is_empty().then(|| lang::get("No playable streams found")),
+        streams,
+    }))
+}
+
+/// A filled text value of a Stremio object.
+fn text(value: &Map<String, Value>, key: &str) -> Option<String> {
+    value.get(key).filter(|value| php::truthy(value)).map(php::to_string)
+}
+
+/// `buildWatchContext()`: what the title's progress is saved with.
+fn watch_details(
+    integration: &Integration,
+    id: &str,
+    meta: &Map<String, Value>,
+    episode: Option<(i64, i64)>,
+    video: Option<&Map<String, Value>>,
+) -> AioWatch {
+    let from_video =
+        |first: &str, second: &str| video.and_then(|video| text(video, first).or_else(|| text(video, second)));
+    AioWatch {
+        aio_item_id: id.to_owned(),
+        aio_integration_id: integration.id,
+        title: text(meta, "name"),
+        episode_title: from_video("title", "name"),
+        season_number: episode.map(|(season, _)| season),
+        episode_number: episode.map(|(_, number)| number),
+        thumbnail_url: from_video("thumbnail", "poster").or_else(|| text(meta, "poster")),
+        backdrop_url: text(meta, "background"),
+        rating: text(meta, "imdbRating"),
+        year: text(meta, "releaseInfo").or_else(|| text(meta, "year")),
+        plot: from_video("overview", "description").or_else(|| text(meta, "description")),
+    }
+}
+
 #[laravel::input]
 #[validate(anyone)]
 pub struct AddInput {
@@ -656,6 +830,7 @@ pub(in crate::http::handlers::ui::media) fn routes(route: &mut Router) {
     route.get(&format!("{PATH}/{{record}}/browse/catalog"), row);
     route.get(&format!("{PATH}/{{record}}/browse/search"), search);
     route.get(&format!("{PATH}/{{record}}/browse/detail"), detail);
+    route.get(&format!("{PATH}/{{record}}/browse/streams"), streams);
     route.post(&format!("{PATH}/{{record}}/browse/add"), add);
     route.post(&format!("{PATH}/{{record}}/browse/episodes"), add_episodes);
     route.post(&format!("{PATH}/{{record}}/browse/bulk"), bulk_add);

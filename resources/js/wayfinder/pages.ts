@@ -58,6 +58,12 @@ media_type: string,
 unavailable: string | null, };
 
 /**
+ * What an AIOStreams title's progress is saved with (`AioStreamsBrowse::buildWatchContext()`):
+ * it has no row of the library's, so the title and artwork travel with it.
+ */
+export type AioWatch = { aio_item_id: string, aio_integration_id: number, title: string | null, episode_title: string | null, season_number: number | null, episode_number: number | null, thumbnail_url: string | null, backdrop_url: string | null, rating: string | null, year: string | null, plot: string | null, };
+
+/**
  * Something worth a look, linking to where it's handled.
  */
 export type AttentionItem = { 
@@ -783,7 +789,12 @@ type: string,
 /**
  * A recording's commercial breaks (`[{start, end}]`).
  */
-edl_url: string | null, };
+edl_url: string | null, 
+/**
+ * An AIOStreams title's watch details, which its progress is saved with (`null` for
+ * anything else).
+ */
+aiostreams: AioWatch | null, };
 
 /**
  * One of the playlist's output URLs.

@@ -9,6 +9,7 @@ use super::validation::{Rule, failing_fields};
 use super::{Context, Reply, features};
 use crate::media::aiostreams::{AioStreams, Unreachable, get};
 use crate::playlist::output::m3u::Environment;
+use crate::proxy::upstream::aiostreams_live_cache_key;
 use crate::support::{json as php, php_cache, url::rawurlencode};
 use features::Integration;
 
@@ -268,10 +269,7 @@ pub(crate) async fn streams(
     let playback = |url: &str, tokens: &mut Vec<(String, String)>| {
         let token = laravel::str::random(40);
         let extension = playback_extension(url);
-        tokens.push((
-            format!("aiostreams-live-proxy:{}:{token}", integration.id),
-            url.to_owned(),
-        ));
+        tokens.push((aiostreams_live_cache_key(integration.id, &token), url.to_owned()));
         if mode == Playback::Live {
             return live_proxy_url(&context.base_url, integration.id, &token);
         }
@@ -307,6 +305,20 @@ pub(crate) async fn streams(
         data = Value::Object(Map::new());
     }
     Reply::ok(data)
+}
+
+/// `storeAioStreamsLiveTokens()` and `generateAioStreamsLiveProxyUrls()` for one resolved
+/// URL: a token the signed live route resolves to it for a day, so the URL (often carrying a
+/// debrid account's token) never leaves the server, and that route behind `base_url`.
+pub(crate) async fn live_playback_url(base_url: &str, integration_id: i64, url: &str) -> String {
+    let token = laravel::str::random(40);
+    php_cache::put(
+        &aiostreams_live_cache_key(integration_id, &token),
+        &json!(url),
+        LIVE_TOKEN_SECONDS,
+    )
+    .await;
+    live_proxy_url(base_url, integration_id, &token)
 }
 
 /// `URL::signedRoute('aiostreams-media.live.stream', [...], absolute: false)` behind

@@ -36,9 +36,10 @@ export function formatSeconds(total: number): string {
 
 type Segment = { start: number; end: number };
 
-/** The progress row a save sends (`WatchProgressController::update()`). */
+/** The progress row a save sends (`WatchProgressController::update()`); an AIOStreams title, with no row of the library's, sends its watch details. */
 function progressBody(item: PlayerItem, position: number, duration: number | null) {
     return {
+        ...item.aiostreams,
         content_type: item.content_type,
         stream_id: item.stream_id,
         playlist_id: item.playlist_id,
@@ -57,7 +58,7 @@ function progressBody(item: PlayerItem, position: number, duration: number | nul
 function useWatchProgress(item: PlayerItem, video: HTMLVideoElement | null) {
     const [resumeAt, setResumeAt] = useState<number | null>(null);
     const lastSaved = useRef(-1);
-    const tracked = !!item.stream_id && !!item.content_type;
+    const tracked = (!!item.stream_id && !!item.content_type) || !!item.aiostreams;
     const live = item.content_type === 'live';
 
     const save = useCallback(
@@ -82,9 +83,13 @@ function useWatchProgress(item: PlayerItem, video: HTMLVideoElement | null) {
         }
         const query = new URLSearchParams({
             content_type: item.content_type,
-            stream_id: String(item.stream_id),
+            stream_id: String(item.stream_id ?? ''),
             playlist_id: item.playlist_id ? String(item.playlist_id) : '',
         });
+        if (item.aiostreams) {
+            query.set('aio_item_id', item.aiostreams.aio_item_id);
+            query.set('aio_integration_id', String(item.aiostreams.aio_integration_id));
+        }
         let active = true;
         let hide: number | undefined;
         fetchJson(`/player/progress?${query}`)

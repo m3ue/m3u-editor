@@ -1,9 +1,10 @@
 import { Head, router } from '@inertiajs/react';
-import { ArrowLeft, ChevronDown, Clock, Film, Layers, LoaderCircle, PlusCircle, Search, TriangleAlert, Tv, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Clock, Film, Layers, LoaderCircle, Play, PlusCircle, Search, TriangleAlert, Tv, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { TitleCard, TitleDetailSheet, TitleGrid, TitleSection } from '@/components/media/title-browser';
+import { openPlayer } from '@/components/player/store';
 import { HeaderIconButton } from '@/components/resource/action-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,12 +14,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type BrowseCatalog, type PageProps } from '@/wayfinder/pages';
+import { type BrowseCatalog, type PageProps, type PlayerItem } from '@/wayfinder/pages';
 
 /** A Stremio meta, as the addon sends it. */
 interface Meta {
@@ -55,6 +57,26 @@ interface Detail {
 interface Picked {
     type: string;
     id: string;
+}
+
+/** A release to play (`TitleStreams` from the `streams` route). */
+interface Source {
+    name: string;
+    details: string | null;
+    item: PlayerItem;
+}
+
+interface Sources {
+    streams: Source[];
+    message: string | null;
+}
+
+/** The source picker's state: what it's for, and its releases once they've loaded. */
+interface Picker {
+    label: string;
+    loading: boolean;
+    sources: Source[];
+    message: string | null;
 }
 
 type TypeFilter = 'all' | 'movie' | 'series';
@@ -274,8 +296,8 @@ function CatalogRow({
 
 /**
  * A title's details (`aiostreams-detail`): its artwork and information, its cast, and for a
- * series its seasons and episodes, with the episodes picked to add. Watching waits for the
- * in-app player.
+ * series its seasons and episodes, with the episodes picked to add, and Watch on a movie or an
+ * aired episode, which picks a release to play in the in-app player.
  */
 function DetailSheet({
     picked,
@@ -286,6 +308,7 @@ function DetailSheet({
     onClose,
     onAdd,
     onSeason,
+    onWatch,
     seasonLoading,
 }: {
     picked: Picked | null;
@@ -296,6 +319,8 @@ function DetailSheet({
     onClose: () => void;
     onAdd: () => void;
     onSeason: (season: number) => void;
+    /** Looks up the title's (or an episode's) releases to pick one to play. */
+    onWatch: (season?: number, episode?: number) => void;
     seasonLoading: boolean;
 }) {
     const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -383,11 +408,21 @@ function DetailSheet({
                     : null
             }
             footer={
-                canAdd && addable ? (
-                    <Button variant="outline" className="w-full" onClick={onAdd}>
-                        <PlusCircle />
-                        {isSeries ? __('Add Series to Library') : __('Add to Library')}
-                    </Button>
+                (!isSeries && meta) || (canAdd && addable) ? (
+                    <div className="flex flex-col gap-2">
+                        {!isSeries && meta && (
+                            <Button className="w-full" onClick={() => onWatch()}>
+                                <Play />
+                                {__('Watch')}
+                            </Button>
+                        )}
+                        {canAdd && addable && (
+                            <Button variant="outline" className="w-full" onClick={onAdd}>
+                                <PlusCircle />
+                                {isSeries ? __('Add Series to Library') : __('Add to Library')}
+                            </Button>
+                        )}
+                    </div>
                 ) : null
             }
         >
@@ -483,6 +518,17 @@ function DetailSheet({
                                         </div>
                                         {!episode.aired && <Clock className="mt-0.5 size-5 shrink-0 text-muted-foreground" />}
                                     </div>
+                                    {episode.aired && season !== null && (
+                                        <Button
+                                            size="icon-sm"
+                                            variant="ghost"
+                                            className="shrink-0"
+                                            aria-label={__('Watch')}
+                                            onClick={() => onWatch(season, episode.episode)}
+                                        >
+                                            <Play />
+                                        </Button>
+                                    )}
                                 </div>
                             );
                         })}
@@ -564,6 +610,8 @@ export function CatalogBrowser({
     const [detailLoading, setDetailLoading] = useState(false);
     const [seasonLoading, setSeasonLoading] = useState(false);
 
+    const [picker, setPicker] = useState<Picker | null>(null);
+
     const [addOpen, setAddOpen] = useState(false);
     const [bulkOpen, setBulkOpen] = useState(false);
     const [profile, setProfile] = useState(DEFAULT_PROFILE);
@@ -635,6 +683,45 @@ export function CatalogBrowser({
         } finally {
             setSeasonLoading(false);
         }
+    };
+
+    // `playStream()`: the releases are looked up when asked for, and one is always picked rather
+    // than a lone result played, since that's often an addon's placeholder
+    const watch = async (season?: number, episode?: number) => {
+        if (!picked) {
+            return;
+        }
+        const title = detail?.meta?.name ?? '';
+        const label =
+            season !== undefined && episode !== undefined
+                ? `${title} · S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`
+                : title;
+        setPicker({ label, loading: true, sources: [], message: null });
+        const query = new URLSearchParams({ type: picked.type, id: picked.id });
+        if (season !== undefined && episode !== undefined) {
+            query.set('season', String(season));
+            query.set('episode', String(episode));
+        }
+        try {
+            const response = await fetchJson(`${base}/streams?${query}`);
+            const data = response.ok ? ((await response.json()) as Sources) : null;
+            setPicker({
+                label,
+                loading: false,
+                sources: data?.streams ?? [],
+                message: data ? data.message : __('Failed to load streams'),
+            });
+        } catch {
+            setPicker({ label, loading: false, sources: [], message: __('Failed to load streams') });
+        }
+    };
+
+    // The player floats over the page, so the picker and the title's details close for it
+    // (`dispatchPlay()`'s `closeDetail()`)
+    const play = (source: Source) => {
+        openPlayer(source.item);
+        setPicker(null);
+        setPicked(null);
     };
 
     const profileData = () => (profile === DEFAULT_PROFILE ? null : profile);
@@ -812,8 +899,52 @@ export function CatalogBrowser({
                 onClose={() => setPicked(null)}
                 onAdd={startAdd}
                 onSeason={pickSeason}
+                onWatch={watch}
                 seasonLoading={seasonLoading}
             />
+
+            <Sheet open={picker !== null} onOpenChange={(open) => !open && setPicker(null)}>
+                <SheetContent side="bottom" className="mx-auto max-h-[85svh] w-full gap-0 rounded-t-xl pb-[env(safe-area-inset-bottom)] sm:max-w-2xl">
+                    <SheetHeader className="shrink-0 pr-14 pb-3">
+                        <SheetTitle>{__('Choose a source')}</SheetTitle>
+                        <SheetDescription className="truncate">{picker?.label}</SheetDescription>
+                    </SheetHeader>
+                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
+                        {picker?.loading ? (
+                            <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+                                <LoaderCircle className="size-5 animate-spin" />
+                                {__('Loading streams...')}
+                            </div>
+                        ) : picker && picker.sources.length > 0 ? (
+                            <div className="divide-y overflow-hidden rounded-lg border">
+                                {picker.sources.map((source, index) => (
+                                    <button
+                                        key={index}
+                                        type="button"
+                                        className="flex w-full items-start gap-3 p-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+                                        onClick={() => play(source)}
+                                    >
+                                        <Play className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block text-sm font-medium break-words whitespace-pre-line">{source.name}</span>
+                                            {source.details && (
+                                                <span className="mt-0.5 block text-xs break-words whitespace-pre-line text-muted-foreground">
+                                                    {source.details}
+                                                </span>
+                                            )}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="flex items-center gap-2 rounded-lg border p-4 text-sm text-muted-foreground">
+                                <TriangleAlert className="size-4 shrink-0" />
+                                {picker?.message ?? __('No playable streams found')}
+                            </div>
+                        )}
+                    </div>
+                </SheetContent>
+            </Sheet>
 
             <Dialog open={addOpen} onOpenChange={setAddOpen}>
                 <DialogContent scrollBody className="max-h-[calc(100svh-2rem)] sm:max-w-md">

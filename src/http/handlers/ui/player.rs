@@ -346,6 +346,7 @@ async fn popout(request: Request) -> laravel::Result<laravel::inertia::Page> {
             format,
             kind: kind.to_owned(),
             edl_url,
+            aiostreams: None,
         },
         client_id,
     }

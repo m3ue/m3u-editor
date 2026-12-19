@@ -247,3 +247,137 @@ async fn browsing_an_aiostreams_catalog_and_adding_titles(app: Application) -> l
     assert_eq!(queue.pushed::<ResolveAioStreamsEpisode>().len(), 1);
     Ok(())
 }
+
+/// Watch looks up a title's (or an aired episode's) releases, each opening in the in-app
+/// player through a signed live token, so the resolved URL never reaches the browser, with
+/// the watch details its progress is saved with.
+#[laravel::test]
+async fn watching_a_title_picks_a_release_for_the_player(app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with(
+            "https://aiostreams.test/abc/meta/movie/tt1.json*",
+            json!({"meta": {"id": "tt1", "name": "Heat", "releaseInfo": "1995", "poster": "https://img.test/heat.jpg"}}),
+        )
+        .with(
+            "https://aiostreams.test/abc/meta/series/tt2.json*",
+            json!({"meta": {
+                "id": "tt2",
+                "name": "Show",
+                "videos": [
+                    {"season": 1, "episode": 1, "title": "Pilot", "released": "2020-01-01", "thumbnail": "https://img.test/pilot.jpg"},
+                    {"season": 1, "episode": 2, "title": "Later", "released": "2099-01-01"},
+                ],
+            }}),
+        )
+        .with(
+            "https://aiostreams.test/abc/stream/movie/tt1.json",
+            json!({"streams": [
+                {"name": "Debrid 4K", "title": "Heat.1995.2160p.mkv", "url": "https://debrid.test/heat.mkv?token=secret"},
+                {"name": "Torrent only", "infoHash": "abc123"},
+            ]}),
+        )
+        .with(
+            "https://aiostreams.test/abc/stream/series/tt2:1:1.json",
+            json!({"streams": [{"title": "Show.S01E01.mp4", "url": "https://debrid.test/pilot.mp4"}]}),
+        )
+        .with("*", client::response().status(404))
+        .prevent_stray_requests();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let library = insert(
+        "playlists",
+        Values::new()
+            .set("name", "AIOStreams")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", alice.id),
+    )
+    .await?;
+    let aio = insert(
+        "media_server_integrations",
+        Values::new()
+            .set("name", "Addon")
+            .set("type", "aiostreams")
+            .set("user_id", alice.id)
+            .set("playlist_id", library)
+            .set("manifest_url", "https://aiostreams.test/abc/manifest.json")
+            .set("aiostreams_tmdb_enrich", false),
+    )
+    .await?;
+    php_cache::forget_many(&[
+        format!("aiostreams:videos:{aio}:tt2"),
+        format!("aiostreams:browse-meta:{aio}:movie:tt1"),
+        format!("aiostreams:browse-meta:{aio}:series:tt2"),
+        format!("aiostreams:browse-meta:{aio}:movie:tt9"),
+    ])
+    .await;
+    let base = format!("/media-server-integrations/{aio}/browse");
+
+    // A movie: the release with a URL, proxied, and the one without left out
+    let response = app
+        .get(format!("{base}/streams?type=movie&id=tt1"))
+        .acting_as(&alice)
+        .await;
+    response
+        .assert_ok()
+        .assert_json_count_at("streams", 1)
+        .assert_json_path("streams.0.name", "Debrid 4K")
+        .assert_json_path("streams.0.details", "Heat.1995.2160p.mkv")
+        .assert_json_path("streams.0.item.content_type", "aiostreams")
+        .assert_json_path("streams.0.item.format", "mkv")
+        .assert_json_path("streams.0.item.display_title", "Heat")
+        .assert_json_path("streams.0.item.aiostreams.aio_item_id", "tt1")
+        .assert_json_path("streams.0.item.aiostreams.aio_integration_id", aio)
+        .assert_json_path("streams.0.item.aiostreams.year", "1995")
+        .assert_json_path("streams.0.item.aiostreams.thumbnail_url", "https://img.test/heat.jpg")
+        .assert_json_path("message", serde_json::Value::Null);
+    let url = response.json()["streams"][0]["item"]["url"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(url.starts_with(&format!("/aiostreams-media/{aio}/live/")), "{url}");
+    assert!(!url.contains("debrid.test"), "{url}");
+    let token = url.split('/').nth(4).unwrap_or_default();
+    let resolved = php_cache::get(&app::proxy::upstream::aiostreams_live_cache_key(aio, token)).await;
+    assert_eq!(resolved, Some(json!("https://debrid.test/heat.mkv?token=secret")));
+
+    // An aired episode: its own lookup and watch details
+    app.get(format!("{base}/streams?type=series&id=tt2&season=1&episode=1"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_count_at("streams", 1)
+        .assert_json_path("streams.0.name", "Show.S01E01.mp4")
+        .assert_json_path("streams.0.details", serde_json::Value::Null)
+        .assert_json_path("streams.0.item.format", "mp4")
+        .assert_json_path("streams.0.item.display_title", "Show - S01E01 - Pilot")
+        .assert_json_path("streams.0.item.season_number", 1)
+        .assert_json_path("streams.0.item.aiostreams.episode_title", "Pilot")
+        .assert_json_path("streams.0.item.aiostreams.episode_number", 1)
+        .assert_json_path("streams.0.item.aiostreams.thumbnail_url", "https://img.test/pilot.jpg");
+
+    // Nothing to pick: an unaired episode (not looked up), a series without an episode, a
+    // failed lookup
+    app.get(format!("{base}/streams?type=series&id=tt2&season=1&episode=2"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_count_at("streams", 0)
+        .assert_json_path("message", "This episode has not aired yet");
+    app.get(format!("{base}/streams?type=series&id=tt2"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("message", "No playable streams found");
+    app.get(format!("{base}/streams?type=movie&id=tt9"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("message", "Failed to load streams");
+
+    // Only the integration's owner
+    app.get(format!("{base}/streams?type=movie&id=tt1"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    Ok(())
+}

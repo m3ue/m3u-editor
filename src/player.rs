@@ -37,6 +37,27 @@ pub struct PlayerItem {
     pub kind: String,
     /// A recording's commercial breaks (`[{start, end}]`).
     pub edl_url: Option<String>,
+    /// An AIOStreams title's watch details, which its progress is saved with (`null` for
+    /// anything else).
+    pub aiostreams: Option<AioWatch>,
+}
+
+/// What an AIOStreams title's progress is saved with (`AioStreamsBrowse::buildWatchContext()`):
+/// it has no row of the library's, so the title and artwork travel with it.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct AioWatch {
+    pub aio_item_id: String,
+    pub aio_integration_id: i64,
+    pub title: Option<String>,
+    pub episode_title: Option<String>,
+    pub season_number: Option<i64>,
+    pub episode_number: Option<i64>,
+    pub thumbnail_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub rating: Option<String>,
+    pub year: Option<String>,
+    pub plot: Option<String>,
 }
 
 /// What `Channel::getProxyUrl()` reads from a channel.
@@ -216,6 +237,7 @@ pub async fn channel(id: i64, user_id: i64, settings: &GeneralSettings) -> larav
         format,
         kind: "channel".to_owned(),
         edl_url: None,
+        aiostreams: None,
     }))
 }
 
@@ -285,6 +307,7 @@ pub async fn episode(id: i64, user_id: i64, settings: &GeneralSettings) -> larav
         format,
         kind: "episode".to_owned(),
         edl_url: None,
+        aiostreams: None,
     }))
 }
 
@@ -349,5 +372,6 @@ pub async fn dvr_recording(id: i64, user_id: i64) -> laravel::Result<Option<Play
         format,
         kind: "channel".to_owned(),
         edl_url: Some(format!("{base}/edl")),
+        aiostreams: None,
     }))
 }

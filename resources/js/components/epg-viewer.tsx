@@ -38,6 +38,7 @@ function playChannel(id: string, channel: Channel) {
         format: channel.format || 'ts',
         type: 'channel',
         edl_url: null,
+        aiostreams: null,
     });
 }
 

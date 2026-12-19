@@ -59,4 +59,12 @@ export const show = $action<{ record: $Value } | [record: $Value] | $Value, ['ge
     segments: ['media-server-integrations', ['', { name: 'record' }], 'browse'],
 });
 
-export default { add, addEpisodes, bulkAdd, detail, row, search, show };
+/** `GET|HEAD /media-server-integrations/{record}/browse/streams`: `app::http::handlers::ui::media::servers::browse::streams` */
+export const streams = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::servers::browse::streams',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/{record}/browse/streams',
+    segments: ['media-server-integrations', ['', { name: 'record' }], 'browse', 'streams'],
+});
+
+export default { add, addEpisodes, bulkAdd, detail, row, search, show, streams };
