@@ -386,6 +386,7 @@ pub async fn start(job: &Start) -> laravel::Result<()> {
         };
         if let Err(error) = queued.await {
             report_xtream_exception(playlist.id, &error.to_string()).await?;
+            fail_sync_run(job.sync_run_id, &error.to_string()).await?;
         }
     } else {
         let queued = async {
@@ -1389,17 +1390,31 @@ pub async fn failed(
     let _ = laravel::storage::disk("local")?.delete(&staged).await;
     super::deferred::apply(playlist_id, deferred).await?;
 
-    match failure {
-        Failure::SendError { message, error } => report_import_error(playlist_id, &message, &error).await,
-        Failure::InvalidFile => report_invalid_file(playlist_id).await,
-        Failure::M3uException { message } => report_m3u_exception(playlist_id, &message, context.sync_run_id).await,
+    // Every failure ends the import's run (only `reportM3uException()` and the chain's did), so
+    // the next sync starts a run of its own rather than completing this failed one (#1945)
+    let reason = match failure {
+        Failure::SendError { message, error } => {
+            report_import_error(playlist_id, &message, &error).await?;
+            message
+        }
+        Failure::InvalidFile => {
+            report_invalid_file(playlist_id).await?;
+            INVALID_FILE.to_owned()
+        }
+        Failure::M3uException { message } => {
+            return report_m3u_exception(playlist_id, &message, context.sync_run_id).await;
+        }
         Failure::Fatal { message } => {
             send_import_failed_alert(playlist_id, &message).await;
-            Ok(())
+            message
         }
-        Failure::Chain { message } => chain_failed(playlist_id, context.sync_run_id, &message).await,
-        Failure::Exception { message } => report_xtream_exception(playlist_id, &message).await,
-    }
+        Failure::Chain { message } => return chain_failed(playlist_id, context.sync_run_id, &message).await,
+        Failure::Exception { message } => {
+            report_xtream_exception(playlist_id, &message).await?;
+            message
+        }
+    };
+    fail_sync_run(context.sync_run_id, &reason).await
 }
 
 /// The danger notification every report sends: `broadcast` to the toast, `database` to the
@@ -1462,13 +1477,15 @@ async fn report_xtream_exception(playlist_id: i64, message: &str) -> laravel::Re
     sync_completed(playlist_id).await
 }
 
+const INVALID_FILE: &str = "Invalid playlist file. Unable to read or download your playlist file. Please check the URL or uploaded file and try again.";
+
 /// `reportInvalidPlaylistFile()`.
 async fn report_invalid_file(playlist_id: i64) -> laravel::Result<()> {
     let Some(playlist) = playlist(playlist_id).await? else {
         return Ok(());
     };
     tracing::error!("Error processing \"{}\"", playlist.name);
-    let error = "Invalid playlist file. Unable to read or download your playlist file. Please check the URL or uploaded file and try again.";
+    let error = INVALID_FILE;
     notify_error(&playlist, "Please view your notifications for details.", error).await?;
     save_playlist(
         playlist_id,

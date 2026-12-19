@@ -12,7 +12,8 @@ use app::models::{SyncRun, SyncRunPhase as Phase};
 use app::playlist::import::editor::{self, Context, Failure, Staged, Start};
 use app::playlist::import::series::SeriesCategory;
 use app::playlist::import::{complete, deferred, m3u, xtream};
-use app::playlist::{sync_pipeline, sync_reset};
+use app::playlist::sync_pipeline::{self, Started};
+use app::playlist::sync_reset;
 use laravel::db::{self, Json, Values, col};
 use laravel::testing::prelude::*;
 use laravel::{broadcast, queue};
@@ -1431,6 +1432,71 @@ async fn a_failed_feed_fails_its_run_and_leaves_the_playlist_idle(_app: Applicat
     assert_eq!(synced.len(), 1);
     assert_eq!(synced[0].job().sync_run_id, None);
     assert_eq!(fixture.bell().await?.len(), 1);
+    Ok(())
+}
+
+/// An Xtream provider down at its first request ends the import with a `SendError`, whose run
+/// was left running for the next sync to pick up and complete as if it never failed (#1945).
+/// Every failure now ends its run, so the next sync starts its own.
+#[laravel::test]
+async fn every_failure_fails_its_run_and_the_next_sync_starts_a_new_one(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let _broadcast = broadcast::fake();
+    let fixture = fixture().await?;
+    let failures = [
+        Failure::SendError {
+            message: "Error processing Live categories: Service Unavailable".into(),
+            error: "Service Unavailable".into(),
+        },
+        Failure::Exception {
+            message: "cURL error 28".into(),
+        },
+        Failure::InvalidFile,
+        Failure::Fatal {
+            message: "the job died".into(),
+        },
+    ];
+    for failure in failures {
+        let playlist_id = fixture.xtream_playlist().await?;
+        let run_id = fixture
+            .run(
+                playlist_id,
+                Values::new()
+                    .set("status", "running")
+                    .set("current_phase", "import")
+                    .set("phases", Json(json!(["import"])))
+                    .set("phase_statuses", Json(json!({}))),
+            )
+            .await?;
+        let kind = format!("{failure:?}");
+        editor::failed(
+            playlist_id,
+            "batch-1",
+            &json!({}),
+            failure,
+            &Context {
+                sync_run_id: Some(run_id),
+                ..context()
+            },
+        )
+        .await?;
+
+        let failed = run(run_id).await?;
+        assert_eq!(failed.status, "failed", "{kind}");
+        assert!(failed.finished_at.is_some(), "{kind}");
+
+        let next = sync_pipeline::start_import(
+            &Started {
+                playlist_id,
+                user_id: Some(fixture.user_id),
+                updated_at: None,
+                trigger: "manual",
+            },
+            laravel::time::Timestamp::now(),
+        )
+        .await?;
+        assert_ne!(next, run_id, "{kind}");
+    }
     Ok(())
 }
 
