@@ -125,6 +125,101 @@ it('happy path: Episode with a real URL lands the file on disk and the row is Co
         ->and(Storage::disk('cache')->exists($fresh->file_path))->toBeTrue();
 });
 
+it('cleans up an interrupted download after the first read', function (bool $cancel) {
+    Storage::fake('cache');
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create();
+    $channel = Channel::factory()->for($user)->for($playlist)->create([
+        'tmdb_id' => 550,
+        'url' => 'https://example.com/movie.mp4',
+    ]);
+    $row = CachedContentFile::factory()->forItem($channel)->create([
+        'content_type' => 'movie',
+        'tmdb_id' => '550',
+        'playlist_id' => $playlist->id,
+        'user_id' => $user->id,
+        'status' => CachedContentFileStatus::Pending,
+        'failure_count' => 0,
+    ]);
+    $source = Utils::streamFor('abcdeMORE');
+    $reads = 0;
+    $body = FnStream::decorate($source, [
+        'read' => function () use ($source, $cancel, $row, &$reads) {
+            if (++$reads > 1) {
+                throw new RuntimeException('Interrupted read');
+            }
+            if ($cancel) {
+                Cache::put(CachedContentFile::cancellationCacheKey($row->id), true, 60);
+                $this->travel(3)->seconds();
+            }
+
+            return $source->read(5);
+        },
+    ]);
+    Http::fake(['*' => Http::response($body, 200, ['Content-Length' => '9'])]);
+    $job = new DownloadCachedContentFile($row->id);
+    if ($cancel) {
+        $job->handle();
+        expect($row->refresh()->last_error_message)->toBe('Cancelled mid-download.');
+    } else {
+        expect(fn () => $job->handle())->toThrow(RuntimeException::class, 'Interrupted read');
+    }
+    expect($reads)->toBe($cancel ? 1 : 2)
+        ->and($row->refresh()->status)->toBe(CachedContentFileStatus::Failed)
+        ->and($row->failure_count)->toBe($cancel ? 0 : 1)
+        ->and($source->isReadable())->toBeFalse()
+        ->and(Storage::disk('cache')->allFiles())->toBeEmpty();
+})->with([true, false]);
+
+it('checks compressed downloads before publishing decoded media', function (string $encoding, bool $truncate) {
+    Storage::fake('cache');
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create();
+    $channel = Channel::factory()->for($user)->for($playlist)->create([
+        'tmdb_id' => 550,
+        'url' => 'https://example.com/movie.mp4',
+    ]);
+    $row = CachedContentFile::factory()->forItem($channel)->create([
+        'content_type' => 'movie',
+        'tmdb_id' => '550',
+        'playlist_id' => $playlist->id,
+        'user_id' => $user->id,
+        'status' => CachedContentFileStatus::Pending,
+        'failure_count' => 0,
+    ]);
+    $media = random_bytes(16384);
+    $wire = match ($encoding) {
+        'gzip' => gzencode($media),
+        'x-gzip' => gzencode(substr($media, 0, 5000)).gzencode(substr($media, 5000)),
+        'deflate' => gzcompress($media),
+    };
+    // Missing trailer even though Content-Length matches the bytes sent.
+    $payload = $truncate ? substr($wire, 0, -3) : $wire;
+    $body = Utils::streamFor($payload);
+    Http::fake([
+        'https://example.com/movie.mp4' => Http::response('', 302, ['Location' => 'https://example.com/data.mp4']),
+        'https://example.com/data.mp4' => Http::response($body, 200, [
+            'Content-Encoding' => $encoding,
+            'Content-Length' => (string) strlen($payload),
+        ]),
+    ]);
+
+    $job = new DownloadCachedContentFile($row->id);
+    if ($truncate) {
+        expect(fn () => $job->handle())->toThrow(RuntimeException::class, 'Cache transfer:');
+        expect($row->refresh()->status)->toBe(CachedContentFileStatus::Failed)
+            ->and($row->failure_count)->toBe(1)
+            ->and(Storage::disk('cache')->allFiles())->toBeEmpty();
+    } else {
+        $job->handle();
+        expect($row->refresh()->status)->toBe(CachedContentFileStatus::Completed)
+            ->and($row->file_size_bytes)->toBe(strlen($media))
+            ->and(Storage::disk('cache')->get($row->file_path))->toBe($media);
+    }
+    Http::assertSentCount(2);
+    expect($body->isReadable())->toBeFalse();
+})->with([['gzip', false], ['gzip', true], ['x-gzip', false], ['x-gzip', true], ['deflate', false], ['deflate', true]]);
+
 // --- failure path ---
 
 it('rejects invalid full downloads and removes partial files', function (int $status, array $headers, bool $stall = false) {
