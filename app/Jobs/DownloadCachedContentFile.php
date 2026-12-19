@@ -381,6 +381,17 @@ class DownloadCachedContentFile implements ShouldQueue
         $downloaded = 0;
 
         try {
+            if ($response->status() !== 200 || $response->toPsrResponse()->hasHeader('Content-Range')) {
+                throw new RuntimeException('Cache transfer: expected a full HTTP 200 response.');
+            }
+
+            if ($response->toPsrResponse()->hasHeader('Content-Length')) {
+                $length = trim($response->toPsrResponse()->getHeaderLine('Content-Length'));
+                if (! ctype_digit($length) || $contentLength < 1 || ltrim($length, '0') !== (string) $contentLength) {
+                    throw new RuntimeException('Cache transfer: invalid Content-Length.');
+                }
+            }
+
             while (! $body->eof()) {
                 $chunk = $body->read($this->readChunkSize);
                 if ($chunk === '') {
@@ -398,6 +409,10 @@ class DownloadCachedContentFile implements ShouldQueue
                 if ($this->cancelled) {
                     break;
                 }
+            }
+
+            if (! $this->cancelled && (($this->bytesExpected !== null && $downloaded !== $this->bytesExpected) || ! $body->eof())) {
+                throw new RuntimeException('Cache transfer: response did not end at the expected boundary.');
             }
 
             $this->reportDownloadProgress($downloaded, force: true);

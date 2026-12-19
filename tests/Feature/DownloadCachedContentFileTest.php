@@ -11,6 +11,8 @@ use App\Models\Series;
 use App\Models\User;
 use App\Services\CachedContentDispatchService;
 use App\Settings\GeneralSettings;
+use GuzzleHttp\Psr7\FnStream;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
@@ -124,6 +126,53 @@ it('happy path: Episode with a real URL lands the file on disk and the row is Co
 });
 
 // --- failure path ---
+
+it('rejects invalid full downloads and removes partial files', function (int $status, array $headers, bool $stall = false) {
+    Storage::fake('cache');
+
+    $stream = Utils::streamFor($stall ? 'abcdeMORE' : 'abcde');
+    // An empty read is not proof of EOF, even if the byte count looks right.
+    $body = $stall ? FnStream::decorate($stream, [
+        'read' => fn (int $length) => $stream->tell() === 0 ? $stream->read(min(5, $length)) : '',
+    ]) : $stream;
+
+    Http::fake([
+        'https://example.com/broken.mp4' => Http::response($body, $status, $headers),
+    ]);
+
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create();
+    $channel = Channel::factory()->for($user)->for($playlist)->create([
+        'tmdb_id' => 551,
+        'url' => 'https://example.com/broken.mp4',
+    ]);
+
+    $row = CachedContentFile::factory()->forItem($channel)->create([
+        'content_type' => 'movie',
+        'tmdb_id' => '551',
+        'playlist_id' => $playlist->id,
+        'user_id' => $user->id,
+        'status' => CachedContentFileStatus::Pending,
+        'failure_count' => 0,
+    ]);
+
+    expect(fn () => (new DownloadCachedContentFile($row->id))->handle())
+        ->toThrow(RuntimeException::class, 'Cache transfer:');
+
+    $row->refresh();
+    expect($row->status)->toBe(CachedContentFileStatus::Failed)
+        ->and($row->failure_count)->toBe(1)
+        ->and($stream->isReadable())->toBeFalse()
+        ->and(Storage::disk('cache')->allFiles())->toBeEmpty();
+})->with([
+    'empty read before EOF' => [200, [], true],
+    'empty read at declared length before EOF' => [200, ['Content-Length' => '5'], true],
+    'early EOF' => [200, ['Content-Length' => '10']],
+    'oversized body' => [200, ['Content-Length' => '4']],
+    'malformed length' => [200, ['Content-Length' => '5bytes']],
+    'partial representation' => [206, ['Content-Range' => 'bytes 0-4/10', 'Content-Length' => '5']],
+    'misleading success' => [200, ['Content-Range' => 'bytes 0-4/10']],
+]);
 
 it('failure path: HTTP error -> row is Failed and failure_count increments', function () {
     Storage::fake('cache');
