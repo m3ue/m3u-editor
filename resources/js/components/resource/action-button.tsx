@@ -1,18 +1,27 @@
 import { Link, router, useForm } from '@inertiajs/react';
 import { EllipsisVertical } from 'lucide-react';
-import { type ComponentProps, type FormEvent, useState } from 'react';
+import { type ComponentProps, type FormEvent, Fragment, useState } from 'react';
+
+import { useIsMobile } from '@/hooks/use-mobile';
 
 import { playFrom } from '@/components/player/store';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { FieldGroup } from '@/components/ui/field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Action } from '@/wayfinder/pages';
 
-import { GroupModal } from './action-modal';
+import { GroupModal, sectionsOf } from './action-modal';
 import { effectsOf, type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
 import { icons } from './icons';
 
@@ -270,6 +279,32 @@ export function HeaderActions({
         .map((action) => (action === plain ? { ...action, children: [...loose, ...action.children] } : action));
     const others = plain ? [] : loose;
     const button = (action: Action) => <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />;
+    const isMobile = useIsMobile();
+
+    // A phone keeps Back, Play and Create as buttons and puts the rest in one menu
+    if (isMobile) {
+        const create = standard.filter((action) => action.name === 'create');
+        const rest = actions.filter((action) => action.name !== 'back' && !(action.play && action.children.length === 0) && action.name !== 'create');
+        return (
+            <div className="flex items-center gap-1">
+                {back.map(button)}
+                {play.map((action) => button({ ...action, icon_only: true }))}
+                {rest.length > 0 && (
+                    <ActionMenu
+                        actions={[]}
+                        sections={menuSections(
+                            rest.map((action) =>
+                                STANDARD_ACTIONS[action.name] ? { ...action, icon: action.icon ?? STANDARD_ACTIONS[action.name].icon } : action,
+                            ),
+                        )}
+                        label={__('More actions')}
+                        values={values}
+                    />
+                )}
+                {create.map(button)}
+            </div>
+        );
+    }
 
     return (
         <div className="flex items-center gap-1">
@@ -302,6 +337,30 @@ export function HeaderActions({
     );
 }
 
+/** A heading's actions in a menu of several. */
+export type MenuSection = { label?: string; actions: Action[] };
+
+const DESTRUCTIVE_STANDARD = ['delete', 'detach', 'remove'];
+
+/**
+ * A page's or row's actions as one menu, for a phone: the plain actions first, then each group
+ * under its label (a modal group's under its own sections), and Delete (or Detach, Remove) last.
+ */
+export function menuSections(items: Action[], childrenOf: (group: Action) => Action[] = (group) => group.children): MenuSection[] {
+    const plain = items.filter((action) => action.children.length === 0);
+    const sections: MenuSection[] = [{ actions: plain.filter((action) => !DESTRUCTIVE_STANDARD.includes(action.name)) }];
+    for (const group of items.filter((action) => action.children.length > 0)) {
+        const children = childrenOf(group);
+        if (group.modal) {
+            sections.push(...sectionsOf(children).map((section) => ({ label: section.label, actions: section.actions })));
+        } else {
+            sections.push({ label: group.label, actions: children });
+        }
+    }
+    sections.push({ actions: plain.filter((action) => DESTRUCTIVE_STANDARD.includes(action.name)) });
+    return sections.filter((section) => section.actions.length > 0);
+}
+
 /** A menu of actions (an action group, or the header's actions on small screens). */
 export function ActionMenu({
     actions,
@@ -315,8 +374,11 @@ export function ActionMenu({
     values,
     disabled = [],
     triggerClassName,
+    sections,
 }: {
     actions: Action[];
+    /** The actions under headings instead (a phone's single menu of a page's or row's groups). */
+    sections?: MenuSection[];
     label: string;
     icon?: Action['icon'];
     rowKey?: string;
@@ -336,6 +398,34 @@ export function ActionMenu({
     const [dialog, setDialog] = useState<Action | null>(null);
     const Trigger = (icon && icons[icon]) || EllipsisVertical;
     const urlOf = (action: Action) => urls[action.name] ?? (rowKey === undefined ? action.url : action.url.replace('{key}', rowKey));
+
+    const item = (action: Action) => {
+        const Icon = action.icon ? icons[action.icon] : null;
+        const url = urlOf(action);
+        const content = (
+            <>
+                {Icon && <Icon />}
+                {__(action.label)}
+            </>
+        );
+
+        return action.link && action.fields.length === 0 ? (
+            <DropdownMenuItem key={action.name} disabled={action.disabled || disabled.includes(action.name)} asChild>
+                <a href={url} target="_blank" rel="noopener">
+                    {content}
+                </a>
+            </DropdownMenuItem>
+        ) : (
+            <DropdownMenuItem
+                key={action.name}
+                disabled={action.disabled || disabled.includes(action.name)}
+                variant={action.variant === 'destructive' ? 'destructive' : 'default'}
+                onSelect={() => runAction(action, url, () => setDialog(action), keys, onSuccess)}
+            >
+                {content}
+            </DropdownMenuItem>
+        );
+    };
 
     return (
         <>
@@ -359,33 +449,13 @@ export function ActionMenu({
                     <TooltipContent>{label}</TooltipContent>
                 </Tooltip>
                 <DropdownMenuContent align="end" className="min-w-44">
-                    {actions.map((action) => {
-                        const Icon = action.icon ? icons[action.icon] : null;
-                        const url = urlOf(action);
-                        const content = (
-                            <>
-                                {Icon && <Icon />}
-                                {__(action.label)}
-                            </>
-                        );
-
-                        return action.link && action.fields.length === 0 ? (
-                            <DropdownMenuItem key={action.name} disabled={action.disabled || disabled.includes(action.name)} asChild>
-                                <a href={url} target="_blank" rel="noopener">
-                                    {content}
-                                </a>
-                            </DropdownMenuItem>
-                        ) : (
-                            <DropdownMenuItem
-                                key={action.name}
-                                disabled={action.disabled || disabled.includes(action.name)}
-                                variant={action.variant === 'destructive' ? 'destructive' : 'default'}
-                                onSelect={() => runAction(action, url, () => setDialog(action), keys, onSuccess)}
-                            >
-                                {content}
-                            </DropdownMenuItem>
-                        );
-                    })}
+                    {(sections ?? [{ actions }]).map((section, index) => (
+                        <Fragment key={section.label ?? index}>
+                            {index > 0 && <DropdownMenuSeparator />}
+                            {section.label && <DropdownMenuLabel className="text-xs text-muted-foreground">{__(section.label)}</DropdownMenuLabel>}
+                            {section.actions.map(item)}
+                        </Fragment>
+                    ))}
                 </DropdownMenuContent>
             </DropdownMenu>
             {dialog && (

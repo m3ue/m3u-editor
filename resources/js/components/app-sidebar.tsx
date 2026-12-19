@@ -1,6 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import { ChevronRight, type LucideIcon, Search } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CommandMenu } from '@/components/command-menu';
 import { useNavBadge } from '@/components/live-status';
@@ -42,6 +42,11 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 export function AppSidebar() {
     const { url, props } = usePage();
     const [searching, setSearching] = useState(false);
+    const { setOpenMobile } = useSidebar();
+
+    // The layout persists across visits, so a phone's sidebar sheet closes once a link is followed
+    const path = url.split('?')[0];
+    useEffect(() => setOpenMobile(false), [path, setOpenMobile]);
 
     return (
         <Sidebar collapsible="icon" variant="inset">

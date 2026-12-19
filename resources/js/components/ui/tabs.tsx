@@ -10,14 +10,14 @@ function Tabs({ className, orientation = 'horizontal', ...props }: React.Compone
         <TabsPrimitive.Root
             data-slot="tabs"
             data-orientation={orientation}
-            className={cn('group/tabs flex gap-2 data-horizontal:flex-col', className)}
+            className={cn('group/tabs flex min-w-0 gap-2 data-horizontal:flex-col', className)}
             {...props}
         />
     );
 }
 
 const tabsListVariants = cva(
-    'group/tabs-list inline-flex w-fit items-center justify-center rounded-lg p-[3px] text-muted-foreground group-data-horizontal/tabs:h-9 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col group-data-vertical/tabs:rounded-lg data-[variant=line]:rounded-none',
+    'group/tabs-list inline-flex w-fit items-center justify-center rounded-lg p-[3px] text-muted-foreground max-md:max-w-full max-md:justify-start max-md:overflow-x-auto max-md:overflow-y-hidden group-data-horizontal/tabs:h-9 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col group-data-vertical/tabs:rounded-lg data-[variant=line]:rounded-none',
     {
         variants: {
             variant: {

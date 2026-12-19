@@ -26,11 +26,12 @@ import { Switch } from '@/components/ui/switch';
 import { Table as TableRoot, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
-import { ActionButton, ActionDialog, ActionMenu, HeaderActions, runAction } from './action-button';
+import { ActionButton, ActionDialog, ActionMenu, HeaderActions, menuSections, runAction } from './action-button';
 import { GroupModal } from './action-modal';
 import { BulkActions } from './bulk-actions';
 import { ColumnManager, useTableColumns } from './column-manager';
@@ -916,6 +917,26 @@ function rowItems(table: Table, row: Row): Action[] {
 }
 
 function RowActions({ table, row }: { table: Table; row: Row }) {
+    const isMobile = useIsMobile();
+
+    // A phone gets one menu, so the row's columns keep the width
+    if (isMobile) {
+        const items = table.row_actions.filter((action) => offers(row, action)).map((action) => forRow(row, action));
+        return (
+            <div className="flex justify-end">
+                <ActionMenu
+                    actions={[]}
+                    sections={menuSections(byRowOrder(items), (group) => offeredChildren(row, group))}
+                    label={__('Actions')}
+                    rowKey={row.key}
+                    urls={row.urls}
+                    values={row.values}
+                    disabled={row.disabled}
+                />
+            </div>
+        );
+    }
+
     return (
         <div className="flex justify-end gap-1">
             {rowItems(table, row).map((action) =>

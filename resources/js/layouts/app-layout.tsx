@@ -7,6 +7,7 @@ import { AppFooter } from '@/components/app-footer';
 import { AppSidebar } from '@/components/app-sidebar';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { LiveStatusProvider } from '@/components/live-status';
+import { MobileNav } from '@/components/mobile-nav';
 import { NavLink } from '@/components/nav-link';
 import { NotificationsBell, NotificationsProvider } from '@/components/notifications';
 import { FloatingPlayers } from '@/components/player/floating-players';
@@ -59,18 +60,20 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                         <AppSidebar />
                         {/*
                          * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
-                         * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
-                         * pins beside an input near its edge can't widen the page.
+                         * It never scrolls sideways, on a phone either (clipped there, so the sticky header still works: wide
+                         * tables and tab lists scroll in their own wrappers), so an icon a browser extension pins beside an
+                         * input near its edge, or a page's content, can't widen the page.
                          */}
                         {/* Every page's content stays within the content width, centered; its header (and a record's tab bar) spans the inset */}
                         <SidebarInset
                             style={{ '--content-width': contentWidth } as CSSProperties}
-                            className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto [&>:not(header,[data-full-width])]:mx-auto [&>:not(header,[data-full-width])]:w-full [&>:not(header,[data-full-width])]:max-w-(--content-width)"
+                            className="max-md:overflow-x-clip max-md:pb-[calc(4rem+env(safe-area-inset-bottom))] md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto [&>:not(header,[data-full-width])]:mx-auto [&>:not(header,[data-full-width])]:w-full [&>:not(header,[data-full-width])]:max-w-(--content-width)"
                         >
                             <ImpersonationBanner />
                             {children}
                             <AppFooter />
                         </SidebarInset>
+                        <MobileNav />
                         <ForcePasswordChange />
                         <QueueIndicator />
                         <FloatingPlayers />
@@ -188,12 +191,20 @@ export function PageHeader({
     breadcrumbs?: Crumb[];
 }) {
     return (
-        <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
-            <SidebarTrigger className="-ml-1" />
-            <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
+        // On a phone the logo stands in for the sidebar toggle (the bottom bar's Menu opens it), and
+        // the page's tabs drop to a row of their own below the title
+        <header className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-x-2 border-b bg-background/80 px-4 backdrop-blur md:h-14 md:flex-nowrap max-md:min-h-14 max-md:py-2.5">
+            <NavLink href="/" className="-ml-1 shrink-0 md:hidden" aria-label={__('Dashboard')}>
+                <img src="/logo.svg" alt="" className="size-7" />
+            </NavLink>
+            <SidebarTrigger className="-ml-1 max-md:hidden" />
+            <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center max-md:hidden" />
             <PageTabs />
-            <PageTitle title={title} crumbs={crumbs} />
-            {description ? <PageInfo>{description}</PageInfo> : null}
+            {/* On a phone the title takes what's left of its row, so the actions never wrap below it */}
+            <div className="flex min-w-0 flex-1 basis-0 items-center gap-2 md:flex-initial md:basis-auto">
+                <PageTitle title={title} crumbs={crumbs} />
+                {description ? <PageInfo>{description}</PageInfo> : null}
+            </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
                 {actions}
                 {actions && <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-center" />}
@@ -299,8 +310,12 @@ function PageTabs() {
     }
 
     return (
-        <Tabs value={shown ?? current.href} className="mr-2 shrink-0 md:mr-3">
-            <TabsList className="gap-1">
+        <Tabs
+            value={shown ?? current.href}
+            className="shrink-0 md:mr-3 max-md:order-last max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:overflow-x-auto max-md:overflow-y-hidden max-md:px-4 max-md:pt-2"
+        >
+            {/* Its full width on a phone, so the row scrolls rather than squeezing the tabs */}
+            <TabsList className="gap-1 max-md:w-max">
                 {item.tabs.map((tab) => {
                     const open = tab.href === shown;
                     const Icon = tab.icon;
@@ -309,16 +324,19 @@ function PageTabs() {
                         // The tooltip sits on a wrapper, as its trigger's `data-state` would replace the tab's
                         <Tooltip key={tab.href}>
                             <TooltipTrigger asChild>
-                                <span className="inline-flex h-full">
+                                <span className="inline-flex h-full shrink-0">
                                     <TabsTrigger value={tab.href} asChild className="flex-none gap-0 px-2 sm:px-2">
                                         <NavLink href={tab.href} aria-label={title}>
                                             {Icon ? <Icon /> : title}
                                             {Icon && (
-                                                // The picked tab's label opens out beside its icon (icons alone on mobile)
+                                                // The picked tab's label opens out beside its icon
                                                 <span
                                                     className={cn(
-                                                        'grid transition-[grid-template-columns,opacity] duration-300 ease-out max-md:hidden',
-                                                        open ? 'grid-cols-[1fr] opacity-100' : 'grid-cols-[0fr] opacity-0',
+                                                        'grid transition-[grid-template-columns,opacity] duration-300 ease-out',
+                                                        // Every tab's label on a phone, where the tabs have a row of their own
+                                                        open
+                                                            ? 'grid-cols-[1fr] opacity-100'
+                                                            : 'grid-cols-[0fr] opacity-0 max-md:grid-cols-[1fr] max-md:opacity-100',
                                                     )}
                                                 >
                                                     <span className="overflow-hidden pl-1.5">{title}</span>
@@ -328,7 +346,7 @@ function PageTabs() {
                                     </TabsTrigger>
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent className={cn(open && 'md:hidden')}>{title}</TooltipContent>
+                            <TooltipContent className={cn('max-md:hidden', open && 'md:hidden')}>{title}</TooltipContent>
                         </Tooltip>
                     );
                 })}

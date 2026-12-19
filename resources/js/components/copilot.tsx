@@ -270,7 +270,7 @@ function CopilotSheet({
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl">
+            <SheetContent className="flex w-full flex-col gap-0 p-0 pb-[env(safe-area-inset-bottom)] data-[side=right]:w-full sm:max-w-2xl">
                 <SheetHeader className="flex-row items-center gap-2 border-b p-3 pr-12">
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
                         <Sparkles className="size-4" />

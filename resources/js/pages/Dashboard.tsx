@@ -77,7 +77,8 @@ export default function Dashboard({ stats, charts, attention, editor, proxy, tv 
                                 key={stat.key}
                                 href={stat.url}
                                 className={cn(
-                                    'group spotlight flex flex-col gap-4 rounded-2xl border bg-card bg-gradient-to-br to-transparent to-60% p-4 shadow-sm dark:bg-none dark:shadow-none',
+                                    // In the two columns of a phone, an odd last card spans both rather than leaving a gap, laid out in a row
+                                    'group spotlight flex flex-col gap-4 rounded-2xl border bg-card bg-gradient-to-br to-transparent to-60% p-4 shadow-sm max-sm:odd:last:col-span-2 max-sm:odd:last:flex-row max-sm:odd:last:items-center dark:bg-none dark:shadow-none',
                                     style.wash,
                                 )}
                             >

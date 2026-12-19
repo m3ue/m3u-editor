@@ -62,7 +62,7 @@ function Indicator() {
                     variant="outline"
                     size="icon"
                     className={cn(
-                        'fixed right-4 bottom-4 z-40 size-10 rounded-full bg-background/80 shadow-md backdrop-blur',
+                        'fixed right-4 bottom-4 z-40 size-10 rounded-full bg-background/80 shadow-md backdrop-blur max-md:bottom-[calc(5rem+env(safe-area-inset-bottom))]',
                         active ? 'text-foreground' : 'text-muted-foreground',
                     )}
                     title={active ? __(':running running, :queued queued', { running: snapshot.running, queued: snapshot.queued }) : __('Queue idle')}
