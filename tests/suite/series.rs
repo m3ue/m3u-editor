@@ -8,6 +8,7 @@ use app::jobs::{
     Unmerge,
 };
 use app::models::User;
+use app::playlist::follow_ups::FollowUp;
 use app::support::php_cache::CacheLock;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -247,7 +248,9 @@ async fn running_the_header_actions(app: Application) -> laravel::Result<()> {
         .json(json!({"all_playlists": false, "playlist": provider.to_string()}))
         .await
         .assert_redirect();
-    queue.assert_pushed::<RunFollowUps>();
+    queue.assert_pushed_where::<RunFollowUps>(|job| {
+        matches!(&job.steps[..], [FollowUp::SeriesStrm(scope)] if scope.playlist_id == Some(provider) && scope.notify)
+    });
 
     app.post("/series/merge")
         .acting_as(&alice)
@@ -395,7 +398,10 @@ async fn running_the_bulk_and_row_actions(app: Application) -> laravel::Result<(
             .assert_redirect();
     }
     queue.assert_pushed::<ProcessSeriesMetadata>();
-    queue.assert_pushed::<RunFollowUps>();
+    // The owner is notified once the files are written (#1947)
+    queue.assert_pushed_where::<RunFollowUps>(|job| {
+        matches!(&job.steps[..], [FollowUp::SeriesStrm(scope)] if scope.ids.as_ref().is_some_and(|ids| ids.contains(&drama)) && scope.notify)
+    });
     queue.assert_pushed::<ProbeVodStreams>();
     app.post("/series/find-replace-selected")
         .acting_as(&alice)
@@ -416,6 +422,9 @@ async fn running_the_bulk_and_row_actions(app: Application) -> laravel::Result<(
             .await
             .assert_not_found();
     }
+    queue.assert_pushed_where::<RunFollowUps>(
+        |job| matches!(&job.steps[..], [FollowUp::SeriesStrm(scope)] if scope.ids == Some(vec![drama]) && scope.notify),
+    );
 
     // Deleting takes the seasons and episodes with it
     app.delete(format!("/series/{drama}?to=index"))

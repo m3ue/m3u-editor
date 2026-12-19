@@ -74,7 +74,7 @@ fn yes() -> bool {
 
 /// A STRM sync's scope: named items (series or VOD channels), a playlist, or every playlist
 /// of a user.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StrmScope {
     #[serde(default)]
     pub ids: Option<Vec<i64>>,
@@ -86,6 +86,20 @@ pub struct StrmScope {
     pub user_id: Option<i64>,
     #[serde(default = "yes")]
     pub notify: bool,
+}
+
+/// Notifies by default, as a missing `notify` does and as PHP's `SyncSeriesStrmFiles` and
+/// `SyncVodStrmFiles` (`$notify = true`) do.
+impl Default for StrmScope {
+    fn default() -> Self {
+        Self {
+            ids: None,
+            playlist_id: None,
+            all_playlists: false,
+            user_id: None,
+            notify: true,
+        }
+    }
 }
 
 /// The steps a run was handed (its context's `then`), started once it ends. Nothing to do
