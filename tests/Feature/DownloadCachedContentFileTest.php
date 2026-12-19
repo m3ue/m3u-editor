@@ -264,10 +264,76 @@ it('rejects invalid full downloads and removes partial files', function (int $st
     'empty read at declared length before EOF' => [200, ['Content-Length' => '5'], true],
     'early EOF' => [200, ['Content-Length' => '10']],
     'oversized body' => [200, ['Content-Length' => '4']],
-    'malformed length' => [200, ['Content-Length' => '5bytes']],
-    'partial representation' => [206, ['Content-Range' => 'bytes 0-4/10', 'Content-Length' => '5']],
-    'misleading success' => [200, ['Content-Range' => 'bytes 0-4/10']],
 ]);
+
+it('fails without retrying when the response can never be cached', function (int $status, array $headers, string $message, string $body = 'abcde') {
+    Storage::fake('cache');
+
+    $stream = Utils::streamFor($body);
+    Http::fake([
+        'https://example.com/unusable.mp4' => Http::response($stream, $status, $headers),
+    ]);
+
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create();
+    $channel = Channel::factory()->for($user)->for($playlist)->create([
+        'tmdb_id' => 552,
+        'url' => 'https://example.com/unusable.mp4',
+    ]);
+
+    $row = CachedContentFile::factory()->forItem($channel)->create([
+        'content_type' => 'movie',
+        'tmdb_id' => '552',
+        'playlist_id' => $playlist->id,
+        'user_id' => $user->id,
+        'status' => CachedContentFileStatus::Pending,
+        'failure_count' => 0,
+    ]);
+
+    (new DownloadCachedContentFile($row->id))->handle();
+
+    $row->refresh();
+    expect($row->status)->toBe(CachedContentFileStatus::Failed)
+        ->and($row->failure_count)->toBe(1)
+        ->and($row->last_error_message)->toContain($message)
+        ->and($stream->isReadable())->toBeFalse()
+        ->and(Storage::disk('cache')->allFiles())->toBeEmpty();
+})->with([
+    'malformed length' => [200, ['Content-Length' => '5bytes'], 'invalid Content-Length'],
+    'partial representation' => [206, ['Content-Range' => 'bytes 0-4/10', 'Content-Length' => '5'], 'partial response'],
+    'misleading success' => [200, ['Content-Range' => 'bytes 0-4/10'], 'partial response'],
+    'unsupported encoding' => [200, ['Content-Encoding' => 'br'], 'unsupported content encoding'],
+    'declared empty body' => [200, ['Content-Length' => '0'], 'empty file', ''],
+]);
+
+it('accepts a full body from a non-200 success status', function () {
+    Storage::fake('cache');
+
+    Http::fake([
+        'https://example.com/proxied.mp4' => Http::response('abcde', 203, ['Content-Length' => '5']),
+    ]);
+
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create();
+    $channel = Channel::factory()->for($user)->for($playlist)->create([
+        'tmdb_id' => 553,
+        'url' => 'https://example.com/proxied.mp4',
+    ]);
+
+    $row = CachedContentFile::factory()->forItem($channel)->create([
+        'content_type' => 'movie',
+        'tmdb_id' => '553',
+        'playlist_id' => $playlist->id,
+        'user_id' => $user->id,
+        'status' => CachedContentFileStatus::Pending,
+        'failure_count' => 0,
+    ]);
+
+    (new DownloadCachedContentFile($row->id))->handle();
+
+    expect($row->refresh()->status)->toBe(CachedContentFileStatus::Completed)
+        ->and(Storage::disk('cache')->get($row->file_path))->toBe('abcde');
+});
 
 it('failure path: HTTP error -> row is Failed and failure_count increments', function () {
     Storage::fake('cache');

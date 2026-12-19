@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Enums\CachedContentFileStatus;
+use App\Exceptions\UnusableCacheResponse;
 use App\Models\CachedContentFile;
 use App\Models\Channel;
 use App\Models\Episode;
@@ -27,6 +28,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use InflateContext;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -78,6 +80,12 @@ class DownloadCachedContentFile implements ShouldQueue
     private const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36';
 
     private const ALLOWED_EXTENSIONS = ['mp4', 'm4v', 'mkv', 'ts', 'avi', 'webm'];
+
+    /**
+     * Wire bytes read per chunk when the provider compresses the body anyway.
+     * Kept small so one read can inflate to at most a few MiB.
+     */
+    private const COMPRESSED_READ_CHUNK_SIZE = 4096;
 
     private int $progressThreshold = 1_048_576;
 
@@ -221,6 +229,11 @@ class DownloadCachedContentFile implements ShouldQueue
         } catch (InvalidArgumentException $e) {
             $disk->delete($partialPath);
             $this->markFailed($file, 'Redirect rejected (private network guard): '.$e->getMessage());
+
+            return;
+        } catch (UnusableCacheResponse $e) {
+            $disk->delete($partialPath);
+            $this->markFailed($file, $e->getMessage());
 
             return;
         } catch (RequestException|ConnectionException $e) {
@@ -382,58 +395,42 @@ class DownloadCachedContentFile implements ShouldQueue
         $downloaded = 0;
 
         try {
-            if ($response->status() !== 200 || $response->toPsrResponse()->hasHeader('Content-Range')) {
-                throw new RuntimeException('Cache transfer: expected a full HTTP 200 response.');
+            $psrResponse = $response->toPsrResponse();
+            if ($response->status() === 206 || $psrResponse->hasHeader('Content-Range')) {
+                throw new UnusableCacheResponse('Cache transfer: the provider returned a partial response instead of the full file.');
             }
 
-            if ($response->toPsrResponse()->hasHeader('Content-Length')) {
-                $length = trim($response->toPsrResponse()->getHeaderLine('Content-Length'));
-                if (! ctype_digit($length) || $contentLength < 1 || ltrim($length, '0') !== (string) $contentLength) {
-                    throw new RuntimeException('Cache transfer: invalid Content-Length.');
+            $declaredLength = null;
+            if ($psrResponse->hasHeader('Content-Length')) {
+                $declaredLength = $contentLength;
+                $length = trim($psrResponse->getHeaderLine('Content-Length'));
+                if (! ctype_digit($length) || (ltrim($length, '0') ?: '0') !== (string) $contentLength) {
+                    throw new UnusableCacheResponse('Cache transfer: invalid Content-Length.');
                 }
             }
 
             // Guzzle's automatic decoding hides the wire length and can return EOF on a truncated stream.
-            $format = match (strtolower(trim($response->toPsrResponse()->getHeaderLine('Content-Encoding')))) {
+            $format = match (strtolower(trim($psrResponse->getHeaderLine('Content-Encoding')))) {
                 '', 'identity' => null,
                 'gzip', 'x-gzip' => ZLIB_ENCODING_GZIP,
                 'deflate' => ZLIB_ENCODING_DEFLATE,
-                default => throw new RuntimeException('Cache transfer: unsupported content encoding.'),
+                default => throw new UnusableCacheResponse('Cache transfer: unsupported content encoding.'),
             };
             if ($format !== null) {
                 $this->bytesExpected = null; // Progress counts decoded media bytes.
             }
+            $readSize = $format === null ? $this->readChunkSize : self::COMPRESSED_READ_CHUNK_SIZE;
             $received = 0;
             $decoder = null;
             while (! $body->eof()) {
-                $chunk = $body->read($format === null ? $this->readChunkSize : 4096);
+                $chunk = $body->read($readSize);
                 if ($chunk === '') {
                     break;
                 }
 
                 $received += strlen($chunk);
                 if ($format !== null) {
-                    $input = $chunk;
-                    $chunk = '';
-                    do {
-                        if ($decoder === null || inflate_get_status($decoder) === ZLIB_STREAM_END) {
-                            if ($decoder !== null && $format !== ZLIB_ENCODING_GZIP) {
-                                throw new RuntimeException('Cache transfer: trailing deflate data.');
-                            }
-                            $decoder = inflate_init($format);
-                            if ($decoder === false) {
-                                throw new RuntimeException('Cache transfer: cannot initialize decoder.');
-                            }
-                        }
-                        $before = inflate_get_read_len($decoder);
-                        $decoded = inflate_add($decoder, $input);
-                        $used = inflate_get_read_len($decoder) - $before;
-                        if ($decoded === false || $used <= 0) {
-                            throw new RuntimeException('Cache transfer: invalid compressed data.');
-                        }
-                        $chunk .= $decoded;
-                        $input = substr($input, $used);
-                    } while ($input !== ''); // A gzip response can contain multiple members.
+                    $chunk = $this->inflateChunk($decoder, $format, $chunk);
                 }
 
                 $written = fwrite($out, $chunk);
@@ -452,7 +449,7 @@ class DownloadCachedContentFile implements ShouldQueue
             if ($this->cancelled) {
                 return;
             }
-            if (! $body->eof() || ! $this->transferComplete($contentLength, $received, $format, $decoder)) {
+            if (! $body->eof() || ! $this->transferComplete($declaredLength, $received, $format, $decoder)) {
                 throw new RuntimeException('Cache transfer: response did not end at the expected boundary.');
             }
 
@@ -463,9 +460,47 @@ class DownloadCachedContentFile implements ShouldQueue
         }
     }
 
-    private function transferComplete(int $contentLength, int $received, ?int $format, ?\InflateContext $decoder): bool
+    /**
+     * Inflate one chunk of wire bytes. A finished gzip member is followed by
+     * a fresh decoder, since a gzip body may hold several members; deflate
+     * allows only one stream.
+     *
+     * @param-out InflateContext $decoder
+     */
+    private function inflateChunk(?InflateContext &$decoder, int $format, string $input): string
     {
-        if ($contentLength > 0 && $received !== $contentLength) {
+        $output = '';
+        do {
+            if ($decoder === null || inflate_get_status($decoder) === ZLIB_STREAM_END) {
+                if ($decoder !== null && $format !== ZLIB_ENCODING_GZIP) {
+                    throw new RuntimeException('Cache transfer: trailing deflate data.');
+                }
+                $context = inflate_init($format);
+                if ($context === false) {
+                    throw new RuntimeException('Cache transfer: cannot initialize decoder.');
+                }
+                $decoder = $context;
+            }
+            $before = inflate_get_read_len($decoder);
+            $decoded = inflate_add($decoder, $input);
+            $used = inflate_get_read_len($decoder) - $before;
+            if ($decoded === false || $used <= 0) {
+                throw new RuntimeException('Cache transfer: invalid compressed data.');
+            }
+            $output .= $decoded;
+            $input = substr($input, $used);
+        } while ($input !== '');
+
+        return $output;
+    }
+
+    /**
+     * Whether the body ended where it should: every declared wire byte arrived
+     * and, for a compressed body, the last stream reached its end marker.
+     */
+    private function transferComplete(?int $declaredLength, int $received, ?int $format, ?InflateContext $decoder): bool
+    {
+        if ($declaredLength !== null && $received !== $declaredLength) {
             return false;
         }
 
