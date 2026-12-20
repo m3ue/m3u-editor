@@ -190,7 +190,15 @@ ENV GIT_BRANCH=${GIT_BRANCH} \
 # Alpine release. Never mix in edge: it moves ahead of the release and drags in
 # libraries other packages here can't use (FFmpeg 9 needs libxml2.so.16, which
 # PostgreSQL here can't use). This maximizes layer caching and reduces image size.
-RUN apk add --no-cache \
+#
+# PHP_MIN: >=8.4.29 for the Dec 2026 security release (CVE-2024-8928 et al).
+# TEMPORARY arch split: Alpine's aarch64 builders stopped publishing on Dec 15
+# (alpine/infra/infra#10893), so v3.24 aarch64 still only has 8.4.28. arm64 keeps
+# >=8.4.28 until 8.4.29 lands there, then drop the split and require 8.4.29 for all.
+# `apk --print-arch` (not TARGETARCH) so legacy non-buildx builds get it right too.
+RUN PHP_MIN=8.4.29 && \
+    if [ "$(apk --print-arch)" = "aarch64" ]; then PHP_MIN=8.4.28; fi && \
+    apk add --no-cache \
     coreutils \
     openssl \
     supervisor \
@@ -226,10 +234,10 @@ RUN apk add --no-cache \
     postgresql18-contrib \
     python3 \
     py3-pip \
-    # >=8.4.28 for the phpAfterShell security release (CVE-2026-126714 et al). The
-    # version constraint also busts the cached apk layer in CI so it gets refetched.
-    "php84>=8.4.28" \
-    "php84-common>=8.4.28" \
+    # See PHP_MIN above. The version constraint also busts the cached apk layer
+    # in CI so it gets refetched.
+    "php84>=${PHP_MIN}" \
+    "php84-common>=${PHP_MIN}" \
     php84-cli \
     php84-fpm \
     php84-posix \
