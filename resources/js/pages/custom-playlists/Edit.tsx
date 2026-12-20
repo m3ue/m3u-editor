@@ -11,14 +11,18 @@ import { type PageProps } from '@/wayfinder/pages';
  * A custom playlist's create and edit page: its form, then (once saved) its live channels, VOD,
  * series, groups and categories, a tab each.
  */
-export default function Edit({ title, actions, form, table }: PageProps<'custom-playlists/Edit'>) {
+export default function Edit({ title, actions, form, table, reorder }: PageProps<'custom-playlists/Edit'>) {
     return (
         <>
             <Head title={title} />
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <RecordTabs
                 tabs={[
-                    table && { value: 'content', label: 'Content', content: <DataTable table={table} headerActions /> },
+                    table && {
+                        value: 'content',
+                        label: 'Content',
+                        content: <DataTable table={table} reorder={reorder ?? undefined} headerActions />,
+                    },
                     { value: 'details', label: 'Details', content: <ResourceForm form={form} /> },
                 ]}
             />

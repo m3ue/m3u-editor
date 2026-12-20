@@ -514,3 +514,180 @@ async fn the_create_buttons_open_their_forms_with_the_playlist_picked(app: Appli
     }
     Ok(())
 }
+
+/// A channel in the playlist, with its own sort order and the pivot's.
+async fn attached_channel(
+    owner: &User,
+    playlist: i64,
+    title: &str,
+    is_vod: bool,
+    own: f64,
+    pivot: Option<f64>,
+) -> laravel::Result<i64> {
+    let channel = live_channel(owner, title, is_vod).await?;
+    db::table("channels")
+        .filter(col("id").eq(channel))
+        .update(Values::new().set("sort", own))
+        .await?;
+    db::table("channel_custom_playlist")
+        .insert(
+            Values::new()
+                .set("channel_id", channel)
+                .set("custom_playlist_id", playlist)
+                .set("sort", pivot),
+        )
+        .await?;
+    Ok(channel)
+}
+
+/// An item's pivot sort order in the playlist.
+async fn pivot_sort(table: &str, key: &str, playlist: i64, item: i64) -> laravel::Result<Option<f64>> {
+    let rows = db::table(table)
+        .select([col(key).alias("id"), db::raw!("sort::float8").alias("sort")])
+        .filter(col("custom_playlist_id").eq(playlist))
+        .filter(col(key).eq(item))
+        .get::<(i64, Option<f64>)>()
+        .await?;
+    Ok(rows.first().and_then(|(_, sort)| *sort))
+}
+
+#[laravel::test]
+async fn items_groups_and_categories_are_dragged_into_a_new_order(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let (id, uuid) = custom_playlist(&alice, "Mine").await?;
+
+    // Ordered by the pivot's sort, else the channel's own: first (2), second (5), third (9)
+    let first = attached_channel(&alice, id, "First", false, 1.0, Some(2.0)).await?;
+    let second = attached_channel(&alice, id, "Second", false, 5.0, None).await?;
+    let third = attached_channel(&alice, id, "Third", false, 1.0, Some(9.0)).await?;
+    let film = attached_channel(&alice, id, "Film", true, 1.0, Some(3.0)).await?;
+    app.get(format!("/custom-playlists/{id}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("reorder", format!("/custom-playlists/{id}/items/live/reorder"));
+    // The page held first and third, dragged to third, first: the pivot changes, the channels don't
+    app.post(format!("/custom-playlists/{id}/items/live/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [third.to_string(), first.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        pivot_sort("channel_custom_playlist", "channel_id", id, third).await?,
+        Some(2.0)
+    );
+    assert_eq!(
+        pivot_sort("channel_custom_playlist", "channel_id", id, second).await?,
+        None
+    );
+    assert_eq!(
+        pivot_sort("channel_custom_playlist", "channel_id", id, first).await?,
+        Some(9.0)
+    );
+    assert_eq!(
+        pivot_sort("channel_custom_playlist", "channel_id", id, film).await?,
+        Some(3.0)
+    );
+    let own: Option<laravel::numeric::Decimal> = db::table("channels")
+        .filter(col("id").eq(third))
+        .value("sort")
+        .await?
+        .flatten();
+    assert_eq!(
+        own.map(|sort| sort.to_string().parse::<f64>().unwrap_or(-1.0)),
+        Some(1.0)
+    );
+
+    // Series
+    let source = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+    let mut shows = Vec::new();
+    for (name, sort) in [("Pilot", 1.0), ("Finale", 2.0)] {
+        let show = db::table("series")
+            .insert_get_id(
+                Values::new()
+                    .set("name", name)
+                    .set("import_batch_no", "manual")
+                    .set("playlist_id", source)
+                    .set("user_id", alice.id)
+                    .set("enabled", true),
+                "id",
+            )
+            .await?;
+        db::table("series_custom_playlist")
+            .insert(
+                Values::new()
+                    .set("series_id", show)
+                    .set("custom_playlist_id", id)
+                    .set("sort", sort),
+            )
+            .await?;
+        shows.push(show);
+    }
+    app.post(format!("/custom-playlists/{id}/items/series/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [shows[1].to_string(), shows[0].to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        pivot_sort("series_custom_playlist", "series_id", id, shows[1]).await?,
+        Some(1.0)
+    );
+    assert_eq!(
+        pivot_sort("series_custom_playlist", "series_id", id, shows[0]).await?,
+        Some(2.0)
+    );
+
+    // The playlist's groups, renumbered 1..N
+    for name in ["Sports", "News"] {
+        app.post(format!("/custom-playlists/{id}/tags/groups"))
+            .acting_as(&alice)
+            .json(json!({"name": name}))
+            .await
+            .assert_redirect();
+    }
+    let tags: Vec<i64> = db::table("tags")
+        .filter(col("type").eq(uuid.as_str()))
+        .order_by(col("id").asc())
+        .pluck("id")
+        .await?;
+    app.get(format!("/custom-playlists/{id}/edit?activeTab=groups"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("reorder", format!("/custom-playlists/{id}/tags/groups/reorder"))
+        .equals("table.rows.0.cells.name", "Sports");
+    app.post(format!("/custom-playlists/{id}/tags/groups/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [tags[1].to_string(), tags[0].to_string()]}))
+        .await
+        .assert_redirect();
+    app.get(format!("/custom-playlists/{id}/edit?activeTab=groups"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.cells.name", "News")
+        .equals("table.rows.1.cells.name", "Sports");
+
+    // Someone else's playlist isn't theirs to sort
+    let bob = user("bob@example.com").await?;
+    app.post(format!("/custom-playlists/{id}/items/live/reorder"))
+        .acting_as(&bob)
+        .json(json!({"order": [first.to_string()]}))
+        .await
+        .assert_not_found();
+    app.post(format!("/custom-playlists/{id}/tags/groups/reorder"))
+        .acting_as(&bob)
+        .json(json!({"order": [tags[0].to_string()]}))
+        .await
+        .assert_not_found();
+    Ok(())
+}

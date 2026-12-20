@@ -11,7 +11,7 @@ use super::super::combined::{self, CombinedPlaylist};
 use super::KIND;
 use crate::custom_playlist::auto_sync::{attach_tag, create_tag, rename_tag};
 use crate::custom_playlist::duplicate::tags_of;
-use crate::http::handlers::ui::resource::list::Selected;
+use crate::http::handlers::ui::resource::list::{self, Reorder, Selected};
 use crate::http::handlers::ui::resource::{
     Action, Column, Field, Icon, Listing, Row, SortKey, Table, TableQuery, Variant, toast,
 };
@@ -174,6 +174,24 @@ pub async fn store(
             &[],
         )),
     )?;
+    Ok(Redirect::back())
+}
+
+/// The drag sort (`reorderable('order_column')`): the playlist's tags of the kind renumbered
+/// `1..N`, as Filament's reorder did.
+pub async fn reorder(
+    Authenticated(user): Authenticated<User>,
+    Params((id, kind)): Params<(i64, String)>,
+    Valid(input): Valid<Reorder>,
+) -> laravel::Result<Redirect> {
+    let (playlist, kind) = find(&user, id, &kind).await?;
+    let all: Vec<i64> = tags_of(playlist.id, &kind.tag_type(&playlist))
+        .await?
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    let dragged: Vec<i64> = input.keys().into_iter().filter(|key| all.contains(key)).collect();
+    list::reorder("tags", "order_column", all, &dragged).await?;
     Ok(Redirect::back())
 }
 

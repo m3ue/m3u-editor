@@ -59,6 +59,14 @@ export const recount = $action<{ record: $Value; items: $Value } | [record: $Val
     segments: ['custom-playlists', ['', { name: 'record' }], 'items', ['', { name: 'items' }], 'recount'],
 });
 
+/** `POST /custom-playlists/{record}/items/{items}/reorder`: `app::http::handlers::ui::playlists::custom::items::reorder` */
+export const reorder = $action<{ record: $Value; items: $Value } | [record: $Value, items: $Value], ['post']>({
+    handler: 'app::http::handlers::ui::playlists::custom::items::reorder',
+    methods: ['post'],
+    uri: '/custom-playlists/{record}/items/{items}/reorder',
+    segments: ['custom-playlists', ['', { name: 'record' }], 'items', ['', { name: 'items' }], 'reorder'],
+});
+
 /** `POST /custom-playlists/{record}/items/{items}/sort`: `app::http::handlers::ui::playlists::custom::items::sort` */
 export const sort = $action<{ record: $Value; items: $Value } | [record: $Value, items: $Value], ['post']>({
     handler: 'app::http::handlers::ui::playlists::custom::items::sort',
@@ -67,4 +75,4 @@ export const sort = $action<{ record: $Value; items: $Value } | [record: $Value,
     segments: ['custom-playlists', ['', { name: 'record' }], 'items', ['', { name: 'items' }], 'sort'],
 });
 
-export default { addToGroup, attach, attachOptions, detach, detachSelected, pivot, recount, sort };
+export default { addToGroup, attach, attachOptions, detach, detachSelected, pivot, recount, reorder, sort };

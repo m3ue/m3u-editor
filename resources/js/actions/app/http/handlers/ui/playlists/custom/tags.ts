@@ -27,6 +27,14 @@ export const rename = $action<{ record: $Value; kind: $Value; tag: $Value } | [r
     segments: ['custom-playlists', ['', { name: 'record' }], 'tags', ['', { name: 'kind' }], ['', { name: 'tag' }]],
 });
 
+/** `POST /custom-playlists/{record}/tags/{kind}/reorder`: `app::http::handlers::ui::playlists::custom::tags::reorder` */
+export const reorder = $action<{ record: $Value; kind: $Value } | [record: $Value, kind: $Value], ['post']>({
+    handler: 'app::http::handlers::ui::playlists::custom::tags::reorder',
+    methods: ['post'],
+    uri: '/custom-playlists/{record}/tags/{kind}/reorder',
+    segments: ['custom-playlists', ['', { name: 'record' }], 'tags', ['', { name: 'kind' }], 'reorder'],
+});
+
 /** `POST /custom-playlists/{record}/tags/{kind}`: `app::http::handlers::ui::playlists::custom::tags::store` */
 export const store = $action<{ record: $Value; kind: $Value } | [record: $Value, kind: $Value], ['post']>({
     handler: 'app::http::handlers::ui::playlists::custom::tags::store',
@@ -35,4 +43,4 @@ export const store = $action<{ record: $Value; kind: $Value } | [record: $Value,
     segments: ['custom-playlists', ['', { name: 'record' }], 'tags', ['', { name: 'kind' }]],
 });
 
-export default { destroy, destroySelected, rename, store };
+export default { destroy, destroySelected, rename, reorder, store };

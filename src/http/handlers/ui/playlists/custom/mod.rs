@@ -39,6 +39,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/custom-playlists/{record}/links/{kind}", link);
     route.post("/custom-playlists/{record}/tags/{kind}", tags::store);
     route.delete("/custom-playlists/{record}/tags/{kind}", tags::destroy_selected);
+    route.post("/custom-playlists/{record}/tags/{kind}/reorder", tags::reorder);
     route.put("/custom-playlists/{record}/tags/{kind}/{tag}", tags::rename);
     route.delete("/custom-playlists/{record}/tags/{kind}/{tag}", tags::destroy);
     items::routes(route);

@@ -1389,6 +1389,8 @@ export type CustomPlaylistsEdit = {
     form: Form;
     /** The groups and categories (none while creating). */
     table: Table | null;
+    /** Where the table's drag sort posts, for its tab. */
+    reorder: string | null;
 };
 
 /** The custom playlists. */

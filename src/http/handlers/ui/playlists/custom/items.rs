@@ -15,6 +15,7 @@ use crate::custom_playlist::processing;
 use crate::http::handlers::ui::content::channels::form::channel_label;
 use crate::http::handlers::ui::content::channels::{numeric, valid_channel_number};
 use crate::http::handlers::ui::content::custom_playlist::Members;
+use crate::http::handlers::ui::resource::list::{self, Reorder};
 use crate::http::handlers::ui::resource::{Choice, persistent_toast, toast};
 use crate::jobs::{AddItemsToCustomPlaylist, DetachItemsFromCustomPlaylist, SyncPlexDvr};
 use crate::models::{Channel, Playlist, Series, User};
@@ -30,6 +31,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/custom-playlists/{record}/items/{items}/attach", attach);
     route.post("/custom-playlists/{record}/items/{items}/recount", recount);
     route.post("/custom-playlists/{record}/items/{items}/sort", sort);
+    route.post("/custom-playlists/{record}/items/{items}/reorder", reorder);
     route.post("/custom-playlists/{record}/items/{items}/group", add_to_group);
     route.delete("/custom-playlists/{record}/items/{items}", detach_selected);
     route.put("/custom-playlists/{record}/items/{items}/{key}/pivot", pivot);
@@ -408,6 +410,46 @@ pub async fn sort(
         "Channels Sorted",
         Some(&lang::get("The selected channels have been sorted alphabetically.")),
     )?;
+    Ok(Redirect::back())
+}
+
+/// The drag sort (`ReordersCustomPlaylistPivotSort`): the dragged page of the playlist's items,
+/// in the order the table lists them (the pivot's sort, else the item's own), each taking one
+/// of the sort orders they held into the pivot, so the change stays in this playlist.
+pub async fn reorder(
+    Authenticated(user): Authenticated<User>,
+    Params((id, items)): Params<(i64, String)>,
+    Valid(input): Valid<Reorder>,
+) -> laravel::Result<Redirect> {
+    let (playlist, members) = find(&user, id, &items).await?;
+    let (pivot, key) = pivot_table(members);
+    let id = playlist.id;
+    // Raw, as the builder has no `COALESCE` over two tables' columns
+    let (items, sort) = match members {
+        Members::Series => (
+            "series",
+            db::raw!("COALESCE(series_custom_playlist.sort, series.sort::float8)"),
+        ),
+        Members::Live | Members::Vod => (
+            "channels",
+            db::raw!("COALESCE(channel_custom_playlist.sort, channels.sort)::float8"),
+        ),
+    };
+    let mut rows = db::table(pivot)
+        .join(items, col(format!("{items}.id")).eq(col(format!("{pivot}.{key}"))))
+        .filter(col(format!("{pivot}.custom_playlist_id")).eq(id))
+        .filter(col(format!("{items}.user_id")).eq(user.id));
+    if members != Members::Series {
+        rows = rows.filter(col("channels.is_vod").eq(members == Members::Vod));
+    }
+    let all = rows
+        .select([col(format!("{pivot}.{key}")).alias("id"), sort.clone().alias("sort")])
+        .order_by(sort.asc())
+        .order_by(col(format!("{items}.id")).asc())
+        .get::<(i64, Option<f64>)>()
+        .await?;
+    let changes = list::slots(&all, &input.keys());
+    list::write_values(pivot, "sort", key, Some(("custom_playlist_id", id)), &changes).await?;
     Ok(Redirect::back())
 }
 

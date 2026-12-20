@@ -35,6 +35,8 @@ pub struct Edit {
     form: Form,
     /// The groups and categories (none while creating).
     table: Option<Table>,
+    /// Where the table's drag sort posts, for its tab.
+    reorder: Option<String>,
 }
 
 /// The Processing tab: configs that run after each sync (`processing_config`).
@@ -214,6 +216,7 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
         actions: Vec::new(),
         form: combined::form(KIND, &playlist, &user, (Vec::new(), Vec::new())).await?,
         table: None,
+        reorder: None,
     }
     .render())
 }
@@ -315,6 +318,12 @@ pub async fn edit(
 ) -> laravel::Result<laravel::inertia::Page> {
     let playlist = combined::find(KIND, &user, id).await?;
     let root = crate::http::base_url::root_url(&request);
+    let table = relation_table(&user, &playlist, (&live, &vod, &shows), &root).await?;
+    // The items' tabs sort their pivot, the groups' and categories' their tags
+    let reorder = table.active_tab.as_deref().map(|tab| match tab {
+        "groups" | "categories" => format!("{}/{id}/tags/{tab}/reorder", KIND.path()),
+        items => format!("{}/{id}/items/{items}/reorder", KIND.path()),
+    });
     Ok(Edit {
         title: playlist.name.clone(),
         actions: vec![
@@ -324,7 +333,8 @@ pub async fn edit(
                 .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),
         ],
         form: combined::form(KIND, &playlist, &user, processing(&playlist).await?).await?,
-        table: Some(relation_table(&user, &playlist, (&live, &vod, &shows), &root).await?),
+        table: Some(table),
+        reorder,
     }
     .render())
 }
