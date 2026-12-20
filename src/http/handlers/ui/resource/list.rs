@@ -37,6 +37,15 @@ impl Reorder {
     }
 }
 
+/// The header a form drawn in a record sheet (`Action::slide_over()`) sends: its save goes back
+/// to the page under the sheet rather than on to the record's own page.
+pub(crate) const SLIDE_OVER_HEADER: &str = "x-slide-over";
+
+/// The request came from a form in a record sheet.
+pub(crate) fn from_slide_over(request: &laravel::http::Request) -> bool {
+    request.header(SLIDE_OVER_HEADER).is_some()
+}
+
 /// Where a delete goes after: back, or (from the record's own page) to the list.
 #[laravel::query]
 pub struct AfterDelete {

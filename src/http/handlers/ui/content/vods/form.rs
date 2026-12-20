@@ -196,8 +196,8 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     form::edit_page(&user, Kind::Vod, id).await
 }
 
-pub async fn store(user: Authenticated<User>, Valid(input): Valid<ChannelForm>) -> laravel::Result<Redirect> {
-    form::store_kind(&user, Kind::Vod, input).await
+pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+    form::store_kind(&user, Kind::Vod, &request).await
 }
 
 pub async fn update(

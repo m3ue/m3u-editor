@@ -503,7 +503,9 @@ async fn the_create_buttons_open_their_forms_with_the_playlist_picked(app: Appli
             .assert_ok()
             .assert_inertia()
             .equals("table.header_actions.0.name", "create")
-            .equals("table.header_actions.0.url", url.as_str());
+            .equals("table.header_actions.0.url", url.as_str())
+            // In a sheet over the playlist, as the old panel's slide-over
+            .equals("table.header_actions.0.slide_over", true);
         app.get(url)
             .acting_as(&alice)
             .await

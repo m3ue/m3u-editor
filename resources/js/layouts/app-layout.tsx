@@ -11,6 +11,7 @@ import { MobileNav } from '@/components/mobile-nav';
 import { NavLink } from '@/components/nav-link';
 import { NotificationsBell, NotificationsProvider } from '@/components/notifications';
 import { FloatingPlayers } from '@/components/player/floating-players';
+import { RecordSheet } from '@/components/resource/record-sheet';
 import { QueueIndicator } from '@/components/queue-indicator';
 import { isActive, isCurrent, navigation, type NavPage } from '@/components/navigation';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
@@ -82,6 +83,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                         <ForcePasswordChange />
                         <QueueIndicator />
                         <FloatingPlayers />
+                        <RecordSheet />
                     </SidebarProvider>
                 </LiveStatusProvider>
             </CopilotProvider>

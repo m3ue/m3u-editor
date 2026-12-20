@@ -369,7 +369,9 @@ impl CustomScope {
         };
         if let Some((label, path)) = create {
             actions.push(
-                Action::visit("create", label, format!("{path}/create?custom_playlist={}", self.id)).icon(Icon::Plus),
+                Action::visit("create", label, format!("{path}/create?custom_playlist={}", self.id))
+                    .icon(Icon::Plus)
+                    .slide_over(),
             );
         }
         let label = match self.members {

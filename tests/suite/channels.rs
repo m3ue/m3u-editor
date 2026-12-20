@@ -126,6 +126,11 @@ async fn lists_the_live_channels_with_their_filters(app: Application) -> laravel
         .assert_ok()
         .assert_inertia()
         .component("channels/Index")
+        // View and Edit open in a sheet over the list
+        .equals("table.row_actions.1.name", "view")
+        .equals("table.row_actions.1.slide_over", true)
+        .equals("table.row_actions.2.name", "edit")
+        .equals("table.row_actions.2.slide_over", true)
         .equals("table.tabs.0.name", "all")
         .equals("table.tabs.0.badge", 3)
         .equals("table.tabs.1.label", "A Provider")
@@ -500,7 +505,8 @@ async fn creating_editing_and_deleting_a_custom_channel(app: Application) -> lar
         .await
         .assert_unprocessable();
 
-    app.post("/channels")
+    let created = app
+        .post("/channels")
         .acting_as(&alice)
         .json(json!({
             "title": "Mine",
@@ -510,10 +516,29 @@ async fn creating_editing_and_deleting_a_custom_channel(app: Application) -> lar
             "url": "http://mine.test/live.ts",
             "failovers": [spare.to_string(), backup.to_string()],
         }))
-        .await
-        .assert_redirect();
+        .await;
+    created.assert_redirect();
     let mine: i64 = db::table("channels")
         .filter(col("title").eq("Mine"))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    // On to the new channel's page
+    let location = created.header("location").unwrap_or_default().to_owned();
+    assert!(location.ends_with(&format!("/channels/{mine}/edit")), "{location}");
+
+    // Created from a sheet (`X-Slide-Over`): back to the page under it instead
+    let sheet = app
+        .post("/channels")
+        .acting_as(&alice)
+        .header("x-slide-over", "1")
+        .json(json!({"title": "Sheet", "playlist_id": provider.to_string()}))
+        .await;
+    sheet.assert_redirect();
+    let location = sheet.header("location").unwrap_or_default().to_owned();
+    assert!(!location.contains("/channels/"), "{location}");
+    let from_sheet: i64 = db::table("channels")
+        .filter(col("title").eq("Sheet"))
         .value("id")
         .await?
         .or_abort(404)?;
@@ -598,11 +623,16 @@ async fn creating_editing_and_deleting_a_custom_channel(app: Application) -> lar
         .acting_as(&bob)
         .await
         .assert_not_found();
-    app.delete(format!("/channels/{mine}"))
+    // From its own page (`?to=index`) on to the list; from anywhere else, back
+    app.delete(format!("/channels/{mine}?to=index"))
         .acting_as(&alice)
         .await
         .assert_redirect_to("/channels");
     assert_eq!(db::table("channels").filter(col("id").eq(mine)).count().await?, 0);
+    let deleted = app.delete(format!("/channels/{from_sheet}")).acting_as(&alice).await;
+    deleted.assert_redirect();
+    assert_ne!(deleted.header("location"), Some("/channels"));
+    assert_eq!(db::table("channels").filter(col("id").eq(from_sheet)).count().await?, 0);
     Ok(())
 }
 

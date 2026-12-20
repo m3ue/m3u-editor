@@ -96,7 +96,8 @@ pub(super) fn row_actions() -> Vec<Action> {
         ),
         Action::visit("edit", "Edit", format!("{one}/edit"))
             .icon(Icon::Pencil)
-            .icon_only(),
+            .icon_only()
+            .slide_over(),
         Action::visit("view", "View", one).icon(Icon::Eye).icon_only(),
     ]
 }

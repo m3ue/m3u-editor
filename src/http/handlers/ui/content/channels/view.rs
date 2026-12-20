@@ -310,7 +310,9 @@ pub async fn show(
 
     let mut actions = vec![
         Action::visit("back", "Back", "/channels").icon(Icon::ArrowLeft),
-        Action::visit("edit", "Edit", format!("/channels/{}/edit", channel.id)).icon(Icon::Pencil),
+        Action::visit("edit", "Edit", format!("/channels/{}/edit", channel.id))
+            .icon(Icon::Pencil)
+            .slide_over(),
     ];
     if channel.probe_enabled {
         let label = match state {

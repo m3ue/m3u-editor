@@ -106,6 +106,11 @@ async fn lists_the_vod_with_its_filters(app: Application) -> laravel::Result<()>
         .assert_ok()
         .assert_inertia()
         .component("vods/Index")
+        // Edit opens in a sheet over the list, View on its own page
+        .equals("table.row_actions.2.name", "edit")
+        .equals("table.row_actions.2.slide_over", true)
+        .equals("table.row_actions.3.name", "view")
+        .equals("table.row_actions.3.slide_over", false)
         .equals("table.tabs.0.badge", 3)
         .equals("table.tabs.1.label", "A Provider")
         .equals("table.tabs.1.badge", 2)

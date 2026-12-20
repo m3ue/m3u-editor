@@ -74,10 +74,24 @@ function tabFromUrl(url: string, tabs: FormTab[]): string {
  * A record's form page (`resource::Form`): tabs of sections of fields, kept in the URL's
  * `?tab=` (Filament's `persistTabInQueryString()`). A tab with an error is marked, and a save
  * that fails opens the first one.
+ *
+ * `embedded` draws it in a record sheet (`RecordSheet`) over another page: its tabs stay out of
+ * that page's URL, its save says so (`X-Slide-Over`), keeps the page's state and calls
+ * `onSaved`, and Cancel calls `onCancel` rather than going back a page.
  */
-export function ResourceForm({ form }: { form: Form }) {
+export function ResourceForm({
+    form,
+    embedded = false,
+    onSaved,
+    onCancel,
+}: {
+    form: Form;
+    embedded?: boolean;
+    onSaved?: () => void;
+    onCancel?: () => void;
+}) {
     const { url } = usePage();
-    const [tab, setTab] = useState(() => tabFromUrl(url, form.tabs));
+    const [tab, setTab] = useState(() => (embedded ? (form.tabs[0]?.name ?? '') : tabFromUrl(url, form.tabs)));
     const fields = form.tabs.flatMap(tabFields);
     const state = useForm<Record<string, FieldValue>>(
         Object.fromEntries(fields.filter((field) => !showsOnly.has(field.input.type)).map((field) => [field.name, initialValue(field, form.values)])),
@@ -90,6 +104,9 @@ export function ResourceForm({ form }: { form: Form }) {
 
     const selectTab = (name: string) => {
         setTab(name);
+        if (embedded) {
+            return;
+        }
         const next = new URL(window.location.href);
         next.searchParams.set('tab', name);
         window.history.replaceState(window.history.state, '', next);
@@ -145,6 +162,7 @@ export function ResourceForm({ form }: { form: Form }) {
         }));
         state.submit(uploading ? 'post' : form.method, form.url, {
             preserveScroll: true,
+            ...(embedded ? { preserveState: true, headers: { 'X-Slide-Over': '1' }, onSuccess: () => onSaved?.() } : {}),
             onError: (failed) => {
                 const errored = form.tabs.filter((candidate) =>
                     tabFields(candidate).some((field) => Object.keys(failed).some((key) => key === field.name || key.startsWith(`${field.name}.`))),
@@ -256,7 +274,7 @@ export function ResourceForm({ form }: { form: Form }) {
                 <Button type="submit" disabled={state.processing}>
                     {__(form.submit_label)}
                 </Button>
-                <Button type="button" variant="outline" onClick={() => window.history.back()}>
+                <Button type="button" variant="outline" onClick={() => (onCancel ? onCancel() : window.history.back())}>
                     {__('Cancel')}
                 </Button>
             </div>

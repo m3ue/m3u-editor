@@ -692,6 +692,9 @@ pub struct Action {
     pub view_only: bool,
     /// Opens its URL's stream (a `crate::player::PlayerItem`) in the floating player.
     pub play: bool,
+    /// A page of the app (a record's edit or view page) drawn in a sheet over the page it's run
+    /// from, instead of opened in its place (Filament's `slideOver()`).
+    pub slide_over: bool,
 }
 
 /// What an action's dialog says.
@@ -839,6 +842,7 @@ impl Action {
             disabled: false,
             view_only: false,
             play: false,
+            slide_over: false,
         }
     }
 
@@ -854,6 +858,14 @@ impl Action {
     /// A dialog that only shows its fields, with a Close button and nothing to submit.
     pub fn view_only(mut self) -> Self {
         self.view_only = true;
+        self
+    }
+
+    /// Draws a `visit()`'s page in a sheet over the current page (Filament's `slideOver()`):
+    /// its form, saved back to the page underneath, or the details `RecordSheet` knows. A
+    /// modified click still opens the page itself.
+    pub fn slide_over(mut self) -> Self {
+        self.slide_over = true;
         self
     }
 

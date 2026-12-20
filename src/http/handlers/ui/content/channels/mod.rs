@@ -620,10 +620,12 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
                 Action::play("play", "Play Channel", "/player/items/channel/{key}"),
                 Action::visit("view", "View", format!("{PATH}/{{key}}"))
                     .icon(Icon::Eye)
-                    .icon_only(),
+                    .icon_only()
+                    .slide_over(),
                 Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
                     .icon(Icon::Pencil)
-                    .icon_only(),
+                    .icon_only()
+                    .slide_over(),
                 Action::delete("delete", "Delete", format!("{PATH}/{{key}}"))
                     .icon_only()
                     .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),

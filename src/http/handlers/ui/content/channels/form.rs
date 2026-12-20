@@ -15,7 +15,7 @@ use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
 use super::{PATH, channel_number_label, numeric, valid_channel_number};
-use crate::http::handlers::ui::resource::list::fresh_timestamp;
+use crate::http::handlers::ui::resource::list::{AfterDelete, fresh_timestamp, from_slide_over};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Form, FormSection, FormTab, Icon, Method, toast};
 use crate::jobs::SyncPlexDvr;
 use crate::models::{AedProfile, Channel, ChannelFailover, EpgChannel, Group, OutputCustomPlaylist, Playlist, User};
@@ -1369,16 +1369,17 @@ pub(in crate::http::handlers::ui::content) async fn update_kind(
 
 /// Create the custom channel (`createCustomChannel()`): the user's, marked custom, with the
 /// group's stream profile (`ChannelObserver::creating()`), then attached to its custom
-/// playlist. On to its edit page.
-pub async fn store(user: Authenticated<User>, Valid(input): Valid<ChannelForm>) -> laravel::Result<Redirect> {
-    store_kind(&user, Kind::Live, input).await
+/// playlist. On to its edit page, or, from a sheet, back to the page under it.
+pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+    store_kind(&user, Kind::Live, &request).await
 }
 
 pub(in crate::http::handlers::ui::content) async fn store_kind(
     user: &User,
     kind: Kind,
-    input: ChannelForm,
+    request: &Request,
 ) -> laravel::Result<Redirect> {
+    let input: ChannelForm = request.validate().await?;
     let mut changes = prepare(user, kind, None, input).await?;
     let now = fresh_timestamp().await?;
     let mut values = std::mem::take(&mut changes.values)
@@ -1410,17 +1411,28 @@ pub(in crate::http::handlers::ui::content) async fn store_kind(
         sync_failovers(user, id, &failovers).await?;
     }
     toast("success", "Created", None)?;
+    if from_slide_over(request) {
+        return Ok(Redirect::back());
+    }
     Ok(Redirect::to(format!("{}/{id}/edit", kind.path())))
 }
 
 /// Delete a custom channel, and the AIOStreams failover clones it leaves behind
 /// (`ChannelObserver::deleting()`).
-pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
     let channel = find(&user, Kind::Live, id).await?;
     laravel::abort_unless(channel.is_custom.unwrap_or(false), 403)?;
     crate::playlist::channels::delete(&[channel.id]).await?;
     toast("success", "Deleted", None)?;
-    Ok(Redirect::to(PATH))
+    // Back to the page it was deleted from, unless that was its own (`?to=index`), as a VOD's
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to(PATH),
+        _ => Redirect::back(),
+    })
 }
 
 #[laravel::query]

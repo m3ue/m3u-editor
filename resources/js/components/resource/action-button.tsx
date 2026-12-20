@@ -5,6 +5,7 @@ import { type ComponentProps, type FormEvent, Fragment, useState } from 'react';
 import { useIsMobile } from '@/hooks/use-mobile';
 
 import { playFrom } from '@/components/player/store';
+import { openRecordSheet } from '@/components/resource/record-sheet-store';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
@@ -71,6 +72,21 @@ export function ActionButton({ action, rowKey, keys, url: target, values, disabl
                 {content}
             </a>
         </Button>
+    ) : action.slide_over ? (
+        // A link, so a modified or middle click still opens the page itself
+        <Button {...buttonProps} asChild>
+            <a
+                href={url}
+                onClick={(event) => {
+                    if (!opensElsewhere(event)) {
+                        event.preventDefault();
+                        run();
+                    }
+                }}
+            >
+                {content}
+            </a>
+        </Button>
     ) : (
         <Button {...buttonProps} onClick={run}>
             {content}
@@ -105,10 +121,17 @@ export function ActionButton({ action, rowKey, keys, url: target, values, disabl
     );
 }
 
-/** Runs an action: a stream in the floating player, its dialog when it confirms or has a form, else the request. */
+/** A click the browser should take somewhere else itself: a new tab or window, or a download. */
+export function opensElsewhere(event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; button: number }): boolean {
+    return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
+}
+
+/** Runs an action: a stream in the floating player, a page in a record sheet, its dialog when it confirms or has a form, else the request. */
 export function runAction(action: Action, url: string, openDialog: () => void, keys?: string[], onSuccess?: () => void) {
     if (action.play) {
         playFrom(url);
+    } else if (action.slide_over) {
+        openRecordSheet(url);
     } else if (action.confirm || action.fields.length > 0) {
         openDialog();
     } else {
@@ -259,10 +282,13 @@ const STANDARD_ACTIONS: Record<string, { order: number; icon: NonNullable<Action
 export function HeaderActions({
     actions,
     values,
+    onSuccess,
 }: {
     actions: Action[];
     /** The actions' forms' starting values (a record's). */
     values?: Record<string, unknown>;
+    /** After an action succeeds (a record sheet closes). */
+    onSuccess?: () => void;
 }) {
     const standard = actions
         .filter((action) => action.children.length === 0 && STANDARD_ACTIONS[action.name])
@@ -278,7 +304,9 @@ export function HeaderActions({
         .filter((action) => action.children.length > 0)
         .map((action) => (action === plain ? { ...action, children: [...loose, ...action.children] } : action));
     const others = plain ? [] : loose;
-    const button = (action: Action) => <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />;
+    const button = (action: Action) => (
+        <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} onSuccess={onSuccess} />
+    );
     const isMobile = useIsMobile();
 
     // A phone keeps Back, Play and Create as buttons and puts the rest in one menu
@@ -299,6 +327,7 @@ export function HeaderActions({
                         )}
                         label={__('More actions')}
                         values={values}
+                        onSuccess={onSuccess}
                     />
                 )}
                 {create.map(button)}
@@ -320,6 +349,7 @@ export function HeaderActions({
                         label={action.label}
                         icon={action.icon}
                         values={values}
+                        onSuccess={onSuccess}
                         disabled={action.children.filter((child) => child.disabled).map((child) => child.name)}
                     />
                 ),
@@ -329,6 +359,7 @@ export function HeaderActions({
                     actions={others}
                     label={__('More actions')}
                     values={values}
+                    onSuccess={onSuccess}
                     disabled={others.filter((action) => action.disabled).map((action) => action.name)}
                 />
             )}

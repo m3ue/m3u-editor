@@ -32,7 +32,7 @@ import { placeholderUrl } from '@/lib/image-fallback';
 import { cn } from '@/lib/utils';
 import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
-import { ActionButton, ActionDialog, ActionMenu, HeaderActions, menuSections, runAction } from './action-button';
+import { ActionButton, ActionDialog, ActionMenu, HeaderActions, menuSections, opensElsewhere, runAction } from './action-button';
 import { GroupModal } from './action-modal';
 import { BulkActions } from './bulk-actions';
 import { ColumnManager, useTableColumns } from './column-manager';
@@ -257,7 +257,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
             return;
         }
         const url = actionUrl(action, row);
-        if (action.link) {
+        if (action.link || (action.slide_over && opensElsewhere(event))) {
             window.open(url, '_blank', 'noopener');
         } else {
             runAction(action, url, () => setOpened({ action, row }));

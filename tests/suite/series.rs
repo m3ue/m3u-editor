@@ -346,7 +346,10 @@ async fn running_the_bulk_and_row_actions(app: Application) -> laravel::Result<(
         .await
         .assert_inertia()
         .equals("table.bulk_actions.0.name", "playlist_groups")
-        .equals("table.row_actions.0.name", "actions");
+        .equals("table.row_actions.0.name", "actions")
+        // Edit opens in a sheet over the list
+        .equals("table.row_actions.1.name", "edit")
+        .equals("table.row_actions.1.slide_over", true);
 
     // A series of another playlist is skipped
     app.post("/series/move")

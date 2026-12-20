@@ -42,7 +42,12 @@ view_only: boolean,
 /**
  * Opens its URL's stream (a `crate::player::PlayerItem`) in the floating player.
  */
-play: boolean, };
+play: boolean, 
+/**
+ * A page of the app (a record's edit or view page) drawn in a sheet over the page it's run
+ * from, instead of opened in its place (Filament's `slideOver()`).
+ */
+slide_over: boolean, };
 
 /**
  * Add Progress (`addProgressAction()`): a movie or episode searched on TMDB, with its position.
