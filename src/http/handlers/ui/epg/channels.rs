@@ -220,6 +220,7 @@ pub async fn index(
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: vec![epg_filter],
         empty: "No EPG channels".to_owned(),
     };

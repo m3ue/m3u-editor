@@ -997,16 +997,29 @@ pub async fn clear_cache_for_channel_ids(channel_ids: &[i64]) -> laravel::Result
     if channel_ids.is_empty() {
         return Ok(());
     }
-    let sources: Vec<i64> = db::table("channels")
-        .filter(col("id").is_in(channel_ids.iter().copied()) & col("playlist_id").is_not_null())
-        .distinct()
-        .pluck("playlist_id")
-        .await?;
-    let customs: Vec<i64> = db::table("channel_custom_playlist")
-        .filter(col("channel_id").is_in(channel_ids.iter().copied()))
-        .distinct()
-        .pluck("custom_playlist_id")
-        .await?;
+    // A chunk at a time: a Select all can pass a whole provider's channels
+    let mut sources: Vec<i64> = Vec::new();
+    let mut customs: Vec<i64> = Vec::new();
+    for chunk in channel_ids.chunks(crate::playlist::channels::UPDATE_BATCH) {
+        sources.extend(
+            db::table("channels")
+                .filter(col("id").is_in(chunk.iter().copied()) & col("playlist_id").is_not_null())
+                .distinct()
+                .pluck::<i64>("playlist_id")
+                .await?,
+        );
+        customs.extend(
+            db::table("channel_custom_playlist")
+                .filter(col("channel_id").is_in(chunk.iter().copied()))
+                .distinct()
+                .pluck::<i64>("custom_playlist_id")
+                .await?,
+        );
+    }
+    sources.sort_unstable();
+    sources.dedup();
+    customs.sort_unstable();
+    customs.dedup();
     clear_with_dependents(&sources, &customs).await
 }
 

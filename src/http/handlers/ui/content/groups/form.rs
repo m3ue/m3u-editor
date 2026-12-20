@@ -365,6 +365,7 @@ async fn children_table(kind: Kind, group: &Group, query: &TableQuery) -> larave
         empty: "No groups".to_owned(),
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
     })
 }

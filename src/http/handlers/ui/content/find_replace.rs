@@ -246,6 +246,8 @@ pub fn header_reset_action(
 pub struct FindReplaceForm {
     #[serde(default)]
     pub keys: Vec<String>,
+    /// Select all's rows instead (`list::Selection`).
+    pub selection: Option<crate::http::handlers::ui::resource::list::Selection>,
     pub all_playlists: Option<bool>,
     pub playlist: Option<String>,
     #[serde(default)]

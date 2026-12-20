@@ -673,6 +673,7 @@ pub async fn show(
         empty: "No watch progress".to_owned(),
         record_action: Some("edit".to_owned()),
         poll: None,
+        select_all: None,
         filters: if live { Vec::new() } else { vec![completed] },
     };
     let add_progress = match active.as_str() {

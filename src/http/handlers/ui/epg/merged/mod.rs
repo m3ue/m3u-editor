@@ -215,6 +215,7 @@ pub async fn index(
         record_action: None,
         // `RefreshesOnSyncActivity`: quicker while one syncs
         poll: Some(if processing { 3 } else { 10 }),
+        select_all: None,
         filters: Vec::new(),
         empty: "No merged EPGs".to_owned(),
     };

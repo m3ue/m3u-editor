@@ -319,6 +319,7 @@ async fn table(user: &User, query: &CategoryQuery) -> laravel::Result<Table> {
         empty: "No categories".to_owned(),
         record_action: Some("edit".to_owned()),
         poll: None,
+        select_all: None,
         filters: vec![merged_filter],
     })
 }

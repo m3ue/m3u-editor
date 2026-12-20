@@ -15,6 +15,7 @@ use crate::custom_playlist::processing;
 use crate::http::handlers::ui::content::channels::form::channel_label;
 use crate::http::handlers::ui::content::channels::{numeric, valid_channel_number};
 use crate::http::handlers::ui::content::custom_playlist::Members;
+use crate::http::handlers::ui::content::selection;
 use crate::http::handlers::ui::resource::list::{self, Reorder};
 use crate::http::handlers::ui::resource::{Choice, persistent_toast, toast};
 use crate::jobs::{AddItemsToCustomPlaylist, DetachItemsFromCustomPlaylist, SyncPlexDvr};
@@ -60,8 +61,28 @@ fn item_type(members: Members) -> &'static str {
     }
 }
 
-/// The user's items of the relation among `keys`.
-async fn owned(user: &User, keys: &[String], members: Members) -> laravel::Result<Vec<i64>> {
+/// The user's items of the relation among `keys`, or every row of Select all's query (from
+/// this relation's list).
+async fn owned(
+    user: &User,
+    keys: &[String],
+    selection: Option<&list::Selection>,
+    members: Members,
+) -> laravel::Result<Vec<i64>> {
+    if let Some(selection) = selection {
+        let expected = match members {
+            Members::Live => selection::List::Live,
+            Members::Vod => selection::List::Vod,
+            Members::Series => selection::List::Series,
+        };
+        if selection::list(selection)? != expected {
+            laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."));
+        }
+        return match members {
+            Members::Series => selection::series_ids(user, selection).await,
+            Members::Live | Members::Vod => selection::channel_ids(user, selection).await,
+        };
+    }
     let ids: Vec<i64> = keys.iter().filter_map(|key| key.parse().ok()).collect();
     match members {
         Members::Series => {
@@ -83,14 +104,20 @@ async fn owned(user: &User, keys: &[String], members: Members) -> laravel::Resul
     }
 }
 
-/// The playlist's items among `ids`.
+/// The playlist's items among `ids`, a chunk at a time (a Select all can pass a whole provider).
 async fn attached(playlist_id: i64, members: Members, ids: &[i64]) -> laravel::Result<Vec<i64>> {
     let (pivot, key) = pivot_table(members);
-    db::table(pivot)
-        .filter(col("custom_playlist_id").eq(playlist_id))
-        .filter(col(key).is_in(ids))
-        .pluck::<i64>(key)
-        .await
+    let mut attached = Vec::new();
+    for chunk in ids.chunks(5000) {
+        attached.extend(
+            db::table(pivot)
+                .filter(col("custom_playlist_id").eq(playlist_id))
+                .filter(col(key).is_in(chunk))
+                .pluck::<i64>(key)
+                .await?,
+        );
+    }
+    Ok(attached)
 }
 
 /// The playlist's tags of the relation's items (`groupTags()` or `categoryTags()`).
@@ -200,7 +227,7 @@ pub async fn attach(
     Valid(input): Valid<AttachForm>,
 ) -> laravel::Result<Redirect> {
     let (playlist, members) = find(&user, id, &items).await?;
-    let ids = owned(&user, &input.record_ids, members).await?;
+    let ids = owned(&user, &input.record_ids, None, members).await?;
     if ids.is_empty() {
         invalid!(record_ids => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Channel"))]));
     }
@@ -303,7 +330,7 @@ pub async fn detach(
     Params((id, items, key)): Params<(i64, String, i64)>,
 ) -> laravel::Result<Redirect> {
     let (playlist, members) = find(&user, id, &items).await?;
-    let ids = owned(&user, &[key.to_string()], members).await?;
+    let ids = owned(&user, &[key.to_string()], None, members).await?;
     let tag_ids = tag_ids(&playlist, members).await?;
     crate::custom_playlist::items::detach(playlist.id, item_type(members), &ids, &tag_ids).await?;
     toast("success", "Detached", None)?;
@@ -315,6 +342,7 @@ pub async fn detach(
 pub struct SelectedChannels {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<list::Selection>,
 }
 
 /// "Detach Selected" (`DetachSelectedFromCustomPlaylist`), queued.
@@ -324,7 +352,7 @@ pub async fn detach_selected(
     Valid(input): Valid<SelectedChannels>,
 ) -> laravel::Result<Redirect> {
     let (playlist, members) = find(&user, id, &items).await?;
-    let ids = owned(&user, &input.keys, members).await?;
+    let ids = owned(&user, &input.keys, input.selection.as_ref(), members).await?;
     DetachItemsFromCustomPlaylist {
         request: ItemsRequest {
             user_id: user.id,
@@ -353,6 +381,7 @@ pub async fn detach_selected(
 pub struct RecountForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<list::Selection>,
     #[validate(required, label = "Start Number")]
     start: Option<i64>,
 }
@@ -365,7 +394,7 @@ pub async fn recount(
 ) -> laravel::Result<Redirect> {
     let (playlist, members) = find(&user, id, &items).await?;
     laravel::abort_if(members == Members::Series, 404)?;
-    let ids = owned(&user, &input.keys, members).await?;
+    let ids = owned(&user, &input.keys, input.selection.as_ref(), members).await?;
     processing::recount(playlist.id, &ids, input.start.unwrap_or(1)).await?;
     SyncPlexDvr::queue_if_configured(None, "custom_playlist_recount").await?;
     toast(
@@ -383,6 +412,7 @@ pub async fn recount(
 pub struct SortForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<list::Selection>,
     #[validate(required, one_of(["title", "name", "stream_id", "channel"]), label = "Sort By")]
     column: Option<String>,
     #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
@@ -397,7 +427,7 @@ pub async fn sort(
 ) -> laravel::Result<Redirect> {
     let (playlist, members) = find(&user, id, &items).await?;
     laravel::abort_if(members == Members::Series, 404)?;
-    let ids = owned(&user, &input.keys, members).await?;
+    let ids = owned(&user, &input.keys, input.selection.as_ref(), members).await?;
     processing::sort_alpha(
         playlist.id,
         &ids,
@@ -458,6 +488,7 @@ pub async fn reorder(
 pub struct GroupForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<list::Selection>,
     #[validate(required, label = "Select group")]
     group: Option<String>,
 }
@@ -469,7 +500,7 @@ pub async fn add_to_group(
     Valid(input): Valid<GroupForm>,
 ) -> laravel::Result<Redirect> {
     let (playlist, members) = find(&user, id, &items).await?;
-    let ids = owned(&user, &input.keys, members).await?;
+    let ids = owned(&user, &input.keys, input.selection.as_ref(), members).await?;
     AddItemsToCustomPlaylist {
         request: ItemsRequest {
             user_id: user.id,

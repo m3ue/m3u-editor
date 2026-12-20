@@ -414,6 +414,7 @@ async fn table(playlist: &Playlist, review: Option<&Review>, query: &ReviewQuery
         ),
         record_action: None,
         poll: None,
+        select_all: None,
         filters: vec![
             TableFilter::new(
                 "bucket",

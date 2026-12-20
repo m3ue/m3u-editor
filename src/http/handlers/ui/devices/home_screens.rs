@@ -293,6 +293,7 @@ pub async fn index(
         ],
         record_action: Some("edit".to_owned()),
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: "No home screens".to_owned(),
     };

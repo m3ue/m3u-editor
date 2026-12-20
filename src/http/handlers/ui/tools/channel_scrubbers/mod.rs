@@ -255,6 +255,7 @@ pub async fn index(
         record_action: None,
         // `RefreshesOnSyncActivity`: quicker while one runs
         poll: Some(if processing { 3 } else { 10 }),
+        select_all: None,
         filters: Vec::new(),
         empty: "No channel scrubbers".to_owned(),
     };

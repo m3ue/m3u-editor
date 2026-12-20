@@ -247,6 +247,7 @@ async fn children_table(category: &Category, query: &TableQuery) -> laravel::Res
         empty: "No categories".to_owned(),
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
     })
 }

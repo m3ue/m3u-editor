@@ -536,6 +536,7 @@ pub async fn index(
         empty: lang::get("No jobs recorded yet"),
         record_action: Some(String::new()),
         poll: Some(10),
+        select_all: None,
         filters,
         tabs,
         active_tab: Some(active),

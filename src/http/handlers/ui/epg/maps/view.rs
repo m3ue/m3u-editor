@@ -422,6 +422,7 @@ async fn candidates_table(map: &EpgMap, query: &ReviewQuery, reviewable: bool) -
         empty: "No candidates".to_owned(),
         record_action: Some("none".to_owned()),
         poll: None,
+        select_all: None,
         filters,
     })
 }
@@ -662,6 +663,7 @@ async fn mapped_table(map: &EpgMap, query: &TableQuery, reviewable: bool) -> lar
         empty: "No mapped channels".to_owned(),
         record_action: Some("none".to_owned()),
         poll: None,
+        select_all: None,
         filters: Vec::new(),
     })
 }

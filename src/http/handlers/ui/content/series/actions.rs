@@ -16,7 +16,7 @@ use crate::http::handlers::ui::content::categories::actions::{TargetSearch, move
 use crate::http::handlers::ui::content::channels::actions::probe_items;
 use crate::http::handlers::ui::content::find_replace::{self, FindReplaceForm};
 use crate::http::handlers::ui::content::tmdb;
-use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, Selection, fresh_timestamp};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, Variant, toast};
 use crate::jobs::{ProcessSeriesMetadata, QueueCachedContentDownloads, RunFollowUps};
 use crate::media::logo_cache;
@@ -226,7 +226,7 @@ pub async fn cache_seasons(
 
 /// "Cache all episodes" on the selection.
 pub async fn cache_all_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     queue_cache(&user, ids, None).await
 }
 
@@ -414,7 +414,11 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
 }
 
 /// The selected series that are the user's, in id order.
-async fn ids(user: &User, keys: &[String]) -> laravel::Result<Vec<i64>> {
+async fn ids(user: &User, keys: &[String], selection: Option<&Selection>) -> laravel::Result<Vec<i64>> {
+    // Select all: every row of the table's query (`selection::series_ids`)
+    if let Some(selection) = selection {
+        return super::super::selection::series_ids(user, selection).await;
+    }
     let keys: Vec<i64> = keys.iter().filter_map(|key| key.parse().ok()).collect();
     owned(user)
         .filter(Series::id.is_in(keys))
@@ -424,10 +428,15 @@ async fn ids(user: &User, keys: &[String]) -> laravel::Result<Vec<i64>> {
 }
 
 /// The selected series, or the row's.
-async fn targets(user: &User, id: Option<i64>, keys: &[String]) -> laravel::Result<Vec<i64>> {
+async fn targets(
+    user: &User,
+    id: Option<i64>,
+    keys: &[String],
+    selection: Option<&Selection>,
+) -> laravel::Result<Vec<i64>> {
     match id {
         Some(id) => Ok(vec![find(user, id).await?.id]),
-        None => ids(user, keys).await,
+        None => ids(user, keys, selection).await,
     }
 }
 
@@ -435,7 +444,7 @@ pub async fn custom_playlist(
     user: Authenticated<User>,
     Valid(input): Valid<CustomPlaylistForm>,
 ) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     add_to::add_items_to_custom_playlist(&user, &input, ids, Item::Series).await
 }
 
@@ -464,6 +473,7 @@ pub async fn series_move_targets(
 pub struct MoveForm {
     #[serde(default)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, min_items(1), label = "Category")]
     category: Vec<String>,
 }
@@ -471,7 +481,7 @@ pub struct MoveForm {
 /// "Move Series to Category" (`MoveSeries`): the series of the category's playlist join it;
 /// the others are skipped by name, each with a warning.
 async fn move_series(user: &User, id: Option<i64>, input: &MoveForm) -> laravel::Result<Redirect> {
-    let ids = targets(user, id, &input.keys).await?;
+    let ids = targets(user, id, &input.keys, input.selection.as_ref()).await?;
     let target_id: i64 = input.category[0].parse().map_err(|_| laravel::abort(404))?;
     let category = Category::query()
         .filter(Category::user_id.eq(user.id))
@@ -519,7 +529,7 @@ pub async fn move_selected(user: Authenticated<User>, Valid(input): Valid<MoveFo
 /// `UpdateSeries`: one column set on every selected series, 100 at a time.
 async fn update(ids: &[i64], values: Values) -> laravel::Result<()> {
     let values = values.set("updated_at", fresh_timestamp().await?);
-    for chunk in ids.chunks(100) {
+    for chunk in ids.chunks(crate::playlist::channels::UPDATE_BATCH) {
         Series::query()
             .filter(Series::id.is_in(chunk.iter().copied()))
             .update_values(values.clone())
@@ -533,13 +543,14 @@ async fn update(ids: &[i64], values: Values) -> laravel::Result<()> {
 pub struct PosterForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(url, label = "Series poster URL")]
     cover: Option<String>,
 }
 
 /// "Set poster URL" (`UpdateSeries` with `cover`): an empty one clears it.
 pub async fn poster(user: Authenticated<User>, Valid(input): Valid<PosterForm>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     let cover = input.cover.filter(|cover| !cover.is_empty());
     update(&ids, Values::new().set("cover", cover)).await?;
     toast(
@@ -555,7 +566,7 @@ pub async fn refresh_poster_cache(
     user: Authenticated<User>,
     Valid(input): Valid<Selected>,
 ) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     let mut covers = Vec::new();
     for chunk in ids.chunks(500) {
         covers.extend(
@@ -582,6 +593,7 @@ pub async fn refresh_poster_cache(
 pub struct MetadataForm {
     #[serde(default)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[serde(default)]
     overwrite_existing: bool,
 }
@@ -647,7 +659,7 @@ pub async fn process_selected(
     user: Authenticated<User>,
     Valid(input): Valid<MetadataForm>,
 ) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     process_series(ids, input.overwrite_existing, true).await?;
     toast(
         "success",
@@ -704,7 +716,7 @@ pub async fn fetch_tmdb_selected(
     if !tmdb::has_api_key().await? {
         return Ok(Redirect::back());
     }
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     if !ids.is_empty() {
         fetch_series_tmdb(&user, &ids, input.overwrite_existing).await?;
     }
@@ -748,7 +760,7 @@ pub async fn sync_strm(user: Authenticated<User>, Params(id): Params<i64>) -> la
 
 /// "Sync Series .strm files" on the selection.
 pub async fn sync_strm_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    sync_series(ids(&user, &input.keys).await?).await?;
+    sync_series(ids(&user, &input.keys, input.selection.as_ref()).await?).await?;
     toast(
         "success",
         ".strm files are being synced for selected series",
@@ -763,7 +775,7 @@ pub async fn find_replace_selected(
     Valid(input): Valid<FindReplaceForm>,
 ) -> laravel::Result<Redirect> {
     let pattern = input.pattern()?;
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     let column = match input.column.as_deref() {
         Some(column @ ("name" | "genre" | "plot")) => column.to_owned(),
         _ => "name".to_owned(),
@@ -792,8 +804,13 @@ pub async fn find_replace_selected(
 
 /// `UpdateEpisodes` with `series_ids`: probing switched for every episode of the selection
 /// (turning it on skips the AIOStreams-managed ones).
-async fn episodes_probing(user: &User, keys: &[String], enabled: bool) -> laravel::Result<()> {
-    let ids = ids(user, keys).await?;
+async fn episodes_probing(
+    user: &User,
+    keys: &[String],
+    selection: Option<&Selection>,
+    enabled: bool,
+) -> laravel::Result<()> {
+    let ids = ids(user, keys, selection).await?;
     for chunk in ids.chunks(100) {
         let mut episodes = Episode::query().filter(Episode::series_id.is_in(chunk.iter().copied()));
         if enabled {
@@ -811,7 +828,7 @@ async fn episodes_probing(user: &User, keys: &[String], enabled: bool) -> larave
 }
 
 pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    episodes_probing(&user, &input.keys, true).await?;
+    episodes_probing(&user, &input.keys, input.selection.as_ref(), true).await?;
     toast(
         "success",
         "Stream probing enabled",
@@ -823,7 +840,7 @@ pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selec
 }
 
 pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    episodes_probing(&user, &input.keys, false).await?;
+    episodes_probing(&user, &input.keys, input.selection.as_ref(), false).await?;
     toast(
         "success",
         "Stream probing disabled",
@@ -882,13 +899,13 @@ pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> larave
 
 /// "Probe Streams" on the selection.
 pub async fn probe_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     probe_series(&user, &ids).await?;
     Ok(Redirect::back())
 }
 
 pub async fn enable(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     update(&ids, Values::new().set("enabled", true)).await?;
     toast(
         "success",
@@ -899,7 +916,7 @@ pub async fn enable(user: Authenticated<User>, Valid(input): Valid<Selected>) ->
 }
 
 pub async fn disable(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     update(&ids, Values::new().set("enabled", false)).await?;
     toast(
         "success",
@@ -938,7 +955,7 @@ pub async fn destroy(
 
 /// "Delete selected".
 pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     delete(&ids).await?;
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())

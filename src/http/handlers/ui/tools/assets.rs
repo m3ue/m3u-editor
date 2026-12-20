@@ -327,6 +327,7 @@ pub async fn index(
         )],
         record_action: Some("preview".to_owned()),
         poll: None,
+        select_all: None,
         filters,
         empty: "No assets".to_owned(),
     };

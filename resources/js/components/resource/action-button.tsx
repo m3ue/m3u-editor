@@ -22,6 +22,8 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Action } from '@/wayfinder/pages';
 
+import { type RowSelection } from './selection';
+
 import { GroupModal, sectionsOf } from './action-modal';
 import { effectsOf, type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
 import { icons } from './icons';
@@ -31,6 +33,8 @@ type Target = {
     rowKey?: string;
     /** A bulk action's rows, posted as `keys`. */
     keys?: string[];
+    /** Select all's rows instead, posted as `selection`. */
+    selection?: RowSelection;
     /** Where the action goes, over its own URL (a row's `Row::url`). */
     url?: string;
     /** A row action's row's form values (`Row::value`), over its fields' defaults. */
@@ -43,7 +47,17 @@ type Target = {
 };
 
 /** An action's button: it opens the action's dialog when it confirms or has a form, else runs it. */
-export function ActionButton({ action, rowKey, keys, url: target, values, disabled, onSuccess, size = 'sm' }: { action: Action } & Target) {
+export function ActionButton({
+    action,
+    rowKey,
+    keys,
+    selection,
+    url: target,
+    values,
+    disabled,
+    onSuccess,
+    size = 'sm',
+}: { action: Action } & Target) {
     const [open, setOpen] = useState(false);
     const url = target ?? (rowKey === undefined ? action.url : action.url.replace('{key}', rowKey));
     const Icon = action.icon ? icons[action.icon] : null;
@@ -60,7 +74,7 @@ export function ActionButton({ action, rowKey, keys, url: target, values, disabl
         'aria-label': label,
     } as const;
 
-    const run = () => runAction(action, url, () => setOpen(true), keys, onSuccess);
+    const run = () => runAction(action, url, () => setOpen(true), keys, onSuccess, selection);
 
     const button = disabled ? (
         <Button {...buttonProps} disabled>
@@ -109,6 +123,7 @@ export function ActionButton({ action, rowKey, keys, url: target, values, disabl
                     url={url}
                     rowKey={rowKey}
                     keys={keys}
+                    selection={selection}
                     values={values}
                     onClose={() => setOpen(false)}
                     onSuccess={() => {
@@ -127,7 +142,7 @@ export function opensElsewhere(event: { metaKey: boolean; ctrlKey: boolean; shif
 }
 
 /** Runs an action: a stream in the floating player, a page in a record sheet, its dialog when it confirms or has a form, else the request. */
-export function runAction(action: Action, url: string, openDialog: () => void, keys?: string[], onSuccess?: () => void) {
+export function runAction(action: Action, url: string, openDialog: () => void, keys?: string[], onSuccess?: () => void, selection?: RowSelection) {
     if (action.play) {
         playFrom(url);
     } else if (action.slide_over) {
@@ -135,7 +150,12 @@ export function runAction(action: Action, url: string, openDialog: () => void, k
     } else if (action.confirm || action.fields.length > 0) {
         openDialog();
     } else {
-        router.visit(url, { method: action.method, data: keys ? { keys } : {}, preserveScroll: true, onSuccess });
+        router.visit(url, {
+            method: action.method,
+            data: keys ? { keys, ...(selection ? { selection } : {}) } : {},
+            preserveScroll: true,
+            onSuccess,
+        });
     }
 }
 
@@ -159,6 +179,7 @@ export function ActionDialog({
     url,
     rowKey,
     keys,
+    selection,
     values,
     onClose,
     onSuccess,
@@ -168,6 +189,8 @@ export function ActionDialog({
     /** A row action's row, whose key fills the `{key}` of a field's own route. */
     rowKey?: string;
     keys?: string[];
+    /** Select all's rows instead, posted as `selection`. */
+    selection?: RowSelection;
     values?: Record<string, unknown>;
     onClose: () => void;
     onSuccess: () => void;
@@ -178,6 +201,9 @@ export function ActionDialog({
     );
     if (keys) {
         initial.keys = keys;
+    }
+    if (selection) {
+        (initial as Record<string, unknown>).selection = selection;
     }
     const form = useForm(initial);
     const errors = form.errors as Record<string, string | undefined>;

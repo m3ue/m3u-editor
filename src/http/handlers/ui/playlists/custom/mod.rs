@@ -278,6 +278,7 @@ pub async fn index(
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::trans("No custom playlists", &[]),
     }

@@ -378,6 +378,7 @@ async fn table(group: &DynamicGroup, kind: Kind, query: &TableQuery) -> laravel:
         bulk_actions: Vec::new(),
         record_action: Some("edit".to_owned()),
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No items"),
     })

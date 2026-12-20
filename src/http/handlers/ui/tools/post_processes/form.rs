@@ -493,6 +493,7 @@ async fn table(user: &User, process: &Process, query: &EditQuery) -> laravel::Re
             ],
             record_action: None,
             poll: None,
+            select_all: None,
             filters: Vec::new(),
             empty: "No logs".to_owned(),
         });
@@ -614,6 +615,7 @@ async fn table(user: &User, process: &Process, query: &EditQuery) -> laravel::Re
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: "Not assigned to anything yet".to_owned(),
     })

@@ -470,7 +470,10 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
     );
     let channel_filter = options.channels.as_ref().filter(|ids| !ids.is_empty());
     if let Some(ids) = channel_filter {
-        query = query.filter(Channel::id.is_in(ids.iter().copied()));
+        // One bound array, not a parameter per id: a Select all can name a whole provider's
+        // channels, past PostgreSQL's 65,535 parameters (raw, as the builder binds lists per item)
+        let ids = crate::playlist::import::sql::int_array(ids);
+        query = query.filter(db::raw!("channels.id = ANY({ids}::bigint[])"));
     } else if let Some(groups) = options.group_ids.as_ref().filter(|ids| !ids.is_empty()) {
         query = query.filter(Channel::group_id.is_in(groups.iter().copied()));
     }

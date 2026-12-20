@@ -211,6 +211,7 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
         empty: "No episodes".to_owned(),
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
     })
 }

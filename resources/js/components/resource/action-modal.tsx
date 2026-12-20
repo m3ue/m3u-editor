@@ -10,6 +10,7 @@ import { type Action } from '@/wayfinder/pages';
 
 import { ActionDialog, runAction } from './action-button';
 import { icons } from './icons';
+import { type RowSelection } from './selection';
 
 export type ActionSection = { name: string; label: string; actions: Action[] };
 
@@ -40,6 +41,7 @@ export function ActionModal({
     trigger,
     urlOf = (action) => action.url,
     keys,
+    selection,
     values,
     disabled = [],
     onSuccess,
@@ -53,6 +55,8 @@ export function ActionModal({
     urlOf?: (action: Action) => string;
     /** A bulk dialog's rows, posted as `keys`. */
     keys?: string[];
+    /** Select all's rows instead, posted as `selection`. */
+    selection?: RowSelection;
     values?: Record<string, unknown>;
     /** The actions shown but not usable. */
     disabled?: string[];
@@ -63,7 +67,7 @@ export function ActionModal({
 
     const pick = (action: Action) => {
         setOpen(false);
-        runAction(action, urlOf(action), () => setRunning(action), keys, onSuccess);
+        runAction(action, urlOf(action), () => setRunning(action), keys, onSuccess, selection);
     };
 
     return (
@@ -126,6 +130,7 @@ export function ActionModal({
                     action={running}
                     url={urlOf(running)}
                     keys={keys}
+                    selection={selection}
                     values={values}
                     onClose={() => {
                         setRunning(null);

@@ -342,6 +342,7 @@ pub async fn runs(
         )],
         record_action: None,
         poll: Some(5),
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No sync runs"),
     };
@@ -538,6 +539,7 @@ pub async fn statuses(
         )],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No sync logs"),
     };
@@ -782,6 +784,7 @@ pub async fn status(
         bulk_actions: Vec::new(),
         record_action: Some("details".to_owned()),
         poll: None,
+        select_all: None,
         filters: vec![filter],
         empty: lang::get("No sync logs"),
     };

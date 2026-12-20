@@ -285,19 +285,30 @@ impl NotifyAioStreamsResolutionComplete {
         let channels = if self.channel_ids.is_empty() {
             Tally::default()
         } else {
-            let statuses: Vec<Option<String>> = Channel::query()
-                .filter(Channel::id.is_in(self.channel_ids.clone()) & Channel::is_aio_failover_clone.eq(false))
-                .pluck(Channel::aio_resolution_status)
-                .await?;
+            // A chunk at a time: a Select all can rescan a whole provider's
+            let mut statuses: Vec<Option<String>> = Vec::new();
+            for chunk in self.channel_ids.chunks(5000) {
+                statuses.extend(
+                    Channel::query()
+                        .filter(Channel::id.is_in(chunk.iter().copied()) & Channel::is_aio_failover_clone.eq(false))
+                        .pluck(Channel::aio_resolution_status)
+                        .await?,
+                );
+            }
             Tally::of(&statuses)
         };
         let episodes = if self.episode_ids.is_empty() {
             Tally::default()
         } else {
-            let statuses: Vec<Option<String>> = Episode::query()
-                .filter(Episode::id.is_in(self.episode_ids.clone()) & Episode::is_aio_failover_clone.eq(false))
-                .pluck(Episode::aio_resolution_status)
-                .await?;
+            let mut statuses: Vec<Option<String>> = Vec::new();
+            for chunk in self.episode_ids.chunks(5000) {
+                statuses.extend(
+                    Episode::query()
+                        .filter(Episode::id.is_in(chunk.iter().copied()) & Episode::is_aio_failover_clone.eq(false))
+                        .pluck(Episode::aio_resolution_status)
+                        .await?,
+                );
+            }
             Tally::of(&statuses)
         };
 

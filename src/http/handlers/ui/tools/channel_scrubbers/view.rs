@@ -204,6 +204,7 @@ pub async fn show(
         ],
         record_action: Some("view".to_owned()),
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: "No run logs".to_owned(),
     };
@@ -302,6 +303,7 @@ pub async fn log(
         bulk_actions: Vec::new(),
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: "No dead channels".to_owned(),
     };

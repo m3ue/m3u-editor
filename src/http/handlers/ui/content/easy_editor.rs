@@ -297,6 +297,7 @@ async fn groups_table_for(
         empty: "No groups".to_owned(),
         record_action: Some("select".to_owned()),
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         tabs: Vec::new(),
         active_tab: None,

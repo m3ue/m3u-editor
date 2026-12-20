@@ -114,6 +114,7 @@ pub(super) async fn table(playlist: &CombinedPlaylist, kind: TagKind, query: &Ta
         )],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::trans(
             match kind {

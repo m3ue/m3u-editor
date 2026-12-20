@@ -208,6 +208,7 @@ pub async fn index(
         empty: "No media servers".to_owned(),
         record_action: Some("edit".to_owned()),
         poll: Some(if syncing { 3 } else { 10 }),
+        select_all: None,
         filters: vec![type_filter, enabled_filter],
     };
     Ok(Index {

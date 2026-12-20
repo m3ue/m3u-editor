@@ -324,6 +324,7 @@ async fn index(
         bulk_actions: Vec::new(),
         record_action: Some("view".to_owned()),
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No Dynamic Groups configured"),
     };

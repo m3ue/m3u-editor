@@ -288,6 +288,7 @@ pub async fn index(
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters,
         empty: "No playlist viewers".to_owned(),
     };

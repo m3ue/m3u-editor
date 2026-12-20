@@ -451,6 +451,7 @@ pub async fn index(
         )],
         record_action: Some("view".to_owned()),
         poll: Some(30),
+        select_all: None,
         filters,
         empty: "No watch history yet".to_owned(),
     };

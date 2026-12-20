@@ -110,6 +110,7 @@ mod scheduled_hourly;
 mod scheduled_refresh;
 mod schedules_direct_sync;
 mod schema_dump;
+mod select_all;
 mod series;
 mod settings;
 mod sources;

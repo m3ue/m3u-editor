@@ -11,7 +11,7 @@ use super::PATH;
 use crate::http::handlers::ui::content::add_to::{self, Item};
 use crate::http::handlers::ui::content::channels::actions::ids;
 use crate::http::handlers::ui::content::find_replace;
-use crate::http::handlers::ui::resource::list::{AfterDelete, Selected};
+use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, Selection};
 use crate::http::handlers::ui::resource::{Action, Field, Icon, Variant, toast};
 use crate::jobs::{CacheNow, ProcessVodMetadata, QueueCachedContentDownloads, RunFollowUps};
 use crate::media::cached_content_dispatch;
@@ -298,6 +298,7 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
 pub struct MetadataForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[serde(default)]
     overwrite_existing: bool,
 }
@@ -307,7 +308,7 @@ pub async fn process_selected(
     user: Authenticated<User>,
     Valid(input): Valid<MetadataForm>,
 ) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     let count = Channel::query()
         .filter(Channel::id.is_in(ids.clone()))
         .filter(Channel::is_vod.eq(true))
@@ -340,7 +341,7 @@ pub async fn fetch_tmdb_selected(
     if !crate::http::handlers::ui::content::tmdb::has_api_key().await? {
         return Ok(Redirect::back());
     }
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     let count = ids.len();
     if !ids.is_empty() {
         RunFollowUps {
@@ -369,7 +370,7 @@ pub async fn fetch_tmdb_selected(
 
 /// "Sync VOD .strm files" on the selection (`SyncVodStrm`).
 pub async fn sync_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     if !ids.is_empty() {
         RunFollowUps {
             steps: vec![FollowUp::VodStrm(StrmScope {
@@ -390,7 +391,7 @@ pub async fn sync_selected(user: Authenticated<User>, Valid(input): Valid<Select
 
 /// The delete (`DeleteBulkAction`): each channel through the model's delete.
 pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     crate::playlist::channels::delete(&ids).await?;
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
@@ -533,7 +534,7 @@ pub async fn cache_now(user: Authenticated<User>, Params(id): Params<i64>) -> la
 /// "Cache Now" on the selection (`QueueCacheDownloads`): queued in the background, which
 /// sends one summary.
 pub async fn cache_now_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     QueueCachedContentDownloads {
         kind: "vod".to_owned(),
         ids,

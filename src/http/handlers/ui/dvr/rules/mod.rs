@@ -272,6 +272,7 @@ pub async fn index(
         ],
         record_action: Some("edit".to_owned()),
         poll: None,
+        select_all: None,
         filters,
         empty: "No recording rules".to_owned(),
     };

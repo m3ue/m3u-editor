@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::jobs::{MatchPlaylistMediaSources, RunFindReplaceRules, SyncSeriesStrm, SyncVodStrm};
 use crate::media::tmdb::scope::Scope;
-use crate::models::{Channel, Playlist, Series};
+use crate::models::Playlist;
 use crate::notifications::{self, Notification};
 use crate::playlist::sync_pipeline;
 use crate::support::settings::GeneralSettings;
@@ -300,23 +300,27 @@ async fn series_strm(scope: &StrmScope, timezone: Option<String>) -> laravel::Re
 /// all of the playlist's).
 async fn series_runs(scope: &StrmScope) -> laravel::Result<Vec<(i64, i64, Option<Vec<i64>>)>> {
     if let Some(ids) = &scope.ids {
-        let rows = Series::query()
-            .filter(Series::id.is_in(ids.clone()))
-            .when_some(scope.user_id, |query, user_id| {
-                query.filter(Series::user_id.eq(user_id))
-            })
-            .order_by(Series::id.asc())
-            .get()
-            .await?;
+        // A chunk at a time, ids and owners only: a Select all can name a whole provider's
+        let mut ids = ids.clone();
+        ids.sort_unstable();
         let mut runs: Vec<(i64, i64, Option<Vec<i64>>)> = Vec::new();
-        for series in rows {
-            let playlist_id = series.playlist_id.unwrap_or_default();
-            match runs.iter_mut().find(|(id, ..)| *id == playlist_id) {
-                Some((_, user_id, Some(ids))) => {
-                    *user_id = series.user_id.unwrap_or_default();
-                    ids.push(series.id);
+        for chunk in ids.chunks(5000) {
+            let rows = db::table("series")
+                .select(["id", "playlist_id", "user_id"])
+                .filter(col("id").is_in(chunk))
+                .when_some(scope.user_id, |query, user_id| query.filter(col("user_id").eq(user_id)))
+                .order_by(col("id").asc())
+                .get::<(i64, Option<i64>, Option<i64>)>()
+                .await?;
+            for (id, playlist_id, user_id) in rows {
+                let playlist_id = playlist_id.unwrap_or_default();
+                match runs.iter_mut().find(|(run, ..)| *run == playlist_id) {
+                    Some((_, owner, Some(ids))) => {
+                        *owner = user_id.unwrap_or_default();
+                        ids.push(id);
+                    }
+                    _ => runs.push((playlist_id, user_id.unwrap_or_default(), Some(vec![id]))),
                 }
-                _ => runs.push((playlist_id, series.user_id.unwrap_or_default(), Some(vec![series.id]))),
             }
         }
         return Ok(runs);
@@ -379,20 +383,25 @@ async fn vod_strm(scope: &StrmScope, timezone: Option<String>) -> laravel::Resul
 /// VOD channels).
 async fn vod_runs(scope: &StrmScope) -> laravel::Result<Vec<(i64, Option<Vec<i64>>)>> {
     if let Some(ids) = &scope.ids {
-        let rows = Channel::query()
-            .filter(Channel::id.is_in(ids.clone()) & Channel::playlist_id.is_not_null())
-            .when_some(scope.user_id, |query, user_id| {
-                query.filter(Channel::user_id.eq(user_id))
-            })
-            .order_by(Channel::id.asc())
-            .get()
-            .await?;
+        // A chunk at a time, ids only: a Select all can name a whole provider's
+        let mut ids = ids.clone();
+        ids.sort_unstable();
         let mut runs: Vec<(i64, Option<Vec<i64>>)> = Vec::new();
-        for channel in rows {
-            let playlist_id = channel.playlist_id.unwrap_or_default();
-            match runs.iter_mut().find(|(id, _)| *id == playlist_id) {
-                Some((_, Some(ids))) => ids.push(channel.id),
-                _ => runs.push((playlist_id, Some(vec![channel.id]))),
+        for chunk in ids.chunks(5000) {
+            let rows = db::table("channels")
+                .select(["id", "playlist_id"])
+                .filter(col("id").is_in(chunk))
+                .filter(col("playlist_id").is_not_null())
+                .when_some(scope.user_id, |query, user_id| query.filter(col("user_id").eq(user_id)))
+                .order_by(col("id").asc())
+                .get::<(i64, Option<i64>)>()
+                .await?;
+            for (id, playlist_id) in rows {
+                let playlist_id = playlist_id.unwrap_or_default();
+                match runs.iter_mut().find(|(run, _)| *run == playlist_id) {
+                    Some((_, Some(ids))) => ids.push(id),
+                    _ => runs.push((playlist_id, Some(vec![id]))),
+                }
             }
         }
         return Ok(runs);

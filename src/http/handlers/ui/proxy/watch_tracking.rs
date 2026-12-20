@@ -400,6 +400,7 @@ pub async fn index(
         ],
         record_action: Some("edit".to_owned()),
         poll: None,
+        select_all: None,
         filters,
         empty: "No watch tracking accounts".to_owned(),
     };

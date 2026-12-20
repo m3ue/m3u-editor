@@ -18,6 +18,11 @@ pub fn query() -> Builder<Channel> {
     Channel::query().filter(Channel::is_aio_failover_clone.eq(false))
 }
 
+/// How many rows a bulk update writes per statement. A Select all can pass a whole provider's
+/// rows, and the request has 30 seconds: large batches keep that to a few round trips while each
+/// `in (...)` stays far below PostgreSQL's 65,535 bind parameters.
+pub const UPDATE_BATCH: usize = 5000;
+
 /// The one column a bulk update sets (`UpdateChannels::COLUMNS`).
 pub enum Update {
     Enabled(bool),
@@ -109,7 +114,7 @@ pub async fn update(ids: &[i64], update: Update, vod: bool, now: Timestamp) -> l
     };
     let change = update.change();
     let mut updated = 0;
-    for chunk in ids.chunks(100) {
+    for chunk in ids.chunks(UPDATE_BATCH) {
         let mut query = query().filter(Channel::id.is_in(chunk.iter().copied()));
         if let Some(scope) = &change.scope {
             query = query.filter(scope.clone());

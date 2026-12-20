@@ -192,7 +192,7 @@ pub async fn sort(selected: &[Group], direction: &str, column: &str) -> laravel:
 pub async fn move_channels(ids: &[i64], playlist_id: i64, group: &Group, now: Timestamp) -> laravel::Result<u64> {
     let name = group.name.clone().unwrap_or_default();
     let mut moved = 0;
-    for chunk in ids.chunks(100) {
+    for chunk in ids.chunks(crate::playlist::channels::UPDATE_BATCH) {
         moved += channels()
             .filter(
                 Channel::id.is_in(chunk.iter().copied())

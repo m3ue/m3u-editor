@@ -9,7 +9,7 @@ use super::PATH;
 use crate::http::handlers::ui::content::add_to::{self, CategoriesQuery, CustomPlaylistForm, Item};
 use crate::http::handlers::ui::content::find_replace;
 use crate::http::handlers::ui::epg::maps::{self as epg_maps, MapSettings};
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::list::{Selected, Selection, fresh_timestamp};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, Variant, toast};
 use crate::jobs::{ProbeLiveStreams, ProbeVodStreams};
 use crate::models::{AedProfile, Channel, Group, Playlist, User};
@@ -331,7 +331,15 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
 
 /// The user's selected channels, by id (`PlaylistService::selectedRecordIds()`). The Live
 /// Channels and VOD lists share these actions, each selecting from its own kind.
-pub(in crate::http::handlers::ui::content) async fn ids(user: &User, keys: &[String]) -> laravel::Result<Vec<i64>> {
+pub(in crate::http::handlers::ui::content) async fn ids(
+    user: &User,
+    keys: &[String],
+    selection: Option<&Selection>,
+) -> laravel::Result<Vec<i64>> {
+    // Select all: every row of the table's query (`selection::channel_ids`)
+    if let Some(selection) = selection {
+        return super::super::selection::channel_ids(user, selection).await;
+    }
     let keys: Vec<i64> = keys.iter().filter_map(|key| key.parse().ok()).collect();
     bulk::query()
         .filter(Channel::user_id.eq(user.id))
@@ -341,20 +349,21 @@ pub(in crate::http::handlers::ui::content) async fn ids(user: &User, keys: &[Str
         .await
 }
 
-/// Whether the selection is the VOD list's.
+/// Whether the selection is the VOD list's: one list's rows, so its first row's.
 async fn vod(ids: &[i64]) -> laravel::Result<bool> {
-    Ok(!ids.is_empty()
-        && Channel::query()
-            .filter(Channel::id.is_in(ids.to_vec()))
-            .filter(Channel::is_vod.eq(true))
-            .count()
-            .await?
-            > 0)
+    let Some(first) = ids.first() else {
+        return Ok(false);
+    };
+    Channel::query()
+        .filter(Channel::id.eq(*first))
+        .filter(Channel::is_vod.eq(true))
+        .exists()
+        .await
 }
 
 /// `updateSelected()`: one column set on the selection, then the action's toast.
-async fn update(user: &User, keys: &[String], update: Update) -> laravel::Result<u64> {
-    let ids = ids(user, keys).await?;
+async fn update(user: &User, keys: &[String], selection: Option<&Selection>, update: Update) -> laravel::Result<u64> {
+    let ids = ids(user, keys, selection).await?;
     let vod = vod(&ids).await?;
     bulk::update(&ids, update, vod, fresh_timestamp().await?).await
 }
@@ -379,7 +388,7 @@ pub async fn custom_playlist(
     user: Authenticated<User>,
     Valid(input): Valid<CustomPlaylistForm>,
 ) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     let item = if vod(&ids).await? { Item::Vod } else { Item::Channel };
     add_to::add_items_to_custom_playlist(&user, &input, ids, item).await
 }
@@ -445,6 +454,7 @@ async fn groups_of_kind(user: &User, query: &MoveGroupsQuery, kind: &str) -> lar
 pub struct MoveForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, label = "Playlist")]
     playlist: Option<String>,
     #[validate(required, label = "Group")]
@@ -463,7 +473,7 @@ pub async fn move_selected(user: Authenticated<User>, Valid(input): Valid<MoveFo
         .first()
         .await?
         .or_abort(404)?;
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     crate::playlist::groups::move_channels(&ids, playlist_id, &group, fresh_timestamp().await?).await?;
     if vod(&ids).await? {
         return done(
@@ -482,13 +492,14 @@ pub async fn move_selected(user: Authenticated<User>, Valid(input): Valid<MoveFo
 pub struct RecountForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, label = "Start Number")]
     start: Option<i64>,
 }
 
 /// "Renumber Channels" (`RecountChannels`).
 pub async fn recount(user: Authenticated<User>, Valid(input): Valid<RecountForm>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     bulk::recount(&ids, input.start.unwrap_or(1), vod(&ids).await?).await?;
     done("Channels Renumbered", "The selected channels have been renumbered.")
 }
@@ -498,6 +509,7 @@ pub async fn recount(user: Authenticated<User>, Valid(input): Valid<RecountForm>
 pub struct LogoTypeForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, one_of(["channel", "epg"]), label = "Preferred Icon")]
     logo_type: Option<String>,
 }
@@ -506,6 +518,7 @@ pub async fn preferred_logo(user: Authenticated<User>, Valid(input): Valid<LogoT
     update(
         &user,
         &input.keys,
+        input.selection.as_ref(),
         Update::LogoType(input.logo_type.unwrap_or_default()),
     )
     .await?;
@@ -517,13 +530,14 @@ pub async fn preferred_logo(user: Authenticated<User>, Valid(input): Valid<LogoT
 pub struct LogoForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(url, label = "Logo override URL")]
     logo: Option<String>,
 }
 
 pub async fn logo_override(user: Authenticated<User>, Valid(input): Valid<LogoForm>) -> laravel::Result<Redirect> {
-    let vod = vod(&ids(&user, &input.keys).await?).await?;
-    update(&user, &input.keys, Update::Logo(input.logo)).await?;
+    let vod = vod(&ids(&user, &input.keys, input.selection.as_ref()).await?).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::Logo(input.logo)).await?;
     done(
         "Logo override updated",
         if vod {
@@ -535,7 +549,7 @@ pub async fn logo_override(user: Authenticated<User>, Valid(input): Valid<LogoFo
 }
 
 pub async fn refresh_logo_cache(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     if vod(&ids).await? {
         let cleared = bulk::refresh_logo_cache(&ids, true).await?;
         toast(
@@ -557,13 +571,13 @@ pub async fn refresh_logo_cache(user: Authenticated<User>, Valid(input): Valid<S
 
 /// "Map EPG to selected" (`MapChannelsToEpg` with `ids`).
 pub async fn map(user: Authenticated<User>, Valid(input): Valid<MapSettings>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     epg_maps::map_selected(&user, ids, &input).await?;
     Ok(Redirect::back())
 }
 
 pub async fn unmap(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     bulk::unmap_epg(&ids, fresh_timestamp().await?).await?;
     done(
         "EPG Channel mapping removed",
@@ -572,7 +586,13 @@ pub async fn unmap(user: Authenticated<User>, Valid(input): Valid<Selected>) -> 
 }
 
 pub async fn enable_epg_mapping(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    update(&user, &input.keys, Update::EpgMapEnabled(true)).await?;
+    update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::EpgMapEnabled(true),
+    )
+    .await?;
     done(
         "EPG map re-enabled for selected channels",
         "The EPG map has been re-enabled for the selected channels.",
@@ -583,7 +603,13 @@ pub async fn disable_epg_mapping(
     user: Authenticated<User>,
     Valid(input): Valid<Selected>,
 ) -> laravel::Result<Redirect> {
-    update(&user, &input.keys, Update::EpgMapEnabled(false)).await?;
+    update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::EpgMapEnabled(false),
+    )
+    .await?;
     done(
         "EPG map disabled for selected channels",
         "The EPG map has been disabled for the selected channels.",
@@ -595,6 +621,7 @@ pub async fn disable_epg_mapping(
 pub struct AedForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, label = "AED Profile")]
     aed_profile_id: Option<String>,
 }
@@ -606,7 +633,13 @@ pub async fn aed_profile(user: Authenticated<User>, Valid(input): Valid<AedForm>
         .first()
         .await?
         .or_abort(404)?;
-    update(&user, &input.keys, Update::AedProfile(Some(profile.id))).await?;
+    update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::AedProfile(Some(profile.id)),
+    )
+    .await?;
     done(
         "AED Profile assigned",
         "The AED profile has been assigned to the selected channels.",
@@ -614,7 +647,7 @@ pub async fn aed_profile(user: Authenticated<User>, Valid(input): Valid<AedForm>
 }
 
 pub async fn remove_aed_profile(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    update(&user, &input.keys, Update::AedProfile(None)).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::AedProfile(None)).await?;
     done(
         "AED Profile removed",
         "The AED profile has been removed from the selected channels.",
@@ -626,13 +659,14 @@ pub async fn remove_aed_profile(user: Authenticated<User>, Valid(input): Valid<S
 pub struct ShiftForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, min_value(0), label = "Timeshift value")]
     shift: Option<i64>,
 }
 
 pub async fn timeshift(user: Authenticated<User>, Valid(input): Valid<ShiftForm>) -> laravel::Result<Redirect> {
     let shift = input.shift.unwrap_or_default();
-    update(&user, &input.keys, Update::Shift(shift)).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::Shift(shift)).await?;
     // Not translated in the editor
     toast(
         "success",
@@ -647,6 +681,7 @@ pub async fn timeshift(user: Authenticated<User>, Valid(input): Valid<ShiftForm>
 pub struct EpgShiftForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, label = "EPG Shift value")]
     tvg_shift: Option<serde_json::Value>,
 }
@@ -664,7 +699,13 @@ pub async fn epg_shift(user: Authenticated<User>, Valid(input): Valid<EpgShiftFo
             &[("attribute", &lang::get("EPG Shift value"))],
         ));
     }
-    update(&user, &input.keys, Update::TvgShift(shift.clone())).await?;
+    update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::TvgShift(shift.clone()),
+    )
+    .await?;
     // Not translated in the editor
     toast(
         "success",
@@ -679,12 +720,19 @@ pub async fn epg_shift(user: Authenticated<User>, Valid(input): Valid<EpgShiftFo
 pub struct TvgIdForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(max_length(255), label = "TVG ID")]
     stream_id_custom: Option<String>,
 }
 
 pub async fn tvg_id(user: Authenticated<User>, Valid(input): Valid<TvgIdForm>) -> laravel::Result<Redirect> {
-    let count = update(&user, &input.keys, Update::StreamIdCustom(input.stream_id_custom)).await?;
+    let count = update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::StreamIdCustom(input.stream_id_custom),
+    )
+    .await?;
     updated("TVG ID updated", count)
 }
 
@@ -693,6 +741,7 @@ pub async fn tvg_id(user: Authenticated<User>, Valid(input): Valid<TvgIdForm>) -
 pub struct StreamProfileForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     stream_profile_id: Option<String>,
     #[serde(default)]
     overwrite_existing: bool,
@@ -714,7 +763,13 @@ pub async fn stream_profile(
         ),
         None => None,
     };
-    let count = update(&user, &input.keys, Update::StreamProfile(id, input.overwrite_existing)).await?;
+    let count = update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::StreamProfile(id, input.overwrite_existing),
+    )
+    .await?;
     updated("Stream profile updated", count)
 }
 
@@ -723,17 +778,24 @@ pub async fn stream_profile(
 pub struct TvgTypeForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(max_length(255), label = "TVG Type")]
     tvg_type: Option<String>,
 }
 
 pub async fn tvg_type(user: Authenticated<User>, Valid(input): Valid<TvgTypeForm>) -> laravel::Result<Redirect> {
-    let count = update(&user, &input.keys, Update::TvgType(input.tvg_type)).await?;
+    let count = update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::TvgType(input.tvg_type),
+    )
+    .await?;
     updated("TVG Type updated", count)
 }
 
 pub async fn enable_merge(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    update(&user, &input.keys, Update::CanMerge(true)).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::CanMerge(true)).await?;
     done(
         "Merge re-enabled for selected channels",
         "The merge has been re-enabled for the selected channels. They can now be merged during \"Merge Same ID\" jobs.",
@@ -741,7 +803,7 @@ pub async fn enable_merge(user: Authenticated<User>, Valid(input): Valid<Selecte
 }
 
 pub async fn disable_merge(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    update(&user, &input.keys, Update::CanMerge(false)).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::CanMerge(false)).await?;
     done(
         "Merge disabled for selected channels",
         "The merge has been disabled for the selected channels. They will not be merged during \"Merge Same ID\" jobs.",
@@ -807,6 +869,7 @@ pub async fn failover_masters(
 pub struct FailoverForm {
     #[validate(required)]
     keys: Vec<String>,
+    selection: Option<Selection>,
     #[validate(required, label = "Search for master channel")]
     master_channel_id: Option<String>,
 }
@@ -819,7 +882,7 @@ pub async fn failover(user: Authenticated<User>, Valid(input): Valid<FailoverFor
         .first()
         .await?
         .or_abort(404)?;
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     bulk::add_failovers(&ids, &master, fresh_timestamp().await?).await?;
     done(
         "Channels as failover",
@@ -828,8 +891,8 @@ pub async fn failover(user: Authenticated<User>, Valid(input): Valid<FailoverFor
 }
 
 pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let vod = vod(&ids(&user, &input.keys).await?).await?;
-    update(&user, &input.keys, Update::ProbeEnabled(true)).await?;
+    let vod = vod(&ids(&user, &input.keys, input.selection.as_ref()).await?).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::ProbeEnabled(true)).await?;
     done(
         "Stream probing enabled",
         if vod {
@@ -841,8 +904,14 @@ pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selec
 }
 
 pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let vod = vod(&ids(&user, &input.keys).await?).await?;
-    update(&user, &input.keys, Update::ProbeEnabled(false)).await?;
+    let vod = vod(&ids(&user, &input.keys, input.selection.as_ref()).await?).await?;
+    update(
+        &user,
+        &input.keys,
+        input.selection.as_ref(),
+        Update::ProbeEnabled(false),
+    )
+    .await?;
     done(
         "Stream probing disabled",
         if vod {
@@ -855,7 +924,7 @@ pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Sele
 
 /// "Probe Streams" (`ProbeChannels`, then `ProbeChannelStreams` with the channel ids).
 pub async fn probe(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys).await?;
+    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
     if vod(&ids).await? {
         probe_vod(&user, ids).await?;
         return done(
@@ -894,12 +963,12 @@ pub(super) async fn probe_live(channel_ids: Option<Vec<i64>>) -> laravel::Result
 }
 
 pub async fn enable(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    update(&user, &input.keys, Update::Enabled(true)).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::Enabled(true)).await?;
     done("Selected channels enabled", "The selected channels have been enabled.")
 }
 
 pub async fn disable(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    update(&user, &input.keys, Update::Enabled(false)).await?;
+    update(&user, &input.keys, input.selection.as_ref(), Update::Enabled(false)).await?;
     done(
         "Selected channels disabled",
         "The selected channels have been disabled.",

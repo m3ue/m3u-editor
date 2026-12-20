@@ -149,6 +149,7 @@ pub async fn index(
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: "No backups".to_owned(),
     };

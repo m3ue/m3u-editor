@@ -264,6 +264,55 @@ pub(in crate::http::handlers::ui) async fn custom_playlist_table(
     table_in(user, query, root_url, None, None, false, Some(scope)).await
 }
 
+/// Which VOD a table lists: a group's, a media server's playlist's (or its AIOStreams-added
+/// titles), a custom playlist's, else a playlist tab's.
+pub(in crate::http::handlers::ui::content) struct Listed<'a> {
+    pub group: Option<i64>,
+    pub playlist: Option<i64>,
+    pub aio: bool,
+    pub custom: Option<&'a CustomScope>,
+}
+
+/// The VOD a table lists, narrowed by its tab, filters and search, in its default order: the
+/// page's rows before paging, and the rows a bulk action on Select all takes.
+pub(in crate::http::handlers::ui::content) fn matching(
+    user: &User,
+    query: &VodQuery,
+    listed: &Listed<'_>,
+    active_tab: &str,
+) -> db::Builder<Channel> {
+    let mut records = match listed.custom {
+        Some(scope) => scope.filtered(scope.ordered(scope.members(owned(user))), query.custom_group.as_deref()),
+        None => owned(user).order_by(if listed.aio {
+            Channel::created_at.desc()
+        } else {
+            Channel::sort.asc()
+        }),
+    };
+    if listed.aio {
+        records = records.filter(Channel::is_custom.eq(true));
+    }
+    if let Some(group_id) = listed.group {
+        records = status_filtered(records.filter(Channel::group_id.eq(group_id)), active_tab);
+    } else if let Some(playlist_id) = listed.playlist {
+        records = records.filter(Channel::playlist_id.eq(playlist_id));
+    } else if let Some(playlist_id) = active_tab
+        .strip_prefix("playlist_")
+        .and_then(|id| id.parse::<i64>().ok())
+    {
+        records = records.filter(Channel::playlist_id.eq(playlist_id));
+    }
+    records = filtered(records, query);
+    if let Some(search) = query.table().search() {
+        let mut terms: Vec<db::Condition> = SEARCHABLE.iter().map(|column| col(*column).contains(search)).collect();
+        if let Some(scope) = listed.custom {
+            terms.push(scope.searched(search));
+        }
+        records = records.filter(db::any(terms));
+    }
+    records
+}
+
 async fn table_in(
     user: &User,
     query: &VodQuery,
@@ -314,42 +363,20 @@ async fn table_in(
     };
 
     let mut filters = filters(query);
-    let mut records = owned(user).with(Channel::playlist).with_count(Channel::failovers);
-    records = match custom {
-        Some(scope) => {
-            filters.push(scope.filter(query.custom_group.clone()).await?);
-            scope.filtered(scope.ordered(scope.members(records)), query.custom_group.as_deref())
-        }
-        None => records.order_by(if aio {
-            Channel::created_at.desc()
-        } else {
-            Channel::sort.asc()
-        }),
+    if let Some(scope) = custom {
+        filters.push(scope.filter(query.custom_group.clone()).await?);
+    }
+    let listed = Listed {
+        group,
+        playlist,
+        aio,
+        custom,
     };
-    if aio {
-        records = records.filter(Channel::is_custom.eq(true));
-    }
-    if let Some(group_id) = group {
-        records = status_filtered(records.filter(Channel::group_id.eq(group_id)), &active_tab);
-    } else if let Some(playlist_id) = playlist {
-        records = records.filter(Channel::playlist_id.eq(playlist_id));
-    } else if let Some(playlist_id) = active_tab
-        .strip_prefix("playlist_")
-        .and_then(|id| id.parse::<i64>().ok())
-    {
-        records = records.filter(Channel::playlist_id.eq(playlist_id));
-    }
-    records = filtered(records, query);
-
+    let mut records = matching(user, query, &listed, &active_tab)
+        .with(Channel::playlist)
+        .with_count(Channel::failovers);
     let mut page_query = query.table();
-    if let Some(search) = page_query.search() {
-        let mut terms: Vec<db::Condition> = SEARCHABLE.iter().map(|column| col(*column).contains(search)).collect();
-        if let Some(scope) = custom {
-            terms.push(scope.searched(search));
-        }
-        records = records.filter(db::any(terms));
-        page_query.search = None;
-    }
+    page_query.search = None;
     let mut sortable = [SORTABLE, SORTED_BY_QUERY].concat();
     if custom.is_some() {
         sortable.push("custom_group");
@@ -593,6 +620,7 @@ async fn table_in(
         empty: "No VOD channels".to_owned(),
         record_action: None,
         poll: None,
+        select_all: Some(super::selection::Scope::vod(&listed)),
         filters,
     })
 }

@@ -53,9 +53,20 @@ pub struct Table {
     pub tabs: Vec<TableTab>,
     /// The picked tab.
     pub active_tab: Option<String>,
+    /// The table offers Select all (Filament's select all across pages): every row of its query,
+    /// not just the page's. Its bulk actions then take a `list::Selection` carrying this scope
+    /// (which rows the table lists: a group's, a playlist's), the table's tab, search and
+    /// filters, and the rows unticked since, which the handler resolves through the same query.
+    pub select_all: Option<Value>,
 }
 
 impl Table {
+    /// Offers Select all, its bulk actions resolving `scope` (`select_all`).
+    pub fn select_all(mut self, scope: Value) -> Self {
+        self.select_all = Some(scope);
+        self
+    }
+
     /// Every row offers all of the table's row actions (each of a menu's too), for a list whose
     /// rows don't differ in what they offer.
     pub fn offer_every_row_action(mut self) -> Self {

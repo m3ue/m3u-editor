@@ -484,6 +484,7 @@ pub(super) async fn table(network: &NetworkRow, query: &TableQuery) -> laravel::
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: if server.playlist_id.is_some() {
             lang::trans("No content added yet", &[])

@@ -632,6 +632,7 @@ pub async fn index(
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters,
         empty: lang::trans("No networks", &[]),
     };

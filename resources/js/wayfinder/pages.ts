@@ -1079,7 +1079,14 @@ tabs: Array<TableTab>,
 /**
  * The picked tab.
  */
-active_tab: string | null, };
+active_tab: string | null, 
+/**
+ * The table offers Select all (Filament's select all across pages): every row of its query,
+ * not just the page's. Its bulk actions then take a `list::Selection` carrying this scope
+ * (which rows the table lists: a group's, a playlist's), the table's tab, search and
+ * filters, and the rows unticked since, which the handler resolves through the same query.
+ */
+select_all: JsonValue | null, };
 
 /**
  * A filter of a table's rows (Filament's `SelectFilter` and `TernaryFilter`): one of its

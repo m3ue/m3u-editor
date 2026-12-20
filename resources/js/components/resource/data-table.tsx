@@ -35,6 +35,7 @@ import { type Action, type Column, type Row, type Table, type TableFilter, type 
 import { ActionButton, ActionDialog, ActionMenu, HeaderActions, menuSections, opensElsewhere, runAction } from './action-button';
 import { GroupModal } from './action-modal';
 import { BulkActions } from './bulk-actions';
+import { type RowSelection, tableQuery } from './selection';
 import { ColumnManager, useTableColumns } from './column-manager';
 import { icons } from './icons';
 
@@ -164,6 +165,8 @@ type DataTableProps = {
 export function DataTable({ table: given, name, reorder, dragOut = false, drop, headerActions = false, pollAlso = [] }: DataTableProps) {
     const table = useMemo<Table>(() => (name ? ({ ...given, name } as NamedTable) : given), [given, name]);
     const [selected, setSelected] = useState<string[]>([]);
+    /** Select all (`Table::select_all`): every row of the table's query, less these unticked. */
+    const [everything, setEverything] = useState<{ except: string[] } | null>(null);
     const [sorting, setSorting] = useState(false);
     const [order, setOrder] = useState<string[] | null>(null);
     const [dragging, setDragging] = useState<string | null>(null);
@@ -242,13 +245,42 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
     };
     usePolling(table, pollAlso);
 
-    // Rows that left the page leave the selection
-    useEffect(() => setSelected((current) => current.filter((key) => keys.includes(key))), [keys]);
+    // The selection carries across pages, as Filament's did; another tab, search or filter is
+    // another query, so it starts again
+    const queryKey = JSON.stringify(tableQuery(table));
+    useEffect(() => {
+        setEverything(null);
+        setSelected([]);
+    }, [queryKey]);
 
-    const allSelected = keys.length > 0 && keys.every((key) => selected.includes(key));
-    const toggleAll = (checked: boolean) => setSelected(checked ? keys : []);
-    const toggle = (key: string, checked: boolean) =>
-        setSelected((current) => (checked ? [...current, key] : current.filter((entry) => entry !== key)));
+    const isSelected = (key: string) => (everything ? !everything.except.includes(key) : selected.includes(key));
+    const count = everything ? Math.max(0, table.pagination.total - everything.except.length) : selected.length;
+    const allSelected = keys.length > 0 && keys.every(isSelected);
+    const clearSelection = () => {
+        setEverything(null);
+        setSelected([]);
+    };
+    const toggleAll = (checked: boolean) => {
+        if (everything) {
+            setEverything({
+                except: checked ? everything.except.filter((key) => !keys.includes(key)) : [...new Set([...everything.except, ...keys])],
+            });
+        } else {
+            // The page's rows join or leave the selection; other pages' stay picked
+            setSelected((current) => (checked ? [...new Set([...current, ...keys])] : current.filter((key) => !keys.includes(key))));
+        }
+    };
+    const toggle = (key: string, checked: boolean) => {
+        if (everything) {
+            setEverything({ except: checked ? everything.except.filter((entry) => entry !== key) : [...everything.except, key] });
+        } else {
+            setSelected((current) => (checked ? [...current, key] : current.filter((entry) => entry !== key)));
+        }
+    };
+    // Select all posts the page's keys too (the inputs require some), which the handler sets aside
+    const selection: RowSelection | undefined =
+        everything && table.select_all !== null ? { scope: table.select_all, query: tableQuery(table), except: everything.except } : undefined;
+    const bulkKeys = everything ? keys : selected;
 
     const clickRow = (event: MouseEvent<HTMLTableRowElement>, row: Row, action: Action) => {
         const target = event.target as HTMLElement;
@@ -287,16 +319,27 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                             {sorting ? __('Done') : __('Sort')}
                         </Button>
                     )}
-                    {selected.length > 0 && (
-                        <>
-                            <BulkActions actions={table.bulk_actions} keys={selected} onSuccess={() => setSelected([])} />
-                        </>
+                    {count > 0 && (
+                        <BulkActions actions={table.bulk_actions} keys={bulkKeys} selection={selection} count={count} onSuccess={clearSelection} />
                     )}
                     {table.columns.length > 1 && <ColumnManager columns={columnManager} />}
                     {headerActions && table.header_actions.length > 0 && <HeaderActions actions={table.header_actions} />}
                 </div>
             </div>
             <div className="overflow-hidden rounded-lg border bg-card">
+                {selectable && (count > 0 || everything) && (
+                    <SelectionBar
+                        count={count}
+                        total={table.pagination.total}
+                        everything={everything !== null}
+                        canSelectAll={table.select_all !== null && count < table.pagination.total}
+                        onSelectAll={() => {
+                            setSelected([]);
+                            setEverything({ except: [] });
+                        }}
+                        onDeselectAll={clearSelection}
+                    />
+                )}
                 {filtered && (
                     <ActiveFilters
                         table={table}
@@ -352,7 +395,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                             return (
                                 <TableRow
                                     key={row.key}
-                                    data-state={selected.includes(row.key) ? 'selected' : undefined}
+                                    data-state={isSelected(row.key) ? 'selected' : undefined}
                                     className={cn(
                                         'group',
                                         action && 'cursor-pointer',
@@ -383,7 +426,7 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                                         <TableCell>
                                             {row.selectable && (
                                                 <Checkbox
-                                                    checked={selected.includes(row.key)}
+                                                    checked={isSelected(row.key)}
                                                     onCheckedChange={(checked) => toggle(row.key, checked === true)}
                                                     aria-label={__('Select row')}
                                                 />
@@ -518,6 +561,45 @@ function filterValueLabel(filter: TableFilter): string {
 }
 
 /** The search and filters on, as chips that each clear their own, and a button that clears them all. */
+/**
+ * What's selected, above the rows (Filament's selection indicator): the count, Select all to take
+ * every row of the table's query rather than the page's (`Table::select_all`), and Deselect all.
+ */
+function SelectionBar({
+    count,
+    total,
+    everything,
+    canSelectAll,
+    onSelectAll,
+    onDeselectAll,
+}: {
+    count: number;
+    total: number;
+    everything: boolean;
+    canSelectAll: boolean;
+    onSelectAll: () => void;
+    onDeselectAll: () => void;
+}) {
+    const summary =
+        everything && count === total
+            ? __('All :count selected', { count: total.toLocaleString() })
+            : __(':count of :total selected', { count: count.toLocaleString(), total: total.toLocaleString() });
+
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-primary/5 px-3 py-1.5 text-sm">
+            <span className="font-medium tabular-nums">{summary}</span>
+            {canSelectAll && !everything && (
+                <Button variant="link" size="sm" className="h-auto p-0" onClick={onSelectAll}>
+                    {__('Select all :count', { count: total.toLocaleString() })}
+                </Button>
+            )}
+            <Button variant="link" size="sm" className="h-auto p-0 text-muted-foreground" onClick={onDeselectAll}>
+                {__('Deselect all')}
+            </Button>
+        </div>
+    );
+}
+
 function ActiveFilters({ table, onClear, onClearSearch }: { table: Table; onClear: () => void; onClearSearch: () => void }) {
     const chips = [
         ...(table.search ? [{ key: 'search', label: `${__('Search')}: ${table.search}`, clear: onClearSearch }] : []),

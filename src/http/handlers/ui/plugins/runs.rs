@@ -105,6 +105,7 @@ pub async fn show(
         bulk_actions: Vec::new(),
         record_action: None,
         poll: active.then_some(3),
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No log lines"),
     };

@@ -469,14 +469,19 @@ pub async fn rescan_movie(
 
 /// The movies' bulk "Rescan".
 pub async fn rescan_movies(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
-    let keys: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
-    let ids: Vec<i64> = Channel::query()
-        .filter(Channel::user_id.eq(user.id) & Channel::is_vod.eq(true) & Channel::id.is_in(keys))
-        .order_by(Channel::id.asc())
-        .pluck(Channel::id)
-        .await?;
+    let ids: Vec<i64> = match &input.selection {
+        Some(selection) => crate::http::handlers::ui::content::selection::channel_ids(&user, selection).await?,
+        None => {
+            let keys: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
+            Channel::query()
+                .filter(Channel::user_id.eq(user.id) & Channel::is_vod.eq(true) & Channel::id.is_in(keys))
+                .order_by(Channel::id.asc())
+                .pluck(Channel::id)
+                .await?
+        }
+    };
     let now = fresh_timestamp().await?;
-    for chunk in ids.chunks(100) {
+    for chunk in ids.chunks(crate::playlist::channels::UPDATE_BATCH) {
         Channel::query()
             .filter(Channel::id.is_in(chunk.iter().copied()))
             .update_values(
@@ -513,7 +518,7 @@ async fn rescan_episodes(series_id: i64) -> laravel::Result<Vec<i64>> {
         .pluck(Episode::id)
         .await?;
     let now = fresh_timestamp().await?;
-    for chunk in ids.chunks(100) {
+    for chunk in ids.chunks(crate::playlist::channels::UPDATE_BATCH) {
         Episode::query()
             .filter(Episode::id.is_in(chunk.iter().copied()))
             .update_values(
@@ -574,12 +579,17 @@ pub async fn rescan_series_selected(
     user: Authenticated<User>,
     Valid(input): Valid<Selected>,
 ) -> laravel::Result<Redirect> {
-    let keys: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
-    let series: Vec<i64> = Series::query()
-        .filter(Series::user_id.eq(user.id) & Series::id.is_in(keys))
-        .order_by(Series::id.asc())
-        .pluck(Series::id)
-        .await?;
+    let series: Vec<i64> = match &input.selection {
+        Some(selection) => crate::http::handlers::ui::content::selection::series_ids(&user, selection).await?,
+        None => {
+            let keys: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
+            Series::query()
+                .filter(Series::user_id.eq(user.id) & Series::id.is_in(keys))
+                .order_by(Series::id.asc())
+                .pluck(Series::id)
+                .await?
+        }
+    };
     let mut ids = Vec::new();
     for series_id in series {
         ids.extend(rescan_episodes(series_id).await?);

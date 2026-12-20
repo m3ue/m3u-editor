@@ -260,6 +260,62 @@ enum Listed<'a> {
     Custom(&'a CustomScope),
 }
 
+/// The channels a table lists (a group's, a custom playlist's, else a playlist tab's), narrowed
+/// by its tab, filters and search, in its default order: the page's rows before paging, and the
+/// rows a bulk action on Select all takes (`selection_ids`).
+pub(in crate::http::handlers::ui::content) fn matching(
+    user: &User,
+    query: &ChannelQuery,
+    group: Option<i64>,
+    custom: Option<&CustomScope>,
+    active_tab: &str,
+) -> db::Builder<Channel> {
+    let mut records = match custom {
+        Some(scope) => scope.filtered(scope.ordered(scope.members(owned(user))), query.custom_group.as_deref()),
+        None => owned(user).order_by(Channel::sort.asc()),
+    };
+    if let Some(group_id) = group {
+        records = status_filtered(records.filter(Channel::group_id.eq(group_id)), active_tab);
+    } else if let Some(playlist_id) = active_tab
+        .strip_prefix("playlist_")
+        .and_then(|id| id.parse::<i64>().ok())
+    {
+        records = records.filter(Channel::playlist_id.eq(playlist_id));
+    }
+    records = filtered(records, query);
+    if let Some(search) = query.table().search() {
+        let mut terms: Vec<db::Condition> = SEARCHABLE.iter().map(|column| col(*column).contains(search)).collect();
+        // The EPG channel's, its EPG's and the AED profile's names (`orWhereHas`)
+        let epgs = Epg::query().filter(col("name").contains(search)).select_column(Epg::id);
+        terms.push(
+            Channel::epg_channel_id.is_in(
+                EpgChannel::query()
+                    .filter(col("name").contains(search))
+                    .select_column(EpgChannel::id),
+            ),
+        );
+        terms.push(
+            Channel::epg_channel_id.is_in(
+                EpgChannel::query()
+                    .filter(EpgChannel::epg_id.is_in(epgs))
+                    .select_column(EpgChannel::id),
+            ),
+        );
+        terms.push(
+            Channel::aed_profile_id.is_in(
+                AedProfile::query()
+                    .filter(col("name").contains(search))
+                    .select_column(AedProfile::id),
+            ),
+        );
+        if let Some(scope) = custom {
+            terms.push(scope.searched(search));
+        }
+        records = records.filter(db::any(terms));
+    }
+    records
+}
+
 /// The table (`setupTable()`), on its playlist's tab (`getTabs()`).
 async fn table(user: &User, query: &ChannelQuery, root_url: &str) -> laravel::Result<Table> {
     table_in(user, query, root_url, Listed::All).await
@@ -332,56 +388,14 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
     };
 
     let mut filters = filters(query);
-    let mut records = owned(user).with(Channel::playlist).with_count(Channel::failovers);
-    records = match custom {
-        Some(scope) => {
-            filters.push(scope.filter(query.custom_group.clone()).await?);
-            scope.filtered(scope.ordered(scope.members(records)), query.custom_group.as_deref())
-        }
-        None => records.order_by(Channel::sort.asc()),
-    };
-    if let Some(group_id) = group {
-        records = status_filtered(records.filter(Channel::group_id.eq(group_id)), &active_tab);
-    } else if let Some(playlist_id) = active_tab
-        .strip_prefix("playlist_")
-        .and_then(|id| id.parse::<i64>().ok())
-    {
-        records = records.filter(Channel::playlist_id.eq(playlist_id));
+    if let Some(scope) = custom {
+        filters.push(scope.filter(query.custom_group.clone()).await?);
     }
-    records = filtered(records, query);
-
+    let mut records = matching(user, query, group, custom, &active_tab)
+        .with(Channel::playlist)
+        .with_count(Channel::failovers);
     let mut page_query = query.table();
-    if let Some(search) = page_query.search() {
-        let mut terms: Vec<db::Condition> = SEARCHABLE.iter().map(|column| col(*column).contains(search)).collect();
-        // The EPG channel's, its EPG's and the AED profile's names (`orWhereHas`)
-        let epgs = Epg::query().filter(col("name").contains(search)).select_column(Epg::id);
-        terms.push(
-            Channel::epg_channel_id.is_in(
-                EpgChannel::query()
-                    .filter(col("name").contains(search))
-                    .select_column(EpgChannel::id),
-            ),
-        );
-        terms.push(
-            Channel::epg_channel_id.is_in(
-                EpgChannel::query()
-                    .filter(EpgChannel::epg_id.is_in(epgs))
-                    .select_column(EpgChannel::id),
-            ),
-        );
-        terms.push(
-            Channel::aed_profile_id.is_in(
-                AedProfile::query()
-                    .filter(col("name").contains(search))
-                    .select_column(AedProfile::id),
-            ),
-        );
-        if let Some(scope) = custom {
-            terms.push(scope.searched(search));
-        }
-        records = records.filter(db::any(terms));
-        page_query.search = None;
-    }
+    page_query.search = None;
     let mut sortable = [SORTABLE, SORTED_BY_QUERY].concat();
     if custom.is_some() {
         sortable.push("custom_group");
@@ -638,6 +652,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
         empty: "No channels".to_owned(),
         record_action: None,
         poll: None,
+        select_all: Some(super::selection::Scope::live(group, custom)),
         filters,
     })
 }
@@ -1200,10 +1215,10 @@ async fn run_find_replace(user: &User, input: &FindReplaceForm, reset: bool) -> 
         user_id: Some(user.id),
         ..Scope::default()
     };
-    if input.keys.is_empty() {
+    if input.keys.is_empty() && input.selection.is_none() {
         scope.playlist_id = input.playlist_id(user).await?;
     } else {
-        scope.ids = Some(actions::ids(user, &input.keys).await?);
+        scope.ids = Some(actions::ids(user, &input.keys, input.selection.as_ref()).await?);
     }
     let job = if reset {
         "ChannelFindAndReplaceReset"

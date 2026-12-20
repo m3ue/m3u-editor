@@ -117,6 +117,8 @@ pub async fn custom_playlist_action(
 pub struct CustomPlaylistForm {
     #[serde(default)]
     pub keys: Vec<String>,
+    /// Select all's rows instead (`list::Selection`).
+    pub selection: Option<crate::http::handlers::ui::resource::list::Selection>,
     #[validate(required, label = "Custom Playlist")]
     playlist: String,
     #[validate(one_of(["select", "create", "original"]))]
@@ -259,6 +261,8 @@ pub async fn bouquet_action(user: &User, url: impl Into<String>, description: &s
 pub struct BouquetForm {
     #[serde(default)]
     pub keys: Vec<String>,
+    /// Select all's rows instead (`list::Selection`).
+    pub selection: Option<crate::http::handlers::ui::resource::list::Selection>,
     #[validate(required, label = "Bouquet")]
     bouquet: String,
 }

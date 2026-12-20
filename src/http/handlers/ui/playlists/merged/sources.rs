@@ -199,6 +199,7 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
         ],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::trans("No playlists", &[]),
     }

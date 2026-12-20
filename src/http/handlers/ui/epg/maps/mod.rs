@@ -196,6 +196,7 @@ pub async fn index(
         record_action: None,
         // `RefreshesOnSyncActivity`: quicker while one maps
         poll: Some(if processing { 3 } else { 10 }),
+        select_all: None,
         filters: Vec::new(),
         empty: "No EPG maps".to_owned(),
     };
@@ -635,6 +636,8 @@ pub struct MapSettings {
     /// A bulk "Map EPG to selected"'s channels.
     #[serde(default)]
     pub(crate) keys: Vec<String>,
+    /// Select all's channels instead (`list::Selection`).
+    pub(crate) selection: Option<crate::http::handlers::ui::resource::list::Selection>,
     /// Map EPG to Playlist's (the edit form shows the map's playlist, but doesn't save it).
     epg_id: Option<i64>,
     playlist_id: Option<i64>,

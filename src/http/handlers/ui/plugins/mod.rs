@@ -179,6 +179,7 @@ pub async fn index(
         bulk_actions: Vec::new(),
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No plugins found"),
     };

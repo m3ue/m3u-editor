@@ -436,6 +436,7 @@ pub async fn index(
         ],
         record_action: Some("logs".to_owned()),
         poll: None,
+        select_all: None,
         filters,
         empty: "No devices".to_owned(),
     };

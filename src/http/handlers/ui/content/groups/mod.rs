@@ -436,6 +436,7 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
         empty: "No groups".to_owned(),
         record_action: Some("edit".to_owned()),
         poll: None,
+        select_all: None,
         filters: vec![merged_filter],
     })
 }

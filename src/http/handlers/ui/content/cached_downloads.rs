@@ -753,6 +753,7 @@ pub async fn index(
         ],
         record_action: Some("view".to_owned()),
         poll: Some(if active { 5 } else { 60 }),
+        select_all: None,
         filters,
         empty: lang::get("No cache activity yet"),
     };

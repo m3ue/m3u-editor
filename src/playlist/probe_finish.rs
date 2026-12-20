@@ -113,10 +113,22 @@ pub async fn live_completed(playlist_id: i64, total: usize, start: &str, context
         query = query
             .filter(col("playlist_id").eq(playlist_id))
             .filter(col("is_vod").eq(false));
-    } else if let Some(ids) = context.channel_ids.as_ref().filter(|ids| !ids.is_empty()) {
-        query = query.filter(col("id").is_in(ids.clone()));
     }
-    let probed = query.count().await? as usize;
+    let probed = match context
+        .channel_ids
+        .as_ref()
+        .filter(|ids| !ids.is_empty() && playlist_id == 0)
+    {
+        // Named channels, a chunk at a time (a Select all can name a whole provider's)
+        Some(ids) => {
+            let mut probed = 0;
+            for chunk in ids.chunks(5000) {
+                probed += query.clone().filter(col("id").is_in(chunk)).count().await? as usize;
+            }
+            probed
+        }
+        None => query.count().await? as usize,
+    };
     let failed = total.saturating_sub(probed);
     tracing::info!("ProbeChannelStreams: Completed. Probed: {probed}, Failed: {failed}, Total: {total}");
 

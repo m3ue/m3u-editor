@@ -8,12 +8,61 @@ use serde_json::Value;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, carbon};
 
-/// The rows a bulk action applies to, by key.
+/// The rows a bulk action applies to, by key, or with Select all, every row of the table's
+/// query (`selection`).
 #[laravel::input]
 #[validate(anyone)]
 pub struct Selected {
     #[validate(required)]
     pub(crate) keys: Vec<String>,
+    pub(crate) selection: Option<Selection>,
+}
+
+/// Select all (Filament's select all across pages, `Table::select_all`): a bulk action's rows
+/// are every row the table's query matches when it runs, less the rows unticked since. Its
+/// handler rebuilds that query from the table's `scope` and query values, so the keys never
+/// leave the server.
+#[laravel::input]
+#[validate(anyone)]
+pub struct Selection {
+    /// The table's `select_all` scope: which rows it lists (a group's, a playlist's).
+    pub(crate) scope: Value,
+    /// The table's tab, search and filters, by their query names.
+    #[serde(default)]
+    pub(crate) query: serde_json::Map<String, Value>,
+    /// The rows unticked after Select all.
+    #[serde(default)]
+    pub(crate) except: Vec<String>,
+}
+
+impl Selection {
+    /// The scope, read as the table wrote it; anything else is a 422.
+    pub(crate) fn scope<T: serde::de::DeserializeOwned>(&self) -> laravel::Result<T> {
+        match serde_json::from_value(self.scope.clone()) {
+            Ok(scope) => Ok(scope),
+            Err(_) => {
+                laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."))
+            }
+        }
+    }
+
+    /// The table's query values as the page's own query type reads them (its first page).
+    pub(crate) fn query<T: serde::de::DeserializeOwned>(&self) -> laravel::Result<T> {
+        let mut query = self.query.clone();
+        query.retain(|_, value| !value.is_null());
+        query.insert("page".to_owned(), Value::from(1));
+        match serde_json::from_value(Value::Object(query)) {
+            Ok(query) => Ok(query),
+            Err(_) => {
+                laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."))
+            }
+        }
+    }
+
+    /// The unticked rows' ids.
+    pub(crate) fn except(&self) -> Vec<i64> {
+        self.except.iter().filter_map(|key| key.parse().ok()).collect()
+    }
 }
 
 /// What a drag reorder posts: the page's keys, in their new order.

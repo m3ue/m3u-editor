@@ -284,6 +284,7 @@ pub async fn index(
         )],
         record_action: None,
         poll: None,
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No AIOStreams profiles"),
     }

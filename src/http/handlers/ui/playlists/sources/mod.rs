@@ -196,6 +196,7 @@ pub async fn index(
         record_action: None,
         // `ListPlaylists`: quicker while a sync runs
         poll: Some(if syncing { 3 } else { 10 }),
+        select_all: None,
         filters: Vec::new(),
         empty: "No sources".to_owned(),
     };

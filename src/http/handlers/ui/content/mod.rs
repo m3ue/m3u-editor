@@ -17,6 +17,7 @@ pub(super) mod find_replace;
 mod groups;
 mod import_export;
 pub(super) mod merge;
+pub(super) mod selection;
 pub(super) mod series;
 pub(crate) mod tmdb;
 pub(super) mod vods;

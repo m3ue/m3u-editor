@@ -478,6 +478,7 @@ async fn runs(plugin: &ExtensionPlugin, query: TableQuery) -> laravel::Result<Ta
         bulk_actions: Vec::new(),
         record_action: None,
         poll: active.then_some(3),
+        select_all: None,
         filters: Vec::new(),
         empty: lang::get("No runs yet"),
     })
