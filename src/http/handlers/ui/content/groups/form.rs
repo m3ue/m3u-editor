@@ -17,7 +17,7 @@ use super::{Kind, actions, find, move_action, row_menu, vod};
 use crate::http::handlers::ui::content::channels::{self, ChannelQuery};
 use crate::http::handlers::ui::content::merge;
 use crate::http::handlers::ui::content::vods::{self, VodQuery};
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::list::{self, Reorder, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{
     self, Action, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, TableQuery, toast,
 };
@@ -40,6 +40,8 @@ pub struct Edit {
     pub(in crate::http::handlers::ui::content) table_title: String,
     /// Named `table` as the table reloads it.
     pub(in crate::http::handlers::ui::content) table: Table,
+    /// Where the table's drag sort posts.
+    pub(in crate::http::handlers::ui::content) reorder: String,
 }
 
 /// The header (`getHeaderActions()`): the row menu's actions on this group, less Set Stream
@@ -176,10 +178,69 @@ async fn page(kind: Kind, user: &User, group: Group, table: Table) -> laravel::R
         values,
         form: form(kind, user, &group).await?,
         table_title: lang::get(table_title),
+        reorder: format!("{}/{}/reorder", kind.path(), group.id),
         table,
     }
     .render()
     .into_response())
+}
+
+pub async fn reorder(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Reorder>,
+) -> laravel::Result<Redirect> {
+    reorder_kind(Kind::Live, &user, id, &input).await
+}
+
+pub async fn vod_reorder(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Reorder>,
+) -> laravel::Result<Redirect> {
+    reorder_kind(Kind::Vod, &user, id, &input).await
+}
+
+/// The table's drag sort: a merged group's children renumbered `1..N` (`ChildGroupsRelationManager`'s
+/// `reorderable('sort_order')`), else the dragged page of channels taking the sort orders they
+/// held (`PreservesSortSlotsOnReorder`), as `sort` places them among the playlist's other groups'.
+async fn reorder_kind(kind: Kind, user: &User, id: i64, input: &Reorder) -> laravel::Result<Redirect> {
+    let group = find(user, kind, id).await?;
+    let keys = input.keys();
+    if group.is_merged {
+        let all: Vec<i64> = groups()
+            .filter(Group::parent_id.eq(group.id))
+            .order_by(Group::sort_order.asc())
+            .order_by(Group::id.asc())
+            .pluck(Group::id)
+            .await?;
+        let dragged: Vec<i64> = keys.into_iter().filter(|key| all.contains(key)).collect();
+        list::reorder("groups", "sort_order", all, &dragged).await?;
+    } else {
+        let all = sort_slots(
+            db::table("channels")
+                .filter(col("user_id").eq(user.id))
+                .filter(col("group_id").eq(group.id))
+                .filter(col("is_vod").eq(kind.vod())),
+        )
+        .await?;
+        list::reorder_slots("channels", "sort", &all, &keys).await?;
+    }
+    Ok(Redirect::back())
+}
+
+/// The rows' ids and sort orders, by sort order (the tables' default), ids only so a group of
+/// thousands stays light.
+async fn sort_slots(rows: db::Builder) -> laravel::Result<Vec<(i64, Option<f64>)>> {
+    Ok(rows
+        .select(["id", "sort"])
+        .order_by(col("sort").asc())
+        .order_by(col("id").asc())
+        .get::<(i64, Option<laravel::numeric::Decimal>)>()
+        .await?
+        .into_iter()
+        .map(|(id, sort)| (id, sort.as_ref().map(group_actions::decimal)))
+        .collect())
 }
 
 /// The live group's edit page.

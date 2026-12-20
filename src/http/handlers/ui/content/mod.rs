@@ -208,6 +208,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/groups/merged", groups::store_merged);
     route.get("/groups/move-targets", groups::move_targets);
     route.post("/groups/move", groups::move_selected);
+    route.post("/groups/reorder", groups::reorder);
     route.post("/groups/stream-profile", groups::stream_profile_selected);
     route.post("/groups/recount", groups::recount_selected);
     route.post("/groups/enable-channels", groups::enable_channels_selected);
@@ -238,6 +239,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/groups/{record}/stream-profile", groups::stream_profile);
     route.post("/groups/{record}/recount", groups::recount);
     route.post("/groups/{record}/sort", groups::sort);
+    route.post("/groups/{record}/reorder", groups::form::reorder);
     route.post("/groups/{record}/enable-channels", groups::enable_channels);
     route.post("/groups/{record}/disable-channels", groups::disable_channels);
     route.post(
@@ -254,6 +256,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vod-groups/merged", groups::vod_store_merged);
     route.get("/vod-groups/move-targets", groups::vod_move_targets);
     route.post("/vod-groups/move", groups::vod_move_selected);
+    route.post("/vod-groups/reorder", groups::vod_reorder);
     route.post("/vod-groups/stream-profile", groups::vod_stream_profile_selected);
     route.post("/vod-groups/recount", groups::vod_recount_selected);
     route.post("/vod-groups/sort-release-date", groups::vod_sort_release_date_selected);
@@ -285,6 +288,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vod-groups/{record}/stream-profile", groups::vod_stream_profile);
     route.post("/vod-groups/{record}/recount", groups::vod_recount);
     route.post("/vod-groups/{record}/sort", groups::vod_sort);
+    route.post("/vod-groups/{record}/reorder", groups::form::vod_reorder);
     route.post("/vod-groups/{record}/sort-release-date", groups::vod_sort_release_date);
     route.post("/vod-groups/{record}/enable-channels", groups::vod_enable_channels);
     route.post("/vod-groups/{record}/disable-channels", groups::vod_disable_channels);
@@ -310,6 +314,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/categories/merged", categories::store_merged);
     route.get("/categories/move-targets", categories::actions::move_targets);
     route.post("/categories/move", categories::actions::move_selected);
+    route.post("/categories/reorder", categories::reorder);
     route.post(
         "/categories/merged-category",
         categories::actions::add_to_merged_category,
@@ -341,6 +346,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/categories/{record}/edit", categories::form::edit);
     route.put("/categories/{record}", categories::form::update);
     route.post("/categories/{record}/detach", categories::form::detach_one);
+    route.post("/categories/{record}/reorder", categories::form::reorder);
     route.put("/categories/{record}/cells", categories::cells);
     route.put("/categories/{record}/flags", categories::flags);
     route.get(

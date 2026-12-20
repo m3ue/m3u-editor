@@ -972,6 +972,11 @@ urls: { [key in string]: string },
  */
 selectable: boolean, 
 /**
+ * The row can be dragged to a new place while the table sorts (Filament's reorder query
+ * leaving it out, as a group the next sync renumbers).
+ */
+sortable: boolean, 
+/**
  * Row actions drawn differently for this row (its own confirmation text or a field's own
  * options, as Filament's closures over the record give), by name.
  */
@@ -1311,6 +1316,8 @@ export type CachedDownloadsIndex = {
 export type CategoriesIndex = {
     subheading: string;
     table: Table;
+    /** Where the table's drag sort posts. */
+    reorder: string;
 };
 
 /** A scrubber's form page. */
@@ -1553,12 +1560,16 @@ export type GroupsEdit = {
     table_title: string;
     /** Named `table` as the table reloads it. */
     table: Table;
+    /** Where the table's drag sort posts. */
+    reorder: string;
 };
 
 /** The props of the page `groups/Index`. */
 export type GroupsIndex = {
     subheading: string;
     table: Table;
+    /** Where the table's drag sort posts. */
+    reorder: string;
 };
 
 /** The props of the page `log-viewer/Index`. */
@@ -1945,6 +1956,8 @@ export type UsersIndex = {
 export type VodGroupsIndex = {
     subheading: string;
     table: Table;
+    /** Where the table's drag sort posts. */
+    reorder: string;
 };
 
 /** The props of the page `vods/Index`. */

@@ -27,6 +27,14 @@ export const edit = $action<{ record: $Value } | [record: $Value] | $Value, ['ge
     segments: ['groups', ['', { name: 'record' }], 'edit'],
 });
 
+/** `POST /groups/{record}/reorder`: `app::http::handlers::ui::content::groups::form::reorder` */
+export const reorder = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::groups::form::reorder',
+    methods: ['post'],
+    uri: '/groups/{record}/reorder',
+    segments: ['groups', ['', { name: 'record' }], 'reorder'],
+});
+
 /** `PUT /groups/{record}`: `app::http::handlers::ui::content::groups::form::update` */
 export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::handlers::ui::content::groups::form::update',
@@ -59,6 +67,14 @@ export const vodEdit = $action<{ record: $Value } | [record: $Value] | $Value, [
     segments: ['vod-groups', ['', { name: 'record' }], 'edit'],
 });
 
+/** `POST /vod-groups/{record}/reorder`: `app::http::handlers::ui::content::groups::form::vod_reorder` */
+export const vodReorder = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::groups::form::vod_reorder',
+    methods: ['post'],
+    uri: '/vod-groups/{record}/reorder',
+    segments: ['vod-groups', ['', { name: 'record' }], 'reorder'],
+});
+
 /** `PUT /vod-groups/{record}`: `app::http::handlers::ui::content::groups::form::vod_update` */
 export const vodUpdate = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::handlers::ui::content::groups::form::vod_update',
@@ -67,4 +83,4 @@ export const vodUpdate = $action<{ record: $Value } | [record: $Value] | $Value,
     segments: ['vod-groups', ['', { name: 'record' }]],
 });
 
-export default { detachLive, detachSelectedLive, edit, update, vodDetach, vodDetachSelected, vodEdit, vodUpdate };
+export default { detachLive, detachSelectedLive, edit, reorder, update, vodDetach, vodDetachSelected, vodEdit, vodReorder, vodUpdate };

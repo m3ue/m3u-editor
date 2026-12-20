@@ -142,7 +142,8 @@ type DataTableProps = {
     name?: string;
     /**
      * Where a drag reorder posts (Filament's `reorderable()`): a Sort button turns on the rows'
-     * handles, and a drop posts the page's keys as `order`, in their new order.
+     * handles (but a row's that isn't `sortable`), going back to the table's own order first when a
+     * column sorts it, and a drop posts the page's keys as `order`, in their new order.
      */
     reorder?: string;
     /** The rows can be dragged out to another table's `drop`, by their handles. */
@@ -271,7 +272,17 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                 {table.filters.length > 0 && <FilterMenu table={table} />}
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                     {reorder !== undefined && (
-                        <Button variant={sorting ? 'default' : 'outline'} size="sm" onClick={() => setSorting(!sorting)}>
+                        <Button
+                            variant={sorting ? 'default' : 'outline'}
+                            size="sm"
+                            onClick={() => {
+                                // Dragging rows a column sorts would mean nothing: back to the list's order
+                                if (!sorting && table.sort) {
+                                    visit(table, { sort: null, direction: null, page: null });
+                                }
+                                setSorting(!sorting);
+                            }}
+                        >
                             {sorting ? <Check /> : <ArrowUpDown />}
                             {sorting ? __('Done') : __('Sort')}
                         </Button>
@@ -355,15 +366,17 @@ export function DataTable({ table: given, name, reorder, dragOut = false, drop, 
                                 >
                                     {handles && (
                                         <TableCell className="w-8 pr-0">
-                                            <span
-                                                draggable
-                                                onDragStart={(event) => startDrag(event, row)}
-                                                onDragEnd={endDrag}
-                                                className="inline-flex cursor-grab text-muted-foreground active:cursor-grabbing"
-                                                aria-label={sorting ? __('Drag to reorder') : __('Drag to move')}
-                                            >
-                                                <GripVertical className="size-4" />
-                                            </span>
+                                            {(reorder !== undefined && sorting ? row.sortable : dragOut) && (
+                                                <span
+                                                    draggable
+                                                    onDragStart={(event) => startDrag(event, row)}
+                                                    onDragEnd={endDrag}
+                                                    className="inline-flex cursor-grab text-muted-foreground active:cursor-grabbing"
+                                                    aria-label={sorting ? __('Drag to reorder') : __('Drag to move')}
+                                                >
+                                                    <GripVertical className="size-4" />
+                                                </span>
+                                            )}
                                         </TableCell>
                                     )}
                                     {selectable && (

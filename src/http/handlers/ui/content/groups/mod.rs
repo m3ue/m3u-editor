@@ -18,7 +18,7 @@ use laravel::validation::Sometimes;
 use laravel_rust_wayfinder::Page;
 
 use super::find_replace::{self, FindReplaceForm};
-use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::list::{self, AfterDelete, Reorder, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Variant, toast,
 };
@@ -88,6 +88,8 @@ const SORTABLE: &[&str] = &[
 pub struct Index {
     subheading: String,
     table: Table,
+    /// Where the table's drag sort posts.
+    reorder: String,
 }
 
 #[derive(Page)]
@@ -95,6 +97,8 @@ pub struct Index {
 pub struct VodIndex {
     subheading: String,
     table: Table,
+    /// Where the table's drag sort posts.
+    reorder: String,
 }
 
 #[laravel::query]
@@ -131,6 +135,7 @@ pub async fn index(
     Ok(Index {
         subheading: lang::get("Manage live groups."),
         table,
+        reorder: "/groups/reorder".to_owned(),
     }
     .render())
 }
@@ -144,6 +149,7 @@ pub async fn vod_index(
     Ok(VodIndex {
         subheading: lang::get("Manage VOD groups."),
         table,
+        reorder: "/vod-groups/reorder".to_owned(),
     }
     .render())
 }
@@ -359,7 +365,7 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
                 row = row.action(action.clone()).value("children", picked.clone());
             }
             if locked {
-                row = row.disable("sort_order");
+                row = row.disable("sort_order").unsortable();
             }
             if enables_all {
                 row = row.disable("enabled");
@@ -947,6 +953,42 @@ async fn sort_locked(group: &Group) -> laravel::Result<bool> {
         .value(Playlist::auto_sort_groups)
         .await?
         .unwrap_or(false))
+}
+
+pub async fn reorder(user: Authenticated<User>, Valid(input): Valid<Reorder>) -> laravel::Result<Redirect> {
+    reorder_kind(Kind::Live, &user, &input).await
+}
+
+pub async fn vod_reorder(user: Authenticated<User>, Valid(input): Valid<Reorder>) -> laravel::Result<Redirect> {
+    reorder_kind(Kind::Vod, &user, &input).await
+}
+
+/// The drag sort (`reorderable('sort_order')`): the dragged page among its playlist's groups of
+/// the kind that the next sync won't renumber (`sortOrderUnlocked()`), each taking a sort order
+/// those groups held, so the provider's groups keep theirs.
+async fn reorder_kind(kind: Kind, user: &User, input: &Reorder) -> laravel::Result<Redirect> {
+    let keys = input.keys();
+    let Some(first) = keys.first() else {
+        return Ok(Redirect::back());
+    };
+    let group = find(user, kind, *first).await?;
+    let Some(playlist_id) = group.playlist_id else {
+        return Ok(Redirect::back());
+    };
+    let mut records = owned(user, kind).filter(Group::playlist_id.eq(playlist_id));
+    if sort_locked(&group).await? {
+        records = records.filter(Group::custom.eq(true));
+    }
+    let all: Vec<(i64, Option<f64>)> = records
+        .order_by(Group::sort_order.asc())
+        .order_by(Group::id.asc())
+        .get()
+        .await?
+        .iter()
+        .map(|group| (group.id, Some(group_actions::decimal(&group.sort_order))))
+        .collect();
+    list::reorder_slots("groups", "sort_order", &all, &keys).await?;
+    Ok(Redirect::back())
 }
 
 /// The Auto Enable switch.

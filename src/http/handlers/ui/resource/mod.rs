@@ -375,6 +375,9 @@ pub struct Row {
     pub urls: BTreeMap<String, String>,
     /// The row has a checkbox for bulk actions (`checkIfRecordIsSelectableUsing()`).
     pub selectable: bool,
+    /// The row can be dragged to a new place while the table sorts (Filament's reorder query
+    /// leaving it out, as a group the next sync renumbers).
+    pub sortable: bool,
     /// Row actions drawn differently for this row (its own confirmation text or a field's own
     /// options, as Filament's closures over the record give), by name.
     pub overrides: BTreeMap<String, Action>,
@@ -393,6 +396,7 @@ impl Row {
             disabled: Vec::new(),
             urls: BTreeMap::new(),
             selectable: true,
+            sortable: true,
             overrides: BTreeMap::new(),
         }
     }
@@ -436,6 +440,12 @@ impl Row {
     /// No checkbox: bulk actions can't take the row.
     pub fn unselectable(mut self) -> Self {
         self.selectable = false;
+        self
+    }
+
+    /// No drag handle: a drag reorder can't move the row.
+    pub fn unsortable(mut self) -> Self {
+        self.sortable = false;
         self
     }
 

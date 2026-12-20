@@ -3,6 +3,7 @@
 
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
+use serde_json::Value;
 
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, carbon};
@@ -13,6 +14,27 @@ use crate::support::{app_time, carbon};
 pub struct Selected {
     #[validate(required)]
     pub(crate) keys: Vec<String>,
+}
+
+/// What a drag reorder posts: the page's keys, in their new order.
+#[laravel::input]
+#[validate(anyone)]
+pub struct Reorder {
+    #[serde(default)]
+    order: Vec<Value>,
+}
+
+impl Reorder {
+    pub(crate) fn keys(&self) -> Vec<i64> {
+        self.order
+            .iter()
+            .filter_map(|key| match key {
+                Value::Number(number) => number.as_i64(),
+                Value::String(text) => text.parse().ok(),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// Where a delete goes after: back, or (from the record's own page) to the list.
@@ -101,9 +123,79 @@ pub(crate) async fn reorder(table: &str, column: &str, mut all: Vec<i64>, dragge
     Ok(())
 }
 
+/// `PreservesSortSlotsOnReorder`: the dragged page spliced into the whole list as `reorder`
+/// does, but each row then takes one of the values the list already held, in order, so the
+/// rows around the list (other groups' channels, the groups a sync renumbers) keep their places
+/// among them. A missing value goes after the last, and a value that doesn't rise above the one
+/// before it (rows that shared a value) becomes one more than it, so every row gets a place of
+/// its own. `all` is the list's keys and values in its current order; only changed rows come back.
+pub(crate) fn slots(all: &[(i64, Option<f64>)], dragged: &[i64]) -> Vec<(i64, f64)> {
+    let mut keys: Vec<i64> = all.iter().map(|(key, _)| *key).collect();
+    // Keys outside the list (a locked row, someone else's) aren't moved
+    let dragged: Vec<i64> = dragged.iter().copied().filter(|key| keys.contains(key)).collect();
+    splice_order(&mut keys, &dragged);
+    let mut values: Vec<f64> = all.iter().filter_map(|(_, value)| *value).collect();
+    values.sort_by(f64::total_cmp);
+    let mut next = values.last().map_or(1.0, |last| last + 1.0);
+    while values.len() < keys.len() {
+        values.push(next);
+        next += 1.0;
+    }
+    for index in 1..values.len() {
+        if values[index] <= values[index - 1] {
+            values[index] = values[index - 1] + 1.0;
+        }
+    }
+    let held: std::collections::HashMap<i64, Option<f64>> = all.iter().copied().collect();
+    keys.into_iter()
+        .zip(values)
+        .filter(|(key, value)| held.get(key).copied().flatten() != Some(*value))
+        .collect()
+}
+
+/// A slot reorder (`slots`) of `table`'s rows by `id`.
+pub(crate) async fn reorder_slots(
+    table: &str,
+    column: &str,
+    all: &[(i64, Option<f64>)],
+    dragged: &[i64],
+) -> laravel::Result<()> {
+    write_values(table, column, "id", None, &slots(all, dragged)).await
+}
+
+/// `values` written into `column`, matched on `key` (and, for a pivot, its owner column's
+/// value). One `unnest()` update, which the query builder can't express.
+pub(crate) async fn write_values(
+    table: &str,
+    column: &str,
+    key: &str,
+    scope: Option<(&str, i64)>,
+    values: &[(i64, f64)],
+) -> laravel::Result<()> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i64> = values.iter().map(|(id, _)| *id).collect();
+    let numbers: Vec<String> = values.iter().map(|(_, value)| value.to_string()).collect();
+    let scoped = scope.map_or(String::new(), |(owner, _)| format!(" and \"{table}\".\"{owner}\" = $3"));
+    let query = crate::playlist::import::sql::connection()?
+        .query(laravel::db::AssertSqlSafe(format!(
+            "update \"{table}\" set \"{column}\" = \"ordered\".\"value\" \
+             from unnest($1::bigint[], $2::numeric[]) as \"ordered\"(\"id\", \"value\") \
+             where \"{table}\".\"{key}\" = \"ordered\".\"id\"{scoped}"
+        )))
+        .bind(crate::playlist::import::sql::int_array(&ids))
+        .bind(format!("{{{}}}", numbers.join(",")));
+    match scope {
+        Some((_, owner)) => query.bind(owner).update().await?,
+        None => query.update().await?,
+    };
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::splice_order;
+    use super::{slots, splice_order};
 
     #[test]
     fn a_dragged_page_keeps_its_slots() {
@@ -111,5 +203,29 @@ mod tests {
         let mut all = vec![10, 20, 30, 40, 50, 60];
         splice_order(&mut all, &[50, 30, 40]);
         assert_eq!(all, vec![10, 20, 50, 30, 40, 60]);
+    }
+
+    #[test]
+    fn a_slot_reorder_swaps_the_values_held() {
+        // Values with gaps between them (another group's rows) keep the gaps
+        let all = [(1, Some(10.0)), (2, Some(20.0)), (3, Some(30.0))];
+        assert_eq!(slots(&all, &[3, 1, 2]), vec![(3, 10.0), (1, 20.0), (2, 30.0)]);
+        // Undragged rows that keep their values aren't written
+        assert_eq!(slots(&all, &[2, 1]), vec![(2, 10.0), (1, 20.0)]);
+    }
+
+    #[test]
+    fn a_slot_reorder_spreads_shared_and_missing_values() {
+        let all = [(1, Some(9999.0)), (2, Some(9999.0)), (3, None)];
+        // Two keeps the 9999 it held
+        assert_eq!(slots(&all, &[2, 1, 3]), vec![(1, 10000.0), (3, 10001.0)]);
+        let none = [(1, None), (2, None)];
+        assert_eq!(slots(&none, &[2, 1]), vec![(2, 1.0), (1, 2.0)]);
+    }
+
+    #[test]
+    fn a_slot_reorder_skips_keys_outside_the_list() {
+        let all = [(1, Some(1.0)), (2, Some(2.0))];
+        assert_eq!(slots(&all, &[2, 99, 1]), vec![(2, 1.0), (1, 2.0)]);
     }
 }

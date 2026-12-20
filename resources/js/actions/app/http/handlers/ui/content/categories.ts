@@ -59,6 +59,14 @@ export const index = $action<void, ['get', 'head']>({
     segments: ['categories'],
 });
 
+/** `POST /categories/reorder`: `app::http::handlers::ui::content::categories::reorder` */
+export const reorder = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::content::categories::reorder',
+    methods: ['post'],
+    uri: '/categories/reorder',
+    segments: ['categories', 'reorder'],
+});
+
 /** `POST /categories/merged`: `app::http::handlers::ui::content::categories::store_merged` */
 export const storeMerged = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::content::categories::store_merged',
@@ -67,4 +75,4 @@ export const storeMerged = $action<void, ['post']>({
     segments: ['categories', 'merged'],
 });
 
-export default { cells, disableSelected, enableSelected, findReplace, findReplaceReset, flags, index, storeMerged };
+export default { cells, disableSelected, enableSelected, findReplace, findReplaceReset, flags, index, reorder, storeMerged };

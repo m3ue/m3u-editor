@@ -16,7 +16,7 @@ use laravel::validation::Sometimes;
 use laravel_rust_wayfinder::Page;
 
 use super::find_replace::{self, FindReplaceForm};
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::list::{self, Reorder, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Variant, toast,
 };
@@ -43,6 +43,8 @@ const SORTABLE: &[&str] = &[
 pub struct Index {
     subheading: String,
     table: Table,
+    /// Where the table's drag sort posts.
+    reorder: String,
 }
 
 #[laravel::query]
@@ -81,6 +83,7 @@ pub async fn index(
             "Manage series categories. Only enabled series will be automatically updated on Source sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
         ),
         table,
+        reorder: format!("{PATH}/reorder"),
     }
     .render())
 }
@@ -260,7 +263,7 @@ async fn table(user: &User, query: &CategoryQuery) -> laravel::Result<Table> {
                 row = row.action(action.clone()).value("children", picked.clone());
             }
             if locked {
-                row = row.disable("sort_order");
+                row = row.disable("sort_order").unsortable();
             }
             if enables_all {
                 row = row.disable("enabled");
@@ -517,6 +520,37 @@ async fn sort_locked(category: &Category) -> laravel::Result<bool> {
         .value(Playlist::auto_sort_categories)
         .await?
         .unwrap_or(false))
+}
+
+/// The drag sort (`reorderable('sort_order')`): the dragged page among its playlist's
+/// categories, each taking a sort order they held, unless Category Auto Sort renumbers them on
+/// the next sync (`sortOrderUnlocked()`).
+pub async fn reorder(user: Authenticated<User>, Valid(input): Valid<Reorder>) -> laravel::Result<Redirect> {
+    let keys = input.keys();
+    let Some(first) = keys.first() else {
+        return Ok(Redirect::back());
+    };
+    let category = find(&user, *first).await?;
+    let Some(playlist_id) = category.playlist_id else {
+        return Ok(Redirect::back());
+    };
+    let locked = Playlist::query()
+        .filter(Playlist::id.eq(playlist_id))
+        .value(Playlist::auto_sort_categories)
+        .await?
+        .unwrap_or(false);
+    laravel::abort_if(locked, 403)?;
+    let all: Vec<(i64, Option<f64>)> = owned(&user)
+        .filter(Category::playlist_id.eq(playlist_id))
+        .order_by(Category::sort_order.asc())
+        .order_by(Category::id.asc())
+        .get()
+        .await?
+        .iter()
+        .map(|category| (category.id, Some(decimal(&category.sort_order))))
+        .collect();
+    list::reorder_slots("categories", "sort_order", &all, &keys).await?;
+    Ok(Redirect::back())
 }
 
 /// The Auto Enable switch.

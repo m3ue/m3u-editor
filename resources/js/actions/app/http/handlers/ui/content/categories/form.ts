@@ -27,6 +27,14 @@ export const edit = $action<{ record: $Value } | [record: $Value] | $Value, ['ge
     segments: ['categories', ['', { name: 'record' }], 'edit'],
 });
 
+/** `POST /categories/{record}/reorder`: `app::http::handlers::ui::content::categories::form::reorder` */
+export const reorder = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::categories::form::reorder',
+    methods: ['post'],
+    uri: '/categories/{record}/reorder',
+    segments: ['categories', ['', { name: 'record' }], 'reorder'],
+});
+
 /** `PUT /categories/{record}`: `app::http::handlers::ui::content::categories::form::update` */
 export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::handlers::ui::content::categories::form::update',
@@ -35,4 +43,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['categories', ['', { name: 'record' }]],
 });
 
-export default { detachOne, detachSelected, edit, update };
+export default { detachOne, detachSelected, edit, reorder, update };

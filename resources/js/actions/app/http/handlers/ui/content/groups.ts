@@ -147,6 +147,14 @@ export const recountSelected = $action<void, ['post']>({
     segments: ['groups', 'recount'],
 });
 
+/** `POST /groups/reorder`: `app::http::handlers::ui::content::groups::reorder` */
+export const reorder = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::content::groups::reorder',
+    methods: ['post'],
+    uri: '/groups/reorder',
+    segments: ['groups', 'reorder'],
+});
+
 /** `POST /groups/{record}/sort`: `app::http::handlers::ui::content::groups::sort` */
 export const sort = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::content::groups::sort',
@@ -331,6 +339,14 @@ export const vodRecountSelected = $action<void, ['post']>({
     segments: ['vod-groups', 'recount'],
 });
 
+/** `POST /vod-groups/reorder`: `app::http::handlers::ui::content::groups::vod_reorder` */
+export const vodReorder = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::content::groups::vod_reorder',
+    methods: ['post'],
+    uri: '/vod-groups/reorder',
+    segments: ['vod-groups', 'reorder'],
+});
+
 /** `POST /vod-groups/{record}/sort`: `app::http::handlers::ui::content::groups::vod_sort` */
 export const vodSort = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::content::groups::vod_sort',
@@ -387,4 +403,4 @@ export const vodStreamProfileSelected = $action<void, ['post']>({
     segments: ['vod-groups', 'stream-profile'],
 });
 
-export default { cells, destroy, disableChannels, disableChannelsSelected, disableSelected, enableChannels, enableChannelsSelected, enableSelected, findReplace, findReplaceReset, flags, groupMoveTargets, index, moveGroup, moveSelected, moveTargets, recount, recountSelected, sort, store, storeMerged, streamProfile, streamProfileSelected, vodCells, vodDestroy, vodDisableChannels, vodDisableChannelsSelected, vodDisableSelected, vodEnableChannels, vodEnableChannelsSelected, vodEnableSelected, vodFindReplace, vodFindReplaceReset, vodFlags, vodGroupMoveTargets, vodIndex, vodMoveGroup, vodMoveSelected, vodMoveTargets, vodRecount, vodRecountSelected, vodSort, vodSortReleaseDate, vodSortReleaseDateSelected, vodStore, vodStoreMerged, vodStreamProfile, vodStreamProfileSelected };
+export default { cells, destroy, disableChannels, disableChannelsSelected, disableSelected, enableChannels, enableChannelsSelected, enableSelected, findReplace, findReplaceReset, flags, groupMoveTargets, index, moveGroup, moveSelected, moveTargets, recount, recountSelected, reorder, sort, store, storeMerged, streamProfile, streamProfileSelected, vodCells, vodDestroy, vodDisableChannels, vodDisableChannelsSelected, vodDisableSelected, vodEnableChannels, vodEnableChannelsSelected, vodEnableSelected, vodFindReplace, vodFindReplaceReset, vodFlags, vodGroupMoveTargets, vodIndex, vodMoveGroup, vodMoveSelected, vodMoveTargets, vodRecount, vodRecountSelected, vodReorder, vodSort, vodSortReleaseDate, vodSortReleaseDateSelected, vodStore, vodStoreMerged, vodStreamProfile, vodStreamProfileSelected };

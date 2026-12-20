@@ -493,3 +493,94 @@ async fn editing_a_category(app: Application) -> laravel::Result<()> {
     assert_eq!(parent(comedy).await?, None);
     Ok(())
 }
+
+/// A numeric sort column's value, `-1` when it's empty.
+async fn sort_value(table: &str, id: i64, name: &str) -> laravel::Result<f64> {
+    Ok(column::<Option<laravel::numeric::Decimal>>(table, id, name)
+        .await?
+        .and_then(|value| value.to_string().parse().ok())
+        .unwrap_or(-1.0))
+}
+
+#[laravel::test]
+async fn dragging_categories_and_their_series_into_a_new_order(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+
+    // Category Auto Sort on: nothing moves
+    let locked = playlist(&alice, "Locked", Values::new().set("auto_sort_categories", true)).await?;
+    let fixed = category(&alice, locked, "Fixed", Values::new().set("sort_order", 2)).await?;
+    let other = category(&alice, locked, "Other", Values::new().set("sort_order", 1)).await?;
+    app.get(format!("/categories?activeTab={locked}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("categories/Index")
+        .equals("reorder", "/categories/reorder")
+        .equals("table.rows.0.sortable", false);
+    app.post("/categories/reorder")
+        .acting_as(&alice)
+        .json(json!({"order": [fixed.to_string(), other.to_string()]}))
+        .await
+        .assert_forbidden();
+    assert_eq!(sort_value("categories", fixed, "sort_order").await?, 2.0);
+
+    // Category Auto Sort off: each takes a sort order the list held
+    let open = playlist(&alice, "Open", Values::new().set("auto_sort_categories", false)).await?;
+    let dramas = category(&alice, open, "Dramas", Values::new().set("sort_order", 3)).await?;
+    let comedies = category(&alice, open, "Comedies", Values::new().set("sort_order", 7)).await?;
+    app.post("/categories/reorder")
+        .acting_as(&alice)
+        .json(json!({"order": [comedies.to_string(), dramas.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("categories", comedies, "sort_order").await?, 3.0);
+    assert_eq!(sort_value("categories", dramas, "sort_order").await?, 7.0);
+
+    // A category's series renumbered 1..N
+    let pilot = series(&alice, open, dramas, "Pilot", Values::new().set("sort", 4)).await?;
+    let finale = series(&alice, open, dramas, "Finale", Values::new().set("sort", 9)).await?;
+    app.get(format!("/categories/{dramas}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("reorder", format!("/categories/{dramas}/reorder"));
+    app.post(format!("/categories/{dramas}/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [finale.to_string(), pilot.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("series", finale, "sort").await?, 1.0);
+    assert_eq!(sort_value("series", pilot, "sort").await?, 2.0);
+
+    // A merged category's children renumbered 1..N
+    let merged = category(&alice, open, "Merged", Values::new().set("is_merged", true)).await?;
+    for child in [dramas, comedies] {
+        db::table("categories")
+            .filter(col("id").eq(child))
+            .update(Values::new().set("parent_id", merged))
+            .await?;
+    }
+    app.post(format!("/categories/{merged}/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [comedies.to_string(), dramas.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("categories", comedies, "sort_order").await?, 1.0);
+    assert_eq!(sort_value("categories", dramas, "sort_order").await?, 2.0);
+
+    // Someone else's categories aren't theirs to sort
+    let eve = user("eve@example.com").await?;
+    app.post("/categories/reorder")
+        .acting_as(&eve)
+        .json(json!({"order": [dramas.to_string()]}))
+        .await
+        .assert_not_found();
+    app.post(format!("/categories/{dramas}/reorder"))
+        .acting_as(&eve)
+        .json(json!({"order": [pilot.to_string()]}))
+        .await
+        .assert_not_found();
+    Ok(())
+}

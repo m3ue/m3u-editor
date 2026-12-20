@@ -854,3 +854,158 @@ async fn editing_a_group(app: Application) -> laravel::Result<()> {
         .assert_redirect_to("/groups");
     Ok(())
 }
+
+/// A numeric sort column's value, `-1` when it's empty.
+async fn sort_value(table: &str, id: i64, name: &str) -> laravel::Result<f64> {
+    Ok(column::<Option<laravel::numeric::Decimal>>(table, id, name)
+        .await?
+        .and_then(|value| value.to_string().parse().ok())
+        .unwrap_or(-1.0))
+}
+
+async fn sorted_channel(user: &User, playlist: i64, group: i64, sort: f64, vod: bool) -> laravel::Result<i64> {
+    let id = channel(user, playlist, group, true, vod).await?;
+    db::table("channels")
+        .filter(col("id").eq(id))
+        .update(Values::new().set("sort", sort))
+        .await?;
+    Ok(id)
+}
+
+#[laravel::test]
+async fn dragging_groups_and_their_channels_into_a_new_order(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let live = || Values::new().set("type", "live");
+
+    // Group Auto Sort on: the provider's groups keep their order, the custom ones move among
+    // the sort orders they held
+    let locked = playlist(&alice, "Locked", Values::new().set("auto_sort_groups", true)).await?;
+    let provider = group(&alice, locked, "Provider", live().set("sort_order", 1)).await?;
+    let first = group(
+        &alice,
+        locked,
+        "First",
+        live().set("sort_order", 9999).set("custom", true),
+    )
+    .await?;
+    let second = group(
+        &alice,
+        locked,
+        "Second",
+        live().set("sort_order", 9999).set("custom", true),
+    )
+    .await?;
+    let response = app.get(format!("/groups?activeTab={locked}")).acting_as(&alice).await;
+    response
+        .assert_ok()
+        .assert_inertia()
+        .component("groups/Index")
+        .equals("reorder", "/groups/reorder")
+        .equals("table.rows.0.cells.name", "Provider")
+        .equals("table.rows.0.sortable", false)
+        .equals("table.rows.1.sortable", true);
+    app.post("/groups/reorder")
+        .acting_as(&alice)
+        .json(json!({"order": [second.to_string(), provider.to_string(), first.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("groups", provider, "sort_order").await?, 1.0);
+    assert_eq!(sort_value("groups", second, "sort_order").await?, 9999.0);
+    assert_eq!(sort_value("groups", first, "sort_order").await?, 10000.0);
+
+    // Group Auto Sort off: every group moves, each taking a sort order the list held
+    let open = playlist(&alice, "Open", Values::new().set("auto_sort_groups", false)).await?;
+    let news = group(&alice, open, "News", live().set("sort_order", 10)).await?;
+    let sports = group(&alice, open, "Sports", live().set("sort_order", 20)).await?;
+    let movies = group(&alice, open, "Movies", live().set("sort_order", 30)).await?;
+    app.post("/groups/reorder")
+        .acting_as(&alice)
+        .json(json!({"order": [movies.to_string(), news.to_string(), sports.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("groups", movies, "sort_order").await?, 10.0);
+    assert_eq!(sort_value("groups", news, "sort_order").await?, 20.0);
+    assert_eq!(sort_value("groups", sports, "sort_order").await?, 30.0);
+
+    // A group's channels swap the sort orders they held; another group's channel between them
+    // keeps its own
+    let one = sorted_channel(&alice, open, news, 5.0, false).await?;
+    let two = sorted_channel(&alice, open, news, 6.0, false).await?;
+    let three = sorted_channel(&alice, open, news, 8.0, false).await?;
+    let elsewhere = sorted_channel(&alice, open, sports, 7.0, false).await?;
+    app.get(format!("/groups/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("reorder", format!("/groups/{news}/reorder"));
+    // The page held one and three (two filtered out), dragged to three, one
+    app.post(format!("/groups/{news}/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [three.to_string(), one.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("channels", three, "sort").await?, 5.0);
+    assert_eq!(sort_value("channels", two, "sort").await?, 6.0);
+    assert_eq!(sort_value("channels", one, "sort").await?, 8.0);
+    assert_eq!(sort_value("channels", elsewhere, "sort").await?, 7.0);
+
+    // A merged group's children renumbered 1..N
+    let merged = group(
+        &alice,
+        open,
+        "Merged",
+        live().set("is_merged", true).set("custom", true),
+    )
+    .await?;
+    for child in [sports, movies] {
+        db::table("groups")
+            .filter(col("id").eq(child))
+            .update(Values::new().set("parent_id", merged))
+            .await?;
+    }
+    app.post(format!("/groups/{merged}/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [movies.to_string(), sports.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("groups", movies, "sort_order").await?, 1.0);
+    assert_eq!(sort_value("groups", sports, "sort_order").await?, 2.0);
+
+    // A VOD group's channels
+    let vod = group(
+        &alice,
+        open,
+        "Films",
+        Values::new().set("type", "vod").set("sort_order", 1),
+    )
+    .await?;
+    let early = sorted_channel(&alice, open, vod, 1.0, true).await?;
+    let late = sorted_channel(&alice, open, vod, 2.0, true).await?;
+    app.get("/vod-groups")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("reorder", "/vod-groups/reorder");
+    app.post(format!("/vod-groups/{vod}/reorder"))
+        .acting_as(&alice)
+        .json(json!({"order": [late.to_string(), early.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(sort_value("channels", late, "sort").await?, 1.0);
+    assert_eq!(sort_value("channels", early, "sort").await?, 2.0);
+
+    // Someone else's groups aren't theirs to sort
+    let eve = user("eve@example.com").await?;
+    app.post("/groups/reorder")
+        .acting_as(&eve)
+        .json(json!({"order": [news.to_string()]}))
+        .await
+        .assert_not_found();
+    app.post(format!("/groups/{news}/reorder"))
+        .acting_as(&eve)
+        .json(json!({"order": [one.to_string()]}))
+        .await
+        .assert_not_found();
+    Ok(())
+}

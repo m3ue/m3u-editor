@@ -15,11 +15,11 @@ use serde_json::json;
 use super::{PATH, actions, find, owned};
 use crate::http::handlers::ui::content::groups::form::Edit;
 use crate::http::handlers::ui::content::series::{self, SeriesQuery};
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::list::{self, Reorder, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{
     self, Action, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, TableQuery, toast,
 };
-use crate::models::{Category, StreamFileSetting, User};
+use crate::models::{Category, Series, StreamFileSetting, User};
 use crate::playlist::groups::decimal;
 use crate::support::lang;
 
@@ -123,9 +123,41 @@ pub async fn edit(
             "Series"
         }),
         table,
+        reorder: format!("{PATH}/{}/reorder", category.id),
     }
     .render()
     .into_response())
+}
+
+/// The table's drag sort, renumbering `1..N` as Filament's `reorderable()` did: a merged
+/// category's children (`ChildCategoriesRelationManager`), else its series
+/// (`SeriesRelationManager`'s `reorderable('sort')`).
+pub async fn reorder(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Reorder>,
+) -> laravel::Result<Redirect> {
+    let category = find(&user, id).await?;
+    let (table, column, all) = if category.is_merged {
+        let all = Category::query()
+            .filter(Category::parent_id.eq(category.id))
+            .order_by(Category::sort_order.asc())
+            .order_by(Category::id.asc())
+            .pluck(Category::id)
+            .await?;
+        ("categories", "sort_order", all)
+    } else {
+        let all = Series::query()
+            .filter(Series::user_id.eq(user.id) & Series::category_id.eq(category.id))
+            .order_by(Series::sort.asc())
+            .order_by(Series::id.asc())
+            .pluck(Series::id)
+            .await?;
+        ("series", "sort", all)
+    };
+    let dragged: Vec<i64> = input.keys().into_iter().filter(|key| all.contains(key)).collect();
+    list::reorder(table, column, all, &dragged).await?;
+    Ok(Redirect::back())
 }
 
 /// The children's sortable columns.

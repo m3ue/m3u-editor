@@ -387,32 +387,11 @@ pub async fn renumber(
     Ok(Redirect::back())
 }
 
-/// What a drag reorder posts: the page's keys, in their new order.
-#[laravel::input]
-#[validate(anyone)]
-pub struct Reorder {
-    #[serde(default)]
-    order: Vec<Value>,
-}
-
-impl Reorder {
-    fn keys(&self) -> Vec<i64> {
-        self.order
-            .iter()
-            .filter_map(|key| match key {
-                Value::Number(number) => number.as_i64(),
-                Value::String(text) => text.parse().ok(),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
 /// The groups pane's drag sort: the dragged page spliced into the playlist's groups of that
 /// kind (`ReordersVisiblePage`).
 pub async fn reorder_groups(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<Reorder>,
+    Valid(input): Valid<list::Reorder>,
 ) -> laravel::Result<Redirect> {
     let keys = input.keys();
     let Some(first) = keys.first() else {
@@ -437,7 +416,7 @@ pub async fn reorder_groups(
 /// The channels pane's drag sort: the dragged page spliced into its group's channels.
 pub async fn reorder_channels(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<Reorder>,
+    Valid(input): Valid<list::Reorder>,
 ) -> laravel::Result<Redirect> {
     let keys = input.keys();
     let Some(first) = keys.first() else {
