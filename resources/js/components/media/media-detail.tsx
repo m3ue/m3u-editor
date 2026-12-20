@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
-import { ExternalLink, Film, Tv } from 'lucide-react';
+import { ExternalLink, Film, Play, Tv } from 'lucide-react';
 
+import { playFrom } from '@/components/player/store';
 import { tones } from '@/components/resource/data-table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -156,19 +157,36 @@ export function MediaDetailBody({ media, seasons }: { media: MediaDetail; season
                                     {season.episodes.length === 0 && <p className="text-sm text-muted-foreground">{__('No episodes')}</p>}
                                     {season.episodes.map((episode) => (
                                         <div key={episode.id} className="flex gap-4 rounded-lg border p-3">
-                                            {episode.image ? (
-                                                <img
-                                                    data-placeholder="episode"
-                                                    src={episode.image}
-                                                    alt=""
-                                                    loading="lazy"
-                                                    className="aspect-video w-40 shrink-0 rounded-md object-cover"
-                                                />
-                                            ) : (
-                                                <div className="flex aspect-video w-40 shrink-0 items-center justify-center rounded-md bg-muted">
-                                                    <Tv className="size-6 text-muted-foreground" />
-                                                </div>
-                                            )}
+                                            <div className="group/thumb relative aspect-video w-40 shrink-0 self-start overflow-hidden rounded-md">
+                                                {episode.image ? (
+                                                    <img
+                                                        data-placeholder="episode"
+                                                        src={episode.image}
+                                                        alt=""
+                                                        loading="lazy"
+                                                        className="size-full object-cover"
+                                                    />
+                                                ) : (
+                                                    <div className="flex size-full items-center justify-center bg-muted">
+                                                        <Tv className="size-6 text-muted-foreground" />
+                                                    </div>
+                                                )}
+                                                {/* The old page's play overlay, where the stream route serves the episode:
+                                                    it and its series both enabled */}
+                                                {media.enabled && episode.enabled && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void playFrom(`/player/items/episode/${episode.id}`)}
+                                                        aria-label={__('Play Episode')}
+                                                        title={__('Play Episode')}
+                                                        className="absolute inset-0 flex items-center justify-center bg-black/20 transition-colors group-hover/thumb:bg-black/40 focus-visible:bg-black/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                                                    >
+                                                        <span className="flex size-10 items-center justify-center rounded-full bg-white/90 shadow-md transition-transform group-hover/thumb:scale-110">
+                                                            <Play className="ml-0.5 size-5 fill-current text-neutral-900" />
+                                                        </span>
+                                                    </button>
+                                                )}
+                                            </div>
                                             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                                                 <p className="font-medium">
                                                     {episode.number !== null && episode.number !== undefined && (
