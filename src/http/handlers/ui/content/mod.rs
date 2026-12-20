@@ -35,44 +35,19 @@ pub(super) fn routes(route: &mut Router) {
     dynamic_groups::routes(route);
     easy_editor::routes(route);
     route.get("/tmdb/search", tmdb::search);
+    route.middleware(selection::timeout()).group(bulk_routes);
     route.get("/channels", channels::index);
     route.post("/channels/import", import_export::import_live);
     route.get("/channels/export", import_export::export_live);
     route.post("/channels/merge", channels::merge);
     route.post("/channels/unmerge", channels::unmerge);
-    route.post("/channels/find-replace", channels::find_replace);
     route.post("/channels/find-replace-reset", channels::find_replace_reset);
     route.get(
         "/channels/custom-playlist-categories",
         channels::actions::custom_playlist_categories,
     );
-    route.post("/channels/custom-playlist", channels::actions::custom_playlist);
     route.get("/channels/move-groups", channels::actions::move_groups);
-    route.post("/channels/move", channels::actions::move_selected);
-    route.post("/channels/recount", channels::actions::recount);
-    route.post("/channels/preferred-logo", channels::actions::preferred_logo);
-    route.post("/channels/logo-override", channels::actions::logo_override);
-    route.post("/channels/refresh-logo-cache", channels::actions::refresh_logo_cache);
-    route.post("/channels/map", channels::actions::map);
-    route.post("/channels/unmap", channels::actions::unmap);
-    route.post("/channels/enable-epg-mapping", channels::actions::enable_epg_mapping);
-    route.post("/channels/disable-epg-mapping", channels::actions::disable_epg_mapping);
-    route.post("/channels/aed-profile", channels::actions::aed_profile);
-    route.post("/channels/remove-aed-profile", channels::actions::remove_aed_profile);
-    route.post("/channels/timeshift", channels::actions::timeshift);
-    route.post("/channels/epg-shift", channels::actions::epg_shift);
-    route.post("/channels/tvg-id", channels::actions::tvg_id);
-    route.post("/channels/stream-profile", channels::actions::stream_profile);
-    route.post("/channels/tvg-type", channels::actions::tvg_type);
-    route.post("/channels/enable-merge", channels::actions::enable_merge);
-    route.post("/channels/disable-merge", channels::actions::disable_merge);
     route.get("/channels/failover-masters", channels::actions::failover_masters);
-    route.post("/channels/failover", channels::actions::failover);
-    route.post("/channels/enable-probing", channels::actions::enable_probing);
-    route.post("/channels/disable-probing", channels::actions::disable_probing);
-    route.post("/channels/probe", channels::actions::probe);
-    route.post("/channels/enable", channels::actions::enable);
-    route.post("/channels/disable", channels::actions::disable);
     route.get("/series", series::index);
     route.post("/series/add", series::add::add);
     route.get("/series/add/categories", series::add::categories);
@@ -85,26 +60,11 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/series/sort-date", series::sort_date);
     route.post("/series/find-replace", series::find_replace);
     route.get("/series/search", series::search);
-    route.post("/series/custom-playlist", series::actions::custom_playlist);
     route.get(
         "/series/custom-playlist-categories",
         categories::actions::custom_playlist_categories,
     );
     route.get("/series/move-targets", series::actions::move_targets);
-    route.post("/series/move", series::actions::move_selected);
-    route.post("/series/poster", series::actions::poster);
-    route.post("/series/refresh-poster-cache", series::actions::refresh_poster_cache);
-    route.post("/series/process", series::actions::process_selected);
-    route.post("/series/fetch-tmdb-selected", series::actions::fetch_tmdb_selected);
-    route.post("/series/sync-strm-selected", series::actions::sync_strm_selected);
-    route.post("/series/find-replace-selected", series::actions::find_replace_selected);
-    route.post("/series/enable-probing", series::actions::enable_probing);
-    route.post("/series/disable-probing", series::actions::disable_probing);
-    route.post("/series/probe", series::actions::probe_selected);
-    route.post("/series/cache-all", series::actions::cache_all_selected);
-    route.post("/series/enable", series::actions::enable);
-    route.post("/series/disable", series::actions::disable);
-    route.delete("/series", series::actions::destroy_selected);
     route.get("/series/{record}/move-targets", series::actions::series_move_targets);
     route.post("/series/{record}/move", series::actions::move_one);
     route.post("/series/{record}/fetch-tmdb", series::actions::fetch_tmdb);
@@ -142,34 +102,13 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vods/fetch-tmdb", vods::fetch_tmdb);
     route.post("/vods/sync-strm", vods::sync_strm);
     route.post("/vods/sort-release-date", vods::sort_release_date);
-    route.post("/vods/cache-now", vods::actions::cache_now_selected);
-    route.post("/vods/custom-playlist", channels::actions::custom_playlist);
     route.get(
         "/vods/custom-playlist-categories",
         channels::actions::vod_custom_playlist_categories,
     );
     route.get("/vods/move-groups", channels::actions::vod_move_groups);
-    route.post("/vods/move", channels::actions::move_selected);
-    route.post("/vods/recount", channels::actions::recount);
-    route.post("/vods/preferred-logo", channels::actions::preferred_logo);
-    route.post("/vods/logo-override", channels::actions::logo_override);
-    route.post("/vods/refresh-logo-cache", channels::actions::refresh_logo_cache);
-    route.post("/vods/stream-profile", channels::actions::stream_profile);
-    route.post("/vods/enable-merge", channels::actions::enable_merge);
-    route.post("/vods/disable-merge", channels::actions::disable_merge);
     route.get("/vods/failover-masters", channels::actions::failover_masters);
-    route.post("/vods/failover", channels::actions::failover);
-    route.post("/vods/enable-probing", channels::actions::enable_probing);
-    route.post("/vods/disable-probing", channels::actions::disable_probing);
-    route.post("/vods/probe", channels::actions::probe);
-    route.post("/vods/enable", channels::actions::enable);
-    route.post("/vods/disable", channels::actions::disable);
-    route.post("/vods/find-replace", channels::find_replace);
     route.post("/vods/find-replace-reset", channels::find_replace_reset);
-    route.post("/vods/process-metadata-selected", vods::actions::process_selected);
-    route.post("/vods/fetch-tmdb-selected", vods::actions::fetch_tmdb_selected);
-    route.post("/vods/sync-strm-selected", vods::actions::sync_selected);
-    route.delete("/vods", vods::actions::destroy_selected);
     route.delete("/vods/{record}", vods::actions::destroy);
     route.post("/vods/{record}/fetch-tmdb", vods::actions::fetch_tmdb);
     route.post("/vods/{record}/process-metadata", vods::actions::process);
@@ -379,4 +318,71 @@ pub(super) fn routes(route: &mut Router) {
         categories::actions::children_table,
     );
     // make:resource adds routes above this line
+}
+
+/// The Live Channels', VOD's and Series' bulk actions, which a Select all may send a provider's
+/// every row.
+fn bulk_routes(route: &mut Router) {
+    route.post("/channels/find-replace", channels::find_replace);
+    route.post("/channels/custom-playlist", channels::actions::custom_playlist);
+    route.post("/channels/move", channels::actions::move_selected);
+    route.post("/channels/recount", channels::actions::recount);
+    route.post("/channels/preferred-logo", channels::actions::preferred_logo);
+    route.post("/channels/logo-override", channels::actions::logo_override);
+    route.post("/channels/refresh-logo-cache", channels::actions::refresh_logo_cache);
+    route.post("/channels/map", channels::actions::map);
+    route.post("/channels/unmap", channels::actions::unmap);
+    route.post("/channels/enable-epg-mapping", channels::actions::enable_epg_mapping);
+    route.post("/channels/disable-epg-mapping", channels::actions::disable_epg_mapping);
+    route.post("/channels/aed-profile", channels::actions::aed_profile);
+    route.post("/channels/remove-aed-profile", channels::actions::remove_aed_profile);
+    route.post("/channels/timeshift", channels::actions::timeshift);
+    route.post("/channels/epg-shift", channels::actions::epg_shift);
+    route.post("/channels/tvg-id", channels::actions::tvg_id);
+    route.post("/channels/stream-profile", channels::actions::stream_profile);
+    route.post("/channels/tvg-type", channels::actions::tvg_type);
+    route.post("/channels/enable-merge", channels::actions::enable_merge);
+    route.post("/channels/disable-merge", channels::actions::disable_merge);
+    route.post("/channels/failover", channels::actions::failover);
+    route.post("/channels/enable-probing", channels::actions::enable_probing);
+    route.post("/channels/disable-probing", channels::actions::disable_probing);
+    route.post("/channels/probe", channels::actions::probe);
+    route.post("/channels/enable", channels::actions::enable);
+    route.post("/channels/disable", channels::actions::disable);
+    route.post("/series/custom-playlist", series::actions::custom_playlist);
+    route.post("/series/move", series::actions::move_selected);
+    route.post("/series/poster", series::actions::poster);
+    route.post("/series/refresh-poster-cache", series::actions::refresh_poster_cache);
+    route.post("/series/process", series::actions::process_selected);
+    route.post("/series/fetch-tmdb-selected", series::actions::fetch_tmdb_selected);
+    route.post("/series/sync-strm-selected", series::actions::sync_strm_selected);
+    route.post("/series/find-replace-selected", series::actions::find_replace_selected);
+    route.post("/series/enable-probing", series::actions::enable_probing);
+    route.post("/series/disable-probing", series::actions::disable_probing);
+    route.post("/series/probe", series::actions::probe_selected);
+    route.post("/series/cache-all", series::actions::cache_all_selected);
+    route.post("/series/enable", series::actions::enable);
+    route.post("/series/disable", series::actions::disable);
+    route.delete("/series", series::actions::destroy_selected);
+    route.post("/vods/cache-now", vods::actions::cache_now_selected);
+    route.post("/vods/custom-playlist", channels::actions::custom_playlist);
+    route.post("/vods/move", channels::actions::move_selected);
+    route.post("/vods/recount", channels::actions::recount);
+    route.post("/vods/preferred-logo", channels::actions::preferred_logo);
+    route.post("/vods/logo-override", channels::actions::logo_override);
+    route.post("/vods/refresh-logo-cache", channels::actions::refresh_logo_cache);
+    route.post("/vods/stream-profile", channels::actions::stream_profile);
+    route.post("/vods/enable-merge", channels::actions::enable_merge);
+    route.post("/vods/disable-merge", channels::actions::disable_merge);
+    route.post("/vods/failover", channels::actions::failover);
+    route.post("/vods/enable-probing", channels::actions::enable_probing);
+    route.post("/vods/disable-probing", channels::actions::disable_probing);
+    route.post("/vods/probe", channels::actions::probe);
+    route.post("/vods/enable", channels::actions::enable);
+    route.post("/vods/disable", channels::actions::disable);
+    route.post("/vods/find-replace", channels::find_replace);
+    route.post("/vods/process-metadata-selected", vods::actions::process_selected);
+    route.post("/vods/fetch-tmdb-selected", vods::actions::fetch_tmdb_selected);
+    route.post("/vods/sync-strm-selected", vods::actions::sync_selected);
+    route.delete("/vods", vods::actions::destroy_selected);
 }

@@ -5,6 +5,7 @@
 //! table's query values (`list::Selection`) to find the rows they act on.
 
 use laravel::db::{self, col};
+use laravel::http::middleware::Timeout;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +14,13 @@ use super::custom_playlist::{CustomScope, Members};
 use super::{channels, series, vods};
 use crate::http::handlers::ui::resource::list::Selection;
 use crate::models::{Channel, Series, User};
+
+/// How long a bulk action that may take a selection runs: updating a provider's every channel
+/// rewrites each row's ~25 index entries, which on slow hardware takes longer than the default 30
+/// seconds, and a request stopped then has applied only its first batches.
+pub(in crate::http::handlers::ui) fn timeout() -> Timeout {
+    Timeout::after(10.minutes())
+}
 
 /// Which list a table is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -30,11 +30,13 @@ pub(super) fn routes(route: &mut Router) {
         attach_options,
     );
     route.post("/custom-playlists/{record}/items/{items}/attach", attach);
-    route.post("/custom-playlists/{record}/items/{items}/recount", recount);
-    route.post("/custom-playlists/{record}/items/{items}/sort", sort);
     route.post("/custom-playlists/{record}/items/{items}/reorder", reorder);
-    route.post("/custom-playlists/{record}/items/{items}/group", add_to_group);
-    route.delete("/custom-playlists/{record}/items/{items}", detach_selected);
+    route.middleware(selection::timeout()).group(|route| {
+        route.post("/custom-playlists/{record}/items/{items}/recount", recount);
+        route.post("/custom-playlists/{record}/items/{items}/sort", sort);
+        route.post("/custom-playlists/{record}/items/{items}/group", add_to_group);
+        route.delete("/custom-playlists/{record}/items/{items}", detach_selected);
+    });
     route.put("/custom-playlists/{record}/items/{items}/{key}/pivot", pivot);
     route.delete("/custom-playlists/{record}/items/{items}/{key}", detach);
 }

@@ -601,9 +601,13 @@ pub async fn rescan_series_selected(
 }
 
 pub(in crate::http::handlers::ui::media) fn routes(route: &mut Router) {
-    route.post(&format!("{MOVIES}/rescan"), rescan_movies);
+    route
+        .post(&format!("{MOVIES}/rescan"), rescan_movies)
+        .middleware(crate::http::handlers::ui::content::selection::timeout());
     route.post(&format!("{MOVIES}/{{record}}/rescan"), rescan_movie);
     route.get(&format!("{MOVIES}/{{record}}/streams"), movie_streams);
-    route.post(&format!("{SERIES}/rescan"), rescan_series_selected);
+    route
+        .post(&format!("{SERIES}/rescan"), rescan_series_selected)
+        .middleware(crate::http::handlers::ui::content::selection::timeout());
     route.post(&format!("{SERIES}/{{record}}/rescan"), rescan_series);
 }
