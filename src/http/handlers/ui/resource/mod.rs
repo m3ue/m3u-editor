@@ -10,11 +10,12 @@ pub mod regex_tester;
 pub mod rules;
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use laravel::db::{self, col};
 use laravel::inertia;
 use laravel::prelude::Router;
+use laravel::validation::{Rule, Validate};
 use laravel_rust_wayfinder::typescript;
 use serde::Serialize;
 use serde_json::Value;
@@ -987,9 +988,9 @@ pub struct Field {
     pub label: String,
     pub help: Option<String>,
     pub required: bool,
-    /// The fields of which one at least must be filled when this one is empty (Filament's
-    /// `requiredWithout()`), checked by a create wizard's Next; its handler checks it too.
-    pub required_without: Vec<String>,
+    /// The conditional presence rules its input type declares (`required_if`,
+    /// `required_without`, ...), which the form evaluates to mark it required while they hold.
+    pub presence: Vec<Presence>,
     pub input: Input,
     /// The values other fields must hold for this one to show: hidden (and not sent) while
     /// any doesn't.
@@ -1819,7 +1820,7 @@ impl Field {
             label: label.to_owned(),
             help: None,
             required: false,
-            required_without: Vec::new(),
+            presence: Vec::new(),
             input,
             visible_when: Vec::new(),
             hidden_when: Vec::new(),
@@ -2581,11 +2582,6 @@ impl Field {
         self
     }
 
-    pub fn required_without(mut self, fields: &[&str]) -> Self {
-        self.required_without = fields.iter().map(|field| (*field).to_owned()).collect();
-        self
-    }
-
     /// The text a text, email, textarea or select field starts with.
     /// The options a multi-select or checkbox list starts with picked.
     pub fn defaults(mut self, values: &[&str]) -> Self {
@@ -2694,6 +2690,56 @@ impl Field {
     }
 }
 
+/// A conditional presence rule a field's input type declares, by its name and parameters as the
+/// rule spells them (`required_without` and `["uploads"]`).
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Presence {
+    pub rule: String,
+    pub parameters: Vec<Value>,
+}
+
+/// The conditional presence rules a form marks a field required by while they hold. The other
+/// rules are checked by the handler (and by a create wizard's Next, through Precognition).
+const PRESENCE_RULES: [&str; 8] = [
+    "required_if",
+    "required_unless",
+    "required_with",
+    "required_with_all",
+    "required_without",
+    "required_without_all",
+    "required_if_accepted",
+    "required_if_declined",
+];
+
+/// An input type's declared rules, by field path (`profiles.*.name`).
+fn declared_rules<T: Validate>() -> HashMap<String, Vec<Rule>> {
+    T::declared_rules().declared().into_iter().collect()
+}
+
+impl Field {
+    /// Marks the field required as `rules` declare it at `path`, and its repeater's item fields
+    /// as they're declared under `path.*.`.
+    fn apply_rules(&mut self, path: &str, rules: &HashMap<String, Vec<Rule>>) {
+        for rule in rules.get(path).into_iter().flatten() {
+            if rule.name() == "required" {
+                self.required = true;
+            } else if PRESENCE_RULES.contains(&rule.name()) {
+                self.presence.push(Presence {
+                    rule: rule.name().to_owned(),
+                    parameters: rule.parameters(),
+                });
+            }
+        }
+        if let Input::Repeater { fields, .. } = &mut self.input {
+            for item in fields {
+                let item_path = format!("{path}.*.{}", item.name);
+                item.apply_rules(&item_path, rules);
+            }
+        }
+    }
+}
+
 /// A record's form page (Filament's create and edit pages): tabs of sections of fields,
 /// filled with the record's `values`, sent to `url`. A field hidden by `visible_when` isn't
 /// sent, so the handler leaves its column as it was.
@@ -2734,6 +2780,26 @@ pub struct FormSection {
     /// Its header folds it away (Filament's `collapsible()`), open to start with.
     pub collapsible: bool,
     pub fields: Vec<Field>,
+}
+
+impl Form {
+    /// Marks each field required, or required while other fields hold values, as `T`, an input
+    /// type the form's handler validates, declares it: the rules live on the input, once, and the
+    /// form shows them. A form whose handler validates several types calls it for each.
+    #[must_use]
+    pub fn rules_from<T: Validate>(mut self) -> Self {
+        let rules = declared_rules::<T>();
+        for field in self
+            .tabs
+            .iter_mut()
+            .flat_map(|tab| &mut tab.sections)
+            .flat_map(|section| &mut section.fields)
+        {
+            let path = field.name.clone();
+            field.apply_rules(&path, &rules);
+        }
+        self
+    }
 }
 
 impl FormTab {

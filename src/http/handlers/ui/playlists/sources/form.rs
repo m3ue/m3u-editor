@@ -12,7 +12,10 @@ use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{Field as InputField, InvalidInput, RuleError, Sometimes, ValidationRule, invalid};
+use laravel::validation::{
+    Field as InputField, InvalidInput, Rule, RuleError, Rules, Sometimes, ValidationRule, invalid,
+};
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -103,7 +106,6 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
 
     let creating = playlist.id == 0;
     let name = Field::text("name", "Name")
-        .required()
         .column_span_full()
         .help("Enter the name of the source. Internal use only.");
     // The short URL and identifier are `hiddenOn('create')`
@@ -119,7 +121,6 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
                     ),
                 Field::toggle("edit_uuid", "View/Update Unique Identifier").column_span_full(),
                 Field::text("uuid", "Unique Identifier")
-                    .required()
                     .column_span_full()
                     .visible_when("edit_uuid")
                     .help("3-36 characters. Only letters, numbers, hyphens, and underscores are allowed.")
@@ -309,7 +310,11 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
             tabs: vec![general, types, auth, scheduling, processing_tab, output_tab],
             values,
             submit_label: "Create".to_owned(),
-        });
+        }
+        .rules_from::<SourceForm>()
+        .rules_from::<output::OutputForm>()
+        .rules_from::<playlist_tabs::PlaylistTabsForm>()
+        .rules_from::<CreateAuth>());
     }
     values.extend(playlist_tabs::values(Owner::Playlist(playlist.id), playlist.aiostreams_integration_id).await?);
 
@@ -323,7 +328,10 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
         .concat(),
         values,
         submit_label: "Save changes".to_owned(),
-    })
+    }
+    .rules_from::<SourceForm>()
+    .rules_from::<output::OutputForm>()
+    .rules_from::<playlist_tabs::PlaylistTabsForm>())
 }
 
 /// The create wizard's Auth step: no auth, one of the owner's unassigned auths, or a new one.
@@ -354,21 +362,12 @@ fn create_auth_section(unassigned: &[Choice]) -> FormSection {
                 .visible_when_equals("auth_option", "existing"),
             creating_auth(
                 Field::text("auth_name", "Auth Name")
-                    .required()
                     .placeholder("Auth for My Playlist")
                     .help("Internal name for this authentication.")
                     .column_span_full(),
             ),
-            creating_auth(
-                Field::text("auth_username", "Username")
-                    .required()
-                    .help("Username for playlist access."),
-            ),
-            creating_auth(
-                Field::password("auth_password", "Password")
-                    .required()
-                    .help("Password for playlist access."),
-            ),
+            creating_auth(Field::text("auth_username", "Username").help("Username for playlist access.")),
+            creating_auth(Field::password("auth_password", "Password").help("Password for playlist access.")),
         ],
     )
     .description("Add or create additional authentication methods for this playlist.")
@@ -394,7 +393,6 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
         .column_span_full(),
         xtream_only(
             Field::text("xtream_url", "Xtream API URL")
-                .required()
                 .column_span_full()
                 .help("Enter the full url, using <url>:<port> format - without trailing slash (/).")
                 .action(
@@ -416,7 +414,6 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
         ),
         m3u_only(
             Field::text("url", "URL or Local file path")
-                .required_without(&["uploads"])
                 .column_span_full()
                 .help("Enter the URL of the playlist file. If this is a local file, you can enter a full or relative path. If changing URL, the playlist will be re-imported. Use with caution as this could lead to data loss if the new playlist differs from the old one."),
         ),
@@ -462,8 +459,8 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
             FormSection::new(
                 Some("Config"),
                 vec![
-                    Field::text("xtream_username", "Xtream API Username").required(),
-                    Field::password("xtream_password", "Xtream API Password").required(),
+                    Field::text("xtream_username", "Xtream API Username"),
+                    Field::password("xtream_password", "Xtream API Password"),
                     Field::select(
                         "xtream_output",
                         "Input Stream Format",
@@ -472,7 +469,6 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
                             ("m3u8".to_owned(), "HLS (.m3u8)".to_owned()),
                         ],
                     )
-                    .required()
                     .default("ts")
                     .hint("This is the format that will be used for the imported streams. If you change this later, the source will need to be synced for the changes to be applied."),
                     Field::checkboxes(
@@ -494,7 +490,6 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
                 None,
                 vec![
                     Field::text("user_agent", "User Agent")
-                        .required()
                         .column_span(2)
                         .help("User agent string to use for fetching the playlist."),
                     Field::toggle("disable_ssl_verification", "Disable SSL verification")
@@ -571,13 +566,11 @@ async fn profiles_sections(playlist: &Playlist, user: &User) -> laravel::Result<
                 .help("Most accurate, but depends on the provider reporting active connections correctly."),
             xtream_only(Field::number("profiles_redirect_cache_seconds", "Provider Count Cache (seconds)", Some(1), Some(300)))
                 .visible_when("profiles_redirect_poll_provider")
-                .required()
                 .default("10")
                 .placeholder("10")
                 .help("How long a provider's active connection count is reused before asking again."),
             Field::number("profiles_redirect_hold_seconds", "Connection Hold (seconds)", Some(1), Some(86400))
                 .hidden_when_all(&[("xtream", json!("1")), ("profiles_redirect_poll_provider", json!(true))])
-                .required()
                 .default("3600")
                 .placeholder("3600")
                 .help("How long each redirect counts as a busy stream. A new stream from the same player replaces its previous one."),
@@ -849,7 +842,7 @@ impl ValidationRule for NotAnAlias {
 
 /// The form's fields, each sent only while its tab draws it and it isn't hidden.
 #[laravel::input]
-#[validate(anyone)]
+#[validate(anyone, rules = Self::rules)]
 pub struct SourceForm {
     #[validate(required, label = "Name")]
     name: Sometimes<String>,
@@ -1004,18 +997,31 @@ pub struct SourceForm {
     dynamic_groups_config: Sometimes<Vec<dynamic_groups::DynamicGroupRule>>,
 }
 
+impl SourceForm {
+    /// `requiredWithout('uploads')` (and the file's `requiredWithout('url')`): an M3U source
+    /// needs a URL or a file, and the file it already has counts, so editing one needs neither.
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        if self.xtream.present().is_none_or(|xtream| xtream != "0") {
+            return Ok(rules);
+        }
+        let stored = match request.route_as::<i64>("record") {
+            Ok(id) => Playlist::find(id).await?.and_then(|playlist| playlist.upload_path()),
+            Err(_) => None,
+        };
+        Ok(if stored.is_some() {
+            rules
+        } else {
+            rules.field("url", [Rule::required_without(["uploads"])])
+        })
+    }
+}
+
 /// The Auto-Add rules: groups picked unless a rule takes the new ones, a group named for the
 /// assignment that needs one, and their custom playlist, groups and channels the user's own
 /// and the source's (the selects offered only those).
 async fn check_auto_add(input: &SourceForm, playlist: &Playlist) -> laravel::Result<()> {
     let Sometimes::Present(rules) = &input.auto_sync_to_custom_config else {
         return Ok(());
-    };
-    let required = |label: &str| {
-        lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::trans(label, &[]))],
-        )
     };
     let invalid_choice = |label: &str| {
         lang::trans(
@@ -1032,19 +1038,6 @@ async fn check_auto_add(input: &SourceForm, playlist: &Playlist) -> laravel::Res
             values.iter().flatten().filter_map(|value| value.parse().ok()).collect()
         };
         let groups = picked(&rule.groups);
-        if !rule.new_only() && groups.is_empty() {
-            errors.add(path("groups"), required("Groups"));
-        }
-        let blank = |value: &Option<String>| value.as_deref().is_none_or(str::is_empty);
-        match rule.mode.as_deref() {
-            Some("select") if blank(&rule.category) => {
-                errors.add(path("category"), required("Select Group"));
-            }
-            Some("create") if blank(&rule.new_category) => {
-                errors.add(path("new_category"), required("New Group Name"));
-            }
-            _ => {}
-        }
         if let Some(id) = rule.custom_playlist_id.as_deref().filter(|id| !id.is_empty()) {
             let owned = match id.parse::<i64>() {
                 Ok(id) => {
@@ -1386,11 +1379,11 @@ fn apply_processing(input: &SourceForm, after: &mut Playlist) {
 /// Save the form (`$playlist->update($data)`).
 /// The form's values onto a copy of the playlist (a blank one, creating), once every check
 /// passes: nothing is saved yet.
-async fn prepare(user: &User, playlist: &Playlist, request: &Request) -> laravel::Result<Prepared> {
-    let input: SourceForm = request.validate().await?;
-    let output_input: output::OutputForm = request.validate().await?;
-    let tabs_input: playlist_tabs::PlaylistTabsForm = request.validate().await?;
-
+async fn prepare(
+    user: &User,
+    playlist: &Playlist,
+    (input, output_input, tabs_input): SaveInputs,
+) -> laravel::Result<Prepared> {
     check_auto_merge(&input, user.id).await?;
     check_auto_add(&input, playlist).await?;
     let mut after = playlist.clone();
@@ -1491,22 +1484,6 @@ async fn prepare(user: &User, playlist: &Playlist, request: &Request) -> laravel
     if let Sometimes::Present(url) = input.url {
         after.url = url.filter(|url| !url.is_empty());
     }
-    // `requiredWithout('uploads')` (and the file's `requiredWithout('url')`): an M3U source
-    // needs one, and a file already uploaded counts
-    if input.xtream.present().is_some()
-        && !after.xtream
-        && after.url.is_none()
-        && input.uploads.is_none()
-        && playlist.upload_path().is_none()
-    {
-        invalid!(url => lang::trans(
-            "The :attribute field is required when :values is not present.",
-            &[
-                ("attribute", &lang::trans("URL or Local file path", &[])),
-                ("values", &lang::trans("File", &[])),
-            ],
-        ));
-    }
     if let Some(file) = input.uploads {
         // `FileUpload::make('uploads')->disk('local')->directory('playlist')`, its path cast to JSON
         let path = file.store("playlist").disk("local").await?;
@@ -1589,7 +1566,11 @@ struct Prepared {
     tabs: playlist_tabs::PlaylistTabsForm,
 }
 
-pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request: Request) -> laravel::Result<Redirect> {
+pub async fn update(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    ValidAll(inputs, request): ValidAll<SaveInputs>,
+) -> laravel::Result<Redirect> {
     let playlist = find(&user, id).await?;
     let Prepared {
         after,
@@ -1597,7 +1578,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
         additional_profiles,
         primary_profile_max_streams,
         tabs: tabs_input,
-    } = prepare(&user, &playlist, &request).await?;
+    } = prepare(&user, &playlist, inputs).await?;
     let now = fresh_timestamp().await?;
     // "Assigned Auths" (saved directly, not a column): only those the field offered
     if let Sometimes::Present(picked) = picked_auths {
@@ -1650,58 +1631,44 @@ pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
     .into_response())
 }
 
-/// The create wizard's Auth step.
+/// The create wizard's Auth step, with the source's name, which a new source needs.
 #[laravel::input]
 #[validate(anyone)]
 pub struct CreateAuth {
-    /// The source's name, checked here too so its error comes with the auth's
+    #[validate(required, label = "Name")]
     name: Option<String>,
     auth_option: Option<String>,
     existing_auth_id: Option<String>,
+    #[validate(required_if(auth_option, "create"), label = "Auth Name")]
     auth_name: Option<String>,
-    #[validate(UrlSafeCredential, label = "Username")]
+    #[validate(required_if(auth_option, "create"), UrlSafeCredential, label = "Username")]
     auth_username: Option<String>,
-    #[validate(UrlSafeCredential, label = "Password")]
+    #[validate(required_if(auth_option, "create"), UrlSafeCredential, label = "Password")]
     auth_password: Option<String>,
 }
 
+/// Everything a source's save checks: the form's fields, its Output tab's and the playlist
+/// tabs'. A new source adds its name and auth (`CreateAuth`).
+type SaveInputs = (SourceForm, output::OutputForm, playlist_tabs::PlaylistTabsForm);
+
 /// Create the source (`CreatePlaylist::create()`), then its `afterCreate()`: the profiles, the
 /// picked or new auth, and the `created` hooks (its first import). Back to the list.
-pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+pub async fn store(
+    user: Authenticated<User>,
+    ValidAll((input, output_input, tabs_input, auth), _): ValidAll<(
+        SourceForm,
+        output::OutputForm,
+        playlist_tabs::PlaylistTabsForm,
+        CreateAuth,
+    )>,
+) -> laravel::Result<Redirect> {
     let blank = super::new_source(&user).await?;
-    let auth: CreateAuth = request.validate().await?;
-    // `required()`: the name, and a new auth's fields (only sent while it's picked)
-    let creating_auth = auth.auth_option.as_deref() == Some("create");
-    let mut errors = InvalidInput::new();
-    for (field, label, value) in [
-        ("name", "Name", auth.name.as_ref(), true),
-        ("auth_name", "Auth Name", auth.auth_name.as_ref(), creating_auth),
-        ("auth_username", "Username", auth.auth_username.as_ref(), creating_auth),
-        ("auth_password", "Password", auth.auth_password.as_ref(), creating_auth),
-    ]
-    .into_iter()
-    .filter(|(_, _, _, required)| *required)
-    .map(|(field, label, value, _)| (field, label, value))
-    {
-        if value.is_none_or(|value| value.trim().is_empty()) {
-            errors.add(
-                field.to_owned(),
-                lang::trans(
-                    "The :attribute field is required.",
-                    &[("attribute", &lang::trans(label, &[]))],
-                ),
-            );
-        }
-    }
-    if !errors.is_empty() {
-        return Err(errors.into());
-    }
     let Prepared {
         mut after,
         additional_profiles,
         primary_profile_max_streams,
         ..
-    } = prepare(&user, &blank, &request).await?;
+    } = prepare(&user, &blank, (input, output_input, tabs_input)).await?;
     let now = fresh_timestamp().await?;
     after.id = actions::create(&after, now).await?;
 

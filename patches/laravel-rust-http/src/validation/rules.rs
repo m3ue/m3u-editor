@@ -332,6 +332,33 @@ impl Rule {
         Self { kind, message: None }
     }
 
+    /// The rule's name, as its `#[validate(...)]` attribute and constructor spell it:
+    /// `required`, `required_without`, `max_length`. A rule the field's type implies has the
+    /// implied rule's name, a custom rule is `custom` and a database rule `database`.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        kind_name(&self.kind)
+    }
+
+    /// The rule's parameters, as its constructor took them: the other fields' names for
+    /// `required_without(phone, email)`, the field and its values for `required_if`, the
+    /// limit for `max_length(255)`. Rules without parameters, and custom and database rules,
+    /// have none.
+    ///
+    /// ```
+    /// use laravel::validation::Rule;
+    /// use serde_json::json;
+    ///
+    /// let rule = Rule::required_if("delivery", "ship");
+    ///
+    /// assert_eq!(rule.name(), "required_if");
+    /// assert_eq!(rule.parameters(), [json!("delivery"), json!(["ship"])]);
+    /// ```
+    #[must_use]
+    pub fn parameters(&self) -> Vec<Value> {
+        kind_parameters(&self.kind)
+    }
+
     /// Replaces the message this rule reports when it fails.
     ///
     /// The message may use the rule's placeholders, such as `:attribute`, `:min`, `:max`, `:other`,
@@ -1920,5 +1947,239 @@ impl<T: ValidationRule + 'static> ErasedRule for T {
 impl fmt::Debug for CustomRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("CustomRule(..)")
+    }
+}
+
+fn kind_name(kind: &Kind) -> &'static str {
+    match kind {
+        Kind::Bail => "bail",
+        Kind::Custom(_) => "custom",
+        Kind::Required => "required",
+        Kind::Filled => "filled",
+        Kind::Present => "present",
+        Kind::Missing => "missing",
+        Kind::Prohibited => "prohibited",
+        Kind::Accepted => "accepted",
+        Kind::Declined => "declined",
+        Kind::Prohibits(_) => "prohibits",
+        Kind::RequiredIf(..) => "required_if",
+        Kind::AcceptedIf(..) => "accepted_if",
+        Kind::DeclinedIf(..) => "declined_if",
+        Kind::PresentIf(..) => "present_if",
+        Kind::MissingIf(..) => "missing_if",
+        Kind::ProhibitedIf(..) => "prohibited_if",
+        Kind::RequiredUnless(..) => "required_unless",
+        Kind::PresentUnless(..) => "present_unless",
+        Kind::MissingUnless(..) => "missing_unless",
+        Kind::ProhibitedUnless(..) => "prohibited_unless",
+        Kind::RequiredIfAccepted(_) => "required_if_accepted",
+        Kind::RequiredIfDeclined(_) => "required_if_declined",
+        Kind::ProhibitedIfAccepted(_) => "prohibited_if_accepted",
+        Kind::ProhibitedIfDeclined(_) => "prohibited_if_declined",
+        Kind::RequiredWith(_) => "required_with",
+        Kind::RequiredWithAll(_) => "required_with_all",
+        Kind::RequiredWithout(_) => "required_without",
+        Kind::RequiredWithoutAll(_) => "required_without_all",
+        Kind::PresentWith(_) => "present_with",
+        Kind::PresentWithAll(_) => "present_with_all",
+        Kind::MissingWith(_) => "missing_with",
+        Kind::MissingWithAll(_) => "missing_with_all",
+        Kind::String | Kind::StringType => "string",
+        Kind::CurrentPassword => "current_password",
+        Kind::Password | Kind::StrongPassword(_) => "password",
+        Kind::FromType(inner) => kind_name(inner),
+        Kind::MinLength(_) => "min_length",
+        Kind::MaxLength(_) => "max_length",
+        Kind::Ascii => "ascii",
+        Kind::Alpha => "alpha",
+        Kind::AlphaNum => "alpha_num",
+        Kind::AlphaDash => "alpha_dash",
+        Kind::Lowercase => "lowercase",
+        Kind::Uppercase => "uppercase",
+        Kind::Email => "email",
+        Kind::UrlSchemes(_) => "url",
+        Kind::HexColor => "hex_color",
+        Kind::Ip => "ip",
+        Kind::Ipv4 => "ipv4",
+        Kind::Ipv6 => "ipv6",
+        Kind::MacAddress => "mac_address",
+        Kind::Json => "json",
+        Kind::Uuid(_) => "uuid",
+        Kind::Ulid => "ulid",
+        Kind::Regex(_) => "regex",
+        Kind::NotRegex(_) => "not_regex",
+        Kind::Base64 => "base64",
+        Kind::Digits(_) => "digits",
+        Kind::DigitsBetween(..) => "digits_between",
+        Kind::MinDigits(_) => "min_digits",
+        Kind::MaxDigits(_) => "max_digits",
+        Kind::OneOf(_) => "one_of",
+        Kind::NotOneOf(_) => "not_one_of",
+        Kind::StartsWith(_) => "starts_with",
+        Kind::DoesntStartWith(_) => "doesnt_start_with",
+        Kind::EndsWith(_) => "ends_with",
+        Kind::DoesntEndWith(_) => "doesnt_end_with",
+        Kind::Same(_) => "same",
+        Kind::Different(_) => "different",
+        Kind::Confirmed => "confirmed",
+        Kind::Database(_) => "database",
+        Kind::MinValue(_) => "min_value",
+        Kind::MaxValue(_) => "max_value",
+        Kind::Between { .. } => "between",
+        Kind::Gt(_) => "gt",
+        Kind::Gte(_) => "gte",
+        Kind::Lt(_) => "lt",
+        Kind::Lte(_) => "lte",
+        Kind::Decimal(_) => "decimal",
+        Kind::DecimalBetween(..) => "decimal_between",
+        Kind::MultipleOf(_) => "multiple_of",
+        Kind::Date => "date",
+        Kind::DateTime => "date_time",
+        Kind::Timezone => "timezone",
+        Kind::DateFormat(_) => "date_format",
+        Kind::DateEquals(_) => "date_equals",
+        Kind::After(_) => "after",
+        Kind::AfterOrEqual(_) => "after_or_equal",
+        Kind::AfterToday => "after_today",
+        Kind::TodayOrAfter => "today_or_after",
+        Kind::BeforeToday => "before_today",
+        Kind::TodayOrBefore => "today_or_before",
+        Kind::Before(_) => "before",
+        Kind::BeforeOrEqual(_) => "before_or_equal",
+        Kind::MinItems(_) => "min_items",
+        Kind::MaxItems(_) => "max_items",
+        Kind::List => "list",
+        Kind::AllowedKeys(_) => "allowed_keys",
+        Kind::RequiredKeys(_) => "required_keys",
+        Kind::Contains(_) => "contains",
+        Kind::DoesntContain(_) => "doesnt_contain",
+        Kind::Distinct => "distinct",
+        Kind::File => "file",
+        Kind::Image => "image",
+        Kind::Mimes(_) => "mimes",
+        Kind::Extensions(_) => "extensions",
+        Kind::MinKilobytes(_) => "min_kilobytes",
+        Kind::MaxKilobytes(_) => "max_kilobytes",
+    }
+}
+
+fn kind_parameters(kind: &Kind) -> Vec<Value> {
+    let texts = |values: &[String]| values.iter().map(|value| Value::from(value.as_str())).collect();
+    let number = |number: &Number| {
+        serde_json::from_str::<Value>(&number.to_string()).unwrap_or_else(|_| Value::from(number.to_string()))
+    };
+    let condition = |field: &str, condition: &RuleCondition| {
+        let values: Vec<Value> = match condition {
+            RuleCondition::Value(value) => value.to_json().into_iter().collect(),
+            RuleCondition::Any(values) => values.iter().filter_map(InputValue::to_json).collect(),
+        };
+        vec![Value::from(field), Value::from(values)]
+    };
+    match kind {
+        Kind::Prohibits(fields)
+        | Kind::RequiredWith(fields)
+        | Kind::RequiredWithAll(fields)
+        | Kind::RequiredWithout(fields)
+        | Kind::RequiredWithoutAll(fields)
+        | Kind::PresentWith(fields)
+        | Kind::PresentWithAll(fields)
+        | Kind::MissingWith(fields)
+        | Kind::MissingWithAll(fields)
+        | Kind::UrlSchemes(fields)
+        | Kind::OneOf(fields)
+        | Kind::NotOneOf(fields)
+        | Kind::StartsWith(fields)
+        | Kind::DoesntStartWith(fields)
+        | Kind::EndsWith(fields)
+        | Kind::DoesntEndWith(fields)
+        | Kind::DateFormat(fields)
+        | Kind::AllowedKeys(fields)
+        | Kind::RequiredKeys(fields)
+        | Kind::Mimes(fields)
+        | Kind::Extensions(fields) => texts(fields),
+        Kind::RequiredIf(field, values)
+        | Kind::AcceptedIf(field, values)
+        | Kind::DeclinedIf(field, values)
+        | Kind::PresentIf(field, values)
+        | Kind::MissingIf(field, values)
+        | Kind::ProhibitedIf(field, values)
+        | Kind::RequiredUnless(field, values)
+        | Kind::PresentUnless(field, values)
+        | Kind::MissingUnless(field, values)
+        | Kind::ProhibitedUnless(field, values) => condition(field, values),
+        Kind::RequiredIfAccepted(field)
+        | Kind::RequiredIfDeclined(field)
+        | Kind::ProhibitedIfAccepted(field)
+        | Kind::ProhibitedIfDeclined(field)
+        | Kind::Same(field)
+        | Kind::Different(field)
+        | Kind::Gt(field)
+        | Kind::Gte(field)
+        | Kind::Lt(field)
+        | Kind::Lte(field)
+        | Kind::DateEquals(field)
+        | Kind::After(field)
+        | Kind::AfterOrEqual(field)
+        | Kind::Before(field)
+        | Kind::BeforeOrEqual(field) => vec![Value::from(field.as_str())],
+        Kind::MinLength(size)
+        | Kind::MaxLength(size)
+        | Kind::Digits(size)
+        | Kind::MinDigits(size)
+        | Kind::MaxDigits(size)
+        | Kind::Decimal(size)
+        | Kind::MinItems(size)
+        | Kind::MaxItems(size)
+        | Kind::MinKilobytes(size)
+        | Kind::MaxKilobytes(size) => vec![Value::from(*size)],
+        Kind::DigitsBetween(min, max) | Kind::DecimalBetween(min, max) => vec![Value::from(*min), Value::from(*max)],
+        Kind::Uuid(version) => version.iter().map(|version| Value::from(*version)).collect(),
+        Kind::Regex(pattern) | Kind::NotRegex(pattern) => vec![Value::from(pattern.as_str())],
+        Kind::MinValue(value) | Kind::MaxValue(value) | Kind::MultipleOf(value) => vec![number(value)],
+        Kind::Between { min, max } => vec![number(min), number(max)],
+        Kind::Contains(values) | Kind::DoesntContain(values) => values.iter().filter_map(InputValue::to_json).collect(),
+        Kind::FromType(inner) => kind_parameters(inner),
+        Kind::Bail
+        | Kind::Custom(_)
+        | Kind::Required
+        | Kind::Filled
+        | Kind::Present
+        | Kind::Missing
+        | Kind::Prohibited
+        | Kind::Accepted
+        | Kind::Declined
+        | Kind::String
+        | Kind::StringType
+        | Kind::Password
+        | Kind::CurrentPassword
+        | Kind::StrongPassword(_)
+        | Kind::Ascii
+        | Kind::Alpha
+        | Kind::AlphaNum
+        | Kind::AlphaDash
+        | Kind::Lowercase
+        | Kind::Uppercase
+        | Kind::Email
+        | Kind::HexColor
+        | Kind::Ip
+        | Kind::Ipv4
+        | Kind::Ipv6
+        | Kind::MacAddress
+        | Kind::Json
+        | Kind::Ulid
+        | Kind::Base64
+        | Kind::Confirmed
+        | Kind::Database(_)
+        | Kind::Date
+        | Kind::DateTime
+        | Kind::Timezone
+        | Kind::AfterToday
+        | Kind::TodayOrAfter
+        | Kind::BeforeToday
+        | Kind::TodayOrBefore
+        | Kind::List
+        | Kind::Distinct
+        | Kind::File
+        | Kind::Image => Vec::new(),
     }
 }

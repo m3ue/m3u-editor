@@ -1,6 +1,7 @@
 import { router, useForm, usePage } from '@inertiajs/react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { type FormEvent, useRef, useState } from 'react';
+import { toast } from 'sonner';
 
 import {
     AlertDialog,
@@ -17,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { FieldGroup } from '@/components/ui/field';
+import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -62,11 +64,6 @@ function writeAt(value: unknown, path: string[], written: unknown): FieldValue {
 /** A tab's fields. */
 function tabFields(tab: FormTab) {
     return tab.sections.flatMap((section) => section.fields);
-}
-
-/** A value the user hasn't filled. */
-function isEmpty(value: unknown): boolean {
-    return value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
 }
 
 /** The tab the URL's `?tab=` names, else the first. */
@@ -175,11 +172,16 @@ export function ResourceForm({
     const [reached, setReached] = useState(0);
     const formRef = useRef<HTMLFormElement>(null);
     const fields = form.tabs.flatMap(tabFields);
+    // Its method and URL let a create wizard check a step before moving on (Precognition)
     const state = useForm<Record<string, FieldValue>>(
+        form.method,
+        form.url,
         Object.fromEntries(fields.filter((field) => !showsOnly.has(field.input.type)).map((field) => [field.name, initialValue(field, form.values)])),
     );
     const errors = state.errors as Record<string, string | undefined>;
     const [running, setRunning] = useState<string | null>(null);
+    // A wizard step being checked before Next moves on
+    const [checking, setChecking] = useState(false);
     /** A field's error, or the first of its items' (`urls.2`). */
     const errorFor = (name: string) => errors[name] ?? Object.entries(errors).find(([key, message]) => key.startsWith(`${name}.`) && message)?.[1];
     const hasErrors = (candidate: FormTab) => tabFields(candidate).some((field) => errorFor(field.name));
@@ -244,34 +246,41 @@ export function ResourceForm({
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        // A step before the last moves on: the browser has checked the step's own fields (the
-        // others aren't mounted), and the server checks them all on Create
+        // A step before the last moves on once its fields pass: the browser has checked what it
+        // can (the other steps aren't mounted), and the server checks every rule their input types
+        // declare (Precognition), as Create would, without saving anything
         if (wizard && !lastStep) {
-            // The browser can't check `required_without`: the step's own fields empty with every
-            // field they name empty too, with the message the handler would send
-            const checked = tabFields(form.tabs[step]).filter((field) => field.required_without.length > 0 && isVisible(field, state.data));
-            const missing = checked.filter(
-                (field) => isEmpty(state.data[field.name]) && field.required_without.every((name) => isEmpty(state.data[name])),
-            );
-            state.clearErrors(...checked.map((field) => field.name));
-            if (missing.length > 0) {
-                const label = (name: string) => __(fields.find((field) => field.name === name)?.label ?? name);
-                state.setError(
-                    Object.fromEntries(
-                        missing.map((field) => [
-                            field.name,
-                            __('The :attribute field is required when :values is not present.', {
-                                attribute: __(field.label),
-                                values: field.required_without.map(label).join(', '),
-                            }),
-                        ]),
-                    ),
-                );
-                return;
-            }
-            const next = form.tabs[step + 1];
-            setReached((furthest) => Math.max(furthest, step + 1));
-            selectTab(next.name);
+            const checked = tabFields(form.tabs[step]).filter((field) => !showsOnly.has(field.input.type) && isVisible(field, state.data));
+            state.transform((data) => payload(fields, data));
+            setChecking(true);
+            // A check that ends without an answer (the server failed, or it timed out) says so,
+            // rather than leaving Next doing nothing
+            let answered = false;
+            // Next is a click, not typing: it checks at once, not after Precognition's 1.5 second
+            // debounce, which held a step clicked soon after the last
+            state
+                .setValidationTimeout(0)
+                .validateFiles()
+                .validate({
+                    // Precognition's 5 seconds is too short for a slow server or a large file
+                    timeout: 30000,
+                    // A list's or repeater's errors come by path (`profiles.0.username`)
+                    only: checked.flatMap((field) => [field.name, `${field.name}.*`, `${field.name}.*.*`, `${field.name}.*.*.*`]),
+                    onPrecognitionSuccess: () => {
+                        answered = true;
+                        setReached((furthest) => Math.max(furthest, step + 1));
+                        selectTab(form.tabs[step + 1].name);
+                    },
+                    onValidationError: () => {
+                        answered = true;
+                    },
+                    onFinish: () => {
+                        setChecking(false);
+                        if (!answered) {
+                            toast.error(__("This step couldn't be checked. Please try again."));
+                        }
+                    },
+                });
             return;
         }
         // A file goes as multipart, which browsers only POST: the method rides along as `_method`,
@@ -408,13 +417,16 @@ export function ResourceForm({
                             {__('Cancel')}
                         </Button>
                     )}
-                    <Button type="submit" disabled={state.processing}>
+                    <Button type="submit" disabled={state.processing || checking}>
                         {lastStep ? (
-                            __(form.submit_label)
+                            <>
+                                {state.processing && <Spinner />}
+                                {__(form.submit_label)}
+                            </>
                         ) : (
                             <>
                                 {__('Next')}
-                                <ChevronRight />
+                                {checking ? <Spinner /> : <ChevronRight />}
                             </>
                         )}
                     </Button>
@@ -422,6 +434,7 @@ export function ResourceForm({
             ) : (
                 <div className="flex justify-start gap-2">
                     <Button type="submit" disabled={state.processing}>
+                        {state.processing && <Spinner />}
                         {__(form.submit_label)}
                     </Button>
                     <Button type="button" variant="outline" onClick={cancel}>

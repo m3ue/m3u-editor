@@ -7123,6 +7123,7 @@
     "This source already has a dynamic group with this name and source.": "此源已有同名且同来源的动态分组。",
     "This source has no playable URL": "此来源没有可播放的 URL",
     "This source is already published to an Emby library of this type.": "此来源已发布到此类型的 Emby 库中。",
+    "This step couldn't be checked. Please try again.": "无法检查此步骤。请重试。",
     "This stream is not available.": "此流不可用。",
     "This title has already been requested.": "该内容已被请求。",
     "This title is available in your library.": "此标题已在您的媒体库中。",

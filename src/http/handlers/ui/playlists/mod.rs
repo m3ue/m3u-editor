@@ -71,7 +71,7 @@ pub(super) fn routes(route: &mut Router) {
         sources::migrate_provider::change_match,
     );
     route.get("/playlists/create", sources::form::create);
-    route.post("/playlists", sources::form::store);
+    route.post("/playlists", sources::form::store).precognitive();
     sources::syncs::routes(route);
     route.get("/playlists/{record}", sources::show);
     route.get("/playlists/{record}/streaming", sources::streaming);

@@ -123,7 +123,6 @@ pub(in crate::http::handlers::ui) async fn rule_fields(playlist: &Playlist) -> l
             "Content Type",
             pairs(choices(&[("vod", "VOD (Movies)"), ("series", "Series")])),
         )
-        .required()
         .column_span(2)
         // A provider, genre or network of the other content type isn't offered any more
         .sets_on_change(
@@ -140,11 +139,9 @@ pub(in crate::http::handlers::ui) async fn rule_fields(playlist: &Playlist) -> l
         ),
         Field::select("source", "Source", pairs(choices(sources("vod"))))
             .options_when("type", "series", choices(sources("series")))
-            .required()
             .column_span(3),
         Field::select("genre_id", "Genre", Vec::<(String, String)>::new())
             .options_from(lookup("genres"), &["type"])
-            .required()
             .visible_when_equals("source", "top_genre")
             .column_span(6),
         Field::select(
@@ -155,12 +152,10 @@ pub(in crate::http::handlers::ui) async fn rule_fields(playlist: &Playlist) -> l
                 .map(|(id, name)| (id.to_string(), (*name).to_owned()))
                 .collect::<Vec<_>>(),
         )
-        .required()
         .visible_when_equals("source", "tmdb_network")
         .column_span(6),
         Field::select("provider_id", "Streaming Service", Vec::<(String, String)>::new())
             .options_from(lookup("providers"), &["type", "region"])
-            .required()
             .visible_when_equals("source", "provider")
             .column_span(5),
         Field::text("region", "Region")
@@ -179,7 +174,6 @@ pub(in crate::http::handlers::ui) async fn rule_fields(playlist: &Playlist) -> l
             .column_span(3),
         Field::text("name", "Category Name")
             .placeholder("e.g. Trending Now, Top Comedy, Netflix")
-            .required()
             .column_span(9),
     ];
     // With caching off in Settings nothing is cached, so the options hide behind a locked
@@ -320,8 +314,11 @@ pub struct DynamicGroupRule {
     r#type: Option<String>,
     #[validate(required, label = "Source")]
     source: Option<String>,
+    #[validate(required_if(source, "top_genre"), label = "Genre")]
     genre_id: Option<String>,
+    #[validate(required_if(source, "tmdb_network"), label = "TV Network")]
     network_id: Option<String>,
+    #[validate(required_if(source, "provider"), label = "Streaming Service")]
     provider_id: Option<String>,
     #[validate(max_length(2), label = "Region")]
     region: Option<String>,
@@ -401,8 +398,9 @@ pub(in crate::http::handlers::ui) fn check_at(
             "provider" => Some(("provider_id", &rule.provider_id, "Streaming Service")),
             _ => None,
         };
+        // An id the picker didn't offer (its rules require one, an empty one)
         if let Some((field, value, label)) = needs
-            && filled(value).is_none_or(|id| id.parse::<i64>().is_err())
+            && filled(value).is_some_and(|id| id.parse::<i64>().is_err())
         {
             errors.add(path(field), required(label));
         }

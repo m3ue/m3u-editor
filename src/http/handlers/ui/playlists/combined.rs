@@ -484,7 +484,9 @@ pub(super) async fn form(
             tabs: vec![FormTab::new("general", "General", sections)],
             values,
             submit_label: lang::trans("Create", &[]),
-        });
+        }
+        .rules_from::<CombinedForm>()
+        .rules_from::<playlist_tabs::PlaylistTabsForm>());
     }
 
     let (auths, assigned) = default_auth::auth_choices(kind.morph(), playlist.id, Some(playlist.user_id)).await?;
@@ -528,7 +530,9 @@ pub(super) async fn form(
         tabs,
         values,
         submit_label: lang::trans("Save changes", &[]),
-    })
+    }
+    .rules_from::<CombinedForm>()
+    .rules_from::<playlist_tabs::PlaylistTabsForm>())
 }
 
 /// The form's starting values.
@@ -628,7 +632,7 @@ pub struct CombinedForm {
     assigned_auth_ids: Sometimes<Vec<String>>,
     #[validate(one_of(["disabled", "uuid", "custom"]), label = "Default login")]
     default_auth_mode: Sometimes<String>,
-    #[validate(min_length(4), UrlSafeCredential, label = "Custom Password")]
+    #[validate(required, min_length(4), UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,
     hdhr_enabled: Sometimes<bool>,
     m3u_enabled: Sometimes<bool>,

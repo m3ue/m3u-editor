@@ -265,7 +265,6 @@ fn probing_section() -> FormSection {
                 Some(0),
                 Some(365),
             )
-            .required()
             .default("7")
             .visible_when("auto_probe_vod_streams")
             .visible_when("auto_probe_vod_streams_only_unprobed")
@@ -277,7 +276,6 @@ fn probing_section() -> FormSection {
                 Some(0),
                 Some(100),
             )
-            .required()
             .default("80")
             .visible_when("auto_probe_vod_streams")
             .info(&lang::trans(
@@ -294,7 +292,6 @@ fn probing_section() -> FormSection {
                     ("series".to_owned(), "First episode of each series".to_owned()),
                 ],
             )
-            .required()
             .column_span_full()
             .visible_when("auto_probe_vod_streams")
             .info("Episodes of a season usually share codec, resolution, HDR and audio tracks. Probing only the first episode of each season or series and reusing its stream info for the others makes series probing much faster on large catalogs."),
@@ -304,7 +301,6 @@ fn probing_section() -> FormSection {
             ),
             either_probes(
                 Field::number("probe_timeout", "Probe timeout (seconds)", Some(5), Some(60))
-                    .required()
                     .default("15")
                     .info("Seconds to wait per stream (5 to 60). Streams that do not respond within this window will be skipped."),
             ),
@@ -658,11 +654,9 @@ fn url_rules_section() -> FormSection {
                 "URL Find & Replace Rule",
                 vec![
                     Field::text("name", "Rule Name")
-                        .required()
                         .placeholder("e.g. Fix https on port 80")
                         .column_span_full(),
                     Field::text("find", "String to find")
-                        .required()
                         .label_when("use_regex", true, "Pattern to find")
                         .placeholder("https://")
                         .placeholder_when("use_regex", true, "^https://(.*):80/")
@@ -706,7 +700,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
         "",
         vec![
             Field::text("name", "Rule Name")
-                .required()
                 .placeholder("e.g. Remove country prefix")
                 .column_span(2),
             Field::select(
@@ -722,7 +715,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .sets_on_change(None, &[("column", json!("title"))])
             .sets_on_change(Some(json!("groups")), &[("column", json!("name"))])
             .sets_on_change(Some(json!("vod_groups")), &[("column", json!("name"))])
@@ -733,7 +725,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                 "Column to modify",
                 channel_columns.map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .options_when(
                 "target",
                 "series",
@@ -753,7 +744,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                 ]),
             ),
             Field::text("find_replace", "Pattern to find")
-                .required()
                 .label_when("use_regex", false, "String to find")
                 .placeholder("^(US- |UK- |CA- )")
                 .placeholder_when("use_regex", false, "US -")
@@ -792,7 +782,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
         "Auto enable/disable rules",
         vec![
             Field::text("name", "Rule Name")
-                .required()
                 .placeholder("e.g. Disable idle event channels")
                 .column_span(2),
             Field::select(
@@ -800,14 +789,12 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                 "Target",
                 [("channels", "Live Channels"), ("vod_channels", "VOD Channels")]
                     .map(|(value, label)| (value.to_owned(), label.to_owned())),
-            )
-            .required(),
+            ),
             Field::select(
                 "column",
                 "Column to match",
                 channel_columns.map(|(value, label)| (value.to_owned(), label.to_owned())),
-            )
-            .required(),
+            ),
             Field::select(
                 "action",
                 "Action",
@@ -816,10 +803,8 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                     ("disable", "Disable matching channels"),
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
-            )
-            .required(),
+            ),
             Field::text("pattern", "Pattern to match")
-                .required()
                 .placeholder("e.g. NO EVENT")
                 .column_span(3)
                 .regex_tester(
@@ -887,7 +872,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
         "Sort By",
         alpha.map(|(value, label)| (value.to_owned(), label.to_owned())),
     )
-    .required()
     .column_span(2)
     .options_when(
         "target",
@@ -918,7 +902,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .sets_on_change(
                 None,
                 &[
@@ -943,7 +926,6 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                 [("ASC", "A to Z or 0 to 9"), ("DESC", "Z to A or 9 to 0")]
                     .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .column_span(2),
             enabled(),
         ],
@@ -1223,8 +1205,7 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                     "failover_playlists",
                     "Additional Failover Sources (optional)",
                     vec![
-                        Field::select("playlist_failover_id", "Failover Source", pairs(&playlists))
-                            .required(),
+                        Field::select("playlist_failover_id", "Failover Source", pairs(&playlists)),
                     ],
                     1,
                 )
@@ -1244,7 +1225,6 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                     [("stream_id", "Stream ID (default)"), ("tmdb_id", "TMDB ID")]
                         .map(|(value, label)| (value.to_owned(), label.to_owned())),
                 )
-                .required()
                 .help("Use TMDB ID to merge the same movie across providers when stream IDs differ. VOD channels without a TMDB ID are skipped."),
             ],
         )
@@ -1293,14 +1273,12 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                     ]
                     .map(|(value, label)| (value.to_owned(), label.to_owned())),
                 )
-                .required()
                 .visible_when("fallback_name_matching_enabled"),
                 Field::repeater(
                     "fallback_alias_rules",
                     "Fallback alias groups",
                     vec![
                         Field::text("label", "Group label")
-                            .required()
                             .placeholder(r#"e.g. "BBC One variants"#),
                         Field::tags("aliases", "Aliases", &[])
                             .placeholder(r#"e.g. "BBC One, BBC 1, BBC1, BBC One HD"#),
@@ -1336,10 +1314,8 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                     "group_priorities",
                     "Group Priority Weights",
                     vec![
-                        Field::select("group_id", "Group", pairs(&merge_group_choices(playlist.user_id).await?))
-                            .required(),
+                        Field::select("group_id", "Group", pairs(&merge_group_choices(playlist.user_id).await?)),
                         Field::number("weight", "Weight", Some(1), Some(1000))
-                            .required()
                             .help("1-1000, higher = more preferred"),
                     ],
                     2,
@@ -1361,8 +1337,7 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                             "attribute",
                             "Attribute",
                             PRIORITY_ATTRIBUTES.map(|(value, label)| (value.to_owned(), label.to_owned())),
-                        )
-                        .required(),
+                        ),
                     ],
                     1,
                 )
@@ -1598,7 +1573,6 @@ async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .sets_on_change(
                 None,
                 &[
@@ -1614,7 +1588,6 @@ async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
                 [("selected", "Selected Groups"), ("new_only", "New Groups Only")]
                     .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .info(r#""New Groups Only" automatically syncs any group flagged as new (first import or re-added) into the Custom Playlist, without needing to select them manually."#)
             .hidden_when_all(&series)
             .sets_on_change(
@@ -1633,7 +1606,6 @@ async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
                     .map(|custom_playlist| (custom_playlist.id.to_string(), custom_playlist.name.clone()))
                     .collect::<Vec<_>>(),
             )
-            .required()
             .column_span(2)
             .sets_on_change(
                 None,
@@ -1685,7 +1657,6 @@ async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
                 [("full_sync", "Sync (add & remove)"), ("add_only", "Add only")]
                     .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .column_span(2)
             .info(r#""Sync" adds new channels and removes channels no longer in the source group. "Add only" never removes channels from the Custom Playlist."#),
             Field::select(
@@ -1698,7 +1669,6 @@ async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .column_span(2)
             .hidden_when_all(&no_custom_playlist),
             category,
@@ -1779,8 +1749,13 @@ pub struct AutoAddRule {
         label = "Source Type"
     )]
     pub(super) r#type: Option<String>,
-    #[validate(one_of(["selected", "new_only"]), label = "Group Filter")]
+    #[validate(
+        required_unless(r#type, "series_categories"),
+        one_of(["selected", "new_only"]),
+        label = "Group Filter"
+    )]
     pub(super) group_filter: Option<String>,
+    #[validate(required_unless(group_filter, "new_only"), label = "Groups")]
     pub(super) groups: Option<Vec<String>>,
     #[validate(required, label = "Custom Playlist")]
     pub(super) custom_playlist_id: Option<String>,
@@ -1791,7 +1766,9 @@ pub struct AutoAddRule {
     sync_mode: Option<String>,
     #[validate(required, one_of(["original", "select", "create"]), label = "Group Assignment")]
     pub(super) mode: Option<String>,
+    #[validate(required_if(mode, "select"), label = "Select Group")]
     pub(super) category: Option<String>,
+    #[validate(required_if(mode, "create"), label = "New Group Name")]
     pub(super) new_category: Option<String>,
 }
 

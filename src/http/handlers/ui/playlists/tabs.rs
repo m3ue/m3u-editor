@@ -183,7 +183,6 @@ fn dvr_tab(settings: &GeneralSettings) -> FormTab {
                         ]
                         .map(|(value, label)| (value.to_owned(), label.to_owned())),
                     )
-                    .required()
                     .column_span(2)
                     .visible_when("dvr_enabled")
                     .help("Container format for the final recording file. All options use stream copy (no re-encoding) - only the container changes."),
@@ -247,7 +246,6 @@ fn dvr_tab(settings: &GeneralSettings) -> FormTab {
                         "Record Episodes (Default)",
                         DVR_SERIES_MODES.map(|(value, label)| (value.to_owned(), label.to_owned())),
                     )
-                    .required()
                     .help(r#"Default recording strategy for new series rules. "Unique by Season & Episode" avoids re-recording episodes you already have."#),
                     Field::number("dvr_default_series_keep_last", "Keep Last N Recordings (Default)", Some(1), None)
                         .placeholder("Keep all")
@@ -334,7 +332,7 @@ pub(super) async fn values(
 #[validate(anyone)]
 pub struct PlaylistTabsForm {
     dvr_enabled: Sometimes<bool>,
-    #[validate(one_of(["ts", "mp4", "mkv"]), label = "Output Format")]
+    #[validate(required, one_of(["ts", "mp4", "mkv"]), label = "Output Format")]
     dvr_output_format: Sometimes<String>,
     dvr_transcode_recordings: Sometimes<bool>,
     #[validate(min_value(1), max_value(20), label = "Max Concurrent Recordings")]
@@ -355,7 +353,7 @@ pub struct PlaylistTabsForm {
     dvr_generate_nfo_files: Sometimes<bool>,
     dvr_enable_comskip: Sometimes<bool>,
     dvr_include_disabled_channels: Sometimes<bool>,
-    #[validate(one_of(["all", "new_flag", "unique_se"]), label = "Record Episodes (Default)")]
+    #[validate(required, one_of(["all", "new_flag", "unique_se"]), label = "Record Episodes (Default)")]
     dvr_default_series_mode: Sometimes<String>,
     #[validate(min_value(1), label = "Keep Last N Recordings (Default)")]
     dvr_default_series_keep_last: Sometimes<Option<i16>>,

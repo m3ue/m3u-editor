@@ -51,3 +51,26 @@ The umbrella `laravel-rust` crate names the `url` items it re-exports, so the ap
 new functions through a direct dependency on this crate, renamed `laravel_http` in
 `Cargo.toml` (its library is also named `laravel`). The `Request` and middleware methods come
 through `laravel` as they are.
+
+### Reading declared rules, and validating several inputs
+
+A form that shows which fields are required had to say so a second time, beside the input
+type's `#[validate(...)]` rules, because the declared rules couldn't be read. And a handler
+whose form several input types check (the Sources form: its fields, its Output tab's and the
+playlist tabs') could validate them only one at a time, so a submission showed one type's
+errors, and a live validation request (Precognition) answered with the first `Valid<T>`'s.
+
+- `src/validation/rules.rs`: `Rule::name()` (`required`, `required_if`, `max_length`: the
+  attribute's and constructor's name) and `Rule::parameters()` (the rule's arguments as JSON:
+  the other fields for `required_without`, the field and its values for `required_if`).
+- `src/validation/mod.rs`: `Rules::declared()`, every declared field's own rules by path (a
+  nested struct's fields as `address.city`, a list's items as `lines.*`), which the editor's
+  `Form::rules_from` reads. `ValidAll<(A, B, ...)>` (two to five inputs), an extractor that
+  validates each input from one request and fails with all their errors, and answers a live
+  validation request with all their errors too.
+- `src/validation/request.rs`: `Request::precognition_errors::<T>()`, a live validation
+  request's check of one input, returning its errors rather than answering, which `ValidAll`
+  uses for each input.
+
+`ValidAll` isn't among the names the umbrella crate re-exports, so the app takes it from
+`laravel_http::validation`, as it does the relative signed URLs.

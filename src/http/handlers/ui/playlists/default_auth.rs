@@ -33,7 +33,6 @@ pub fn section() -> FormSection {
             )
             .default("uuid"),
             Field::password("default_auth_password", "Custom Password")
-                .required()
                 .generate_url_safe()
                 .visible_when_equals("default_auth_mode", "custom"),
         ],

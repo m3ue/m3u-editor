@@ -567,7 +567,7 @@ async fn form(alias: &AliasRow, user: &User) -> laravel::Result<Form> {
         values.extend(filter_values);
     }
     tabs.push(output_tab(user).await?);
-    Ok(if creating {
+    let form = if creating {
         Form {
             url: PATH.to_owned(),
             method: Method::Post,
@@ -583,7 +583,8 @@ async fn form(alias: &AliasRow, user: &User) -> laravel::Result<Form> {
             values,
             submit_label: lang::trans("Save changes", &[]),
         }
-    })
+    };
+    Ok(form.rules_from::<AliasForm>().rules_from::<FilterForm>())
 }
 
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
@@ -659,7 +660,7 @@ pub struct AliasForm {
     expires_at: Sometimes<Option<String>>,
     #[validate(one_of(["disabled", "uuid", "custom"]), label = "Default login")]
     default_auth_mode: Sometimes<String>,
-    #[validate(min_length(4), UrlSafeCredential, label = "Custom Password")]
+    #[validate(required, min_length(4), UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,
     inherit_dns_failover: Sometimes<bool>,
     xtream_config: Sometimes<Vec<ProviderItem>>,

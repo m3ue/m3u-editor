@@ -29,7 +29,7 @@ import { copyText } from '@/lib/clipboard';
 import { FileUpload } from '@/components/file-upload';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type Choice, type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
+import { type Choice, type FieldAction, type Field as FieldDefinition, type Presence } from '@/wayfinder/pages';
 
 import { CreateOptionButton } from './create-option';
 import { CronHelper } from './cron-helper';
@@ -124,6 +124,58 @@ function conditionHolds(condition: { field: string; value: unknown }, data: Reco
     const current = data[condition.field];
     const wanted = Array.isArray(condition.value) ? condition.value : [condition.value];
     return Array.isArray(current) ? wanted.some((value) => current.includes(value)) : wanted.includes(current);
+}
+
+/** Empty as the server's presence rules see it: missing, null, blank text or an empty list. */
+function isBlank(value: unknown): boolean {
+    return (
+        value === null || value === undefined || (typeof value === 'string' && value.trim() === '') || (Array.isArray(value) && value.length === 0)
+    );
+}
+
+/** A submitted value against a rule's parameter, loosely, as Laravel compares them (`true` is `"1"`). */
+function sameValue(submitted: unknown, wanted: unknown): boolean {
+    const text = (value: unknown) => (value === true ? '1' : value === false ? '0' : String(value ?? ''));
+    return text(submitted) === text(wanted);
+}
+
+const accepted = ['1', 'yes', 'on', 'true'];
+const declined = ['0', 'no', 'off', 'false'];
+
+/** Whether one of a field's presence rules (`required_if` and the rest) holds in `data`. */
+function presenceHolds(presence: Presence, data: Record<string, unknown>): boolean {
+    const [first, second] = presence.parameters;
+    const fields = presence.parameters as string[];
+    const matches = () => (second as unknown[]).some((value) => sameValue(data[first as string], value));
+    const flag = () => String(data[first as string] === true ? '1' : (data[first as string] ?? '')).toLowerCase();
+    switch (presence.rule) {
+        case 'required_if':
+            return matches();
+        case 'required_unless':
+            return !matches();
+        case 'required_with':
+            return fields.some((name) => !isBlank(data[name]));
+        case 'required_with_all':
+            return fields.every((name) => !isBlank(data[name]));
+        case 'required_without':
+            return fields.some((name) => isBlank(data[name]));
+        case 'required_without_all':
+            return fields.every((name) => isBlank(data[name]));
+        case 'required_if_accepted':
+            return accepted.includes(flag());
+        case 'required_if_declined':
+            return declined.includes(flag()) || data[first as string] === false;
+        default:
+            return false;
+    }
+}
+
+/**
+ * Whether a field is required now, as its input type declares it (`Form::rules_from`): always,
+ * or while one of its presence rules holds in `data`.
+ */
+export function isRequired(field: FieldDefinition, data: Record<string, unknown>): boolean {
+    return field.required || field.presence.some((presence) => presenceHolds(presence, data));
 }
 
 /** The first variant whose fields all hold their values. */
@@ -385,6 +437,7 @@ export function FormField({
         (field.disabled_when.length > 0 && field.disabled_when.every((condition) => (context ?? {})[condition.field] === condition.value));
     const invalid = error && <FieldError>{error}</FieldError>;
     const text = typeof value === 'string' ? value : '';
+    const required = isRequired(field, context ?? {});
 
     if (field.input.type === 'toggle') {
         return (
@@ -795,7 +848,7 @@ export function FormField({
             {labelRow}
             {field.input.type === 'select' && (
                 <div className="flex items-center gap-1">
-                    <Select value={text} onValueChange={onChange} required={field.required}>
+                    <Select value={text} onValueChange={onChange} required={required}>
                         <SelectTrigger id={id} className="w-full">
                             <SelectValue placeholder={placeholder ?? __('Select an option')} />
                         </SelectTrigger>
@@ -812,7 +865,7 @@ export function FormField({
                         </SelectContent>
                     </Select>
                     {/* An optional select can go back to none (its placeholder) */}
-                    {!field.required && text !== '' && (
+                    {!required && text !== '' && (
                         <Button type="button" variant="ghost" size="icon-sm" aria-label={__('Clear')} onClick={() => onChange('')}>
                             <X />
                         </Button>
@@ -824,15 +877,13 @@ export function FormField({
             )}
             {field.input.type === 'stream_picker' && <StreamPicker url={field.input.url} onChange={onChange} />}
             {field.input.type === 'tmdb_search' && <TmdbSearch kind={field.input.kind} url={field.input.url} value={value} onChange={onChange} />}
-            {field.input.type === 'file' && (
-                <FileUpload id={id} accept={field.input.accept} required={field.required} value={value} onChange={onChange} />
-            )}
+            {field.input.type === 'file' && <FileUpload id={id} accept={field.input.accept} required={required} value={value} onChange={onChange} />}
             {(field.input.type === 'date' || field.input.type === 'datetime') && (
                 <DatePicker
                     id={id}
                     value={text}
                     time={field.input.type === 'datetime'}
-                    clearable={!field.required && !locked}
+                    clearable={!required && !locked}
                     disabled={locked}
                     placeholder={placeholder}
                     onChange={onChange}
@@ -846,7 +897,7 @@ export function FormField({
                             type={inputType(field.input.type)}
                             value={text}
                             placeholder={placeholder}
-                            required={field.required}
+                            required={required}
                             readOnly={locked}
                             onChange={(event) => onChange(event.target.value)}
                         />
@@ -871,7 +922,7 @@ export function FormField({
                         type={inputType(field.input.type)}
                         value={text}
                         placeholder={placeholder}
-                        required={field.required}
+                        required={required}
                         readOnly={locked}
                         onChange={(event) => onChange(event.target.value)}
                     />
@@ -886,12 +937,12 @@ export function FormField({
                     max={field.input.max ?? undefined}
                     value={text}
                     placeholder={placeholder}
-                    required={field.required}
+                    required={required}
                     onChange={(event) => onChange(event.target.value)}
                 />
             )}
             {field.input.type === 'textarea' && (
-                <Textarea id={id} value={text} required={field.required} onChange={(event) => onChange(event.target.value)} />
+                <Textarea id={id} value={text} required={required} onChange={(event) => onChange(event.target.value)} />
             )}
             {field.input.type === 'password' && (
                 <InputGroup>
@@ -900,7 +951,7 @@ export function FormField({
                         type={revealed ? 'text' : 'password'}
                         autoComplete="new-password"
                         value={text}
-                        required={field.required}
+                        required={required}
                         onChange={(event) => onChange(event.target.value)}
                     />
                     <InputGroupAddon align="inline-end">

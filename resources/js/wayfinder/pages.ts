@@ -339,10 +339,10 @@ badges: Array<string>, enabled: boolean, };
  */
 export type Field = { name: string, label: string, help: string | null, required: boolean, 
 /**
- * The fields of which one at least must be filled when this one is empty (Filament's
- * `requiredWithout()`), checked by a create wizard's Next; its handler checks it too.
+ * The conditional presence rules its input type declares (`required_if`,
+ * `required_without`, ...), which the form evaluates to mark it required while they hold.
  */
-required_without: Array<string>, input: Input, 
+presence: Array<Presence>, input: Input, 
 /**
  * The values other fields must hold for this one to show: hidden (and not sent) while
  * any doesn't.
@@ -859,6 +859,12 @@ label: string | null, description: string | null, };
  * What the plugin page shows about the plugin (`EditPlugin`'s infolist).
  */
 export type PluginOverview = { plugin_id: string, version: string | null, api_version: string | null, enabled: boolean, available: boolean, checks: Array<PluginCheck>, validation_errors: Array<string>, permissions: Array<PluginEntry>, capabilities: Array<string>, hooks: Array<PluginEntry>, actions: Array<PluginEntry>, endpoints: Array<PluginEntry>, source: string, path: string | null, repository: string | null, trust_reason: string | null, trusted_at: string | null, validated_at: string | null, verified_at: string | null, };
+
+/**
+ * A conditional presence rule a field's input type declares, by its name and parameters as the
+ * rule spells them (`required_without` and `["uploads"]`).
+ */
+export type Presence = { rule: string, parameters: Array<JsonValue>, };
 
 /**
  * The m3u-proxy: whether it answers, its version and the newest published, and what it's

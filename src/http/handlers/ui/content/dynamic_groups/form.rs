@@ -117,7 +117,8 @@ fn page(kind: Kind, fields: Vec<Field>, values: BTreeMap<String, Value>, group: 
             }],
             values,
             submit_label: submit.to_owned(),
-        },
+        }
+        .rules_from::<rules::DynamicGroupRule>(),
     }
 }
 

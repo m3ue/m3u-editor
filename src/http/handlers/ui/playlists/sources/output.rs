@@ -98,7 +98,6 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                     .info("When enabled, the incrementing channel number always replaces the number provided by the source feed, instead of only filling in missing numbers.")
                     .help("Always assign an incrementing channel number, overriding any number provided by the source."),
                 Field::number("channel_start", "Channel start", Some(1), None)
-                    .required()
                     .visible_when("auto_channel_increment")
                     .help("The starting channel number."),
                 toggle("sort_by_channel_number", "Sort by channel number")
@@ -128,7 +127,6 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
     }
     streaming.extend([
         Field::number("streams", "HDHR/Xtream API Streams", Some(0), None)
-            .required()
             .info("Enter 0 to use to use provider defined value. This value is also used when generating the Xtream API user info response.")
             .help("Number of streams available for HDHR and Xtream API service (if using)."),
         Field::text("server_timezone", "Provider Timezone")
@@ -153,7 +151,6 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
             None,
             vec![
                 Field::number("available_streams", "Available Streams", Some(0), None)
-                    .required()
                     .hint("Set to 0 for unlimited streams.")
                     .help("Maximum proxy streams allowed. Applies regardless of Provider Profiles - set to 0 for unlimited. When Provider Profiles are enabled, this is the authoritative proxy-level limit while provider limits control routing."),
                 toggle("strict_live_ts", "Enable Strict Live TS Handling")
@@ -192,12 +189,8 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                     "custom_headers",
                     "",
                     vec![
-                        Field::text("header", "Header")
-                            .required()
-                            .placeholder("e.g. Authorization"),
-                        Field::text("value", "Value")
-                            .required()
-                            .placeholder("e.g. Bearer abc123"),
+                        Field::text("header", "Header").placeholder("e.g. Authorization"),
+                        Field::text("value", "Value").placeholder("e.g. Bearer abc123"),
                     ],
                     2,
                 )
@@ -236,10 +229,8 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                         ))
                         .help("Overrides the global retention mode for this playlist. Leave empty to use the global setting."),
                     Field::number("cache_prefetch_episodes", "Prefetch next episodes", Some(0), Some(10))
-                        .required()
                         .help("When an episode starts playing, download this many of the episodes after it in the background. 0 turns prefetch off."),
                     Field::number("cache_prefetch_keep_days", "Prefetch keep days", Some(1), Some(365))
-                        .required()
                         .suffix("days")
                         .hidden_when_all(&[("cache_prefetch_episodes", json!("0"))])
                         .help("Prefetched episodes are removed after this many days without playback. Use Keep on Cached Downloads to hold one."),
@@ -266,7 +257,6 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                         ("title", "Channel Title"),
                     ]),
                 )
-                .required()
                 .help("How you would like to ID your channels in the EPG."),
             ],
         )
@@ -278,14 +268,13 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
             None,
             vec![
                 toggle("dummy_epg_category", "Channel group as category").help("When enabled, the channel group will be assigned to the dummy EPG as a <category> tag."),
-                Field::number("dummy_epg_length", "Dummy program length (in minutes)", Some(1), None).required(),
+                Field::number("dummy_epg_length", "Dummy program length (in minutes)", Some(1), None),
                 Field::number("dummy_epg_days", "Dummy EPG length (in days)", Some(1), Some(14))
-                    .required()
                     .help("How many days of dummy EPG data to generate. AED profiles can override this per profile."),
                 Field::repeater(
                     "dummy_epg_fallback_order",
                     "Dummy EPG Title Source",
-                    vec![Field::select("method", "Field", pairs(&TITLE_SOURCES)).required().column_span_full()],
+                    vec![Field::select("method", "Field", pairs(&TITLE_SOURCES)).column_span_full()],
                     1,
                 )
                 .repeater_items(
@@ -420,15 +409,15 @@ pub struct OutputForm {
     output_tvg_type: Sometimes<bool>,
     auto_channel_increment: Sometimes<bool>,
     force_channel_numbering: Sometimes<bool>,
-    #[validate(min_value(1), label = "Channel start")]
+    #[validate(required_if(auto_channel_increment, true), min_value(1), label = "Channel start")]
     channel_start: Sometimes<Option<i32>>,
     sort_by_channel_number: Sometimes<bool>,
     enable_proxy: Sometimes<bool>,
     enable_logo_proxy: Sometimes<bool>,
-    #[validate(min_value(0), label = "HDHR/Xtream API Streams")]
+    #[validate(required, min_value(0), label = "HDHR/Xtream API Streams")]
     streams: Sometimes<i32>,
     server_timezone: Sometimes<Option<String>>,
-    #[validate(min_value(0), label = "Available Streams")]
+    #[validate(required, min_value(0), label = "Available Streams")]
     available_streams: Sometimes<i32>,
     strict_live_ts: Sometimes<bool>,
     use_sticky_session: Sometimes<bool>,
@@ -438,20 +427,21 @@ pub struct OutputForm {
     share_cache_across_playlists: Sometimes<bool>,
     #[validate(one_of(["automatic", "never-expire", "manual"]), label = "Cache retention mode")]
     cache_retention_mode: Sometimes<Option<String>>,
-    #[validate(min_value(0), max_value(10), label = "Prefetch next episodes")]
+    #[validate(required, min_value(0), max_value(10), label = "Prefetch next episodes")]
     cache_prefetch_episodes: Sometimes<i16>,
-    #[validate(min_value(1), max_value(365), label = "Prefetch keep days")]
+    #[validate(required, min_value(1), max_value(365), label = "Prefetch keep days")]
     cache_prefetch_keep_days: Sometimes<i16>,
     dummy_epg: Sometimes<bool>,
     #[validate(
+        required,
         one_of(["stream_id", "channel_id", "number", "name", "title"]),
         label = "Preferred TVG ID output"
     )]
     id_channel_by: Sometimes<String>,
     dummy_epg_category: Sometimes<bool>,
-    #[validate(min_value(1), label = "Dummy program length (in minutes)")]
+    #[validate(required, min_value(1), label = "Dummy program length (in minutes)")]
     dummy_epg_length: Sometimes<i64>,
-    #[validate(min_value(1), max_value(14), label = "Dummy EPG length (in days)")]
+    #[validate(required, min_value(1), max_value(14), label = "Dummy EPG length (in days)")]
     dummy_epg_days: Sometimes<i16>,
     dummy_epg_fallback_order: Sometimes<Vec<TitleSource>>,
 }
@@ -506,20 +496,6 @@ pub(super) async fn apply(input: OutputForm, user: &User, after: &mut Playlist) 
         user_id,
     )
     .await?;
-    // `required()` while the increment is on (hidden, and not sent, while it's off)
-    let increments = match &input.auto_channel_increment {
-        Sometimes::Present(on) => *on,
-        Sometimes::Missing => after.auto_channel_increment,
-    };
-    if increments && matches!(input.channel_start, Sometimes::Present(None)) {
-        errors.add(
-            "channel_start".to_owned(),
-            lang::trans(
-                "The :attribute field is required.",
-                &[("attribute", &lang::trans("Channel start", &[]))],
-            ),
-        );
-    }
     if !errors.is_empty() {
         return Err(errors.into());
     }

@@ -105,6 +105,23 @@ impl Request {
     }
 
     pub(super) async fn validate_precognition<T: DeserializeOwned + ValidatesRequest + Send>(&self) -> Result<()> {
+        let errors = self.precognition_errors::<T>().await?;
+        if errors.is_empty() { Ok(()) } else { Err(errors.into()) }
+    }
+
+    /// Checks the input against `T`'s rules as a live validation request does (only the fields
+    /// a `Precognition-Validate-Only` header names, if it names any), and returns the errors
+    /// rather than answering. An extractor that validates several inputs checks each this way
+    /// and answers once with all their errors, where [`Valid`](super::Valid) answers with the
+    /// first input's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the header is malformed, the request isn't authorized, or a rule
+    /// can't run.
+    pub async fn precognition_errors<T: DeserializeOwned + ValidatesRequest + Send>(
+        &self,
+    ) -> Result<super::InvalidInput> {
         let only = self
             .headers()
             .get("precognition-validate-only")
@@ -117,11 +134,7 @@ impl Request {
             .transpose()?;
         let input = self.input_tree();
         let (_, errors) = self.check_input::<T>(input, only).await?;
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.for_form(submitted_form(input).unwrap_or(T::form())).into())
-        }
+        Ok(errors.for_form(submitted_form(input).unwrap_or(T::form())))
     }
 
     async fn check_input<T: DeserializeOwned + ValidatesRequest + Send>(

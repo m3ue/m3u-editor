@@ -1023,6 +1023,25 @@ impl Definition {
     }
 }
 
+/// The rules a field's nested schema declares, for [`Rules::declared`]: its fields under
+/// `path.`, its items under `path.*`.
+fn collect_schema(schema: &Schema, path: &str, fields: &mut Vec<(String, Vec<Rule>)>) {
+    match schema {
+        Schema::Object(rules) => rules.collect_declared(&format!("{path}."), fields),
+        Schema::List(inner) | Schema::Map(inner) => {
+            let item = format!("{path}.*");
+            collect_schema(inner, &item, fields);
+        }
+        Schema::Nullable(inner) => collect_schema(inner, path, fields),
+        Schema::And(rules, inner) => {
+            fields.push((path.to_owned(), rules.clone()));
+            collect_schema(inner, path, fields);
+        }
+        Schema::Values(rules) => fields.push((path.to_owned(), rules.clone())),
+        Schema::Password => {}
+    }
+}
+
 fn peel_nullable(mut schema: &Schema) -> &Schema {
     while let Schema::Nullable(inner) = schema {
         schema = inner;
@@ -1131,6 +1150,37 @@ impl Rules {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns every declared field's own rules, in declaration order, by path: a nested
+    /// struct's fields as `address.city`, and a list's or map's items as `lines.*` (and their
+    /// fields as `lines.*.sku`). A form reads it to show what the server will check, such as
+    /// which fields are required, without declaring the rules a second time.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    ///
+    /// let rules = Rules::new().field("email", [Rule::required(), Rule::email()]);
+    /// let declared = rules.declared();
+    ///
+    /// assert_eq!(declared[0].0, "email");
+    /// assert_eq!(declared[0].1[0].name(), "required");
+    /// ```
+    #[must_use]
+    pub fn declared(&self) -> Vec<(String, Vec<Rule>)> {
+        let mut fields = Vec::new();
+        self.collect_declared("", &mut fields);
+        fields
+    }
+
+    fn collect_declared(&self, prefix: &str, fields: &mut Vec<(String, Vec<Rule>)>) {
+        for (name, definition) in &self.0 {
+            let path = format!("{prefix}{name}");
+            fields.push((path.clone(), definition.rules.clone()));
+            if let Some(schema) = definition.resolved_schema() {
+                collect_schema(&schema, &path, fields);
+            }
+        }
     }
 
     /// Adds rules for a field, after any rules the field already has. Pass an array or `Vec` of
@@ -3145,6 +3195,102 @@ where
         Ok(Self { input, request })
     }
 }
+
+/// Several validated inputs from one request, for a form whose fields several types check,
+/// each the fields it declares. Take it as the handler's last argument, as `ValidAll<(A, B)>`.
+///
+/// It checks every input before answering, so the user sees all of a submission's errors at
+/// once, where a handler validating each in turn stops at the first input that fails. On a
+/// live validation request (see [`Request::precognition_errors`]) it answers with every input's
+/// errors, where [`Valid`] answers with the first input's.
+///
+/// ```no_run
+/// use laravel::validation::Validate;
+/// use laravel_http::validation::ValidAll;
+///
+/// #[derive(serde::Deserialize, Validate)]
+/// #[validate(anyone)]
+/// struct Account {
+///     #[validate(required)]
+///     name: String,
+/// }
+///
+/// #[derive(serde::Deserialize, Validate)]
+/// #[validate(anyone)]
+/// struct Billing {
+///     #[validate(required)]
+///     plan: String,
+/// }
+///
+/// async fn store(ValidAll((account, billing), _request): ValidAll<(Account, Billing)>) -> String {
+///     format!("{} on {}", account.name, billing.plan)
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ValidAll<T>(pub T, pub Request);
+
+/// Adds `more`'s messages to `errors`, keeping their order.
+fn merge_errors(errors: &mut InvalidInput, more: &InvalidInput) {
+    for (field, messages) in more.errors() {
+        for message in messages {
+            errors.add(field.clone(), message.clone());
+        }
+    }
+}
+
+macro_rules! valid_all {
+    ($($input:ident: $Input:ident),+) => {
+        impl<S, $($Input),+> FromRequest<S> for ValidAll<($($Input,)+)>
+        where
+            S: Send + Sync,
+            $($Input: DeserializeOwned + ValidatesRequest + Send,)+
+        {
+            type Rejection = axum::response::Response;
+
+            async fn from_request(request: http::Request<Body>, state: &S) -> Result<Self, Self::Rejection> {
+                use axum::response::IntoResponse;
+
+                let request = Request::from_request(request, state)
+                    .await
+                    .map_err(IntoResponse::into_response)?;
+                let mut errors = InvalidInput::new();
+                if request.is_precognitive() {
+                    $(
+                        let found = request
+                            .precognition_errors::<$Input>()
+                            .await
+                            .map_err(IntoResponse::into_response)?;
+                        merge_errors(&mut errors, &found);
+                    )+
+                    return Err(if errors.is_empty() {
+                        crate::routing::precognition::success()
+                    } else {
+                        crate::Error::from(ValidationError::Invalid(errors)).into_response()
+                    });
+                }
+                $(
+                    let $input = match request.validate::<$Input>().await {
+                        Ok(input) => Some(input),
+                        Err(ValidationError::Invalid(found)) => {
+                            merge_errors(&mut errors, &found);
+                            None
+                        }
+                        Err(error) => return Err(crate::Error::from(error).into_response()),
+                    };
+                )+
+                match ($($input,)+) {
+                    ($(Some($input),)+) if errors.is_empty() => Ok(Self(($($input,)+), request)),
+                    _ => Err(crate::Error::from(ValidationError::Invalid(errors)).into_response()),
+                }
+            }
+        }
+    };
+}
+
+valid_all!(a: A, b: B);
+valid_all!(a: A, b: B, c: C);
+valid_all!(a: A, b: B, c: C, d: D);
+valid_all!(a: A, b: B, c: C, d: D, e: E);
 
 #[cfg(test)]
 mod tests {

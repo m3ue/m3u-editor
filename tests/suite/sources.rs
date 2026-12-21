@@ -1425,18 +1425,24 @@ async fn auto_add_rules_save_and_search_the_sources_channels(app: Application) -
             "sync_mode": "add_only", "mode": mode, "category": "", "new_category": "",
         })
     };
+    // A rule's declared fields first: its groups, and the group its assignment selects
     app.put(format!("/playlists/{news}"))
         .acting_as(&alice)
         .json(json!({"auto_sync_to_custom_config": [
-            rule(theirs, json!([sports.to_string()]), "original"),
+            rule(favorites, json!([sports.to_string()]), "original"),
             rule(favorites, json!([]), "select"),
         ]}))
         .await
         .assert_invalid(&[
-            "auto_sync_to_custom_config.0.custom_playlist_id",
             "auto_sync_to_custom_config.1.groups",
             "auto_sync_to_custom_config.1.category",
         ]);
+    // Then the custom playlist, which must be the user's
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"auto_sync_to_custom_config": [rule(theirs, json!([sports.to_string()]), "original")]}))
+        .await
+        .assert_invalid(&["auto_sync_to_custom_config.0.custom_playlist_id"]);
 
     app.put(format!("/playlists/{news}"))
         .acting_as(&alice)
@@ -1482,21 +1488,25 @@ async fn dynamic_group_rules_save_with_their_tmdb_params(app: Application) -> la
         })
     };
 
-    // A source of the other content type, a missing genre and a repeated name are refused
+    // A missing genre is refused by the rule's declared fields
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"dynamic_groups_config": [rule("series", "top_genre", "Top")]}))
+        .await
+        .assert_invalid(&["dynamic_groups_config.0.genre_id"]);
+    // Then a source of the other content type and a repeated name
     app.put(format!("/playlists/{news}"))
         .acting_as(&alice)
         .json(json!({"dynamic_groups_config": [
             rule("vod", "tmdb_network", "Networks"),
-            rule("series", "top_genre", "Top"),
             rule("vod", "trending", "Trending Now"),
             rule("vod", "trending", " Trending Now "),
         ]}))
         .await
         .assert_invalid(&[
             "dynamic_groups_config.0.source",
-            "dynamic_groups_config.1.genre_id",
+            "dynamic_groups_config.1.name",
             "dynamic_groups_config.2.name",
-            "dynamic_groups_config.3.name",
         ]);
 
     app.put(format!("/playlists/{news}"))
@@ -1549,16 +1559,17 @@ async fn the_output_tab_saves_its_options(app: Application) -> laravel::Result<(
     let mine: i64 = profile(&alice, "Mine").await?;
     let theirs: i64 = profile(&bob, "Theirs").await?;
 
-    // Another user's profile, and no start while numbering is on, are refused
+    // No start while numbering is on is refused, then another user's profile
     app.put(format!("/playlists/{news}"))
         .acting_as(&alice)
-        .json(json!({
-            "stream_profile_id": theirs.to_string(),
-            "auto_channel_increment": true,
-            "channel_start": null,
-        }))
+        .json(json!({"auto_channel_increment": true, "channel_start": null}))
         .await
-        .assert_invalid(&["stream_profile_id", "channel_start"]);
+        .assert_invalid(&["channel_start"]);
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"stream_profile_id": theirs.to_string()}))
+        .await
+        .assert_invalid(&["stream_profile_id"]);
 
     app.put(format!("/playlists/{news}"))
         .acting_as(&alice)
@@ -2182,5 +2193,102 @@ async fn a_dynamic_group_rule_previews_what_it_matches(app: Application) -> lara
                 {"title": "Not in this playlist", "count": 1, "items": ["Missing (2024)"], "checked": false, "more": null},
             ],
         }));
+    Ok(())
+}
+
+/// A form field by name, at any depth (a repeater's item fields included).
+fn form_field<'a>(value: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map)
+            if map.get("name").and_then(|found| found.as_str()) == Some(name) && map.contains_key("presence") =>
+        {
+            Some(value)
+        }
+        serde_json::Value::Object(map) => map.values().find_map(|child| form_field(child, name)),
+        serde_json::Value::Array(items) => items.iter().find_map(|child| form_field(child, name)),
+        _ => None,
+    }
+}
+
+#[laravel::test]
+async fn the_form_marks_the_fields_its_inputs_require(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let page = app
+        .get("/playlists/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let form = page.prop("form").cloned().unwrap_or_default();
+    let field = |name: &str| form_field(&form, name).cloned().unwrap_or_default();
+
+    // Declared `required`, on the source's inputs, and on a repeater's items
+    assert_eq!(field("name")["required"], true);
+    assert_eq!(field("xtream_username")["required"], true);
+    assert_eq!(field("user_agent")["required"], true);
+    assert_eq!(field("method")["required"], true);
+    // Declared conditions, which the form evaluates
+    assert_eq!(
+        field("auth_name")["presence"],
+        json!([{"rule": "required_if", "parameters": ["auth_option", ["create"]]}])
+    );
+    assert_eq!(
+        field("channel_start")["presence"],
+        json!([{"rule": "required_if", "parameters": ["auto_channel_increment", [true]]}])
+    );
+    assert_eq!(
+        field("category")["presence"],
+        json!([{"rule": "required_if", "parameters": ["mode", ["select"]]}])
+    );
+    // Nothing declares it required
+    assert_eq!(field("backup_before_sync")["required"], false);
+    assert_eq!(field("backup_before_sync")["presence"], json!([]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_create_wizard_checks_a_step_before_moving_on(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let step = |only: &str, body: serde_json::Value| {
+        app.post("/playlists")
+            .acting_as(&alice)
+            .header("Precognition", "true")
+            .header("Precognition-Validate-Only", only)
+            .json(body)
+    };
+
+    // The Type step: an M3U source needs a URL or a file, and only the step's fields answer
+    step("xtream,url,uploads", json!({"xtream": "0", "url": ""}))
+        .await
+        .assert_invalid(&["url"])
+        .assert_valid(&["name"]);
+    step(
+        "xtream,url,uploads",
+        json!({"xtream": "0", "url": "http://provider.test/list.m3u"}),
+    )
+    .await
+    .assert_successful_precognition();
+    // An Xtream account needs its credentials (the form sends the fields it draws, empty or not)
+    step(
+        "xtream,xtream_url,xtream_username,xtream_password",
+        json!({"xtream": "1", "xtream_url": "http://provider.test", "xtream_username": "", "xtream_password": ""}),
+    )
+    .await
+    .assert_invalid(&["xtream_username", "xtream_password"]);
+    // The Auth step: a new auth's fields, from `CreateAuth`
+    step(
+        "auth_option,auth_name,auth_username,auth_password",
+        json!({"auth_option": "create", "auth_name": "Viewer"}),
+    )
+    .await
+    .assert_invalid(&["auth_username", "auth_password"]);
+
+    // Nothing is saved
+    assert!(
+        !db::table("playlists")
+            .filter(col("user_id").eq(alice.id))
+            .exists()
+            .await?
+    );
     Ok(())
 }
