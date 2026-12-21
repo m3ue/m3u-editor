@@ -416,6 +416,7 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
         ),
         m3u_only(
             Field::text("url", "URL or Local file path")
+                .required_without(&["uploads"])
                 .column_span_full()
                 .help("Enter the URL of the playlist file. If this is a local file, you can enter a full or relative path. If changing URL, the playlist will be re-imported. Use with caution as this could lead to data loss if the new playlist differs from the old one."),
         ),

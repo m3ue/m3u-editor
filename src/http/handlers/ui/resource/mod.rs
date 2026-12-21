@@ -987,6 +987,9 @@ pub struct Field {
     pub label: String,
     pub help: Option<String>,
     pub required: bool,
+    /// The fields of which one at least must be filled when this one is empty (Filament's
+    /// `requiredWithout()`), checked by a create wizard's Next; its handler checks it too.
+    pub required_without: Vec<String>,
     pub input: Input,
     /// The values other fields must hold for this one to show: hidden (and not sent) while
     /// any doesn't.
@@ -1816,6 +1819,7 @@ impl Field {
             label: label.to_owned(),
             help: None,
             required: false,
+            required_without: Vec::new(),
             input,
             visible_when: Vec::new(),
             hidden_when: Vec::new(),
@@ -2574,6 +2578,11 @@ impl Field {
 
     pub fn required(mut self) -> Self {
         self.required = true;
+        self
+    }
+
+    pub fn required_without(mut self, fields: &[&str]) -> Self {
+        self.required_without = fields.iter().map(|field| (*field).to_owned()).collect();
         self
     }
 

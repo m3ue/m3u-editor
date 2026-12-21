@@ -337,7 +337,12 @@ badges: Array<string>, enabled: boolean, };
 /**
  * A form field, in an action's dialog or a form page.
  */
-export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, 
+export type Field = { name: string, label: string, help: string | null, required: boolean, 
+/**
+ * The fields of which one at least must be filled when this one is empty (Filament's
+ * `requiredWithout()`), checked by a create wizard's Next; its handler checks it too.
+ */
+required_without: Array<string>, input: Input, 
 /**
  * The values other fields must hold for this one to show: hidden (and not sent) while
  * any doesn't.

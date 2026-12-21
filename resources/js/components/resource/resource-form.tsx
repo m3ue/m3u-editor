@@ -1,6 +1,6 @@
 import { router, useForm, usePage } from '@inertiajs/react';
-import { ChevronDown } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { type FormEvent, useRef, useState } from 'react';
 
 import {
     AlertDialog,
@@ -64,16 +64,89 @@ function tabFields(tab: FormTab) {
     return tab.sections.flatMap((section) => section.fields);
 }
 
+/** A value the user hasn't filled. */
+function isEmpty(value: unknown): boolean {
+    return value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+}
+
 /** The tab the URL's `?tab=` names, else the first. */
 function tabFromUrl(url: string, tabs: FormTab[]): string {
     const named = new URL(url, 'http://localhost').searchParams.get('tab');
     return tabs.some((tab) => tab.name === named) ? named! : (tabs[0]?.name ?? '');
 }
 
+/** A create form (posted) of several tabs walks through them as steps (Filament's `Wizard`). */
+function isWizard(form: Form): boolean {
+    return form.method === 'post' && form.tabs.length > 1;
+}
+
+/**
+ * The wizard's steps: each one reached can be opened again, a later one only through Next,
+ * which checks the step first.
+ */
+function Steps({
+    tabs,
+    current,
+    reached,
+    hasErrors,
+    onSelect,
+}: {
+    tabs: FormTab[];
+    current: number;
+    reached: number;
+    hasErrors: (tab: FormTab) => boolean;
+    onSelect: (name: string) => void;
+}) {
+    return (
+        <div className="grid gap-2">
+            <ol className="flex items-center gap-2 overflow-x-auto pb-1">
+                {tabs.map((candidate, index) => {
+                    const done = index < current;
+                    const active = index === current;
+                    const errored = hasErrors(candidate);
+                    return (
+                        <li key={candidate.name} className={cn('flex min-w-0 items-center gap-2', index < tabs.length - 1 && 'flex-1')}>
+                            <button
+                                type="button"
+                                disabled={index > reached}
+                                aria-current={active ? 'step' : undefined}
+                                onClick={() => onSelect(candidate.name)}
+                                className="group/step flex shrink-0 items-center gap-2 rounded-md p-1 text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default"
+                            >
+                                <span
+                                    className={cn(
+                                        'flex size-7 shrink-0 items-center justify-center rounded-full border text-xs tabular-nums transition-colors',
+                                        active && 'border-primary bg-primary text-primary-foreground',
+                                        done && !active && 'border-primary text-primary group-hover/step:bg-primary/10',
+                                        !done && !active && 'text-muted-foreground',
+                                        errored && 'border-destructive text-destructive',
+                                        errored && active && 'bg-destructive text-white',
+                                    )}
+                                >
+                                    {done && !errored ? <Check className="size-4" /> : index + 1}
+                                </span>
+                                <span className={cn('whitespace-nowrap', active ? 'text-foreground' : 'text-muted-foreground max-md:sr-only')}>
+                                    {__(candidate.label)}
+                                </span>
+                                {errored && <span className="sr-only">{__('Has errors')}</span>}
+                            </button>
+                            {index < tabs.length - 1 && (
+                                <span className={cn('h-px min-w-4 flex-1 bg-border', index < current && 'bg-primary')} aria-hidden />
+                            )}
+                        </li>
+                    );
+                })}
+            </ol>
+            <p className="text-xs text-muted-foreground md:sr-only">{__('Step :current of :total', { current: current + 1, total: tabs.length })}</p>
+        </div>
+    );
+}
+
 /**
  * A record's form page (`resource::Form`): tabs of sections of fields, kept in the URL's
  * `?tab=` (Filament's `persistTabInQueryString()`). A tab with an error is marked, and a save
- * that fails opens the first one.
+ * that fails opens the first one. A create form of several tabs is a wizard instead: its tabs
+ * are steps, with Back and Next, and Create on the last.
  *
  * `embedded` draws it in a record sheet (`RecordSheet`) over another page: its tabs stay out of
  * that page's URL, its save says so (`X-Slide-Over`), keeps the page's state and calls
@@ -91,7 +164,16 @@ export function ResourceForm({
     onCancel?: () => void;
 }) {
     const { url } = usePage();
-    const [tab, setTab] = useState(() => (embedded ? (form.tabs[0]?.name ?? '') : tabFromUrl(url, form.tabs)));
+    const wizard = isWizard(form);
+    const [tab, setTab] = useState(() => (embedded || wizard ? (form.tabs[0]?.name ?? '') : tabFromUrl(url, form.tabs)));
+    const step = Math.max(
+        0,
+        form.tabs.findIndex((candidate) => candidate.name === tab),
+    );
+    const lastStep = step === form.tabs.length - 1;
+    // The furthest step Next has reached, which the steps above can go back to
+    const [reached, setReached] = useState(0);
+    const formRef = useRef<HTMLFormElement>(null);
     const fields = form.tabs.flatMap(tabFields);
     const state = useForm<Record<string, FieldValue>>(
         Object.fromEntries(fields.filter((field) => !showsOnly.has(field.input.type)).map((field) => [field.name, initialValue(field, form.values)])),
@@ -104,6 +186,13 @@ export function ResourceForm({
 
     const selectTab = (name: string) => {
         setTab(name);
+        if (wizard) {
+            // A long step leaves the page scrolled down: the next one starts at its steps
+            if (formRef.current && formRef.current.getBoundingClientRect().top < 0) {
+                formRef.current.scrollIntoView({ block: 'start' });
+            }
+            return;
+        }
         if (embedded) {
             return;
         }
@@ -151,8 +240,40 @@ export function ResourceForm({
         }
     };
 
+    const cancel = () => (onCancel ? onCancel() : window.history.back());
+
     const submit = (event: FormEvent) => {
         event.preventDefault();
+        // A step before the last moves on: the browser has checked the step's own fields (the
+        // others aren't mounted), and the server checks them all on Create
+        if (wizard && !lastStep) {
+            // The browser can't check `required_without`: the step's own fields empty with every
+            // field they name empty too, with the message the handler would send
+            const checked = tabFields(form.tabs[step]).filter((field) => field.required_without.length > 0 && isVisible(field, state.data));
+            const missing = checked.filter(
+                (field) => isEmpty(state.data[field.name]) && field.required_without.every((name) => isEmpty(state.data[name])),
+            );
+            state.clearErrors(...checked.map((field) => field.name));
+            if (missing.length > 0) {
+                const label = (name: string) => __(fields.find((field) => field.name === name)?.label ?? name);
+                state.setError(
+                    Object.fromEntries(
+                        missing.map((field) => [
+                            field.name,
+                            __('The :attribute field is required when :values is not present.', {
+                                attribute: __(field.label),
+                                values: field.required_without.map(label).join(', '),
+                            }),
+                        ]),
+                    ),
+                );
+                return;
+            }
+            const next = form.tabs[step + 1];
+            setReached((furthest) => Math.max(furthest, step + 1));
+            selectTab(next.name);
+            return;
+        }
         // A file goes as multipart, which browsers only POST: the method rides along as `_method`,
         // first, as the framework reads only the fields before a multipart body's first file
         const uploading = Object.values(state.data).some((value) => value instanceof File);
@@ -168,6 +289,9 @@ export function ResourceForm({
                     tabFields(candidate).some((field) => Object.keys(failed).some((key) => key === field.name || key.startsWith(`${field.name}.`))),
                 );
                 if (errored.length > 0 && !errored.some((candidate) => candidate.name === tab)) {
+                    if (wizard) {
+                        setReached(form.tabs.length - 1);
+                    }
                     selectTab(errored[0].name);
                 }
             },
@@ -175,9 +299,10 @@ export function ResourceForm({
     };
 
     return (
-        <form onSubmit={submit} className="grid gap-4" data-save-shortcut>
+        <form ref={formRef} onSubmit={submit} className="grid scroll-mt-4 gap-4" data-save-shortcut>
             <Tabs value={tab} onValueChange={selectTab}>
-                <TabsList className={cn('h-auto max-w-full flex-wrap self-center', form.tabs.length < 2 && 'hidden')}>
+                {wizard && <Steps tabs={form.tabs} current={step} reached={reached} hasErrors={hasErrors} onSelect={selectTab} />}
+                <TabsList className={cn('h-auto max-w-full flex-wrap self-center', (form.tabs.length < 2 || wizard) && 'hidden')}>
                     {form.tabs.map((candidate) => {
                         const Icon = candidate.icon ? icons[candidate.icon] : null;
                         return (
@@ -270,14 +395,40 @@ export function ResourceForm({
                     </TabsContent>
                 ))}
             </Tabs>
-            <div className="flex justify-start gap-2">
-                <Button type="submit" disabled={state.processing}>
-                    {__(form.submit_label)}
-                </Button>
-                <Button type="button" variant="outline" onClick={() => (onCancel ? onCancel() : window.history.back())}>
-                    {__('Cancel')}
-                </Button>
-            </div>
+            {wizard ? (
+                // Back (Cancel on the first step) on the left, Next (the submit on the last) on the right
+                <div className="flex justify-between gap-2">
+                    {step > 0 ? (
+                        <Button type="button" variant="outline" onClick={() => selectTab(form.tabs[step - 1].name)}>
+                            <ChevronLeft />
+                            {__('Back')}
+                        </Button>
+                    ) : (
+                        <Button type="button" variant="outline" onClick={cancel}>
+                            {__('Cancel')}
+                        </Button>
+                    )}
+                    <Button type="submit" disabled={state.processing}>
+                        {lastStep ? (
+                            __(form.submit_label)
+                        ) : (
+                            <>
+                                {__('Next')}
+                                <ChevronRight />
+                            </>
+                        )}
+                    </Button>
+                </div>
+            ) : (
+                <div className="flex justify-start gap-2">
+                    <Button type="submit" disabled={state.processing}>
+                        {__(form.submit_label)}
+                    </Button>
+                    <Button type="button" variant="outline" onClick={cancel}>
+                        {__('Cancel')}
+                    </Button>
+                </div>
+            )}
             <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
