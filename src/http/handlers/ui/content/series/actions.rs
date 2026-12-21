@@ -289,6 +289,7 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::text("cover", "Series poster URL")
+                    .asset_picker()
                     .help("Leave empty to remove custom poster URL and use placeholder fallback."),
             ),
         Action::post(

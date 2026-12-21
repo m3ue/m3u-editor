@@ -153,6 +153,7 @@ fn detail_fields(creating: bool) -> Vec<Field> {
             .column_span_full()
             .placeholder("A channel dedicated to classic movies from the golden age of cinema"),
         Field::text("logo", "Logo URL")
+            .asset_picker()
             .column_span_full()
             .placeholder("https://example.com/logo.png"),
         Field::text("group_name", "Group Name")

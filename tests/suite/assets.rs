@@ -191,3 +191,74 @@ async fn deleting_a_cached_logo_takes_its_metadata(app: Application) -> laravel:
     assert_eq!(remaining, 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn a_media_url_field_uploads_into_the_library_and_picks_from_it(app: Application) -> laravel::Result<()> {
+    let public = storage::fake("public")?;
+    let _local = storage::fake("local")?;
+    // Any signed-in user, as the old panel's picker was, not only those who may open Assets
+    let alice = user("alice@example.com", false, json!([])).await?;
+
+    app.post("/asset-picker")
+        .acting_as(&alice)
+        .header("Accept", "application/json")
+        .attach(
+            "logo_file",
+            laravel::http::client::Attachment::from_data(b"not an image".to_vec(), "fake.png"),
+        )
+        .await
+        .assert_invalid(&["logo_file"]);
+    let uploaded = app
+        .post("/asset-picker")
+        .acting_as(&alice)
+        .header("Accept", "application/json")
+        .attach(
+            "logo_file",
+            laravel::http::client::Attachment::from_data(PNG.to_vec(), "Channel Logo.png"),
+        )
+        .await;
+    uploaded.assert_ok();
+    // Stored under a name of its own in the library, indexed, and answered with its public URL
+    let url = uploaded.json()["url"].as_str().unwrap_or_default().to_owned();
+    let path = url.split("/storage/").nth(1).unwrap_or_default().to_owned();
+    assert!(path.starts_with("assets/library/") && path.ends_with(".png"), "{url}");
+    assert!(public.exists(&path).await?);
+    let indexed = asset(&path).await?.or_abort(404)?;
+    assert_eq!((indexed.source.as_str(), indexed.is_image), ("upload", true));
+
+    // Browse Library: the public disk's images, by name, those whose name has the search
+    let row = |disk: &str, path: &str, name: &str, is_image: bool| {
+        Values::new()
+            .set("disk", disk)
+            .set("path", path)
+            .set("source", "upload")
+            .set("name", name)
+            .set("is_image", is_image)
+    };
+    db::table("assets")
+        .insert(vec![
+            row("public", "assets/library/a.png", "Alpha.png", true),
+            row("public", "assets/library/notes.txt", "Alpha notes.txt", false),
+            row("local", "logo-cache/b.png", "Alpha cached.png", true),
+        ])
+        .await?;
+    // The upload's name is its own random one, so the two are checked whatever their order
+    app.get("/asset-picker")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_count(2)
+        .assert_json_fragment(json!({
+            "name": "Alpha.png",
+            "url": url.replace(&path, "assets/library/a.png"),
+            // On the page's own host, whatever `APP_URL` says
+            "thumbnail": "/storage/assets/library/a.png",
+        }))
+        .assert_json_fragment(json!({"url": url}));
+    app.get("/asset-picker?search=alpha")
+        .acting_as(&alice)
+        .await
+        .assert_json_count(1)
+        .assert_json_path("0.name", "Alpha.png");
+    Ok(())
+}

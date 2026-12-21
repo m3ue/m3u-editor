@@ -184,7 +184,7 @@ async fn form(user: &User, series: &Series) -> laravel::Result<Form> {
                     category_labels,
                 )
                 .single(),
-                Field::text("cover", "Cover"),
+                Field::text("cover", "Cover").asset_picker(),
                 Field::textarea("plot", "Plot").column_span_full(),
                 Field::text("genre", "Genre"),
                 Field::date("release_date", "Release Date"),

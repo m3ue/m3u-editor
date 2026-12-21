@@ -33,6 +33,7 @@ import { type Choice, type FieldAction, type Field as FieldDefinition, type Pres
 
 import { CreateOptionButton } from './create-option';
 import { CronHelper } from './cron-helper';
+import { AssetPicker } from './asset-picker';
 import { FieldActionButton } from './field-action-button';
 import { icons } from './icons';
 import { ListInput } from './list-input';
@@ -890,7 +891,7 @@ export function FormField({
                 />
             )}
             {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'cron') &&
-                (field.suffix || field.copyable || (onAction && field.actions.length > 0) || inlineTester ? (
+                (field.suffix || field.copyable || field.asset_picker || (onAction && field.actions.length > 0) || inlineTester ? (
                     <InputGroup>
                         <InputGroupInput
                             id={id}
@@ -904,6 +905,7 @@ export function FormField({
                         <InputGroupAddon align="inline-end">
                             {field.suffix && <InputGroupText>{field.suffix}</InputGroupText>}
                             {field.copyable && text !== '' && <CopyButton text={text} />}
+                            {field.asset_picker && !locked && <AssetPicker picker={field.asset_picker} onPick={onChange} />}
                             {onAction &&
                                 field.actions.map((action) => (
                                     <FieldActionButton

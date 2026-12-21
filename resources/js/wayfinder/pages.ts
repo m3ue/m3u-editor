@@ -69,6 +69,16 @@ unavailable: string | null, };
 export type AioWatch = { aio_item_id: string, aio_integration_id: number, title: string | null, episode_title: string | null, season_number: number | null, episode_number: number | null, thumbnail_url: string | null, backdrop_url: string | null, rating: string | null, year: string | null, plot: string | null, };
 
 /**
+ * A media URL field's Upload and Browse Library buttons (`Field::asset_picker`), which use
+ * `/asset-picker`.
+ */
+export type AssetPicker = { 
+/**
+ * The image types the upload's file picker takes.
+ */
+accept: Array<string>, };
+
+/**
  * Something worth a look, linking to where it's handled.
  */
 export type AttentionItem = { 
@@ -424,6 +434,11 @@ regex_tester: RegexTester | null,
  * A button beside a text input that copies its value (the `copy-to-clipboard` hint).
  */
 copyable: boolean, 
+/**
+ * Upload and Browse Library buttons beside a media URL input (`AssetPickerAction`), which
+ * fill it with an image's URL from the asset library.
+ */
+asset_picker: AssetPicker | null, 
 /**
  * A "Create" button beside a select's or multi-select's label (Filament's
  * `createOptionForm()`): a multi-select adds the new option to its picks, a select picks it.

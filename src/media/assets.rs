@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use crate::media::logo_cache;
 use crate::models::Asset;
 use crate::support::app_time;
+use crate::support::settings::GeneralSettings;
 
 /// Extensions accepted for uploaded assets: raster images only. SVG is left out (it can embed
 /// `<script>`, and there's no sanitizer for uploads), and nothing here runs on the server.
@@ -186,6 +187,12 @@ pub async fn sync(timezone: &TimeZone) -> laravel::Result<usize> {
         }
     }
     Ok(count)
+}
+
+/// A public file's address for players and other clients: under `/storage` at the playlists'
+/// base (the URL override, else `APP_URL` with `APP_PORT`, `PlaylistService::getBaseUrl()`).
+pub fn public_url(settings: &GeneralSettings, path: &str) -> String {
+    crate::xtream::library::get_base_url(settings, &format!("storage/{}", path.trim_start_matches('/')))
 }
 
 /// `indexFile()`: one file's row, added or refreshed.

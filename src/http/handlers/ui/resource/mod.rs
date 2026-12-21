@@ -4,6 +4,7 @@
 //! Every action posts to a route of the page's own, which does the work and redirects back
 //! with a [`toast`]. `m3ue-worker make:resource` writes a new page on this kit.
 
+pub mod asset_picker;
 pub mod cron_helper;
 pub mod list;
 pub mod regex_tester;
@@ -1044,9 +1045,21 @@ pub struct Field {
     pub regex_tester: Option<RegexTester>,
     /// A button beside a text input that copies its value (the `copy-to-clipboard` hint).
     pub copyable: bool,
+    /// Upload and Browse Library buttons beside a media URL input (`AssetPickerAction`), which
+    /// fill it with an image's URL from the asset library.
+    pub asset_picker: Option<AssetPicker>,
     /// A "Create" button beside a select's or multi-select's label (Filament's
     /// `createOptionForm()`): a multi-select adds the new option to its picks, a select picks it.
     pub create_option: Option<CreateOption>,
+}
+
+/// A media URL field's Upload and Browse Library buttons (`Field::asset_picker`), which use
+/// `/asset-picker`.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct AssetPicker {
+    /// The image types the upload's file picker takes.
+    pub accept: Vec<String>,
 }
 
 /// A dialog that makes a new option for a select (Filament's `createOptionForm()` and
@@ -1857,6 +1870,7 @@ impl Field {
             actions: Vec::new(),
             regex_tester: None,
             copyable: false,
+            asset_picker: None,
             create_option: None,
         }
     }
@@ -1864,6 +1878,15 @@ impl Field {
     /// A "Create" button beside the select's label that makes a new option in a dialog.
     pub fn create_option(mut self, create: CreateOption) -> Self {
         self.create_option = Some(create);
+        self
+    }
+
+    /// Upload and Browse Library buttons beside the text input, which fill it with an image's
+    /// URL from the asset library (`/asset-picker`).
+    pub fn asset_picker(mut self) -> Self {
+        self.asset_picker = Some(AssetPicker {
+            accept: crate::media::assets::SAFE_IMAGE_MIME_TYPES.map(str::to_owned).to_vec(),
+        });
         self
     }
 
@@ -2959,8 +2982,11 @@ pub fn persistent_toast(kind: &str, message: &str, description: Option<&str>) ->
     Ok(())
 }
 
-/// The routes of the kit's own field helpers: the cron helper and the regex tester.
+/// The routes of the kit's own field helpers: the cron helper, the regex tester and the asset
+/// picker.
 pub(super) fn routes(route: &mut Router) {
+    route.get("/asset-picker", asset_picker::search);
+    route.post("/asset-picker", asset_picker::upload);
     route.get("/cron-helper", cron_helper::show);
     route.get("/regex-tester", regex_tester::test);
     route.get("/regex-tester/samples", regex_tester::samples);

@@ -97,7 +97,7 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
                 "Apply URL",
             )
             .field(
-                Field::text("logo", "Logo override URL")
+                Field::text("logo", "Logo override URL").asset_picker()
                     .help("Leave empty to remove the custom logo and use provider/EPG logo."),
             ),
         Action::post(

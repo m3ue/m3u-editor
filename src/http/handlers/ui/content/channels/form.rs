@@ -390,7 +390,7 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
         );
     }
     if is_custom {
-        urls.push(Field::text("logo_internal", "Logo").note("tvg-logo"));
+        urls.push(Field::text("logo_internal", "Logo").asset_picker().note("tvg-logo"));
     } else {
         urls.push(
             Field::text("logo_internal", "Provider Logo")
@@ -399,7 +399,7 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
                 .info("The original logo from the provider. This is read-only and cannot be modified. This URL is automatically updated on Source sync."),
         );
         urls.push(
-            Field::text("logo", "Logo Override")
+            Field::text("logo", "Logo Override").asset_picker()
                 .note("tvg-logo")
                 .info("Override the provider logo with your own custom logo. This logo will be used instead of the provider logo.")
                 .help("Leave empty to use provider logo."),

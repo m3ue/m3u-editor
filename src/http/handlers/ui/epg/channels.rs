@@ -189,7 +189,7 @@ pub async fn index(
                 .icon_only()
                 .confirm("Edit EPG Channel", None, "Save changes")
                 .field(
-                    Field::text("icon_custom", "Icon")
+                    Field::text("icon_custom", "Icon").asset_picker()
                         .help("Leave empty to use provider icon."),
                 )
                 .field(

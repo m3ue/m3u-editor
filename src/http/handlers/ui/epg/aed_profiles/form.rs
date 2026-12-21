@@ -229,7 +229,7 @@ async fn form(user: &User, profile: Option<&AedProfile>) -> laravel::Result<Form
                     .placeholder("m.d")
                     .help("PHP date format(s) to parse the extracted date. Separate multiple with |"),
                 Field::select("source_timezone", "Timezone of Source", timezones.clone()),
-                Field::text("logo_url", "Logo URL (Optional)").placeholder("https://example.com/logo.png"),
+                Field::text("logo_url", "Logo URL (Optional)").asset_picker().placeholder("https://example.com/logo.png"),
             ],
         )
         .description("Define regex patterns to extract event data from the channel title. Capture group 1 is used when present; otherwise the full match.")
