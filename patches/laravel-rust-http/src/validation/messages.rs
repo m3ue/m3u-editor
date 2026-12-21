@@ -1,5 +1,22 @@
+use std::sync::OnceLock;
+
 use crate::http::input::InputValue;
 use crate::str::Str;
+
+/// The application's translator for validation messages, set once with [`translate_with`].
+static TRANSLATOR: OnceLock<fn(&str) -> String> = OnceLock::new();
+
+/// Translates every validation message's template and its field's label with `translator`
+/// (Laravel's `__()` over the application's `lang/{locale}.json`), before the placeholders are
+/// filled in. A key the translator doesn't know should come back as it is. The first call wins.
+pub fn translate_with(translator: fn(&str) -> String) {
+    let _ = TRANSLATOR.set(translator);
+}
+
+/// `text` in the application's language, or as it is without a translator.
+fn translated(text: &str) -> String {
+    TRANSLATOR.get().map_or_else(|| text.to_owned(), |translator| translator(text))
+}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Presentation {
@@ -124,7 +141,12 @@ impl MessageInternals for Message {
 }
 
 fn render(template: &str, path: &str, presentation: &Presentation, replacements: &[(&str, String)]) -> String {
-    let attribute = presentation.label.clone().unwrap_or_else(|| display_name(path));
+    let template = translated(template);
+    let template = template.as_str();
+    let attribute = presentation
+        .label
+        .as_deref()
+        .map_or_else(|| display_name(path), translated);
     let index = path.split('.').find_map(|part| part.parse::<usize>().ok());
     let mut parameters = Vec::new();
     parameters.push(("attribute", attribute.clone()));

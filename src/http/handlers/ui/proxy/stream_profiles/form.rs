@@ -396,9 +396,9 @@ pub struct ConditionInput {
     field: Option<String>,
     #[validate(required, label = "Operator")]
     op: Option<String>,
-    #[validate(required_if(op, ["=", "!=", ">", ">=", "<", "<="]), label = "Value")]
+    #[validate(required_if(op, ["=", "!=", ">", ">=", "<", "<="]).message("The :attribute field is required."), label = "Value")]
     value: Option<Value>,
-    #[validate(required_if(op, ["in", "not_in"]), label = "Values")]
+    #[validate(required_if(op, ["in", "not_in"]).message("The :attribute field is required."), label = "Values")]
     values: Option<Vec<String>>,
 }
 
@@ -426,20 +426,20 @@ pub struct ProfileForm {
         label = "Stream Backend"
     )]
     backend: String,
-    #[validate(required_unless(backend, "adaptive"), label = "FFmpeg Template")]
+    #[validate(required_unless(backend, "adaptive").message("The :attribute field is required."), label = "FFmpeg Template")]
     args: Option<String>,
     cookies_path: Sometimes<Option<String>>,
     #[validate(min_value(1), label = "Connection Limit")]
     max_connections: Sometimes<Option<i64>>,
     #[validate(
-        required_unless(backend, "adaptive"),
+        required_unless(backend, "adaptive").message("The :attribute field is required."),
         one_of(["mp4", "mov", "mkv", "webm", "ts", "mpeg", "m3u8", "mpd", "flv", "ogg", "mp3"]),
         label = "Stream Format"
     )]
     format: Option<String>,
-    #[validate(required_if(backend, "adaptive"), label = "Rules")]
+    #[validate(required_if(backend, "adaptive").message("The :attribute field is required."), label = "Rules")]
     rules: Option<Vec<RuleInput>>,
-    #[validate(required_if(backend, "adaptive"), label = "Otherwise (fallback)")]
+    #[validate(required_if(backend, "adaptive").message("The :attribute field is required."), label = "Otherwise (fallback)")]
     else_stream_profile_id: Option<Value>,
 }
 

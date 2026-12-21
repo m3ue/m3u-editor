@@ -289,7 +289,7 @@ pub struct FindReplaceForm {
     #[serde(default)]
     keys: Vec<String>,
     all_epgs: Option<bool>,
-    #[validate(required_if(all_epgs, false), label = "EPG")]
+    #[validate(required_if(all_epgs, false).message("The :attribute field is required."), label = "EPG")]
     epg: Option<String>,
     #[validate(required, one_of(["icon", "name", "display_name"]), label = "Column to modify")]
     column: String,

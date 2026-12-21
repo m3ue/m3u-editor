@@ -117,8 +117,7 @@ async fn an_alias_is_created_edited_duplicated_and_deleted(app: Application) -> 
         "streams": 0,
         "available_streams": 0,
     });
-    // Someone else's playlist, missing credentials (declared, so they answer first), and two
-    // providers for a standard playlist
+    // Someone else's playlist, two providers for a standard playlist, and missing credentials
     app.post("/aliases")
         .acting_as(&alice)
         .json(base.clone())
@@ -132,15 +131,9 @@ async fn an_alias_is_created_edited_duplicated_and_deleted(app: Application) -> 
     ]);
     app.post("/aliases")
         .acting_as(&alice)
-        .json(invalid.clone())
-        .await
-        .assert_invalid(&["xtream_config.1.username", "xtream_config.1.password"]);
-    invalid["xtream_config"][1] = json!({"url": "http://two.test", "username": "c", "password": "d"});
-    app.post("/aliases")
-        .acting_as(&alice)
         .json(invalid)
         .await
-        .assert_invalid(&["xtream_config"]);
+        .assert_invalid(&["xtream_config", "xtream_config.1.username", "xtream_config.1.password"]);
 
     let mut valid = base.clone();
     valid["source_id"] = json!(mine.to_string());
@@ -457,5 +450,63 @@ async fn an_alias_has_a_view_page_and_makes_bouquets_from_its_select(app: Applic
         .assert_json_path("title", "Bouquet created");
     assert_eq!(target, Some(mine));
     assert!(no_description);
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_create_wizard_checks_a_step_before_moving_on(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let mine = playlist(&alice, "Mine", Some("http://provider.test/")).await?;
+    let step = |only: &str, body: Value| {
+        app.post("/aliases")
+            .acting_as(&alice)
+            .header("Precognition", "true")
+            .header("Precognition-Validate-Only", only)
+            .json(body)
+    };
+
+    // The source step: a playlist picked (the select offers only the user's own, which the save
+    // checks), and only the step's fields answer
+    step(
+        "source_type,source_id",
+        json!({"source_type": "playlist", "source_id": ""}),
+    )
+    .await
+    .assert_invalid(&["source_id"])
+    .assert_valid(&["name"]);
+    step(
+        "source_type,source_id",
+        json!({"source_type": "playlist", "source_id": mine.to_string()}),
+    )
+    .await
+    .assert_successful_precognition();
+    // The providers step: none, or more than one for a standard playlist
+    let providers = "source_type,xtream_config,xtream_config.*,xtream_config.*.*";
+    step(providers, json!({"source_type": "playlist", "xtream_config": []}))
+        .await
+        .assert_invalid(&["xtream_config"]);
+    step(
+        providers,
+        json!({"source_type": "playlist", "xtream_config": [
+            {"url": "http://one.test", "username": "a", "password": "b"},
+            {"url": "http://two.test", "username": "c", "password": "d"},
+        ]}),
+    )
+    .await
+    .assert_invalid(&["xtream_config"]);
+    step(
+        providers,
+        json!({"source_type": "playlist", "xtream_config": provider()}),
+    )
+    .await
+    .assert_successful_precognition();
+
+    // Nothing is saved
+    assert!(
+        !db::table("playlist_aliases")
+            .filter(col("user_id").eq(alice.id))
+            .exists()
+            .await?
+    );
     Ok(())
 }

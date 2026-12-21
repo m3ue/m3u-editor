@@ -416,7 +416,7 @@ pub struct AuthForm {
     proxy_enabled: Sometimes<bool>,
     #[validate(one_of(["all", "selected", "none"]), label = "Transcoding Profile Access")]
     proxy_profile_access: Sometimes<Option<String>>,
-    #[validate(required_if(proxy_profile_access, "selected"), label = "Allowed Profiles")]
+    #[validate(required_if(proxy_profile_access, "selected").message("The :attribute field is required."), label = "Allowed Profiles")]
     proxy_stream_profile_ids: Sometimes<Vec<String>>,
     request_enabled: Sometimes<bool>,
     auto_approve_requests: Sometimes<bool>,

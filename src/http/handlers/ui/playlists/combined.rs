@@ -629,7 +629,7 @@ pub struct CombinedForm {
     output_tvg_type: Sometimes<bool>,
     auto_channel_increment: Sometimes<bool>,
     force_channel_numbering: Sometimes<bool>,
-    #[validate(required_if(auto_channel_increment, true), min_value(1), label = "Channel start")]
+    #[validate(required_if(auto_channel_increment, true).message("The :attribute field is required."), min_value(1), label = "Channel start")]
     channel_start: Sometimes<Option<i32>>,
     sort_by_channel_number: Sometimes<bool>,
     dummy_epg: Sometimes<bool>,

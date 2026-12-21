@@ -760,3 +760,75 @@ async fn an_aiostreams_servers_titles_and_rescans(app: Application) -> laravel::
     queue.assert_not_pushed_where::<ResolveAioStreamsEpisode>(|job| job.episode_id == upcoming);
     Ok(())
 }
+
+#[laravel::test]
+async fn the_create_wizard_checks_a_step_before_moving_on(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let step = |only: &str, body: serde_json::Value| {
+        app.post("/media-server-integrations")
+            .acting_as(&alice)
+            .header("Precognition", "true")
+            .header("Precognition-Validate-Only", only)
+            .json(body)
+    };
+
+    // The connection step: an Emby server needs its API key, unless it signs in as a user
+    let connection = "name,type,host,port,auth_method,api_key,server_username,server_password";
+    step(
+        connection,
+        json!({"name": "Den", "type": "emby", "host": "10.0.0.2", "port": 8096, "auth_method": "api_key", "api_key": ""}),
+    )
+    .await
+    .assert_invalid(&["api_key"])
+    .assert_valid(&["selected_library_ids"]);
+    step(
+        connection,
+        json!({"name": "Den", "type": "emby", "host": "10.0.0.2", "port": 8096, "auth_method": "user", "server_username": "alice"}),
+    )
+    .await
+    .assert_successful_precognition();
+    step(
+        connection,
+        json!({"name": "Den", "type": "emby", "host": "10.0.0.2", "port": 8096, "auth_method": "api_key", "api_key": "key"}),
+    )
+    .await
+    .assert_successful_precognition();
+
+    // The libraries step: discovered first, then at least one picked while the server imports
+    let libraries = "type,enabled,import_movies,import_series,available_libraries,selected_library_ids";
+    let films = json!([{"id": "7", "name": "Films", "type": "movies", "item_count": 3}]);
+    step(
+        libraries,
+        json!({"type": "emby", "enabled": true, "import_movies": true, "import_series": false}),
+    )
+    .await
+    .assert_invalid(&["selected_library_ids"]);
+    step(
+        libraries,
+        json!({"type": "emby", "enabled": true, "import_movies": true, "available_libraries": films, "selected_library_ids": []}),
+    )
+    .await
+    .assert_invalid(&["selected_library_ids"]);
+    step(
+        libraries,
+        json!({"type": "emby", "enabled": true, "import_movies": true, "available_libraries": films, "selected_library_ids": ["7"]}),
+    )
+    .await
+    .assert_successful_precognition();
+    // Not importing needs no libraries
+    step(
+        libraries,
+        json!({"type": "emby", "enabled": true, "import_movies": false, "import_series": false}),
+    )
+    .await
+    .assert_successful_precognition();
+
+    // Nothing is saved
+    assert!(
+        !db::table("media_server_integrations")
+            .filter(col("user_id").eq(alice.id))
+            .exists()
+            .await?
+    );
+    Ok(())
+}

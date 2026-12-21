@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use laravel::auth::Authenticated;
 use laravel::db::Values;
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, invalid};
+use laravel::validation::{
+    Field as InputField, InputValue, Rule, RuleError, Rules, Sometimes, ValidationRule, invalid,
+};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -904,7 +906,7 @@ async fn values(server: &MediaServerIntegration) -> laravel::Result<BTreeMap<Str
 
 /// The form's fields, each sent only while it's drawn and visible.
 #[laravel::input]
-#[validate(anyone)]
+#[validate(anyone, rules = Self::rules)]
 pub struct ServerForm {
     #[validate(required, max_length(255), label = "Display Name")]
     name: Sometimes<String>,
@@ -945,7 +947,7 @@ pub struct ServerForm {
     metadata_source: Sometimes<String>,
     video_extensions: Sometimes<Vec<String>>,
     available_libraries: Sometimes<Vec<Value>>,
-    // Required while the server imports, which the handler checks (with its own messages)
+    // Required while the server imports (`ServerForm::rules`)
     selected_library_ids: Sometimes<Vec<String>>,
     aiostreams_catalogs: Sometimes<Vec<Value>>,
     aiostreams_enable_all_catalogs: Sometimes<bool>,
@@ -962,6 +964,70 @@ pub struct ServerForm {
     sync_interval: Sometimes<String>,
     request_enabled: Sometimes<bool>,
     plex_management_enabled: Sometimes<bool>,
+}
+
+impl ServerForm {
+    /// The rules that hang on the server's type and stored login: an API key for a new
+    /// Emby, Jellyfin or Plex server, or one leaving a user login, and libraries discovered
+    /// and picked while it imports.
+    async fn rules(&self, request: &Request, mut rules: Rules) -> laravel::Result<Rules> {
+        let stored = match request.route_as::<i64>("record") {
+            Ok(id) => MediaServerIntegration::find(id).await?,
+            Err(_) => None,
+        };
+        let kind = match (self.kind.present(), &stored) {
+            (Some(kind), None) => kind.clone(),
+            (_, Some(server)) => server.kind.clone(),
+            (None, None) => return Ok(rules),
+        };
+        if !SERVER_TYPES.contains(&kind.as_str()) {
+            return Ok(rules);
+        }
+        let user_login = matches!(kind.as_str(), "emby" | "jellyfin")
+            && self.auth_method.present().is_some_and(|method| method == "user");
+        if !user_login && stored.as_ref().is_none_or(MediaServerIntegration::uses_user_login) {
+            rules = rules
+                .field("api_key", [Rule::required()])
+                .label("api_key", "API Key/Token")
+                .checked_when_missing("api_key");
+        }
+        let flag = |value: &Sometimes<bool>| value.present().copied();
+        let importing = flag(&self.enabled).unwrap_or(true)
+            && (flag(&self.import_movies).unwrap_or(false) || flag(&self.import_series).unwrap_or(false));
+        if importing {
+            rules = rules
+                .field("selected_library_ids", [Rule::custom(LibrariesPicked)])
+                .checked_when_missing("selected_library_ids");
+        }
+        Ok(rules)
+    }
+}
+
+/// A server that imports needs its libraries discovered (by the test connection button),
+/// and at least one of them picked.
+struct LibrariesPicked;
+
+impl ValidationRule for LibrariesPicked {
+    async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
+        let filled = |value: Option<&InputValue>| {
+            value
+                .and_then(InputValue::as_array)
+                .is_some_and(|items| !items.is_empty())
+        };
+        if !filled(field.get("available_libraries")) {
+            return Err(
+                field.reject("Libraries must be discovered before saving. Use the test connection button above.")
+            );
+        }
+        if !filled(field.value) {
+            return Err(field.reject("Please select at least one library to import."));
+        }
+        Ok(())
+    }
+
+    fn implicit(&self) -> bool {
+        true
+    }
 }
 
 /// A local or WebDAV library path (a repeater card).
@@ -1064,7 +1130,6 @@ fn sign_in_failed(message: &str) -> laravel::Result<Redirect> {
 /// Saves the form (`mutateFormDataBeforeSave()`, `applyAuthMethod()` and `afterSave()`), or
 /// creates the integration (`mutateFormDataBeforeCreate()`) and starts its first sync.
 async fn save(user: &User, server: Option<&MediaServerIntegration>, input: ServerForm) -> laravel::Result<Redirect> {
-    let creating = server.is_none();
     let kind = match server {
         Some(server) => server.kind.clone(),
         None => present(input.kind).or_abort(422)?,
@@ -1137,13 +1202,6 @@ async fn save(user: &User, server: Option<&MediaServerIntegration>, input: Serve
             UserLogin::Failed(message) => return sign_in_failed(&message),
         }
     } else {
-        // An API key: required for a new server, or one leaving a user login
-        if SERVER_TYPES.contains(&kind.as_str())
-            && api_key.is_none()
-            && (creating || server.is_some_and(MediaServerIntegration::uses_user_login))
-        {
-            invalid!(api_key => lang::trans("The :attribute field is required.", &[("attribute", &lang::trans("API Key/Token", &[]))]));
-        }
         if let Some(api_key) = api_key {
             values = values.set("api_key", api_key);
         }
@@ -1192,18 +1250,8 @@ async fn save(user: &User, server: Option<&MediaServerIntegration>, input: Serve
         values = values.set("video_extensions", json!(extensions));
     }
 
-    // Libraries must be discovered, and some picked, before a server that imports is saved
-    let importing = enabled.unwrap_or(true) && (import_movies.unwrap_or(false) || import_series.unwrap_or(false));
     let available = present(input.available_libraries);
     let selected = present(input.selected_library_ids);
-    if SERVER_TYPES.contains(&kind.as_str()) && importing {
-        if available.as_ref().is_none_or(Vec::is_empty) {
-            invalid!(selected_library_ids => lang::trans("Libraries must be discovered before saving. Use the test connection button above.", &[]));
-        }
-        if selected.as_ref().is_none_or(Vec::is_empty) {
-            invalid!(selected_library_ids => lang::trans("Please select at least one library to import.", &[]));
-        }
-    }
     if let Some(available) = available {
         values = values.set("available_libraries", json!(available));
     }

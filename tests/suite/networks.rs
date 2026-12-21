@@ -463,3 +463,51 @@ async fn an_output_playlist_is_created_from_the_select(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn the_create_wizard_checks_a_step_before_moving_on(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let server = media_server(&alice).await?;
+    let step = |only: &str, body: serde_json::Value| {
+        app.post("/networks")
+            .acting_as(&alice)
+            .header("Precognition", "true")
+            .header("Precognition-Validate-Only", only)
+            .json(body)
+    };
+
+    // The Media Server step: one is picked (the select offers only the user's own, which the
+    // save checks), and only the step's fields answer
+    step(
+        "media_server_integration_id",
+        json!({"media_server_integration_id": ""}),
+    )
+    .await
+    .assert_invalid(&["media_server_integration_id"])
+    .assert_valid(&["name"]);
+    step(
+        "media_server_integration_id",
+        json!({"media_server_integration_id": server.to_string()}),
+    )
+    .await
+    .assert_successful_precognition();
+    // The Network Info step: a name
+    step("name,channel_number", json!({"name": "", "channel_number": 0}))
+        .await
+        .assert_invalid(&["name", "channel_number"]);
+    step(
+        "name,channel_number",
+        json!({"name": "Classics", "channel_number": 100}),
+    )
+    .await
+    .assert_successful_precognition();
+
+    // Nothing is saved
+    assert!(
+        !db::table("networks")
+            .filter(col("user_id").eq(alice.id))
+            .exists()
+            .await?
+    );
+    Ok(())
+}

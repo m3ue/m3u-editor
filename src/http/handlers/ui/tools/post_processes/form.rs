@@ -692,7 +692,7 @@ pub struct Condition {
     operator: Option<String>,
     // Not needed for the true, false and empty checks (`UNARY`)
     #[validate(
-        required_unless(operator, ["is_true", "is_false", "is_empty", "is_not_empty"]),
+        required_unless(operator, ["is_true", "is_false", "is_empty", "is_not_empty"]).message("The :attribute field is required."),
         label = "Value"
     )]
     value: Option<String>,

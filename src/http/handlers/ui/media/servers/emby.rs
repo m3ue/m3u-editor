@@ -941,7 +941,7 @@ pub struct PublishForm {
     sources: Vec<String>,
     #[validate(required, label = "Emby library")]
     destination: Option<String>,
-    #[validate(required_if(destination, "__new__"), label = "Library name")]
+    #[validate(required_if(destination, "__new__").message("The :attribute field is required."), label = "Library name")]
     new_library_name: Option<String>,
 }
 
@@ -1443,9 +1443,9 @@ pub struct EditForm {
     enabled: bool,
     #[validate(required, label = "Destination")]
     destination_mode: Option<String>,
-    #[validate(required_if(destination_mode, "existing"), label = "Existing library")]
+    #[validate(required_if(destination_mode, "existing").message("The :attribute field is required."), label = "Existing library")]
     target_library_id: Option<String>,
-    #[validate(required_if(destination_mode, "new"), label = "Library name")]
+    #[validate(required_if(destination_mode, "new").message("The :attribute field is required."), label = "Library name")]
     target_library_name: Option<String>,
     // Required while drawn (a Mixed Content library's); otherwise the library's own
     #[validate(required, label = "Library type")]
@@ -1454,9 +1454,9 @@ pub struct EditForm {
     #[validate(required, label = "Source type")]
     source_kind: Option<String>,
     #[serde(default)]
-    #[validate(required_unless(source_kind, "all"), label = "Source")]
+    #[validate(required_unless(source_kind, "all").message("The :attribute field is required."), label = "Source")]
     source_identifier: Vec<String>,
-    #[validate(required_if(source_kind, "custom_playlist_group"), label = "Mapped group")]
+    #[validate(required_if(source_kind, "custom_playlist_group").message("The :attribute field is required."), label = "Mapped group")]
     source_label: Option<String>,
     // Required when sent; a request without them keeps the defaults
     #[validate(required, label = "Naming")]

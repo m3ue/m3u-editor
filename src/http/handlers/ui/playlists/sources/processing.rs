@@ -1750,12 +1750,12 @@ pub struct AutoAddRule {
     )]
     pub(super) r#type: Option<String>,
     #[validate(
-        required_unless(r#type, "series_categories"),
+        required_unless(r#type, "series_categories").message("The :attribute field is required."),
         one_of(["selected", "new_only"]),
         label = "Group Filter"
     )]
     pub(super) group_filter: Option<String>,
-    #[validate(required_unless(group_filter, "new_only"), label = "Groups")]
+    #[validate(required_unless(group_filter, "new_only").message("The :attribute field is required."), label = "Groups")]
     pub(super) groups: Option<Vec<String>>,
     #[validate(required, label = "Custom Playlist")]
     pub(super) custom_playlist_id: Option<String>,
@@ -1766,9 +1766,9 @@ pub struct AutoAddRule {
     sync_mode: Option<String>,
     #[validate(required, one_of(["original", "select", "create"]), label = "Group Assignment")]
     pub(super) mode: Option<String>,
-    #[validate(required_if(mode, "select"), label = "Select Group")]
+    #[validate(required_if(mode, "select").message("The :attribute field is required."), label = "Select Group")]
     pub(super) category: Option<String>,
-    #[validate(required_if(mode, "create"), label = "New Group Name")]
+    #[validate(required_if(mode, "create").message("The :attribute field is required."), label = "New Group Name")]
     pub(super) new_category: Option<String>,
 }
 

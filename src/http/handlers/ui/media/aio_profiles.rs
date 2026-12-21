@@ -321,8 +321,7 @@ fn form(profile: Option<&ProfileRow>) -> Form {
             Some("Profile"),
             vec![
                 Field::text("name", "Name")
-                    .placeholder("e.g. 4K English, fall back to 1080p")
-                    ,
+                    .placeholder("e.g. 4K English, fall back to 1080p"),
                 Field::text("description", "Description"),
             ],
         )

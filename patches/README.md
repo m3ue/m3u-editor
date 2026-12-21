@@ -76,3 +76,17 @@ errors, and a live validation request (Precognition) answered with the first `Va
 
 `ValidAll` isn't among the names the umbrella crate re-exports, so the app takes it from
 `laravel_http::validation`, as it does the relative signed URLs.
+
+### Validation messages in the user's language
+
+The framework renders a declared rule's message and the field's label in English, so a form's
+errors stayed English for a user who picked another language, while the editor's own messages
+(`lang::trans`) followed it.
+
+- `src/validation/messages.rs`: `messages::translate_with(fn(&str) -> String)`, set once at boot
+  (`app::configure` passes `support::lang::get`). A rule's message template and the field's
+  label are looked up through it before the `:attribute` and other replacements, so they are
+  `lang/*.json` keys like the rest of the editor's text. Without a translator they render as
+  before.
+
+`translate_with` is reached through `laravel_http::validation::messages`, as `ValidAll` is.

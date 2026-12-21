@@ -149,8 +149,7 @@ async fn form(user: &User, rule: Option<&DvrRecordingRule>) -> laravel::Result<F
             "type",
             "Rule Type",
             TYPES.iter().map(|(value, label, _)| ((*value).to_owned(), (*label).to_owned())),
-        )
-        ,
+        ),
         Field::datetime("manual_start", "Manual Start").visible_when_equals("type", manual()),
         Field::datetime("manual_end", "Manual End").visible_when_equals("type", manual()),
         Field::search_select(
@@ -327,12 +326,12 @@ pub struct RuleForm {
     dvr_setting_id: String,
     #[validate(required, label = "Rule Type")]
     r#type: String,
-    #[validate(required_if(r#type, "manual"), label = "Manual Start")]
+    #[validate(required_if(r#type, "manual").message("The :attribute field is required."), label = "Manual Start")]
     manual_start: Option<String>,
-    #[validate(required_if(r#type, "manual"), label = "Manual End")]
+    #[validate(required_if(r#type, "manual").message("The :attribute field is required."), label = "Manual End")]
     manual_end: Option<String>,
     channel_id: Option<Vec<String>>,
-    #[validate(required_if(r#type, "series"), max_length(255), label = "Series Title")]
+    #[validate(required_if(r#type, "series").message("The :attribute field is required."), max_length(255), label = "Series Title")]
     series_title: Option<String>,
     // Required when sent; a request without it records unique episodes
     #[validate(required, label = "Record Episodes")]

@@ -1849,6 +1849,48 @@ async fn creating_a_source_saves_it_and_queues_its_first_import(app: Application
             .await?
     );
 
+    // "Use Existing Auth" needs one picked, from those offered
+    for picked in ["", "999999"] {
+        app.post("/playlists")
+            .acting_as(&alice)
+            .json(json!({
+                "name": "Unpicked",
+                "xtream": "0",
+                "url": "http://provider.test/list.m3u",
+                "auth_option": "existing",
+                "existing_auth_id": picked,
+            }))
+            .await
+            .assert_invalid(&["existing_auth_id"]);
+    }
+    assert!(
+        !db::table("playlists")
+            .filter(col("name").eq("Unpicked"))
+            .exists()
+            .await?
+    );
+    // In the user's language, its label too (the tests' lang files are their storage's)
+    let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-storage/lang");
+    std::fs::create_dir_all(&lang)?;
+    std::fs::write(
+        lang.join("fr.json"),
+        r#"{"The :attribute field is required.": "Le champ :attribute est obligatoire.", "Select Existing Auth": "Authentification existante"}"#,
+    )?;
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("locale", "fr"))
+        .await?;
+    let french = User::query()
+        .filter(col("id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    app.post("/playlists")
+        .acting_as(&french)
+        .json(json!({"name": "Unpicked", "xtream": "0", "url": "http://provider.test/list.m3u", "auth_option": "existing"}))
+        .await
+        .assert_invalid_messages(&[("existing_auth_id", "Le champ Authentification existante est obligatoire.")]);
+
     // An M3U source takes an existing unassigned auth
     app.post("/playlists")
         .acting_as(&alice)
@@ -2282,6 +2324,27 @@ async fn the_create_wizard_checks_a_step_before_moving_on(app: Application) -> l
     )
     .await
     .assert_invalid(&["auth_username", "auth_password"]);
+    // An existing auth needs one picked
+    step(
+        "auth_option,existing_auth_id",
+        json!({"auth_option": "existing", "existing_auth_id": ""}),
+    )
+    .await
+    .assert_invalid(&["existing_auth_id"]);
+    // The Profiles step: an account needs its credentials unless its M3U URL carries them
+    let profiles = "additional_profiles,additional_profiles.*,additional_profiles.*.*";
+    step(
+        profiles,
+        json!({"xtream": "1", "additional_profiles": [{"name": "Bare", "url": "http://other.test", "username": "", "password": ""}]}),
+    )
+    .await
+    .assert_invalid(&["additional_profiles.0.username", "additional_profiles.0.password"]);
+    step(
+        profiles,
+        json!({"xtream": "0", "additional_profiles": [{"name": "Pasted", "url": "http://other.test/get.php?username=a&password=b", "username": "", "password": ""}]}),
+    )
+    .await
+    .assert_successful_precognition();
 
     // Nothing is saved
     assert!(

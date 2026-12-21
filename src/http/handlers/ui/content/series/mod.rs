@@ -771,6 +771,8 @@ async fn header_actions(
                 Some("Sort all Series in the selected source by date? This will update the sort order within each category."),
                 "Yes, sort now",
             )
+            // One source only: `playlist`'s `required_if` reads the toggle the other actions draw
+            .field(Field::hidden("all_playlists", serde_json::Value::Bool(false)))
             .field(
                 Field::select("playlist", "Playlist", playlists.to_vec())
                     .help("Select the Source you would like to sort Series by date for."),
@@ -840,7 +842,7 @@ pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlayl
 pub struct PlaylistForm {
     #[serde(default)]
     all_playlists: bool,
-    #[validate(required_if(all_playlists, false), label = "Playlist")]
+    #[validate(required_if(all_playlists, false).message("The :attribute field is required."), label = "Playlist")]
     playlist: Option<String>,
     #[serde(default)]
     overwrite_existing: bool,
@@ -1007,7 +1009,7 @@ pub struct FindReplaceForm {
     #[serde(default)]
     all_series: bool,
     #[serde(default)]
-    #[validate(required_if(all_series, false), label = "Series")]
+    #[validate(required_if(all_series, false).message("The :attribute field is required."), label = "Series")]
     series: Vec<String>,
     #[validate(required, one_of(["name", "genre", "plot"]), label = "Column to modify")]
     column: Option<String>,

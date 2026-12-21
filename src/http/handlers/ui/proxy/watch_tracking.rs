@@ -177,8 +177,7 @@ fn account_fields(action: Action, auths: &[(i64, String)], editing: bool) -> Act
         .field(provider)
         .field(
             Field::text("name", "Display Name")
-                .placeholder("e.g., Trakt - Living Room")
-                ,
+                .placeholder("e.g., Trakt - Living Room"),
         )
         .field(
             Field::multi_select(
@@ -239,8 +238,7 @@ fn sync_action(auths: &[(i64, String)], provider: &str) -> Action {
                 "Playlist Auth",
                 auths.iter().map(|(id, name)| (id.to_string(), name.clone())),
             )
-            .help("Only Playlist Auths attached to this account are listed.")
-            ,
+            .help("Only Playlist Auths attached to this account are listed."),
         )
         .field(Field::buttons("mode", "What to do", modes).default("import"))
         .rules_from::<SyncInput>()

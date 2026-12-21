@@ -153,14 +153,14 @@ pub struct ProcessingConfig {
     r#type: Option<String>,
     groups: Option<Vec<String>>,
     #[validate(
-        required_if(action, "sort_alpha"),
+        required_if(action, "sort_alpha").message("The :attribute field is required."),
         one_of(["title", "name", "stream_id", "channel"]),
         label = "Sort By"
     )]
     column: Option<String>,
-    #[validate(required_if(action, "sort_alpha"), one_of(["ASC", "DESC"]), label = "Sort Order")]
+    #[validate(required_if(action, "sort_alpha").message("The :attribute field is required."), one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: Option<String>,
-    #[validate(required_if(action, "recount"), min_value(0), label = "Start Number")]
+    #[validate(required_if(action, "recount").message("The :attribute field is required."), min_value(0), label = "Start Number")]
     start: Option<i64>,
 }
 

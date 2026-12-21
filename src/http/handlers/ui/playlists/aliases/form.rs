@@ -9,7 +9,7 @@ use laravel::db::{self, Values, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{InvalidInput, Sometimes, invalid};
+use laravel::validation::{InvalidInput, Rule, Rules, Sometimes, invalid};
 use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
@@ -607,22 +607,22 @@ pub struct ProviderItem {
     url: Option<String>,
     // Optional only while the entry replaces the provider URL, and then as a pair
     #[validate(
-        required_unless(replace_url_enabled, true),
-        required_with(password),
+        required_unless(replace_url_enabled, true).message("The :attribute field is required."),
+        required_with(password).message("The :attribute field is required."),
         max_length(255),
         label = "Xtream API Username"
     )]
     username: Option<String>,
     #[validate(
-        required_unless(replace_url_enabled, true),
-        required_with(username),
+        required_unless(replace_url_enabled, true).message("The :attribute field is required."),
+        required_with(username).message("The :attribute field is required."),
         max_length(255),
         label = "Xtream API Password"
     )]
     password: Option<String>,
     replace_url_enabled: Option<bool>,
     #[validate(
-        required_if(replace_url_enabled, true),
+        required_if(replace_url_enabled, true).message("The :attribute field is required."),
         max_length(4000),
         url,
         UrlIsAllowed,
@@ -633,7 +633,7 @@ pub struct ProviderItem {
 
 /// The form's fields, each sent only while it's drawn.
 #[laravel::input]
-#[validate(anyone)]
+#[validate(anyone, rules = Self::rules)]
 pub struct AliasForm {
     #[validate(required, max_length(255), label = "Name")]
     name: Sometimes<String>,
@@ -666,6 +666,7 @@ pub struct AliasForm {
     #[validate(required, min_length(4), UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,
     inherit_dns_failover: Sometimes<bool>,
+    #[validate(min_items(1), label = "Providers")]
     xtream_config: Sometimes<Vec<ProviderItem>>,
     hdhr_enabled: Sometimes<bool>,
     m3u_enabled: Sometimes<bool>,
@@ -706,6 +707,29 @@ async fn taken(tables: &[&str], column: &str, value: &str, alias_id: i64) -> lar
         }
     }
     Ok(false)
+}
+
+impl AliasForm {
+    /// A standard playlist's alias has one provider, where a custom or merged playlist's may
+    /// have several: the source type it's saved with, else the one it has.
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let standard = match &self.source_type {
+            Sometimes::Present(kind) => kind == "playlist",
+            Sometimes::Missing => match request.route_as::<i64>("record") {
+                Ok(id) => db::table(TABLE)
+                    .filter(col("id").eq(id))
+                    .first::<AliasRow>()
+                    .await?
+                    .is_none_or(|alias| alias.custom_playlist_id.is_none() && alias.merged_playlist_id.is_none()),
+                Err(_) => true,
+            },
+        };
+        Ok(if standard {
+            rules.field("xtream_config", [Rule::max_items(1)])
+        } else {
+            rules
+        })
+    }
 }
 
 /// The form's values onto a copy of the alias (a blank one, creating), once every check passes,
@@ -805,28 +829,6 @@ async fn prepare(
                 &[],
             ),
         );
-    }
-    if let Sometimes::Present(providers) = &input.xtream_config {
-        let standard = after.custom_playlist_id.is_none() && after.merged_playlist_id.is_none();
-        if providers.is_empty() {
-            errors.add(
-                "xtream_config".to_owned(),
-                message(
-                    "The :attribute field must have at least :min items.",
-                    "Providers",
-                    &[("min", &1)],
-                ),
-            );
-        } else if standard && providers.len() > 1 {
-            errors.add(
-                "xtream_config".to_owned(),
-                message(
-                    "The :attribute field must not have more than :max items.",
-                    "Providers",
-                    &[("max", &1)],
-                ),
-            );
-        }
     }
     let live_profile = profile_id(&mut errors, "stream_profile_id", &input.stream_profile_id, user.id).await?;
     let vod_profile = profile_id(

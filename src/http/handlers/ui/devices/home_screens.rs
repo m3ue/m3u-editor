@@ -671,16 +671,16 @@ pub struct SectionCard {
 pub struct RowCard {
     id: Option<Value>,
     kind: Option<String>,
-    #[validate(required_unless(kind, "default"), max_length(100), label = "Title")]
+    #[validate(required_unless(kind, "default").message("The :attribute field is required."), max_length(100), label = "Title")]
     title: Option<String>,
     category_id: Option<Value>,
     leagues: Option<Value>,
     range: Option<Value>,
     limit: Option<Value>,
     // Each end is required while the other is picked
-    #[validate(required_with(window_to), label = "Show from")]
+    #[validate(required_with(window_to).message("The :attribute field is required."), label = "Show from")]
     window_from: Option<String>,
-    #[validate(required_with(window_from), label = "Show until")]
+    #[validate(required_with(window_from).message("The :attribute field is required."), label = "Show until")]
     window_to: Option<String>,
 }
 

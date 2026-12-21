@@ -495,7 +495,7 @@ pub struct SettingForm {
     enabled: Sometimes<bool>,
     #[validate(required, one_of(["proxy", "original"]), label = "URL Type")]
     url_type: Sometimes<Option<String>>,
-    #[validate(required_if(enabled, true), max_length(255), LocalDirectory, label = "Sync Location")]
+    #[validate(required_if(enabled, true).message("The :attribute field is required."), max_length(255), LocalDirectory, label = "Sync Location")]
     // Not `Sometimes`: a missing location fails `required_if` too
     location: Option<String>,
     path_structure: Sometimes<Vec<String>>,
@@ -517,7 +517,7 @@ pub struct SettingForm {
     name_filter_patterns: Sometimes<Vec<String>>,
     generate_nfo: Sometimes<bool>,
     refresh_media_server: Sometimes<bool>,
-    #[validate(required_if(refresh_media_server, true), label = "Media Server")]
+    #[validate(required_if(refresh_media_server, true).message("The :attribute field is required."), label = "Media Server")]
     media_server_integration_id: Sometimes<Option<Value>>,
     #[validate(min_value(0), max_value(300), label = "Delay before scan (seconds)")]
     refresh_delay_seconds: Sometimes<Option<i64>>,

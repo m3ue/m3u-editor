@@ -62,8 +62,7 @@ pub(crate) fn rescan_fields(streams_url: String, profile: Option<Field>) -> Vec<
                 ),
             ],
         )
-        .default("automatic")
-        ,
+        .default("automatic"),
     ];
     if let Some(profile) = profile {
         fields.push(profile.visible_when_equals("mode", "automatic"));

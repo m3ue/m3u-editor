@@ -12,7 +12,9 @@ use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{Field as InputField, InvalidInput, RuleError, Rules, Sometimes, ValidationRule, invalid};
+use laravel::validation::{
+    Field as InputField, InvalidInput, Rule, RuleError, Rules, Sometimes, ValidationRule, invalid,
+};
 use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
@@ -996,20 +998,37 @@ pub struct SourceForm {
 }
 
 impl SourceForm {
-    /// `requiredWithout('uploads')` (and the file's `requiredWithout('url')`): an M3U source
-    /// needs a URL or a file, and the file it already has counts, so editing one needs neither.
-    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        if self.xtream.present().is_none_or(|xtream| xtream != "0") {
-            return Ok(rules);
-        }
+    /// The rules that hang on the source's other values: `requiredWithout('uploads')` (and the
+    /// file's `requiredWithout('url')`), an M3U source needing a URL or a file, where the file it
+    /// already has counts, so editing one needs neither; and the additional profiles'
+    /// credentials, required unless an M3U URL carries them (a saved profile's password stays
+    /// when left blank).
+    async fn rules(&self, request: &Request, mut rules: Rules) -> laravel::Result<Rules> {
         let stored = match request.route_as::<i64>("record") {
-            Ok(id) => Playlist::find(id).await?.and_then(|playlist| playlist.upload_path()),
+            Ok(id) => Playlist::find(id).await?,
             Err(_) => None,
         };
-        if stored.is_some() {
-            return Ok(rules);
+        let xtream = match self.xtream.present() {
+            Some(xtream) => xtream == "1",
+            None => stored.as_ref().is_some_and(|playlist| playlist.xtream),
+        };
+        if let Sometimes::Present(items) = &self.additional_profiles {
+            for (index, item) in items.iter().enumerate() {
+                if !xtream && PlaylistProfile::parse_m3u_url_credentials(item.url.as_deref()).is_some() {
+                    continue;
+                }
+                rules = rules.field(format!("additional_profiles.{index}.username"), [Rule::required()]);
+                if item.id.is_none() {
+                    rules = rules.field(format!("additional_profiles.{index}.password"), [Rule::required()]);
+                }
+            }
         }
-        Ok(url_or_upload(rules))
+        if self.xtream.present().is_some_and(|xtream| xtream == "0")
+            && stored.and_then(|playlist| playlist.upload_path()).is_none()
+        {
+            rules = url_or_upload(rules);
+        }
+        Ok(rules)
     }
 }
 
@@ -1531,20 +1550,6 @@ async fn prepare(
             after.enable_proxy = !after.profiles_redirect;
         }
     }
-    // The additional profiles' credentials: required unless an M3U URL carries them, and a
-    // saved profile's password stays when left blank
-    if let Sometimes::Present(items) = &input.additional_profiles {
-        for (index, item) in items.iter().enumerate() {
-            let needs_credentials =
-                after.xtream || PlaylistProfile::parse_m3u_url_credentials(item.url.as_deref()).is_none();
-            if needs_credentials && blank(&item.username) {
-                invalid!(format!("additional_profiles.{index}.username") => lang::trans("The :attribute field is required.", &[("attribute", &lang::trans("Username", &[]))]));
-            }
-            if needs_credentials && item.id.is_none() && blank(&item.password) {
-                invalid!(format!("additional_profiles.{index}.password") => lang::trans("The :attribute field is required.", &[("attribute", &lang::trans("Password", &[]))]));
-            }
-        }
-    }
     Ok(Prepared {
         after,
         assigned_auth_ids: input.assigned_auth_ids,
@@ -1635,12 +1640,16 @@ pub struct CreateAuth {
     #[validate(required, label = "Name")]
     name: Option<String>,
     auth_option: Option<String>,
+    #[validate(
+        required_if(auth_option, "existing").message("The :attribute field is required."),
+        label = "Select Existing Auth"
+    )]
     existing_auth_id: Option<String>,
-    #[validate(required_if(auth_option, "create"), label = "Auth Name")]
+    #[validate(required_if(auth_option, "create").message("The :attribute field is required."), label = "Auth Name")]
     auth_name: Option<String>,
-    #[validate(required_if(auth_option, "create"), UrlSafeCredential, label = "Username")]
+    #[validate(required_if(auth_option, "create").message("The :attribute field is required."), UrlSafeCredential, label = "Username")]
     auth_username: Option<String>,
-    #[validate(required_if(auth_option, "create"), UrlSafeCredential, label = "Password")]
+    #[validate(required_if(auth_option, "create").message("The :attribute field is required."), UrlSafeCredential, label = "Password")]
     auth_password: Option<String>,
 }
 
@@ -1660,6 +1669,25 @@ pub async fn store(
     )>,
 ) -> laravel::Result<Redirect> {
     let blank = super::new_source(&user).await?;
+    // Only an auth no playlist has (`! $auth->isAssigned()`), checked before anything is saved
+    let existing_auth = match auth.auth_option.as_deref() {
+        Some("existing") => {
+            let (offered, _) = auth_choices(&blank).await?;
+            let picked = auth
+                .existing_auth_id
+                .as_deref()
+                .filter(|id| offered.iter().any(|choice| choice.value == *id))
+                .and_then(|id| id.parse::<i64>().ok());
+            let Some(id) = picked else {
+                invalid!(existing_auth_id => lang::trans(
+                    "The selected :attribute is invalid.",
+                    &[("attribute", &lang::trans("Select Existing Auth", &[]))],
+                ));
+            };
+            Some(id)
+        }
+        _ => None,
+    };
     let Prepared {
         mut after,
         additional_profiles,
@@ -1680,12 +1708,7 @@ pub async fn store(
     match auth.auth_option.as_deref() {
         // Only an auth no playlist has (`! $auth->isAssigned()`)
         Some("existing") => {
-            let (offered, _) = auth_choices(&blank).await?;
-            if let Some(id) = auth
-                .existing_auth_id
-                .filter(|id| offered.iter().any(|choice| &choice.value == id))
-                .and_then(|id| id.parse::<i64>().ok())
-            {
+            if let Some(id) = existing_auth {
                 actions::assign_auths(after.id, &[], &[id], now).await?;
             }
         }

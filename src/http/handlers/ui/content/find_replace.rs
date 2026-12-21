@@ -248,7 +248,7 @@ pub struct FindReplaceForm {
     /// Select all's rows instead (`list::Selection`).
     pub selection: Option<crate::http::handlers::ui::resource::list::Selection>,
     pub all_playlists: Option<bool>,
-    #[validate(required_if(all_playlists, false), label = "Playlist")]
+    #[validate(required_if(all_playlists, false).message("The :attribute field is required."), label = "Playlist")]
     pub playlist: Option<String>,
     /// Drawn only when the target has several columns.
     #[validate(required, label = "Column")]

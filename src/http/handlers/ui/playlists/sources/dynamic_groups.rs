@@ -314,11 +314,11 @@ pub struct DynamicGroupRule {
     r#type: Option<String>,
     #[validate(required, label = "Source")]
     source: Option<String>,
-    #[validate(required_if(source, "top_genre"), label = "Genre")]
+    #[validate(required_if(source, "top_genre").message("The :attribute field is required."), label = "Genre")]
     genre_id: Option<String>,
-    #[validate(required_if(source, "tmdb_network"), label = "TV Network")]
+    #[validate(required_if(source, "tmdb_network").message("The :attribute field is required."), label = "TV Network")]
     network_id: Option<String>,
-    #[validate(required_if(source, "provider"), label = "Streaming Service")]
+    #[validate(required_if(source, "provider").message("The :attribute field is required."), label = "Streaming Service")]
     provider_id: Option<String>,
     #[validate(max_length(2), label = "Region")]
     region: Option<String>,

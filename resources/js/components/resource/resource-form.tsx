@@ -86,12 +86,15 @@ function Steps({
     current,
     reached,
     hasErrors,
+    disabled,
     onSelect,
 }: {
     tabs: FormTab[];
     current: number;
     reached: number;
     hasErrors: (tab: FormTab) => boolean;
+    /** While Next checks a step, which moves on when it passes */
+    disabled: boolean;
     onSelect: (name: string) => void;
 }) {
     return (
@@ -105,7 +108,7 @@ function Steps({
                         <li key={candidate.name} className={cn('flex min-w-0 items-center gap-2', index < tabs.length - 1 && 'flex-1')}>
                             <button
                                 type="button"
-                                disabled={index > reached}
+                                disabled={disabled || index > reached}
                                 aria-current={active ? 'step' : undefined}
                                 onClick={() => onSelect(candidate.name)}
                                 className="group/step flex shrink-0 items-center gap-2 rounded-md p-1 text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-default"
@@ -256,31 +259,32 @@ export function ResourceForm({
             // A check that ends without an answer (the server failed, or it timed out) says so,
             // rather than leaving Next doing nothing
             let answered = false;
+            // A file goes along only to the step that picks it, not to every step after it
+            const isFile = (value: unknown) => value instanceof File || (Array.isArray(value) && value.some((item) => item instanceof File));
+            const precognitive = state.setValidationTimeout(0);
+            const sendsFiles = checked.some((field) => isFile(state.data[field.name]));
             // Next is a click, not typing: it checks at once, not after Precognition's 1.5 second
             // debounce, which held a step clicked soon after the last
-            state
-                .setValidationTimeout(0)
-                .validateFiles()
-                .validate({
-                    // Precognition's 5 seconds is too short for a slow server or a large file
-                    timeout: 30000,
-                    // A list's or repeater's errors come by path (`profiles.0.username`)
-                    only: checked.flatMap((field) => [field.name, `${field.name}.*`, `${field.name}.*.*`, `${field.name}.*.*.*`]),
-                    onPrecognitionSuccess: () => {
-                        answered = true;
-                        setReached((furthest) => Math.max(furthest, step + 1));
-                        selectTab(form.tabs[step + 1].name);
-                    },
-                    onValidationError: () => {
-                        answered = true;
-                    },
-                    onFinish: () => {
-                        setChecking(false);
-                        if (!answered) {
-                            toast.error(__("This step couldn't be checked. Please try again."));
-                        }
-                    },
-                });
+            (sendsFiles ? precognitive.validateFiles() : precognitive.withoutFileValidation()).validate({
+                // Precognition's 5 seconds is too short for a slow server or a large file
+                timeout: 30000,
+                // A list's or repeater's errors come by path (`profiles.0.username`)
+                only: checked.flatMap((field) => [field.name, `${field.name}.*`, `${field.name}.*.*`, `${field.name}.*.*.*`]),
+                onPrecognitionSuccess: () => {
+                    answered = true;
+                    setReached((furthest) => Math.max(furthest, step + 1));
+                    selectTab(form.tabs[step + 1].name);
+                },
+                onValidationError: () => {
+                    answered = true;
+                },
+                onFinish: () => {
+                    setChecking(false);
+                    if (!answered) {
+                        toast.error(__("This step couldn't be checked. Please try again."));
+                    }
+                },
+            });
             return;
         }
         // A file goes as multipart, which browsers only POST: the method rides along as `_method`,
@@ -310,7 +314,7 @@ export function ResourceForm({
     return (
         <form ref={formRef} onSubmit={submit} className="grid scroll-mt-4 gap-4" data-save-shortcut>
             <Tabs value={tab} onValueChange={selectTab}>
-                {wizard && <Steps tabs={form.tabs} current={step} reached={reached} hasErrors={hasErrors} onSelect={selectTab} />}
+                {wizard && <Steps tabs={form.tabs} current={step} reached={reached} hasErrors={hasErrors} disabled={checking} onSelect={selectTab} />}
                 <TabsList className={cn('h-auto max-w-full flex-wrap self-center', (form.tabs.length < 2 || wizard) && 'hidden')}>
                     {form.tabs.map((candidate) => {
                         const Icon = candidate.icon ? icons[candidate.icon] : null;
@@ -408,7 +412,7 @@ export function ResourceForm({
                 // Back (Cancel on the first step) on the left, Next (the submit on the last) on the right
                 <div className="flex justify-between gap-2">
                     {step > 0 ? (
-                        <Button type="button" variant="outline" onClick={() => selectTab(form.tabs[step - 1].name)}>
+                        <Button type="button" variant="outline" disabled={checking} onClick={() => selectTab(form.tabs[step - 1].name)}>
                             <ChevronLeft />
                             {__('Back')}
                         </Button>
