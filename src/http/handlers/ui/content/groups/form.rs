@@ -91,9 +91,8 @@ async fn header_actions(kind: Kind, user: &User, group: &Group) -> laravel::Resu
 /// The Group Settings section: a merged group has only its name and sort order.
 async fn form(kind: Kind, user: &User, group: &Group) -> laravel::Result<Form> {
     let mut fields = vec![
-        Field::text("name", "Name").required(),
+        Field::text("name", "Name"),
         Field::number("sort_order", "Sort Order", Some(0), None)
-            .required()
             .help("Enter a number to define the sort order (e.g., 1, 2, 3). Lower numbers appear first."),
     ];
     let mut values = BTreeMap::from([
@@ -152,7 +151,8 @@ async fn form(kind: Kind, user: &User, group: &Group) -> laravel::Result<Form> {
         )],
         values,
         submit_label: "Save changes".to_owned(),
-    })
+    }
+    .rules_from::<GroupForm>())
 }
 
 async fn page(kind: Kind, user: &User, group: Group, table: Table) -> laravel::Result<Response> {

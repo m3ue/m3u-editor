@@ -30,10 +30,10 @@ pub fn import_action(url: String, playlists: &[(String, String)]) -> Action {
         )
         .field(
             Field::select("playlist", "Source", playlists.to_vec())
-                .required()
                 .help("Select the source this import is associated with."),
         )
-        .field(Field::file("file", "File", &[".csv", "text/csv", "text/plain"]).required())
+        .field(Field::file("file", "File", &[".csv", "text/csv", "text/plain"]))
+        .rules_from::<ImportForm>()
 }
 
 /// "Export Channels": the source whose enabled channels download.
@@ -47,9 +47,9 @@ pub fn export_action(url: String, playlists: &[(String, String)]) -> Action {
         )
         .field(
             Field::select("playlist", "Source", playlists.to_vec())
-                .required()
                 .help("Select the source you would like to export channels for."),
         )
+        .rules_from::<ExportQuery>()
 }
 
 #[laravel::input]
@@ -64,6 +64,7 @@ pub struct ImportForm {
 #[laravel::query]
 #[derive(Clone, Debug, Default)]
 pub struct ExportQuery {
+    #[validate(required, label = "Source")]
     playlist: Option<i64>,
 }
 

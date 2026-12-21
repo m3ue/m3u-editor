@@ -658,11 +658,11 @@ pub async fn show(
                 .field(
                     Field::text("position", "Position")
                         .placeholder("42:09")
-                        .help("h:mm:ss, m:ss or minutes")
-                        .required(),
+                        .help("h:mm:ss, m:ss or minutes"),
                 )
                 .field(Field::text("duration", "Duration").placeholder("1:26:03"))
-                .field(Field::toggle("completed", "Completed")),
+                .field(Field::toggle("completed", "Completed"))
+                .rules_from::<ProgressForm>(),
             Action::delete("delete", "Delete", "/watch-progress/{key}")
                 .icon(Icon::Trash2)
                 .icon_only()

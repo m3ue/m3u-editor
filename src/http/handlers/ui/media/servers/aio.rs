@@ -9,6 +9,7 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::Sometimes;
 use serde_json::Value;
 
 use super::timezone;
@@ -62,7 +63,7 @@ pub(crate) fn rescan_fields(streams_url: String, profile: Option<Field>) -> Vec<
             ],
         )
         .default("automatic")
-        .required(),
+        ,
     ];
     if let Some(profile) = profile {
         fields.push(profile.visible_when_equals("mode", "automatic"));
@@ -236,7 +237,8 @@ pub(super) async fn movies_table(
                 profile_options(user).await?,
                 "Rules for which streams the auto-matcher picks for this title. Manage profiles under AIOStreams Profiles.",
             )),
-        )),
+        ))
+        .rules_from::<RescanForm>(),
     );
     table.bulk_actions.insert(
         0,
@@ -378,8 +380,9 @@ fn status_columns() -> [Column; 2] {
 pub struct RescanForm {
     #[serde(default)]
     profile_id: Option<String>,
-    #[serde(default)]
-    mode: Option<String>,
+    // Required when sent; a request without it rescans automatically
+    #[validate(required, label = "Mode")]
+    mode: Sometimes<Option<String>>,
     /// The picked streams' keys, in order (Manual).
     #[serde(default)]
     candidates: Vec<String>,
@@ -442,7 +445,7 @@ pub async fn rescan_movie(
     Valid(input): Valid<RescanForm>,
 ) -> laravel::Result<Redirect> {
     let channel = movie(&user, id).await?;
-    if is_manual_rescan(input.mode.as_deref()) {
+    if is_manual_rescan(input.mode.present().and_then(|mode| mode.as_deref())) {
         let integration = channel.aio_integration_id;
         apply_manual(&Item::Movie(channel), integration, &input.candidates).await?;
         return Ok(Redirect::back());

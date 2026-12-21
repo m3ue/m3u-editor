@@ -15,9 +15,10 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use laravel::validation::Sometimes;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 
-use super::find_replace::{self, FindReplaceForm};
+use super::find_replace::{self, FindReplaceForm, Pattern};
 use crate::http::handlers::ui::resource::list::{self, AfterDelete, Reorder, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Variant, toast,
@@ -461,14 +462,13 @@ async fn header_actions(kind: Kind, user: &User, playlists: &[(String, String)])
     };
     let playlist = || {
         Field::select("playlist_id", "Playlist", playlists.to_vec())
-            .required()
             .help("Select the playlist you would like to add the group to.")
     };
     let mut create = Action::post("create", "New group", path)
         .icon(Icon::Plus)
         .variant(Variant::Default)
         .confirm("Create group", None, "Create")
-        .field(Field::text("name", "Name").required())
+        .field(Field::text("name", "Name"))
         .field(
             Field::toggle("enabled", "Auto Enable New Channels")
                 .on()
@@ -487,11 +487,7 @@ async fn header_actions(kind: Kind, user: &User, playlists: &[(String, String)])
         .icon(Icon::LayoutGrid)
         .confirm("New Merged Group", None, "Create")
         .field(playlist())
-        .field(
-            Field::text("name", "Name")
-                .required()
-                .help("The group-title clients see for every channel in the merged groups."),
-        )
+        .field(Field::text("name", "Name").help("The group-title clients see for every channel in the merged groups."))
         .field(sort_order());
     let noun = match kind {
         Kind::Live => "live",
@@ -513,8 +509,8 @@ async fn header_actions(kind: Kind, user: &User, playlists: &[(String, String)])
         &[],
     );
     Ok(vec![
-        create,
-        merged,
+        create.rules_from::<NewGroup>(),
+        merged.rules_from::<NewGroup>(),
         Action::group("actions", "Actions", vec![find, reset]),
     ])
 }
@@ -531,16 +527,13 @@ fn stream_profile_fields(action: Action, profiles: &[(String, String)], overwrit
 
 fn recount_fields(action: Action) -> Action {
     action
-        .field(
-            Field::number("start", "Start Number", None, None)
-                .required()
-                .default("1"),
-        )
+        .field(Field::number("start", "Start Number", None, None).default("1"))
         .field(
             Field::toggle("active_only", "Active channels only").help(
                 "When enabled, only active channels are renumbered; disabled channels keep their current numbers.",
             ),
         )
+        .rules_from::<RecountForm>()
 }
 
 /// The row's menu (`recordActions()`'s `ActionGroup`).
@@ -591,10 +584,10 @@ fn row_menu(kind: Kind, profiles: &[(String, String)], extra: Vec<Action>) -> Ve
                         .iter()
                         .map(|(value, label)| ((*value).to_owned(), (*label).to_owned())),
                 )
-                .required()
                 .default("title"),
             )
-            .field(sort_direction("ASC", &[("ASC", "A to Z or 0 to 9"), ("DESC", "Z to A or 9 to 0")])),
+            .field(sort_direction("ASC", &[("ASC", "A to Z or 0 to 9"), ("DESC", "Z to A or 9 to 0")]))
+            .rules_from::<SortForm>(),
     ];
     if kind == Kind::Vod {
         menu.push(release_date_sort(format!("{path}/{{key}}/sort-release-date")).confirm(
@@ -642,6 +635,7 @@ fn release_date_sort(url: String) -> Action {
                 ("ASC", "Oldest first (1950 to 2026)"),
             ],
         ))
+        .rules_from::<ReleaseSortForm>()
 }
 
 fn sort_direction(default: &str, options: &[(&str, &str)]) -> Field {
@@ -652,7 +646,6 @@ fn sort_direction(default: &str, options: &[(&str, &str)]) -> Field {
             .iter()
             .map(|(value, label)| ((*value).to_owned(), (*label).to_owned())),
     )
-    .required()
     .default(default)
 }
 
@@ -675,9 +668,9 @@ fn move_action(kind: Kind, group: &Group) -> Action {
                 BTreeMap::new(),
             )
             .single()
-            .required()
             .help("Select the group you would like to move the channels to."),
         )
+        .rules_from::<MoveForm>()
 }
 
 /// `toolbarActions()`.
@@ -692,9 +685,9 @@ async fn bulk_actions(kind: Kind, user: &User, profiles: &[(String, String)]) ->
             .field(
                 Field::search_select("group", "Group", format!("{path}/move-targets"), &[], BTreeMap::new())
                     .single()
-                    .required()
                     .help("Select the group you would like to move the channels to."),
-            ),
+            )
+            .rules_from::<MoveForm>(),
         add_to_merged,
         stream_profile_fields(
             Action::post("stream_profile", "Set Stream Profile", format!("{path}/stream-profile"))
@@ -1562,8 +1555,14 @@ pub async fn vod_destroy(
 
 /// "Find & Replace" on group names: the selected groups, or a playlist's (or every) group of
 /// `kind`.
-async fn find_replace_kind(kind: Kind, user: &User, input: &FindReplaceForm, reset: bool) -> laravel::Result<Redirect> {
-    let find = if reset { String::new() } else { input.pattern()? };
+async fn find_replace_kind(
+    kind: Kind,
+    user: &User,
+    input: &FindReplaceForm,
+    pattern: Option<&Pattern>,
+) -> laravel::Result<Redirect> {
+    let reset = pattern.is_none();
+    let (use_regex, find, replace_with) = Pattern::parts(pattern);
     let mut scope = Scope {
         user_id: Some(user.id),
         ..Scope::default()
@@ -1586,13 +1585,9 @@ async fn find_replace_kind(kind: Kind, user: &User, input: &FindReplaceForm, res
             target: "groups".to_owned(),
             reset,
             column: None,
-            use_regex: !reset && input.use_regex,
+            use_regex,
             find_replace: find,
-            replace_with: if reset {
-                String::new()
-            } else {
-                input.replace_with.clone().unwrap_or_default()
-            },
+            replace_with,
             scope,
         },
     )
@@ -1607,28 +1602,28 @@ async fn find_replace_kind(kind: Kind, user: &User, input: &FindReplaceForm, res
 
 pub async fn find_replace(
     user: Authenticated<User>,
-    Valid(input): Valid<FindReplaceForm>,
+    ValidAll((input, pattern), _): ValidAll<(FindReplaceForm, Pattern)>,
 ) -> laravel::Result<Redirect> {
-    find_replace_kind(Kind::Live, &user, &input, false).await
+    find_replace_kind(Kind::Live, &user, &input, Some(&pattern)).await
 }
 
 pub async fn find_replace_reset(
     user: Authenticated<User>,
     Valid(input): Valid<FindReplaceForm>,
 ) -> laravel::Result<Redirect> {
-    find_replace_kind(Kind::Live, &user, &input, true).await
+    find_replace_kind(Kind::Live, &user, &input, None).await
 }
 
 pub async fn vod_find_replace(
     user: Authenticated<User>,
-    Valid(input): Valid<FindReplaceForm>,
+    ValidAll((input, pattern), _): ValidAll<(FindReplaceForm, Pattern)>,
 ) -> laravel::Result<Redirect> {
-    find_replace_kind(Kind::Vod, &user, &input, false).await
+    find_replace_kind(Kind::Vod, &user, &input, Some(&pattern)).await
 }
 
 pub async fn vod_find_replace_reset(
     user: Authenticated<User>,
     Valid(input): Valid<FindReplaceForm>,
 ) -> laravel::Result<Redirect> {
-    find_replace_kind(Kind::Vod, &user, &input, true).await
+    find_replace_kind(Kind::Vod, &user, &input, None).await
 }

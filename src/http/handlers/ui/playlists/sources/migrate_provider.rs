@@ -135,7 +135,6 @@ pub async fn show(
                     Some("Configure"),
                     vec![
                         Field::select("target_playlist_id", "Replacement source", targets)
-                            .required()
                             .help("The working source whose channels should receive this lineup.")
                             .column_span_full(),
                         Field::checkboxes(
@@ -147,7 +146,6 @@ pub async fn show(
                                 (PASS_TITLE, "Unique normalized channel title"),
                             ]),
                         )
-                        .required()
                         .bulk_toggleable(),
                         Field::checkboxes(
                             "fields",
@@ -164,7 +162,6 @@ pub async fn show(
                                 ("station_id", "Station ID"),
                             ]),
                         )
-                        .required()
                         .bulk_toggleable(),
                         Field::toggle("preserve_epg", "Preserve EPG mappings").help(
                             "Re-point matched channels at the replacement provider's equivalent EPG channel where one exists, otherwise copy the existing mapping. An expired provider's EPG may no longer publish programme data.",
@@ -191,7 +188,8 @@ pub async fn show(
             "Build preview"
         }
         .to_owned(),
-    };
+    }
+    .rules_from::<Configure>();
 
     Ok(MigrateProviderPage {
         title: lang::trans("Migrate Provider", &[]),

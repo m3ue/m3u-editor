@@ -169,7 +169,8 @@ pub async fn index(
                     Some("Select one or more users to copy this record to."),
                     "Copy",
                 )
-                .field(Field::multi_select("user_ids", "Users", users).required()),
+                .field(Field::multi_select("user_ids", "Users", users))
+                .rules_from::<CopyTargets>(),
         );
     }
 

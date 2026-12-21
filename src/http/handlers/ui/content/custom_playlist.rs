@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use laravel::db::{self, col};
 
+use crate::http::handlers::ui::playlists::custom::items;
 use crate::http::handlers::ui::resource::{Action, Choice, Column, Field, Icon, Row, TableFilter, Variant};
 use crate::playlist::groups::decimal;
 use crate::support::lang;
@@ -383,16 +384,14 @@ impl CustomScope {
             Action::post("attach", "Attach", format!("{}/attach", self.path()))
                 .variant(Variant::Default)
                 .confirm("Attach", None, "Attach")
-                .field(
-                    Field::search_select(
-                        "record_ids",
-                        label,
-                        format!("{}/attach-options", self.path()),
-                        &[],
-                        Default::default(),
-                    )
-                    .required(),
-                ),
+                .field(Field::search_select(
+                    "record_ids",
+                    label,
+                    format!("{}/attach-options", self.path()),
+                    &[],
+                    Default::default(),
+                ))
+                .rules_from::<items::AttachForm>(),
         );
         actions
     }
@@ -443,7 +442,8 @@ impl CustomScope {
                         Some("Renumber the selected channels only inside this custom playlist. The original channel numbers will not change."),
                         "Renumber now",
                     )
-                    .field(Field::number("start", "Start Number", None, None).required().default("1")),
+                    .field(Field::number("start", "Start Number", None, None).default("1"))
+                    .rules_from::<items::RecountForm>(),
                 Action::post("sort_alpha_custom", "Sort Alpha", format!("{path}/sort"))
                     .icon(Icon::ArrowDownAZ)
                     .confirm(
@@ -462,7 +462,6 @@ impl CustomScope {
                                 ("channel", "Channel No."),
                             ]),
                         )
-                        .required()
                         .default("title"),
                     )
                     .field(
@@ -471,9 +470,9 @@ impl CustomScope {
                             "Sort Order",
                             options(&[("ASC", "A to Z or 0 to 9"), ("DESC", "Z to A or 9 to 0")]),
                         )
-                        .required()
                         .default("ASC"),
-                    ),
+                    )
+                    .rules_from::<items::SortForm>(),
             ]);
         }
         let (add, add_label, select_label, add_description, add_submit, detach_description) = if self.series() {
@@ -503,7 +502,8 @@ impl CustomScope {
             Action::post(add, add_label, format!("{path}/group"))
                 .icon(Icon::SquarePlus)
                 .confirm(add_label, Some(add_description), add_submit)
-                .field(Field::select("group", select_label, tags).required()),
+                .field(Field::select("group", select_label, tags))
+                .rules_from::<items::GroupForm>(),
             Action::delete("detach", "Detach Selected", path.clone()).confirm(
                 "Detach Selected",
                 Some(detach_description),

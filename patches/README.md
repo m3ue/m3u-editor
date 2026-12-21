@@ -67,7 +67,9 @@ errors, and a live validation request (Precognition) answered with the first `Va
   nested struct's fields as `address.city`, a list's items as `lines.*`), which the editor's
   `Form::rules_from` reads. `ValidAll<(A, B, ...)>` (two to five inputs), an extractor that
   validates each input from one request and fails with all their errors, and answers a live
-  validation request with all their errors too.
+  validation request with all their errors too. `Rules::checked_when_missing(name)` undoes a
+  `Sometimes` field's `sometimes`, so a presence rule a rules hook gives it (the Sources' and
+  EPGs' `url`, required without a file) runs when the request leaves the field out.
 - `src/validation/request.rs`: `Request::precognition_errors::<T>()`, a live validation
   request's check of one input, returning its errors rather than answering, which `ValidAll`
   uses for each input.

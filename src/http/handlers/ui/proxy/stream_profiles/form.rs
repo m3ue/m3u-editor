@@ -148,14 +148,11 @@ fn condition_fields() -> Vec<Field> {
         string_ops
             .iter()
             .map(|choice| (choice.value.clone(), choice.label.clone())),
-    )
-    .required();
+    );
     for field in NUMERIC_FIELDS {
         op = op.options_when("field", field, numeric_ops.clone());
     }
-    let mut value = Field::text("value", "Value")
-        .required()
-        .visible_when_equals("op", json!(SINGLE_VALUE_OPS));
+    let mut value = Field::text("value", "Value").visible_when_equals("op", json!(SINGLE_VALUE_OPS));
     for (field, _, _) in RULE_FIELDS {
         value = value.placeholder_when("field", field, value_placeholder(field));
     }
@@ -166,12 +163,10 @@ fn condition_fields() -> Vec<Field> {
             RULE_FIELDS
                 .iter()
                 .map(|(value, group, label)| ((*value).to_owned(), format!("{group}: {label}"))),
-        )
-        .required(),
+        ),
         op,
         value,
         Field::tags("values", "Values", &[])
-            .required()
             .visible_when_equals("op", json!(["in", "not_in"]))
             .help("Press Enter, comma, or Tab after each value."),
     ]
@@ -182,7 +177,6 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
     let id = profile.map_or(0, |profile| profile.id);
     let targets = transcoding_profiles(user, id).await?;
     let backend = Field::select("backend", "Stream Backend", choices(&BACKENDS))
-        .required()
         .help("FFmpeg re-encodes the stream. Streamlink and yt-dlp extract and deliver streams directly from supported platforms (Twitch, YouTube, etc.) without re-encoding. Adaptive delegates to one of your existing transcoding profiles based on probed channel metadata.")
         .sets_defaults_on_change(Some(json!("ffmpeg")), &[("args", json!(default_args("ffmpeg")))])
         .sets_defaults_on_change(Some(json!("streamlink")), &[("args", json!(default_args("streamlink")))])
@@ -191,7 +185,6 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
     let not_adaptive = json!(["ffmpeg", "streamlink", "ytdlp"]);
     let resolver = json!(["streamlink", "ytdlp"]);
     let args = Field::textarea("args", "FFmpeg Template")
-        .required()
         .visible_when_equals("backend", not_adaptive.clone())
         .label_when("backend", "streamlink", "Quality & Options")
         .label_when("backend", "ytdlp", "Format Selector & Options")
@@ -210,7 +203,6 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
         .link("View Docs", "https://m3ue.sparkison.dev/docs/proxy/transcoding")
         .column_span_full();
     let format = Field::select("format", "Stream Format", choices(&FORMATS))
-        .required()
         .visible_when_equals("backend", not_adaptive)
         .help("The container format FFmpeg will produce. Must match the -f muxer argument in your FFmpeg template above.")
         .help_when_all(
@@ -240,7 +232,7 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
             )
             .item_label_joined()
             .column_span_full(),
-            Field::select("stream_profile_id", "Use this profile", targets.clone()).required(),
+            Field::select("stream_profile_id", "Use this profile", targets.clone()),
         ],
         1,
     )
@@ -250,7 +242,6 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
 
     let fields = vec![
         Field::text("name", "Profile Name")
-            .required()
             .help("A descriptive name for this profile (e.g., \"720p Standard\", \"Twitch Stream\")")
             .column_span_full(),
         Field::textarea("description", "Description")
@@ -279,7 +270,6 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
         vec![
             rules,
             Field::select("else_stream_profile_id", "Otherwise (fallback)", targets)
-                .required()
                 .help("Used when no rule matches and when probe data is missing for a channel."),
         ],
     )
@@ -301,7 +291,8 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
         }],
         values: values(profile),
         submit_label: submit.to_owned(),
-    })
+    }
+    .rules_from::<ProfileForm>())
 }
 
 /// The form's values: a new profile's defaults, else the record's (each condition's value in
@@ -401,9 +392,13 @@ pub async fn edit(
 /// A rule's condition, as the form sends it.
 #[laravel::input]
 pub struct ConditionInput {
+    #[validate(required, label = "Field")]
     field: Option<String>,
+    #[validate(required, label = "Operator")]
     op: Option<String>,
+    #[validate(required_if(op, ["=", "!=", ">", ">=", "<", "<="]), label = "Value")]
     value: Option<Value>,
+    #[validate(required_if(op, ["in", "not_in"]), label = "Values")]
     values: Option<Vec<String>>,
 }
 
@@ -411,7 +406,9 @@ pub struct ConditionInput {
 #[laravel::input]
 pub struct RuleInput {
     #[serde(default)]
+    #[validate(required, label = "Conditions")]
     conditions: Vec<ConditionInput>,
+    #[validate(required, label = "Use this profile")]
     stream_profile_id: Option<Value>,
 }
 
@@ -429,19 +426,21 @@ pub struct ProfileForm {
         label = "Stream Backend"
     )]
     backend: String,
-    #[validate(required, label = "FFmpeg Template")]
-    args: Sometimes<String>,
+    #[validate(required_unless(backend, "adaptive"), label = "FFmpeg Template")]
+    args: Option<String>,
     cookies_path: Sometimes<Option<String>>,
     #[validate(min_value(1), label = "Connection Limit")]
     max_connections: Sometimes<Option<i64>>,
     #[validate(
-        required,
+        required_unless(backend, "adaptive"),
         one_of(["mp4", "mov", "mkv", "webm", "ts", "mpeg", "m3u8", "mpd", "flv", "ogg", "mp3"]),
         label = "Stream Format"
     )]
-    format: Sometimes<String>,
-    rules: Sometimes<Vec<RuleInput>>,
-    else_stream_profile_id: Sometimes<Option<Value>>,
+    format: Option<String>,
+    #[validate(required_if(backend, "adaptive"), label = "Rules")]
+    rules: Option<Vec<RuleInput>>,
+    #[validate(required_if(backend, "adaptive"), label = "Otherwise (fallback)")]
+    else_stream_profile_id: Option<Value>,
 }
 
 /// A required field's message.
@@ -467,10 +466,7 @@ async fn saved(user: &User, profile_id: i64, input: ProfileForm) -> laravel::Res
         .set("description", input.description.filter(|text| !text.is_empty()))
         .set("backend", input.backend.clone());
     if input.backend != "adaptive" {
-        let (Sometimes::Present(args), Sometimes::Present(format)) = (input.args, input.format) else {
-            laravel::validation::invalid!(args => required("FFmpeg Template"));
-        };
-        values = values.set("args", args).set("format", format);
+        values = values.set("args", input.args).set("format", input.format);
         if input.backend == "streamlink" || input.backend == "ytdlp" {
             let cookies = match input.cookies_path {
                 Sometimes::Present(path) => path.filter(|path| !path.trim().is_empty()),
@@ -490,18 +486,8 @@ async fn saved(user: &User, profile_id: i64, input: ProfileForm) -> laravel::Res
         .into_iter()
         .filter_map(|(id, _)| id.parse().ok())
         .collect();
-    let rules = match input.rules {
-        Sometimes::Present(rules) => rules,
-        Sometimes::Missing => Vec::new(),
-    };
-    if rules.is_empty() {
-        laravel::validation::invalid!(rules => required("Rules"));
-    }
     let mut saved_rules = Vec::new();
-    for (index, rule) in rules.into_iter().enumerate() {
-        if rule.conditions.is_empty() {
-            laravel::validation::invalid!(format!("rules.{index}.conditions") => required("Conditions"));
-        }
+    for (index, rule) in input.rules.unwrap_or_default().into_iter().enumerate() {
         let mut conditions = Vec::new();
         for (at, condition) in rule.conditions.into_iter().enumerate() {
             let path = format!("rules.{index}.conditions.{at}");
@@ -544,11 +530,7 @@ async fn saved(user: &User, profile_id: i64, input: ProfileForm) -> laravel::Res
         saved_rule.insert("stream_profile_id".to_owned(), json!(target));
         saved_rules.push(Value::Object(saved_rule));
     }
-    let fallback = match &input.else_stream_profile_id {
-        Sometimes::Present(value) => target(value.as_ref(), &allowed),
-        Sometimes::Missing => None,
-    };
-    let Some(fallback) = fallback else {
+    let Some(fallback) = target(input.else_stream_profile_id.as_ref(), &allowed) else {
         laravel::validation::invalid!(else_stream_profile_id => required("Otherwise (fallback)"));
     };
     Ok(values

@@ -310,7 +310,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                             "Default Notification Channels",
                             vec![
                                 Field::text("name", "Channel slug")
-                                    .required()
                                     .placeholder("dvr_recording_completed")
                                     .help("Lowercase letters, numbers, and underscores only."),
                                 Field::text("label", "Display label")
@@ -334,10 +333,11 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         )],
         values,
         submit_label: "Save changes".into(),
-    };
+    }
+    .rules_from::<TvAppForm>();
 
     // The header's test notification: its target picker follows the picked playlist type
-    let mut target = Field::select("notifiable_id", "Target", targets(user.id, Kind::Standard).await?).required();
+    let mut target = Field::select("notifiable_id", "Target", targets(user.id, Kind::Standard).await?);
     for (morph, _) in TARGET_KINDS {
         let kind = Kind::from_morph(morph).expect("a known morph");
         target = target.options_when("notifiable_type", *morph, choices(&targets(user.id, kind).await?));
@@ -382,23 +382,22 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                             .iter()
                             .map(|(value, label)| ((*value).to_owned(), (*label).to_owned())),
                     )
-                    .required()
                     .default("playlist"),
                 )
                 .field(target)
-                .field(Field::buttons("status", "Level", levels).required().default("info"))
-                .field(Field::text("title", "Title").required().placeholder("Notification title"))
+                .field(Field::buttons("status", "Level", levels).default("info"))
+                .field(Field::text("title", "Title").placeholder("Notification title"))
                 .field(Field::textarea("body", "Message").placeholder("Optional message body"))
                 .field(
                     Field::select("channel", "Channel", channel_options)
-                        .required()
                         .default("general")
                         .help("Category tag for the notification."),
                 )
                 .field(
                     Field::toggle("admin_only", "Admin only")
                         .help("When enabled, only admin-scope TV sessions will receive this notification."),
-                ),
+                )
+                .rules_from::<TestNotification>(),
             Action::link("get_tv_app", "Get the app", tv_releases_url).icon(Icon::ExternalLink),
         ],
         hidden_pages: hidden_pages(),

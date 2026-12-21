@@ -67,7 +67,6 @@ async fn form(user: &User, setting: Option<&StreamFileSetting>) -> laravel::Resu
         "Type",
         [("series", "Series"), ("vod", "VOD")].map(|(value, label)| (value.to_owned(), label.to_owned())),
     )
-    .required()
     .help("Determines which path structure options are available and where this profile can be assigned")
     .sets_on_change(
         Some(json!("series")),
@@ -90,7 +89,6 @@ async fn form(user: &User, setting: Option<&StreamFileSetting>) -> laravel::Resu
     }
     let main = vec![
         Field::text("name", "Profile Name")
-            .required()
             .help("A descriptive name for this stream file setting profile"),
         kind,
         Field::textarea("description", "Description")
@@ -103,12 +101,10 @@ async fn form(user: &User, setting: Option<&StreamFileSetting>) -> laravel::Resu
             [("proxy", "M3U Editor (default)"), ("original", "Original Source URL")]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
         )
-        .required()
         .info("When routing through M3U Editor, the generated .strm files will use URLs that point to the editor, which then proxies the request to the original media source, or redirects to the original source if proxy is disabled. Use original source URLs if your media server can access the original media source directly and you want to avoid the extra hop through m3u-editor. Note that using original source URLs may expose the location of your media files to clients, so ensure that your media server is properly secured if you choose this option.")
         .help("Default routes through M3U Editor for dynamic routing.")
         .column_span_full(),
         Field::text("location", "Sync Location")
-            .required()
             .help("Local directory path where .strm files will be written.")
             .placeholder("/Movies")
             .placeholder_when("type", "series", "/Series")
@@ -293,7 +289,6 @@ async fn form(user: &User, setting: Option<&StreamFileSetting>) -> laravel::Resu
                 .help("Automatically trigger a library scan on your media server after .strm files are synced")
                 .column_span_full(),
             Field::select("media_server_integration_id", "Media Server", media_servers(user).await?)
-                .required()
                 .help("Select which media server to scan (Jellyfin, Emby, or Plex). Servers connected with a username and password are not listed, since scans require an admin API key.")
                 .visible_when("refresh_media_server"),
             Field::number("refresh_delay_seconds", "Delay before scan (seconds)", Some(0), Some(300))
@@ -330,7 +325,8 @@ async fn form(user: &User, setting: Option<&StreamFileSetting>) -> laravel::Resu
         }],
         values: values(setting),
         submit_label: submit.to_owned(),
-    })
+    }
+    .rules_from::<SettingForm>())
 }
 
 /// A JSON list column's values, else `default`.
@@ -492,15 +488,16 @@ pub async fn edit(
 pub struct SettingForm {
     #[validate(required, max_length(255), label = "Profile Name")]
     name: String,
-    #[validate(one_of(["series", "vod"]), label = "Type")]
+    #[validate(required, one_of(["series", "vod"]), label = "Type")]
     r#type: Option<String>,
     #[validate(max_length(255), label = "Description")]
     description: Option<String>,
     enabled: Sometimes<bool>,
-    #[validate(one_of(["proxy", "original"]), label = "URL Type")]
+    #[validate(required, one_of(["proxy", "original"]), label = "URL Type")]
     url_type: Sometimes<Option<String>>,
-    #[validate(max_length(255), LocalDirectory, label = "Sync Location")]
-    location: Sometimes<Option<String>>,
+    #[validate(required_if(enabled, true), max_length(255), LocalDirectory, label = "Sync Location")]
+    // Not `Sometimes`: a missing location fails `required_if` too
+    location: Option<String>,
     path_structure: Sometimes<Vec<String>>,
     folder_metadata: Sometimes<Vec<String>>,
     filename_metadata: Sometimes<Vec<String>>,
@@ -520,6 +517,7 @@ pub struct SettingForm {
     name_filter_patterns: Sometimes<Vec<String>>,
     generate_nfo: Sometimes<bool>,
     refresh_media_server: Sometimes<bool>,
+    #[validate(required_if(refresh_media_server, true), label = "Media Server")]
     media_server_integration_id: Sometimes<Option<Value>>,
     #[validate(min_value(0), max_value(300), label = "Delay before scan (seconds)")]
     refresh_delay_seconds: Sometimes<Option<i64>>,
@@ -537,14 +535,7 @@ async fn saved(user: &User, input: SettingForm) -> laravel::Result<Values> {
         .set("description", input.description.filter(|text| !text.is_empty()));
     if let Sometimes::Present(enabled) = input.enabled {
         values = values.set("enabled", enabled);
-        if enabled {
-            let location = match &input.location {
-                Sometimes::Present(location) => location.clone().filter(|path| !path.trim().is_empty()),
-                Sometimes::Missing => None,
-            };
-            let Some(location) = location else {
-                laravel::validation::invalid!(location => required("Sync Location"));
-            };
+        if enabled && let Some(location) = input.location {
             values = values.set("location", location);
         }
     }

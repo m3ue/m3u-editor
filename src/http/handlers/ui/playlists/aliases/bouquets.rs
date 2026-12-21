@@ -389,7 +389,6 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
             None,
             vec![
                 Field::text("name", "Name")
-                    .required()
                     .help("A short name for this bouquet. Unique per playlist."),
                 Field::textarea("description", "Description")
                     .column_span_full()
@@ -409,7 +408,6 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
                             )),
                     ],
                 )
-                .required()
                 .default("allow")
                 .column_span_full(),
             ],
@@ -429,7 +427,6 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
                     .into_iter()
                     .map(|(value, label)| (value.to_owned(), lang::trans(label, &[]))),
                 )
-                .required()
                 .default("playlist")
                 .disabled(!creating)
                 .sets_on_change(None, &[("target_id", json!(""))]),
@@ -438,7 +435,6 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
                     "Playlist",
                     initial.iter().map(|choice| (choice.value.clone(), choice.label.clone())),
                 )
-                .required()
                 .disabled(!creating)
                 .options_when("target_type", "playlist", standard)
                 .options_when("target_type", "custom_playlist", custom)
@@ -494,7 +490,8 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
             values: values.into_iter().collect(),
             submit_label: lang::trans("Save changes", &[]),
         }
-    })
+    }
+    .rules_from::<BouquetForm>())
 }
 
 /// The Live channel groups, VOD groups and Series categories sections, with their values.

@@ -248,7 +248,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                             Some(1),
                             Some(365),
                         )
-                        .required()
                         .suffix("days before expiry")
                         .help("Choose how many days before the provider expiry date the warning should be sent.")
                         .visible_when("alerts_on_subscription_expiring"),
@@ -266,7 +265,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         tabs,
         values,
         submit_label: "Save changes".into(),
-    };
+    }
+    .rules_from::<AlertsForm>();
 
     Ok(SettingsPage {
         title: "Alerts".into(),

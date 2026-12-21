@@ -11,7 +11,7 @@ use laravel::model::model;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use laravel_rust_wayfinder::Page;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{Process, access, date, find};
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
@@ -115,7 +115,7 @@ fn pairs(options: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 fn variable_select(name: &str, label: &str, help: &str) -> Field {
-    Field::select(name, label, pairs(&VARIABLES)).required().help(help)
+    Field::select(name, label, pairs(&VARIABLES)).help(help)
 }
 
 async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Result<Form> {
@@ -132,17 +132,13 @@ async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Re
         Field::toggle("send_failed", "Process failed")
             .help("Process on failed syncs too (default is only successful syncs)."),
         Field::text("name", "Name")
-            .required()
             .help("A descriptive name for this post process."),
         Field::select("event", "Event", pairs(&EVENTS))
-            .required()
             .help("The event that will trigger this post process. \"VOD/Series Stream Files Synced\" fires after the respective .strm file sync completes (requires .strm sync to be enabled on the playlist)."),
         Field::buttons("local", "Type", types)
-            .required()
             .help("Select whether to send a request to a URL, execute a local script, or send an email.")
             .column_span_full(),
         Field::text("path", "Url")
-            .required()
             .label_when("local", "path", "Path")
             .label_when("local", "email", "Email")
             .placeholder(&format!("{root}/webhook/test"))
@@ -162,7 +158,6 @@ async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Re
                 Choice::new("1", "POST").icon(Icon::Upload),
             ],
         )
-        .required()
         .help("Send as GET or POST request.")
         .column_span_full(),
         Field::repeater(
@@ -170,11 +165,9 @@ async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Re
             "Custom Headers",
             vec![
                 Field::text("header_name", "Header name")
-                    .required()
                     .placeholder("Authorization")
                     .help("Name of the HTTP header. Emby uses X-Emby-Token. Jellyfin 10.8+ uses Authorization with the value MediaBrowser Token=\"API_KEY\"."),
                 Field::text("header_value", "Header value")
-                    .required()
                     .placeholder("your-api-key-here")
                     .help("Value for this header."),
             ],
@@ -194,7 +187,6 @@ async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Re
             "GET/POST variables",
             vec![
                 Field::text("variable_name", "Variable name")
-                    .required()
                     .placeholder("variable_name")
                     .help("Name of the variable to send as GET/POST variable to your webhook URL."),
                 variable_select("value", "Value", "Value to use for this variable."),
@@ -211,7 +203,6 @@ async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Re
             "Export variables",
             vec![
                 Field::text("export_name", "Export name")
-                    .required()
                     .placeholder("VARIABLE_NAME")
                     .help("Name of the variable to export. Example: VARIABLE_NAME can be used as $VARIABLE_NAME in your script."),
                 variable_select("value", "Value", "Value to use for this variable."),
@@ -244,7 +235,6 @@ async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Re
             vec![
                 variable_select("field", "Field", "Field to check condition against."),
                 Field::select("operator", "Condition", pairs(&OPERATORS))
-                    .required()
                     .help("Condition to check."),
                 Field::text("value", "Value")
                     .help("Value to compare against (not needed for true/false/empty conditions).")
@@ -277,7 +267,8 @@ async fn form(user: &User, process: Option<&Process>, root: &str) -> laravel::Re
         tabs: vec![FormTab::new("process", "Post Process", sections)],
         values: values(process),
         submit_label: submit.to_owned(),
-    })
+    }
+    .rules_from::<ProcessForm>())
 }
 
 /// A JSON value as the form's list of objects (an absent or odd value is none).
@@ -567,7 +558,6 @@ async fn table(user: &User, process: &Process, query: &EditQuery) -> laravel::Re
                             (EPG_MORPH.to_owned(), "EPG".to_owned()),
                         ],
                     )
-                    .required()
                     .default(PLAYLIST_MORPH)
                     .help("The type of item to assign this post process to."),
                 )
@@ -588,7 +578,8 @@ async fn table(user: &User, process: &Process, query: &EditQuery) -> laravel::Re
                     )
                     .help("Select the EPG you would like to assign this post process to.")
                     .visible_when_equals("processable_type", EPG_MORPH),
-                ),
+                )
+                .rules_from::<Assignment>(),
         ],
         row_actions: vec![
             Action::delete(
@@ -646,32 +637,69 @@ pub struct ProcessForm {
     #[validate(required, max_length(255), label = "Url")]
     path: String,
     post: Option<String>,
-    headers: Option<Vec<Map<String, Value>>>,
+    #[serde(default)]
+    headers: Vec<Header>,
     no_body: Option<bool>,
     json_body: Option<bool>,
-    post_vars: Option<Vec<Map<String, Value>>>,
-    script_vars: Option<Vec<Map<String, Value>>>,
+    #[serde(default)]
+    post_vars: Vec<PostVariable>,
+    #[serde(default)]
+    script_vars: Vec<ScriptVariable>,
     #[validate(max_length(255), label = "Email Subject")]
     subject: Option<String>,
     body: Option<String>,
-    email_vars: Option<Vec<Map<String, Value>>>,
-    conditions: Option<Vec<Map<String, Value>>>,
+    #[serde(default)]
+    email_vars: Vec<EmailVariable>,
+    #[serde(default)]
+    conditions: Vec<Condition>,
+}
+
+#[laravel::input]
+pub struct Header {
+    #[validate(required, label = "Header name")]
+    header_name: Option<String>,
+    #[validate(required, label = "Header value")]
+    header_value: Option<String>,
+}
+
+#[laravel::input]
+pub struct PostVariable {
+    #[validate(required, alpha_dash, ascii, label = "Variable name")]
+    variable_name: Option<String>,
+    #[validate(required, label = "Value")]
+    value: Option<String>,
+}
+
+#[laravel::input]
+pub struct ScriptVariable {
+    #[validate(required, alpha_dash, ascii, label = "Export name")]
+    export_name: Option<String>,
+    #[validate(required, label = "Value")]
+    value: Option<String>,
+}
+
+#[laravel::input]
+pub struct EmailVariable {
+    #[validate(required, label = "Value")]
+    value: Option<String>,
+}
+
+#[laravel::input]
+pub struct Condition {
+    #[validate(required, label = "Field")]
+    field: Option<String>,
+    #[validate(required, label = "Condition")]
+    operator: Option<String>,
+    // Not needed for the true, false and empty checks (`UNARY`)
+    #[validate(
+        required_unless(operator, ["is_true", "is_false", "is_empty", "is_not_empty"]),
+        label = "Value"
+    )]
+    value: Option<String>,
 }
 
 fn message(rule: &str, attribute: &str) -> String {
     lang::trans(rule, &[("attribute", &lang::get(attribute))])
-}
-
-/// A repeater item's text value.
-fn item_text<'a>(item: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    item.get(key)
-        .and_then(Value::as_str)
-        .filter(|text| !text.trim().is_empty())
-}
-
-/// `alpha_dash` and `ascii`: letters, numbers, dashes and underscores.
-fn alpha_dash(text: &str) -> bool {
-    text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The columns the form saves, merged into the stored metadata (its other keys kept), once its
@@ -731,122 +759,57 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
         }
         _ => {}
     }
-    let is_variable =
-        |value: Option<&str>| value.is_some_and(|value| VARIABLES.iter().any(|(option, _)| *option == value));
-    let headers = input.headers.unwrap_or_default();
-    for (index, header) in headers.iter().enumerate() {
-        for (key, label) in [("header_name", "Header name"), ("header_value", "Header value")] {
-            if item_text(header, key).is_none() {
-                errors.add(
-                    format!("headers.{index}.{key}"),
-                    message("The :attribute field is required.", label),
-                );
-            }
+    let selected = |errors: &mut InvalidInput, path: String, value: Option<&str>, options: &[(&str, &str)], label| {
+        if !value.is_some_and(|value| options.iter().any(|(option, _)| *option == value)) {
+            errors.add(path, message("The selected :attribute is invalid.", label));
         }
+    };
+    for (index, variable) in input.post_vars.iter().enumerate() {
+        selected(
+            &mut errors,
+            format!("post_vars.{index}.value"),
+            variable.value.as_deref(),
+            &VARIABLES,
+            "Value",
+        );
     }
-    let post_vars = input.post_vars.unwrap_or_default();
-    for (index, variable) in post_vars.iter().enumerate() {
-        match item_text(variable, "variable_name") {
-            None => {
-                errors.add(
-                    format!("post_vars.{index}.variable_name"),
-                    message("The :attribute field is required.", "Variable name"),
-                );
-            }
-            Some(name) if !alpha_dash(name) => {
-                errors.add(
-                    format!("post_vars.{index}.variable_name"),
-                    message(
-                        "The :attribute field must only contain letters, numbers, dashes, and underscores.",
-                        "Variable name",
-                    ),
-                );
-            }
-            Some(_) => {}
-        }
-        if !is_variable(item_text(variable, "value")) {
-            errors.add(
-                format!("post_vars.{index}.value"),
-                message("The :attribute field is required.", "Value"),
-            );
-        }
+    for (index, variable) in input.script_vars.iter().enumerate() {
+        selected(
+            &mut errors,
+            format!("script_vars.{index}.value"),
+            variable.value.as_deref(),
+            &VARIABLES,
+            "Value",
+        );
     }
-    let script_vars = input.script_vars.unwrap_or_default();
-    for (index, variable) in script_vars.iter().enumerate() {
-        match item_text(variable, "export_name") {
-            None => {
-                errors.add(
-                    format!("script_vars.{index}.export_name"),
-                    message("The :attribute field is required.", "Export name"),
-                );
-            }
-            Some(name) if !alpha_dash(name) => {
-                errors.add(
-                    format!("script_vars.{index}.export_name"),
-                    message(
-                        "The :attribute field must only contain letters, numbers, dashes, and underscores.",
-                        "Export name",
-                    ),
-                );
-            }
-            Some(_) => {}
-        }
-        if !is_variable(item_text(variable, "value")) {
-            errors.add(
-                format!("script_vars.{index}.value"),
-                message("The :attribute field is required.", "Value"),
-            );
-        }
+    for (index, variable) in input.email_vars.iter().enumerate() {
+        selected(
+            &mut errors,
+            format!("email_vars.{index}.value"),
+            variable.value.as_deref(),
+            &VARIABLES,
+            "Value",
+        );
     }
-    let email_vars = input.email_vars.unwrap_or_default();
-    for (index, variable) in email_vars.iter().enumerate() {
-        if !is_variable(item_text(variable, "value")) {
-            errors.add(
-                format!("email_vars.{index}.value"),
-                message("The :attribute field is required.", "Value"),
-            );
-        }
-    }
-    let conditions = input.conditions.unwrap_or_default();
-    for (index, condition) in conditions.iter().enumerate() {
-        if !is_variable(item_text(condition, "field")) {
-            errors.add(
-                format!("conditions.{index}.field"),
-                message("The :attribute field is required.", "Field"),
-            );
-        }
-        let operator = item_text(condition, "operator");
-        if !operator.is_some_and(|operator| OPERATORS.iter().any(|(option, _)| *option == operator)) {
-            errors.add(
-                format!("conditions.{index}.operator"),
-                message("The :attribute field is required.", "Condition"),
-            );
-        }
-        if !operator.is_some_and(|operator| UNARY.contains(&operator)) && item_text(condition, "value").is_none() {
-            errors.add(
-                format!("conditions.{index}.value"),
-                message("The :attribute field is required.", "Value"),
-            );
-        }
+    for (index, condition) in input.conditions.iter().enumerate() {
+        selected(
+            &mut errors,
+            format!("conditions.{index}.field"),
+            condition.field.as_deref(),
+            &VARIABLES,
+            "Field",
+        );
+        selected(
+            &mut errors,
+            format!("conditions.{index}.operator"),
+            condition.operator.as_deref(),
+            &OPERATORS,
+            "Condition",
+        );
     }
     if !errors.is_empty() {
         return Err(errors.into());
     }
-    // Only the keys an item has fields for
-    let keep = |items: Vec<Map<String, Value>>, keys: &[&str]| -> Value {
-        Value::Array(
-            items
-                .into_iter()
-                .map(|item| {
-                    Value::Object(
-                        keys.iter()
-                            .map(|key| ((*key).to_owned(), item.get(*key).cloned().unwrap_or(Value::Null)))
-                            .collect(),
-                    )
-                })
-                .collect(),
-        )
-    };
     let mut metadata = stored.and_then(Value::as_object).cloned().unwrap_or_default();
     for key in METADATA {
         metadata.remove(key);
@@ -856,23 +819,68 @@ fn saved(user: &User, input: ProcessForm, stored: Option<&Value>) -> laravel::Re
     metadata.insert("local".to_owned(), json!(input.local));
     metadata.insert("path".to_owned(), json!(path));
     metadata.insert("post".to_owned(), json!(post));
-    metadata.insert("headers".to_owned(), keep(headers, &["header_name", "header_value"]));
+    metadata.insert(
+        "headers".to_owned(),
+        json!(
+            input
+                .headers
+                .iter()
+                .map(|item| json!({"header_name": item.header_name, "header_value": item.header_value}))
+                .collect::<Vec<_>>()
+        ),
+    );
     metadata.insert("no_body".to_owned(), json!(input.no_body.unwrap_or(false)));
     metadata.insert("json_body".to_owned(), json!(input.json_body.unwrap_or(false)));
-    metadata.insert("post_vars".to_owned(), keep(post_vars, &["variable_name", "value"]));
-    metadata.insert("script_vars".to_owned(), keep(script_vars, &["export_name", "value"]));
+    metadata.insert(
+        "post_vars".to_owned(),
+        json!(
+            input
+                .post_vars
+                .iter()
+                .map(|item| json!({"variable_name": item.variable_name, "value": item.value}))
+                .collect::<Vec<_>>()
+        ),
+    );
+    metadata.insert(
+        "script_vars".to_owned(),
+        json!(
+            input
+                .script_vars
+                .iter()
+                .map(|item| json!({"export_name": item.export_name, "value": item.value}))
+                .collect::<Vec<_>>()
+        ),
+    );
     metadata.insert(
         "subject".to_owned(),
         json!(input.subject.filter(|subject| !subject.is_empty())),
     );
     metadata.insert("body".to_owned(), json!(input.body.filter(|body| !body.is_empty())));
-    metadata.insert("email_vars".to_owned(), keep(email_vars, &["value"]));
+    metadata.insert(
+        "email_vars".to_owned(),
+        json!(
+            input
+                .email_vars
+                .iter()
+                .map(|item| json!({"value": item.value}))
+                .collect::<Vec<_>>()
+        ),
+    );
     Ok(Values::new()
         .set("enabled", input.enabled.unwrap_or(true))
         .set("name", input.name.trim().to_owned())
         .set("event", input.event)
         .set("metadata", Value::Object(metadata))
-        .set("conditions", keep(conditions, &["field", "operator", "value"])))
+        .set(
+            "conditions",
+            json!(
+                input
+                    .conditions
+                    .iter()
+                    .map(|item| json!({"field": item.field, "operator": item.operator, "value": item.value}))
+                    .collect::<Vec<_>>()
+            ),
+        ))
 }
 
 /// Create the post process, then on to its edit page to assign it.

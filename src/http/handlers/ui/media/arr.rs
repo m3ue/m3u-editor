@@ -10,7 +10,8 @@ use laravel::auth::Authenticated;
 use laravel::crypt;
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
-use laravel::validation::{InvalidInput, Sometimes};
+use laravel::validation::Sometimes;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -240,10 +241,9 @@ pub struct Edit {
     form: Form,
 }
 
-/// The API key: required on create, kept while left blank on edit.
-fn api_key_field(editing: bool) -> Field {
-    let field = Field::password("api_key", "API Key");
-    if editing { field } else { field.required() }
+/// The API key: required on create (`NewArr`), kept while left blank on edit.
+fn api_key_field() -> Field {
+    Field::password("api_key", "API Key")
 }
 
 /// The form (`form()`).
@@ -256,8 +256,7 @@ async fn form(request: &Request, integration: Option<&ArrIntegration>) -> larave
     let mut connection = vec![
         Field::text("name", "Display Name")
             .placeholder("e.g., Sonarr - 1080p TV")
-            .placeholder_when("type", "radarr", "e.g., Radarr - 4K Movies")
-            .required(),
+            .placeholder_when("type", "radarr", "e.g., Radarr - 4K Movies"),
         Field::select(
             "type",
             "Type",
@@ -265,13 +264,11 @@ async fn form(request: &Request, integration: Option<&ArrIntegration>) -> larave
                 .iter()
                 .map(|(value, label)| (value.to_string(), label.to_string())),
         )
-        .required()
         .disabled(editing),
         Field::text("url", "Server URL")
             .placeholder("http://192.168.1.42:8989")
-            .required()
             .column_span_full(),
-        api_key_field(editing)
+        api_key_field()
             .help(if editing {
                 "Leave blank to keep the existing API key."
             } else {
@@ -473,12 +470,17 @@ async fn form(request: &Request, integration: Option<&ArrIntegration>) -> larave
         Some(integration) => (format!("{PATH}/{}", integration.id), Method::Put, "Save changes"),
         None => (PATH.to_owned(), Method::Post, "Create"),
     };
-    Ok(Form {
+    let form = Form {
         url,
         method,
         tabs: vec![FormTab::new("arr", "Sonarr/Radarr", sections)],
         values,
         submit_label: submit.to_owned(),
+    };
+    Ok(if editing {
+        form.rules_from::<ArrForm>()
+    } else {
+        form.rules_from::<ArrForm>().rules_from::<NewArr>()
     })
 }
 
@@ -540,10 +542,6 @@ pub struct ArrForm {
     is_default_cache_target: Sometimes<bool>,
 }
 
-fn message(key: &str, label: &str) -> String {
-    lang::trans(key, &[("attribute", &lang::get(label))])
-}
-
 /// An id sent as a number or a string.
 fn id_of(value: Option<&Value>) -> Option<i64> {
     match value {
@@ -555,28 +553,17 @@ fn id_of(value: Option<&Value>) -> Option<i64> {
 
 /// The checked form's columns.
 fn prepare(input: ArrForm, existing: Option<&ArrIntegration>) -> laravel::Result<Values> {
-    let mut errors = InvalidInput::new();
     let mut values = Values::new()
         .set("name", input.name.trim().to_owned())
         .set("url", input.url.trim().to_owned());
-    if existing.is_none() {
-        match input
-            .r#type
-            .as_deref()
-            .filter(|kind| TYPES.iter().any(|(value, _)| value == kind))
-        {
-            Some(kind) => values = values.set("type", kind.to_owned()),
-            None => {
-                errors.add("type", message("The :attribute field is required.", "Type"));
-            }
-        }
+    // The type is picked only while creating, and checked there (`NewArr`)
+    if existing.is_none()
+        && let Some(kind) = &input.r#type
+    {
+        values = values.set("type", kind.clone());
     }
-    match input.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
-        Some(key) => values = values.set("api_key", crypt::encrypt_string(key)?),
-        None if existing.is_none() => {
-            errors.add("api_key", message("The :attribute field is required.", "API Key"));
-        }
-        None => {}
+    if let Some(key) = input.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
+        values = values.set("api_key", crypt::encrypt_string(key)?);
     }
     let profile = id_of(input.quality_profile_id.as_ref());
     values = values.set("quality_profile_id", profile.map(|id| id as i32));
@@ -618,9 +605,6 @@ fn prepare(input: ArrForm, existing: Option<&ArrIntegration>) -> laravel::Result
             values = values.set(column, on);
         }
     }
-    if !errors.is_empty() {
-        return Err(errors.into());
-    }
     Ok(values)
 }
 
@@ -643,9 +627,19 @@ async fn keep_one_default(id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
+/// A new integration's type and API key, beside its form (an edit keeps both).
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewArr {
+    #[validate(required, one_of(["sonarr", "radarr"]), label = "Type")]
+    r#type: Option<String>,
+    #[validate(required, label = "API Key")]
+    api_key: Option<String>,
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<ArrForm>,
+    ValidAll((input, _), _): ValidAll<(ArrForm, NewArr)>,
 ) -> laravel::Result<Redirect> {
     access(&user)?;
     let values = prepare(input, None)?;

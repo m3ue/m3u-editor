@@ -8,10 +8,11 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use laravel::validation::Sometimes;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::json;
 
-use crate::http::handlers::ui::content::find_replace;
+use crate::http::handlers::ui::content::find_replace::{self, Pattern};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, toast};
 use crate::models::{Epg, EpgChannelCustom, User};
@@ -178,7 +179,8 @@ pub async fn index(
                         ),
                     &epg_choices,
                 )
-                .field(column_field("Column to reset")),
+                .field(column_field("Column to reset"))
+                .rules_from::<FindReplaceForm>(),
             ],
         )],
         row_actions: vec![
@@ -216,7 +218,8 @@ pub async fn index(
                     ),
                     "Reset now",
                 )
-                .field(column_field("Column to reset")),
+                .field(column_field("Column to reset"))
+                .rules_from::<FindReplaceForm>(),
         ],
         record_action: None,
         poll: None,
@@ -237,7 +240,6 @@ fn scope_fields(action: Action, epgs: &[(String, String)]) -> Action {
         )
         .field(
             Field::select("epg", "EPG", epgs.to_vec())
-                .required()
                 .visible_when_equals("all_epgs", false)
                 .help("Select the EPG you would like to apply changes to."),
         )
@@ -251,7 +253,6 @@ fn column_field(label: &str) -> Field {
             .iter()
             .map(|(value, label)| ((*value).to_owned(), (*label).to_owned())),
     )
-    .required()
     .default("icon")
 }
 
@@ -266,7 +267,6 @@ fn find_replace_fields(action: Action, column_label: &str) -> Action {
         .field(column_field(column_label))
         .field(
             Field::text("find_replace", "Pattern to replace")
-                .required()
                 .label_when("use_regex", false, "String to replace")
                 .placeholder("^(US- |UK- |CA- )")
                 .placeholder_when("use_regex", false, "US -")
@@ -277,8 +277,11 @@ fn find_replace_fields(action: Action, column_label: &str) -> Action {
                 .help("This is the regex pattern you want to find. Make sure to use valid regex syntax."),
         )
         .field(Field::text("replace_with", "Replace with (optional)").placeholder("Leave empty to remove"))
+        .rules_from::<FindReplaceForm>()
+        .rules_from::<Pattern>()
 }
 
+/// The channels Find & Replace and its Undo change, and the column.
 #[laravel::input]
 #[validate(anyone)]
 pub struct FindReplaceForm {
@@ -286,13 +289,10 @@ pub struct FindReplaceForm {
     #[serde(default)]
     keys: Vec<String>,
     all_epgs: Option<bool>,
+    #[validate(required_if(all_epgs, false), label = "EPG")]
     epg: Option<String>,
-    #[serde(default)]
-    use_regex: bool,
     #[validate(required, one_of(["icon", "name", "display_name"]), label = "Column to modify")]
     column: String,
-    find_replace: Option<String>,
-    replace_with: Option<String>,
 }
 
 impl FindReplaceForm {
@@ -331,14 +331,8 @@ impl FindReplaceForm {
 /// "Find & Replace".
 pub async fn find_replace(
     user: Authenticated<User>,
-    Valid(input): Valid<FindReplaceForm>,
+    ValidAll((input, pattern), _): ValidAll<(FindReplaceForm, Pattern)>,
 ) -> laravel::Result<Redirect> {
-    let Some(find) = input.find_replace.clone().filter(|find| !find.is_empty()) else {
-        laravel::validation::invalid!(find_replace => lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::trans(if input.use_regex { "Pattern to replace" } else { "String to replace" }, &[]))],
-        ));
-    };
     let scope = input.scope(&user).await?;
     find_replace::queue(
         &user,
@@ -347,9 +341,9 @@ pub async fn find_replace(
             target: "epg_channels".to_owned(),
             reset: false,
             column: Some(input.column.clone()),
-            use_regex: input.use_regex,
-            find_replace: find,
-            replace_with: input.replace_with.clone().unwrap_or_default(),
+            use_regex: pattern.use_regex,
+            find_replace: pattern.find(),
+            replace_with: pattern.replacement(),
             scope,
         },
     )

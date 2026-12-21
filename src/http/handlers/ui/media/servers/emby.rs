@@ -9,7 +9,7 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::invalid;
+use laravel::validation::{Sometimes, invalid};
 use serde_json::{Value, json};
 
 use super::{PATH, find, timezone};
@@ -562,7 +562,7 @@ async fn publish_action(server: &MediaServerIntegration, managed: &Managed) -> l
         .bulk_toggleable()
         .hidden_when_all(&[("publish_all", json!(true))])
         .column_span_full();
-    let mut destination = Field::select("destination", "Emby library", Vec::<(String, String)>::new()).required();
+    let mut destination = Field::select("destination", "Emby library", Vec::<(String, String)>::new());
     let mut publish_all = Field::toggle("publish_all", "Publish all eligible items as one source")
         .help("Leave this off to create one managed mapping and subfolder per selected group or category.");
     for collection_type in COLLECTION_TYPES {
@@ -596,7 +596,6 @@ async fn publish_action(server: &MediaServerIntegration, managed: &Managed) -> l
                 ],
             )
             .default("movies")
-            .required()
             .sets_on_change(
                 None,
                 &[
@@ -610,11 +609,8 @@ async fn publish_action(server: &MediaServerIntegration, managed: &Managed) -> l
         .field(publish_all.sets_on_change(None, &[("sources", json!([]))]))
         .field(sources)
         .field(destination)
-        .field(
-            Field::text("new_library_name", "Library name")
-                .required()
-                .visible_when_equals("destination", NEW_LIBRARY),
-        ))
+        .field(Field::text("new_library_name", "Library name").visible_when_equals("destination", NEW_LIBRARY))
+        .rules_from::<PublishForm>())
 }
 
 /// The edit form (`EditAction`): the mapping's library, source and publishing options. `None`
@@ -667,7 +663,6 @@ async fn edit_action(
                     Choice::new("new", &lang::get("Create a managed Emby library")).icon(Icon::Plus),
                 ],
             )
-            .required()
             .info("Existing libraries keep their Emby name, type, and management settings.")
             .help("Choose whether m3u-editor should use an existing library or create and manage a new one.")
             .sets_on_change(
@@ -681,14 +676,12 @@ async fn edit_action(
         )
         .field(
             Field::select("target_library_id", "Existing library", libraries.to_vec())
-                .required()
                 .visible_when_equals("destination_mode", "existing")
                 .help("Choose the Emby library that will receive the published files. Its name and type are set automatically.")
                 .sets_on_change(None, &[("output_path", Value::Null)]),
         )
         .field(
             Field::text("target_library_name", "Library name")
-                .required()
                 .visible_when_equals("destination_mode", "new")
                 .info("Choose a clear, unique name that does not conflict with another Emby library.")
                 .help("This is the name m3u-editor will use when it creates the Emby library."),
@@ -696,7 +689,6 @@ async fn edit_action(
         .field(
             Field::select("collection_type", "Library type", types)
                 .label_when("destination_mode", "existing", "Content type")
-                .required()
                 .visible_when_equals("target_library_id", json!(mixed))
                 .help_when_all(
                     &[("destination_mode", json!("existing"))],
@@ -725,7 +717,6 @@ async fn edit_action(
         )
         .field(
             Field::select("source_kind", "Source type", source_kinds)
-                .required()
                 .info("The source controls which eligible movies or TV shows are included.")
                 .help("Choose the m3u-editor content to publish into this Emby library.")
                 .sets_on_change(None, &[("source_identifier", json!([])), ("source_label", Value::Null)]),
@@ -739,7 +730,6 @@ async fn edit_action(
                 source_labels,
             )
             .single()
-            .required()
             .hidden_when_all(&[("source_kind", json!("all"))])
             .info("Only content owned by this integration user is available.")
             .help("Choose the specific source whose eligible items should be published."),
@@ -750,7 +740,6 @@ async fn edit_action(
                     format!("{}/labels", self::base(server.id)),
                     &["source_kind", "source_identifier", "collection_type"],
                 )
-                .required()
                 .visible_when_equals("source_kind", "custom_playlist_group")
                 .help("Choose the specific group or category within the custom playlist to publish."),
         )
@@ -763,7 +752,6 @@ async fn edit_action(
                     ("title".to_owned(), lang::get("Title only")),
                 ],
             )
-            .required()
             .info("Including the year helps Emby match titles that share the same name.")
             .help("Choose how published files are named."),
         )
@@ -777,7 +765,6 @@ async fn edit_action(
                     ("disabled".to_owned(), lang::get("Do not clean up files")),
                 ],
             )
-            .required()
             .info("Cleanup affects only files managed for this mapping.")
             .help("Choose what happens to managed files that are no longer in this source."),
         )
@@ -795,7 +782,8 @@ async fn edit_action(
             Field::toggle("refresh", "Refresh Emby after successful sync")
                 .info("Disable this only if Emby scans the destination on its own schedule.")
                 .help("Ask Emby to scan the library after the companion finishes writing files."),
-        ))
+        )
+        .rules_from::<EditForm>())
 }
 
 /// The label `getOptionLabelUsing()` shows for a picked source.
@@ -945,12 +933,15 @@ struct Source {
 #[laravel::input]
 #[validate(anyone)]
 pub struct PublishForm {
+    #[validate(required, label = "What do you want to publish?")]
     publication_type: Option<String>,
     #[serde(default)]
     publish_all: bool,
     #[serde(default)]
     sources: Vec<String>,
+    #[validate(required, label = "Emby library")]
     destination: Option<String>,
+    #[validate(required_if(destination, "__new__"), label = "Library name")]
     new_library_name: Option<String>,
 }
 
@@ -1450,17 +1441,28 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
 pub struct EditForm {
     #[serde(default)]
     enabled: bool,
+    #[validate(required, label = "Destination")]
     destination_mode: Option<String>,
+    #[validate(required_if(destination_mode, "existing"), label = "Existing library")]
     target_library_id: Option<String>,
+    #[validate(required_if(destination_mode, "new"), label = "Library name")]
     target_library_name: Option<String>,
-    collection_type: Option<String>,
+    // Required while drawn (a Mixed Content library's); otherwise the library's own
+    #[validate(required, label = "Library type")]
+    collection_type: Sometimes<Option<String>>,
     output_path: Option<String>,
+    #[validate(required, label = "Source type")]
     source_kind: Option<String>,
     #[serde(default)]
+    #[validate(required_unless(source_kind, "all"), label = "Source")]
     source_identifier: Vec<String>,
+    #[validate(required_if(source_kind, "custom_playlist_group"), label = "Mapped group")]
     source_label: Option<String>,
-    naming: Option<String>,
-    cleanup: Option<String>,
+    // Required when sent; a request without them keeps the defaults
+    #[validate(required, label = "Naming")]
+    naming: Sometimes<Option<String>>,
+    #[validate(required, label = "Cleanup")]
+    cleanup: Sometimes<Option<String>>,
     #[serde(default)]
     nfo: bool,
     #[serde(default)]
@@ -1505,7 +1507,7 @@ pub async fn update(
                     return fail("target_library_id", lang::get("Choose an available Emby library."));
                 };
                 let collection_type = if library_type == "mixed" {
-                    input.collection_type.clone()
+                    input.collection_type.present().cloned().flatten()
                 } else {
                     Some(library_type)
                 };
@@ -1547,7 +1549,7 @@ pub async fn update(
                 };
                 let library_id = record.target_library_id.clone().filter(|_| record.is_managed);
                 let name = input.target_library_name.clone().unwrap_or_default();
-                let collection_type = input.collection_type.clone().unwrap_or_default();
+                let collection_type = input.collection_type.present().cloned().flatten().unwrap_or_default();
                 // Emby already took a create request for exactly this library: keep waiting on it
                 let unchanged_pending = record.library_create_requested_at.is_some()
                     && library_id.is_none()
@@ -1601,8 +1603,18 @@ pub async fn update(
     if label.is_empty() {
         invalid!("source_label" => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Mapped group"))]));
     }
-    let naming = input.naming.clone().unwrap_or_else(|| "media-year".to_owned());
-    let cleanup = input.cleanup.clone().unwrap_or_else(|| "replace".to_owned());
+    let naming = input
+        .naming
+        .present()
+        .cloned()
+        .flatten()
+        .unwrap_or_else(|| "media-year".to_owned());
+    let cleanup = input
+        .cleanup
+        .present()
+        .cloned()
+        .flatten()
+        .unwrap_or_else(|| "replace".to_owned());
     if naming.chars().count() > 64 || !["replace", "keep", "disabled"].contains(&cleanup.as_str()) {
         invalid!("cleanup" => lang::trans("The selected :attribute is invalid.", &[("attribute", &"cleanup")]));
     }

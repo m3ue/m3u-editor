@@ -68,9 +68,7 @@ pub async fn show(
         .get()
         .await?;
     let fields = vec![
-        Field::text("user_code", "Device Code")
-            .placeholder("XXXX-XXXX")
-            .required(),
+        Field::text("user_code", "Device Code").placeholder("XXXX-XXXX"),
         Field::multi_select(
             "playlist_auth_ids",
             "Grant Access As",
@@ -80,7 +78,6 @@ pub async fn show(
                 .collect(),
         )
         .reorderable()
-        .required()
         .link("Manage Auth", "/playlist-auths")
         .help("M3U TV saves each credential as a playlist, in this order, and signs in with the first one."),
     ];
@@ -103,17 +100,18 @@ pub async fn show(
             ("playlist_auth_ids".to_owned(), json!([])),
         ]),
         submit_label: "Pair Device".to_owned(),
-    };
+    }
+    .rules_from::<PairInput>();
     Ok(Pairing { form }.render())
 }
 
 #[laravel::input]
 #[validate(anyone)]
 pub struct PairInput {
-    #[validate(required, max_length(12))]
+    #[validate(required, max_length(12), label = "Device Code")]
     user_code: String,
     #[serde(default)]
-    #[validate(required, min_items(1), distinct)]
+    #[validate(required, min_items(1), distinct, label = "Grant Access As")]
     playlist_auth_ids: Vec<String>,
 }
 

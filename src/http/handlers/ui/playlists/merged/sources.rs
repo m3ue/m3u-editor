@@ -15,17 +15,6 @@ use crate::models::{Playlist, User};
 use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 
-/// Adds a form's fields to an action.
-trait WithFields {
-    fn fields_from(self, fields: Vec<Field>) -> Self;
-}
-
-impl WithFields for Action {
-    fn fields_from(self, fields: Vec<Field>) -> Self {
-        fields.into_iter().fold(self, Action::field)
-    }
-}
-
 /// A source's pivot row.
 #[derive(db::FromRow)]
 struct Pivot {
@@ -129,7 +118,7 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
                         None,
                         "Save changes",
                     )
-                    .fields_from(content_type_fields()),
+                    .with_fields(content_type_fields()),
                 ),
         );
     }
@@ -147,7 +136,7 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
         .map(|playlist| (playlist.id.to_string(), playlist.name))
         .collect();
     let base = format!("/merged-playlists/{}/playlists", merged.id);
-    let mut attach_fields = vec![Field::select("playlist_id", "Playlist", attachable).required()];
+    let mut attach_fields = vec![Field::select("playlist_id", "Playlist", attachable)];
     attach_fields.extend(content_type_fields());
     Ok(Table {
         tabs: Vec::new(),
@@ -176,7 +165,8 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
             Action::post("attach", "Attach", base.clone())
                 .icon(Icon::Link)
                 .confirm("Attach Playlist", None, "Attach")
-                .fields_from(attach_fields),
+                .with_fields(attach_fields)
+                .rules_from::<Attach>(),
         ],
         row_actions: vec![
             Action::delete("detach", "Detach", format!("{base}/{{key}}"))
@@ -186,7 +176,7 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
             Action::put("content_types", "Content Types", format!("{base}/{{key}}"))
                 .icon(Icon::Pencil)
                 .icon_only()
-                .fields_from(content_type_fields()),
+                .with_fields(content_type_fields()),
         ],
         bulk_actions: vec![
             Action::delete("detach", "Detach selected", base)

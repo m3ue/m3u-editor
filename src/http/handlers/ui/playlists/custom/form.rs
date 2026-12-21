@@ -66,8 +66,7 @@ async fn processing(playlist: &CombinedPlaylist) -> laravel::Result<(Vec<FormTab
                 "action",
                 "Action",
                 pairs(&[("sort_alpha", "Sort Alpha"), ("recount", "Renumber Channels")]),
-            )
-            .required(),
+            ),
             Field::select(
                 "type",
                 "Target",
@@ -76,8 +75,7 @@ async fn processing(playlist: &CombinedPlaylist) -> laravel::Result<(Vec<FormTab
                     ("live", "Live Channels"),
                     ("vod", "VOD Channels"),
                 ]),
-            )
-            .required(),
+            ),
             Field::multi_select("groups", "Groups", groups).column_span(2),
             Field::select(
                 "column",
@@ -89,7 +87,6 @@ async fn processing(playlist: &CombinedPlaylist) -> laravel::Result<(Vec<FormTab
                     ("channel", "Channel No."),
                 ]),
             )
-            .required()
             .visible_when_equals("action", "sort_alpha")
             .column_span(2),
             Field::select(
@@ -97,11 +94,9 @@ async fn processing(playlist: &CombinedPlaylist) -> laravel::Result<(Vec<FormTab
                 "Sort Order",
                 pairs(&[("ASC", "A to Z or 0 to 9"), ("DESC", "Z to A or 9 to 0")]),
             )
-            .required()
             .visible_when_equals("action", "sort_alpha")
             .column_span(2),
             Field::number("start", "Start Number", Some(0), None)
-                .required()
                 .visible_when_equals("action", "recount")
                 .column_span_full(),
         ],
@@ -157,11 +152,15 @@ pub struct ProcessingConfig {
     #[validate(required, one_of(["all", "live", "vod"]), label = "Target")]
     r#type: Option<String>,
     groups: Option<Vec<String>>,
-    #[validate(one_of(["title", "name", "stream_id", "channel"]), label = "Sort By")]
+    #[validate(
+        required_if(action, "sort_alpha"),
+        one_of(["title", "name", "stream_id", "channel"]),
+        label = "Sort By"
+    )]
     column: Option<String>,
-    #[validate(one_of(["ASC", "DESC"]), label = "Sort Order")]
+    #[validate(required_if(action, "sort_alpha"), one_of(["ASC", "DESC"]), label = "Sort Order")]
     sort: Option<String>,
-    #[validate(min_value(0), label = "Start Number")]
+    #[validate(required_if(action, "recount"), min_value(0), label = "Start Number")]
     start: Option<i64>,
 }
 
@@ -332,7 +331,9 @@ pub async fn edit(
                 .icon(Icon::Trash2)
                 .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),
         ],
-        form: combined::form(KIND, &playlist, &user, processing(&playlist).await?).await?,
+        form: combined::form(KIND, &playlist, &user, processing(&playlist).await?)
+            .await?
+            .rules_from::<ProcessingForm>(),
         table: Some(table),
         reorder,
     }

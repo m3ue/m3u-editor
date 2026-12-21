@@ -101,7 +101,8 @@ pub async fn index(
                     .confirm("Create User", None, "Create"),
                 &permissions,
             )
-            .field(Field::password("password", "Password").generate().required()),
+            .field(Field::password("password", "Password").generate())
+            .rules_from::<NewUser>(),
         ],
         row_actions: vec![
             user_fields(
@@ -115,9 +116,9 @@ pub async fn index(
             .field(
                 Field::password("password", "Password")
                     .generate()
-                    .required()
                     .visible_when("update_password"),
-            ),
+            )
+            .rules_from::<UpdatedUser>(),
             notify_fields(
                 Action::post("notify", "Notify User", "/users/{key}/notify")
                     .icon(Icon::BellRing)
@@ -157,8 +158,8 @@ pub async fn index(
 /// The form's fields shared by creating and editing a user.
 fn user_fields(action: Action, permissions: &[(String, String, Option<String>)]) -> Action {
     action
-        .field(Field::text("name", "Username").required())
-        .field(Field::email("email", "Email address").required())
+        .field(Field::text("name", "Username"))
+        .field(Field::email("email", "Email address"))
         .field(Field::checkboxes("permissions", "Select Permissions", permissions.to_vec()).bulk_toggleable())
         .field(
             Field::toggle("must_change_password", "Force password change on next login").help(
@@ -196,8 +197,8 @@ fn dvr_available() -> bool {
 /// The notification form (`getNotifySchema()`).
 fn notify_fields(action: Action) -> Action {
     action
-        .field(Field::text("subject", "Notification Subject").required())
-        .field(Field::textarea("message", "Notification Message").required())
+        .field(Field::text("subject", "Notification Subject"))
+        .field(Field::textarea("message", "Notification Message"))
         .field(
             Field::select(
                 "type",
@@ -210,13 +211,13 @@ fn notify_fields(action: Action) -> Action {
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .default("info")
-            .required(),
+            .default("info"),
         )
         .field(
             Field::toggle("notify_self", "Notify Myself")
                 .help("Send the notification to yourself as well (for testing purposes)"),
         )
+        .rules_from::<Notify>()
 }
 
 #[laravel::input]

@@ -36,6 +36,7 @@ fn form({{ var }}: Option<&{{ model }}>) -> Form {
         values: values({{ var }}),
         submit_label: submit.to_owned(),
     }
+    .rules_from::<{{ model }}Form>()
 }
 
 /// The form's values: a new record's defaults, else the record's own.

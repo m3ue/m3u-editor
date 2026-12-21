@@ -673,10 +673,11 @@ pub(super) async fn tab(alias: &AliasRow, user: &User) -> laravel::Result<Option
                 "Create bouquet",
                 format!("/aliases/{}/bouquets", alias.id),
                 vec![
-                    Field::text("name", "Name").required(),
+                    Field::text("name", "Name"),
                     Field::textarea("description", "Description"),
                 ],
-            ))
+            )
+            .rules_from::<NewBouquet>())
             .column_span_full()
             .help("Channels are allowed if their group is in ANY assigned allow bouquet OR in the manual selections below. Groups in a block bouquet are always hidden, even when something else allows them."),
     ];

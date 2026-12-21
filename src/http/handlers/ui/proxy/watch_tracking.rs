@@ -12,6 +12,7 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::time::Timestamp;
 use laravel::validation::InvalidInput;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -165,21 +166,19 @@ pub struct TrackingQuery {
 
 /// The Add Account and Edit forms (`form()`).
 fn account_fields(action: Action, auths: &[(i64, String)], editing: bool) -> Action {
-    let mut provider = Field::select("provider", "Service", provider_options())
-        .required()
-        .disabled(editing);
+    let mut provider = Field::select("provider", "Service", provider_options()).disabled(editing);
     for choice in PROVIDERS {
         provider = provider.sets_defaults_on_change(
             Some(json!(choice.value())),
             &[("name", json!(lang::get(choice.label())))],
         );
     }
-    action
+    let action = action
         .field(provider)
         .field(
             Field::text("name", "Display Name")
                 .placeholder("e.g., Trakt - Living Room")
-                .required(),
+                ,
         )
         .field(
             Field::multi_select(
@@ -203,6 +202,12 @@ fn account_fields(action: Action, auths: &[(i64, String)], editing: bool) -> Act
                 .help("Mark titles watched when they are finished, and save the position when someone stops part-way. Sent about a minute after playback stops.")
                 .info("Only movies and episodes with a TMDB, IMDb or TVDB id are sent. An M3U TV device signed in to the same service sends its own progress instead."),
         )
+        .rules_from::<AccountInput>();
+    if editing {
+        action
+    } else {
+        action.rules_from::<NewAccount>()
+    }
 }
 
 /// `syncAction()`, offering the account's own Playlist Auths.
@@ -235,9 +240,10 @@ fn sync_action(auths: &[(i64, String)], provider: &str) -> Action {
                 auths.iter().map(|(id, name)| (id.to_string(), name.clone())),
             )
             .help("Only Playlist Auths attached to this account are listed.")
-            .required(),
+            ,
         )
-        .field(Field::buttons("mode", "What to do", modes).default("import").required())
+        .field(Field::buttons("mode", "What to do", modes).default("import"))
+        .rules_from::<SyncInput>()
 }
 
 pub async fn index(
@@ -430,9 +436,7 @@ fn connect_action() -> Action {
 #[laravel::input]
 #[validate(anyone)]
 pub struct AccountInput {
-    #[serde(default)]
-    provider: Option<String>,
-    #[validate(required, max_length(255))]
+    #[validate(required, max_length(255), label = "Display Name")]
     name: String,
     #[serde(default)]
     playlist_auths: Vec<String>,
@@ -440,6 +444,14 @@ pub struct AccountInput {
     enabled: Option<bool>,
     #[serde(default)]
     push_progress: Option<bool>,
+}
+
+/// A new account's service, which an edit keeps.
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewAccount {
+    #[validate(required, label = "Service")]
+    provider: Option<String>,
 }
 
 /// The picked Playlist Auths, kept to the user's own.
@@ -483,16 +495,16 @@ async fn sync_auths(integration_id: i64, ids: &[i64], now: Timestamp) -> laravel
 /// Add Account, then straight on to signing in to it.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<AccountInput>,
+    ValidAll((input, new), _): ValidAll<(AccountInput, NewAccount)>,
 ) -> laravel::Result<Redirect> {
     access(&user)?;
-    let provider = input.provider.as_deref().and_then(WatchHistoryProvider::from_value);
+    let provider = new.provider.as_deref().and_then(WatchHistoryProvider::from_value);
     let Some(provider) = provider else {
         let field = lang::get("Service");
         let mut errors = InvalidInput::new();
         errors.add(
             "provider",
-            lang::trans("The :attribute field is required.", &[("attribute", &field)]),
+            lang::trans("The selected :attribute is invalid.", &[("attribute", &field)]),
         );
         return Err(errors.into());
     };
@@ -768,9 +780,9 @@ pub async fn test_connection(
 #[laravel::input]
 #[validate(anyone)]
 pub struct SyncInput {
-    #[validate(required)]
+    #[validate(required, label = "Playlist Auth")]
     playlist_auth_id: String,
-    #[validate(required, one_of(["import", "export", "sync", "replace"]))]
+    #[validate(required, one_of(["import", "export", "sync", "replace"]), label = "What to do")]
     mode: String,
 }
 

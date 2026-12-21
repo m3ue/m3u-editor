@@ -53,11 +53,7 @@ fn tokens(user: &User) -> laravel::db::Builder<PersonalAccessToken> {
 /// `getForm()`, for creating and editing a token.
 fn token_fields(action: Action) -> Action {
     action
-        .field(
-            Field::text("name", "Token Name")
-                .required()
-                .placeholder("Enter Token Name"),
-        )
+        .field(Field::text("name", "Token Name").placeholder("Enter Token Name"))
         .field(
             Field::multi_select(
                 "abilities",
@@ -67,13 +63,13 @@ fn token_fields(action: Action) -> Action {
                     .map(|(value, label)| resource::Choice::new(value, label))
                     .collect(),
             )
-            .defaults(&["create", "view", "update"])
-            .required(),
+            .defaults(&["create", "view", "update"]),
         )
         .field(
             Field::date("expires_at", "Expiration Date")
                 .help("Select Expiration Date, or leave empty for no expiration"),
         )
+        .rules_from::<TokenForm>()
 }
 
 pub async fn index(

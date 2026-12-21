@@ -280,7 +280,6 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
         .map(|(value, label)| (value.to_owned(), label))
         .collect();
     let mut type_field = Field::select("type", "Server Type", types)
-        .required()
         .default("emby")
         .disabled(!creating);
     for (value, port, ssl) in [
@@ -294,9 +293,7 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
         type_field = type_field.sets_on_change(Some(json!(value)), &[("port", json!(port)), ("ssl", json!(ssl))]);
     }
 
-    let mut name = Field::text("name", "Display Name")
-        .required()
-        .placeholder("e.g., Living Room Jellyfin");
+    let mut name = Field::text("name", "Display Name").placeholder("e.g., Living Room Jellyfin");
     for (value, placeholder) in [
         ("local", "e.g., My Local Movies"),
         ("webdav", "e.g., TorBox or My NAS Media"),
@@ -334,12 +331,10 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
             name,
             type_field,
             Field::text("host", "Host / IP Address")
-                .required()
                 .placeholder("192.168.1.100 or media.example.com")
                 .placeholder_when("type", "webdav", "webdav.torbox.app or 192.168.1.100")
                 .visible_when_equals("type", json!(NETWORK_TYPES)),
             Field::number("port", "Port", Some(1), Some(65535))
-                .required()
                 .default("8096")
                 .help("e.g., 8096 for Emby/Jellyfin, 32400 for Plex")
                 .help_when_all(
@@ -351,7 +346,6 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
                 .help("Enable if your server uses SSL/TLS")
                 .visible_when_equals("type", json!(NETWORK_TYPES)),
             Field::text("manifest_url", "Manifest URL")
-                .required()
                 .placeholder("https://your-aiostreams-instance.com/stremio/uuid/token/manifest.json")
                 .help("Paste your AIOStreams manifest URL. The auth tokens are embedded in the URL - no API key needed.")
                 .column_span_full()
@@ -411,7 +405,6 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
             .column_span_full()
             .visible_when_equals("type", json!(["emby", "jellyfin"])),
             Field::text("server_username", "Username")
-                .required()
                 .visible_when_equals("type", json!(["emby", "jellyfin"]))
                 .visible_when_equals("auth_method", "user"),
             Field::password("server_password", "Password")
@@ -471,7 +464,6 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
                     ("all".to_owned(), "All Genres (creates duplicates)".to_owned()),
                 ],
             )
-            .required()
             .default("primary")
             .help("How to handle content with multiple genres")
             .column_span_full()
@@ -492,9 +484,8 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
                 "local_media_paths",
                 "Media Library Paths",
                 vec![
-                    Field::text("name", "Library Name").required().placeholder("e.g., Movies, TV Shows"),
+                    Field::text("name", "Library Name").placeholder("e.g., Movies, TV Shows"),
                     Field::text("path", if webdav { "WebDAV Path" } else { "Container Path" })
-                        .required()
                         .placeholder(if webdav { "/movies" } else { "/media/movies" })
                         .help(if webdav { "Path on the WebDAV server" } else { "Path inside the Docker container" }),
                     Field::select(
@@ -506,7 +497,6 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
                             ("both".to_owned(), "Both (auto-detect)".to_owned()),
                         ],
                     )
-                    .required()
                     .default("movies")
                     .help("Use \"Both\" when movies and TV shows are mixed in the same directory"),
                 ],
@@ -532,7 +522,6 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
                     ("tmdb".to_owned(), "TMDB (The Movie Database)".to_owned()),
                 ],
             )
-            .required()
             .default("tmdb")
             .help("Where to fetch metadata for discovered content (requires TMDB API key in Settings)")
             .column_span_full(),
@@ -613,8 +602,7 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
             ),
             Field::checkboxes("selected_library_ids", "Libraries to Import", Vec::new())
                 .options_from_field("library_choices")
-                .bulk_toggleable()
-                .required(),
+                .bulk_toggleable(),
         ],
     )
     .description("Select which libraries to import from your media server")
@@ -732,7 +720,6 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned())),
             )
-            .required()
             .default("0 */6 * * *")
             .disabled_when("auto_sync", false),
         ],
@@ -824,7 +811,8 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
             ]),
         },
         submit_label: if creating { "Create" } else { "Save changes" }.to_owned(),
-    })
+    }
+    .rules_from::<ServerForm>())
 }
 
 /// The edit form's values (`mutateFormDataBeforeFill()`), its secrets left blank.
@@ -947,16 +935,17 @@ pub struct ServerForm {
     enabled: Sometimes<bool>,
     import_movies: Sometimes<bool>,
     import_series: Sometimes<bool>,
-    #[validate(one_of(["primary", "all"]), label = "Genre Handling")]
+    #[validate(required, one_of(["primary", "all"]), label = "Genre Handling")]
     genre_handling: Sometimes<String>,
     local_media_paths: Sometimes<Vec<LibraryPath>>,
     scan_recursive: Sometimes<bool>,
     auto_fetch_metadata: Sometimes<bool>,
     use_torrent_parser: Sometimes<bool>,
-    #[validate(one_of(["filename_only", "tmdb"]), label = "Metadata Source")]
+    #[validate(required, one_of(["filename_only", "tmdb"]), label = "Metadata Source")]
     metadata_source: Sometimes<String>,
     video_extensions: Sometimes<Vec<String>>,
     available_libraries: Sometimes<Vec<Value>>,
+    // Required while the server imports, which the handler checks (with its own messages)
     selected_library_ids: Sometimes<Vec<String>>,
     aiostreams_catalogs: Sometimes<Vec<Value>>,
     aiostreams_enable_all_catalogs: Sometimes<bool>,
@@ -966,6 +955,7 @@ pub struct ServerForm {
     aiostreams_series_profile_id: Sometimes<Option<String>>,
     auto_sync: Sometimes<bool>,
     #[validate(
+        required,
         one_of(["0 * * * *", "0 */3 * * *", "0 */6 * * *", "0 */12 * * *", "0 0 * * *", "0 0 * * 0"]),
         label = "Sync Interval"
     )]

@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
-use laravel::validation::InvalidInput;
+use laravel::validation::{InvalidInput, Sometimes};
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -282,7 +283,8 @@ pub async fn index(
             .icon(Icon::Copy)
             .icon_only()
             .confirm("Duplicate to another playlist", None, "Duplicate")
-            .field(Field::select("target_key", "Playlist", duplicate_options).required()),
+            .field(Field::select("target_key", "Playlist", duplicate_options))
+            .rules_from::<DuplicateInput>(),
         ],
         bulk_actions: vec![
             Action::delete("delete", "Delete selected", "/devices/home-screens").confirm(
@@ -351,7 +353,6 @@ fn rows_repeater(categories: Option<&SectionCategories>, sports: &Sports) -> Fie
     let category_sections = json!(["live_tv", "movies", "series"]);
     let mut category = Field::select("category_id", "Category", Vec::<(String, String)>::new())
         .help("Categories and Dynamic Groups from the playlist above.")
-        .required()
         .visible_when_equals("section", category_sections)
         .hidden_when_all(&[("kind", json!("default"))]);
     if let Some(categories) = categories {
@@ -375,22 +376,18 @@ fn rows_repeater(categories: Option<&SectionCategories>, sports: &Sports) -> Fie
         vec![
             Field::hidden("id", Value::Null),
             Field::hidden("kind", json!("custom")),
-            custom_only(Field::text("title", "Title").required()).column_span_full(),
+            custom_only(Field::text("title", "Title")).column_span_full(),
             category.column_span_full(),
-            sports_only(Field::multi_select("leagues", "Leagues", league_options(sports)).required())
-                .column_span_full(),
-            sports_only(
-                Field::select(
-                    "range",
-                    "Games from",
-                    [
-                        ("today".to_owned(), "Today".to_owned()),
-                        ("next_3_days".to_owned(), "The next 3 days".to_owned()),
-                    ],
-                )
-                .required(),
-            ),
-            sports_only(Field::number("limit", "Games to show", Some(1), Some(SPORTS_MAX_LIMIT)).required()),
+            sports_only(Field::multi_select("leagues", "Leagues", league_options(sports))).column_span_full(),
+            sports_only(Field::select(
+                "range",
+                "Games from",
+                [
+                    ("today".to_owned(), "Today".to_owned()),
+                    ("next_3_days".to_owned(), "The next 3 days".to_owned()),
+                ],
+            )),
+            sports_only(Field::number("limit", "Games to show", Some(1), Some(SPORTS_MAX_LIMIT))),
             custom_only(Field::date("window_from", "Show from"))
                 .help("Optional. Only the month and day count, so it repeats every year."),
             custom_only(Field::date("window_to", "Show until")),
@@ -420,7 +417,6 @@ fn form(
         } else {
             "Every login to this playlist gets this Home screen, including the Playlist Auths assigned to it. Each playlist can have one."
         })
-        .required()
         .column_span_full();
     if editing {
         // Category rows belong to the playlist, so it's only picked on create
@@ -460,7 +456,7 @@ fn form(
         .reorderable()
         .column_span_full(),
     );
-    Form {
+    let form = Form {
         url,
         method,
         tabs: vec![FormTab {
@@ -479,11 +475,10 @@ fn form(
                         )
                         .column_span_full(),
                         target,
-                        Field::text("name", "Name").required().column_span_full(),
+                        Field::text("name", "Name").column_span_full(),
                         Field::textarea("description", "Description").column_span_full(),
                         Field::select("mode", "Layout", modes())
                             .help("Default: the user can still rearrange Navigation & Home in the app. Enforced: the layout is locked.")
-                            .required()
                             .column_span_full(),
                     ],
                 ),
@@ -493,6 +488,12 @@ fn form(
         }],
         values,
         submit_label: submit.to_owned(),
+    }
+    .rules_from::<HomeScreenInput>();
+    if editing {
+        form
+    } else {
+        form.rules_from::<NewHomeScreen>()
     }
 }
 
@@ -643,71 +644,90 @@ pub async fn edit(
 #[laravel::input]
 #[validate(anyone)]
 pub struct HomeScreenInput {
-    target_key: Option<String>,
-    #[validate(required, max_length(255))]
+    #[validate(required, max_length(255), label = "Name")]
     name: String,
-    #[validate(max_length(255))]
+    #[validate(max_length(255), label = "Description")]
     description: Option<String>,
-    mode: Option<String>,
+    // Required when sent; a request without it saves `default`
+    #[validate(required, label = "Layout")]
+    mode: Sometimes<Option<String>>,
     #[serde(default)]
-    sections: Vec<Value>,
+    sections: Vec<SectionCard>,
+}
+
+/// A section's card.
+#[laravel::input]
+pub struct SectionCard {
+    section: Option<String>,
+    nav: Option<Value>,
+    home: Option<Value>,
+    #[serde(default)]
+    rows: Vec<RowCard>,
+}
+
+/// A section's row. Its category, leagues and games to show depend on the section's card, so
+/// `posted_sections` checks them.
+#[laravel::input]
+pub struct RowCard {
+    id: Option<Value>,
+    kind: Option<String>,
+    #[validate(required_unless(kind, "default"), max_length(100), label = "Title")]
+    title: Option<String>,
+    category_id: Option<Value>,
+    leagues: Option<Value>,
+    range: Option<Value>,
+    limit: Option<Value>,
+    // Each end is required while the other is picked
+    #[validate(required_with(window_to), label = "Show from")]
+    window_from: Option<String>,
+    #[validate(required_with(window_from), label = "Show until")]
+    window_to: Option<String>,
+}
+
+/// A new Home screen's playlist, which an edit keeps.
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewHomeScreen {
+    #[validate(required, label = "Playlist")]
+    target_key: Option<String>,
 }
 
 fn message(rule: &str, attribute: &str) -> String {
     lang::trans(rule, &[("attribute", &lang::get(attribute))])
 }
 
-/// The section cards as the `sections` column holds them, checked as the form's rules check
-/// them (a custom row's title, category or leagues, games to show, and both ends of a window).
-fn posted_sections(cards: &[Value]) -> Result<Value, InvalidInput> {
+/// The section cards as the `sections` column holds them, the rows' section dependent fields
+/// checked (a custom row's category, or its leagues and games to show).
+fn posted_sections(cards: &[SectionCard]) -> Result<Value, InvalidInput> {
     let mut errors = InvalidInput::new();
     let mut sections = Vec::new();
     for (index, card) in cards.iter().enumerate() {
-        let Some(key) = card.get("section").and_then(Value::as_str) else {
+        let Some(key) = card.section.as_deref() else {
             continue;
         };
         let mut rows = Vec::new();
-        for (at, row) in card
-            .get("rows")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
+        for (at, row) in card.rows.iter().enumerate() {
             let path = |field: &str| format!("sections.{index}.rows.{at}.{field}");
-            if row.get("kind").and_then(Value::as_str) == Some("default") {
+            if row.kind.as_deref() == Some("default") {
                 rows.push(json!({ "kind": "default" }));
                 continue;
             }
             let Some(kind) = custom_kind(key) else {
                 continue;
             };
-            let filled = |field: &str| row.get(field).is_some_and(php_json::filled);
-            if !filled("title") {
-                errors.add(path("title"), message("The :attribute field is required.", "Title"));
-            } else if php_json::to_string(&row["title"]).chars().count() > 100 {
-                errors.add(
-                    path("title"),
-                    lang::trans(
-                        "The :attribute field must not be greater than :max characters.",
-                        &[("attribute", &lang::get("Title")), ("max", &"100")],
-                    ),
-                );
-            }
             let params = if kind == "category" {
-                if !filled("category_id") {
+                if !row.category_id.as_ref().is_some_and(php_json::filled) {
                     errors.add(
                         path("category_id"),
                         message("The :attribute field is required.", "Category"),
                     );
                 }
-                json!({ "category_id": row.get("category_id").cloned().unwrap_or(Value::Null) })
+                json!({ "category_id": row.category_id.clone().unwrap_or(Value::Null) })
             } else {
-                let leagues = row.get("leagues").and_then(Value::as_array);
-                if leagues.is_none_or(Vec::is_empty) {
+                if row.leagues.as_ref().and_then(Value::as_array).is_none_or(Vec::is_empty) {
                     errors.add(path("leagues"), message("The :attribute field is required.", "Leagues"));
                 }
-                let limit = row.get("limit").filter(|limit| php_json::filled(limit));
+                let limit = row.limit.as_ref().filter(|limit| php_json::filled(limit));
                 match limit {
                     None => {
                         errors.add(
@@ -745,42 +765,27 @@ fn posted_sections(cards: &[Value]) -> Result<Value, InvalidInput> {
                     Some(_) => {}
                 }
                 json!({
-                    "leagues": row.get("leagues").cloned().unwrap_or(json!([])),
-                    "range": row.get("range").cloned().unwrap_or(json!("today")),
-                    "limit": row.get("limit").cloned().unwrap_or(Value::Null),
+                    "leagues": row.leagues.clone().unwrap_or(json!([])),
+                    "range": row.range.clone().unwrap_or(json!("today")),
+                    "limit": row.limit.clone().unwrap_or(Value::Null),
                 })
             };
-            // Each end is required while the other is picked
-            match (filled("window_from"), filled("window_to")) {
-                (true, false) => {
-                    errors.add(
-                        path("window_to"),
-                        message("The :attribute field is required.", "Show until"),
-                    );
-                }
-                (false, true) => {
-                    errors.add(
-                        path("window_from"),
-                        message("The :attribute field is required.", "Show from"),
-                    );
-                }
-                _ => {}
-            }
             let mut saved = json!({
-                "id": row.get("id").cloned().unwrap_or(Value::Null),
+                "id": row.id.clone().unwrap_or(Value::Null),
                 "kind": kind,
-                "title": row.get("title").cloned().unwrap_or(Value::Null),
+                "title": row.title,
                 "params": params,
             });
-            if filled("window_from") && filled("window_to") {
-                saved["window"] = json!({ "from": row["window_from"], "to": row["window_to"] });
+            let filled = |end: &Option<String>| end.as_deref().is_some_and(|end| !end.trim().is_empty());
+            if filled(&row.window_from) && filled(&row.window_to) {
+                saved["window"] = json!({ "from": row.window_from, "to": row.window_to });
             }
             rows.push(saved);
         }
         sections.push(json!({
             "section": key,
-            "nav": card.get("nav").cloned().unwrap_or(json!(true)),
-            "home": card.get("home").cloned().unwrap_or(Value::Null),
+            "nav": card.nav.clone().unwrap_or(json!(true)),
+            "home": card.home.clone().unwrap_or(Value::Null),
             "rows": rows,
         }));
     }
@@ -793,7 +798,7 @@ fn posted_sections(cards: &[Value]) -> Result<Value, InvalidInput> {
 
 /// `saving`: an unknown mode saves as `default`.
 fn mode(input: &HomeScreenInput) -> &str {
-    match input.mode.as_deref() {
+    match input.mode.present().and_then(|mode| mode.as_deref()) {
         Some("enforced") => "enforced",
         _ => "default",
     }
@@ -801,24 +806,17 @@ fn mode(input: &HomeScreenInput) -> &str {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<HomeScreenInput>,
+    ValidAll((input, new), _): ValidAll<(HomeScreenInput, NewHomeScreen)>,
 ) -> laravel::Result<Redirect> {
     access(&user).await?;
     let available = available_playlists(&user, None).await?;
-    let target = match input.target_key.as_deref() {
+    let target = match new.target_key.as_deref() {
         Some(key) if available.iter().any(|(option, _)| option == key) => resolve_target(Some(key), &user).await?,
         _ => None,
     };
     let Some((column, kind, target_id)) = target else {
         let mut errors = InvalidInput::new();
-        errors.add(
-            "target_key",
-            if input.target_key.as_deref().is_none_or(str::is_empty) {
-                message("The :attribute field is required.", "Playlist")
-            } else {
-                message("The selected :attribute is invalid.", "Playlist")
-            },
-        );
+        errors.add("target_key", message("The selected :attribute is invalid.", "Playlist"));
         return Err(errors.into());
     };
     let sections = posted_sections(&input.sections)?;
@@ -909,6 +907,7 @@ pub async fn destroy_selected(
 #[laravel::input]
 #[validate(anyone)]
 pub struct DuplicateInput {
+    #[validate(required, label = "Playlist")]
     target_key: Option<String>,
 }
 
@@ -929,7 +928,7 @@ pub async fn duplicate(
     };
     let Some((column, kind, target_id)) = target else {
         let mut errors = InvalidInput::new();
-        errors.add("target_key", message("The :attribute field is required.", "Playlist"));
+        errors.add("target_key", message("The selected :attribute is invalid.", "Playlist"));
         return Err(errors.into());
     };
     let categories = section_categories(kind, target_id, &root_url).await?;

@@ -592,7 +592,7 @@ fn form_field(name: &str, kind: &str) -> Option<(String, String)> {
     let label = split_words(&pascal(name)).join(" ");
     let (field, input) = match kind {
         "String" => (
-            format!("Field::text(\"{name}\", \"{label}\").required()"),
+            format!("Field::text(\"{name}\", \"{label}\")"),
             format!("    #[validate(required, max_length(255), label = \"{label}\")]\n    {name}: String,"),
         ),
         "Option<String>" => (
@@ -604,7 +604,7 @@ fn form_field(name: &str, kind: &str) -> Option<(String, String)> {
             format!("    #[serde(default)]\n    {name}: bool,"),
         ),
         "i16" | "i32" | "i64" => (
-            format!("Field::number(\"{name}\", \"{label}\", None, None).required()"),
+            format!("Field::number(\"{name}\", \"{label}\", None, None)"),
             format!("    #[validate(required, label = \"{label}\")]\n    {name}: {kind},"),
         ),
         "Option<i16>" | "Option<i32>" | "Option<i64>" => (
@@ -612,7 +612,7 @@ fn form_field(name: &str, kind: &str) -> Option<(String, String)> {
             format!("    {name}: {kind},"),
         ),
         "f32" | "f64" => (
-            format!("Field::number(\"{name}\", \"{label}\", None, None).step(0.01).required()"),
+            format!("Field::number(\"{name}\", \"{label}\", None, None).step(0.01)"),
             format!("    #[validate(required, label = \"{label}\")]\n    {name}: {kind},"),
         ),
         "Option<f32>" | "Option<f64>" => (
@@ -741,7 +741,8 @@ mod tests {
         let form = spec.render(FORM_STUB);
         assert!(!form.contains("{{"));
         assert!(form.contains("#[page(\"playlist-aliases/Edit\")]"));
-        assert!(form.contains("Field::text(\"name\", \"Name\").required(),"));
+        assert!(form.contains("Field::text(\"name\", \"Name\"),"));
+        assert!(form.contains(".rules_from::<PlaylistAliasForm>()"));
         assert!(form.contains("Field::toggle(\"enabled\", \"Enabled\"),"));
         assert!(form.contains("#[serde(default)]\n    enabled: bool,"));
         assert!(form.contains("PlaylistAlias::create().user_id(user.id).fill(input)"));

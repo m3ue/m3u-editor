@@ -1,12 +1,21 @@
 //! The validation rules the forms share: the URL rules (`App\Rules\UrlIsAllowed`,
-//! `CheckIfUrlOrLocalPath`) and `Cron`.
+//! `CheckIfUrlOrLocalPath`), `Cron`, and a file, URL or path record's `url_or_upload`.
 
 use laravel::http::client::reqwest::Url;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{Field as InputField, RuleError, ValidationRule};
+use laravel::validation::{Field as InputField, Rule, RuleError, Rules, ValidationRule};
 
 use crate::support::cron::{self, NextRun};
 use crate::support::settings::GeneralSettings;
+
+/// A file, URL or path record without a stored file (a source, an EPG) needs a URL unless a file
+/// is sent (`requiredWithout('uploads')`), which `rules` gets for its `url`, checked even when the
+/// request leaves `url` out (it's a `Sometimes` field, which otherwise skips its rules).
+pub fn url_or_upload(rules: Rules) -> Rules {
+    rules
+        .field("url", [Rule::required_without(["uploads"])])
+        .checked_when_missing("url")
+}
 
 /// The `Cron` rule: a cron expression with a date that matches it.
 pub struct Cron;

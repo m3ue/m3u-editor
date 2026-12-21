@@ -5,7 +5,7 @@
 pub(crate) mod aliases;
 mod auths;
 pub(crate) mod combined;
-mod custom;
+pub(in crate::http::handlers::ui) mod custom;
 mod default_auth;
 mod merged;
 pub(in crate::http::handlers::ui) mod sources;

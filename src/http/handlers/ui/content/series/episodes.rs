@@ -6,6 +6,7 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::Sometimes;
 
 use super::actions::probing_started;
 use crate::http::handlers::ui::content::channels::actions::probe_items;
@@ -333,6 +334,7 @@ fn rescan_action() -> Action {
         format!("{PATH}/{{key}}/streams"),
         None,
     ))
+    .rules_from::<EpisodeRescanForm>()
 }
 
 /// The episode's streams for the manual picker.
@@ -362,8 +364,8 @@ async fn aio_episode(user: &User, id: i64) -> laravel::Result<Episode> {
 #[laravel::input]
 #[validate(anyone)]
 pub struct EpisodeRescanForm {
-    #[serde(default)]
-    mode: Option<String>,
+    #[validate(required, label = "Mode")]
+    mode: Sometimes<Option<String>>,
     /// The picked streams' keys, in order (Manual).
     #[serde(default)]
     candidates: Vec<String>,
@@ -377,7 +379,9 @@ pub async fn rescan(
     Valid(input): Valid<EpisodeRescanForm>,
 ) -> laravel::Result<Redirect> {
     let episode = aio_episode(&user, id).await?;
-    if crate::http::handlers::ui::media::servers::aio::is_manual_rescan(input.mode.as_deref()) {
+    if crate::http::handlers::ui::media::servers::aio::is_manual_rescan(
+        input.mode.present().and_then(|mode| mode.as_deref()),
+    ) {
         if let Some((item, integration)) = crate::http::handlers::ui::media::servers::aio::episode_item(episode).await?
         {
             crate::http::handlers::ui::media::servers::aio::apply_manual(&item, integration, &input.candidates).await?;

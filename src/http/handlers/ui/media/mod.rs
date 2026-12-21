@@ -28,7 +28,9 @@ fn servers_routes(route: &mut Router) {
     servers::aio::routes(route);
     servers::emby::routes(route);
     servers::browse::routes(route);
-    route.post("/media-server-integrations", servers::form::store);
+    route
+        .post("/media-server-integrations", servers::form::store)
+        .precognitive();
     route.get("/media-server-integrations/create", servers::form::create);
     route.get("/media-server-integrations/{record}/edit", servers::form::edit);
     route.put("/media-server-integrations/{record}", servers::form::update);

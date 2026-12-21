@@ -227,13 +227,11 @@ fn form_fields(action: Action, choices: &[Choice], timezone_name: &str) -> Actio
     action
         .field(
             Field::text("name", "Name")
-                .required()
                 .help("Enter the name of the merged EPG. Internal use only."),
         )
         .field(
             Field::multi_select("source_epgs", "Source EPGs", choices.to_vec())
                 .reorderable()
-                .required()
                 .info("Select 2 or more source EPGs to merge into a single EPG output. Duplicates will be ignored based on channel name and number.")
                 .help("Drag to re-order the assigned EPG sources. The first will be given the highest priority."),
         )
@@ -249,6 +247,7 @@ fn form_fields(action: Action, choices: &[Choice], timezone_name: &str) -> Actio
                 .suffix(timezone_name)
                 .visible_when("auto_sync"),
         )
+        .rules_from::<MergedEpgForm>()
 }
 
 /// The user's EPGs that may be merged (not merged ones), by name.

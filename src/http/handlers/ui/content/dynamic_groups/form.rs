@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Map, Value, json};
 
@@ -53,7 +54,6 @@ async fn form(user: &User, kind: Kind, group: Option<(&DynamicGroup, &Playlist)>
                 "Playlist",
                 [(playlist.id.to_string(), playlist.name.clone())],
             )
-            .required()
             .disabled(true),
             playlist.clone(),
         ),
@@ -67,7 +67,7 @@ async fn form(user: &User, kind: Kind, group: Option<(&DynamicGroup, &Playlist)>
                 .map(|playlist| (playlist.id.to_string(), playlist.name))
                 .collect();
             (
-                Field::select("playlist_id", "Playlist", playlists).required().help(
+                Field::select("playlist_id", "Playlist", playlists).help(
                     "The Dynamic Group rule will be appended to this source's Dynamic Groups (TMDB) configuration.",
                 ),
                 sources::new_source(user).await?,
@@ -118,7 +118,8 @@ fn page(kind: Kind, fields: Vec<Field>, values: BTreeMap<String, Value>, group: 
             values,
             submit_label: submit.to_owned(),
         }
-        .rules_from::<rules::DynamicGroupRule>(),
+        .rules_from::<rules::DynamicGroupRule>()
+        .rules_from::<NewGroup>(),
     }
 }
 
@@ -272,14 +273,19 @@ async fn save(
     }
 }
 
+/// A new group's playlist, beside its rule (the Sources form's rules have none).
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewGroup {
+    #[validate(required, label = "Playlist")]
+    playlist_id: Option<String>,
+}
+
 async fn store(kind: Kind, user: &User, rule: rules::DynamicGroupRule) -> laravel::Result<Redirect> {
     laravel::abort_if(!super::available().await?, 404)?;
-    let Some(playlist_id) = rule.playlist_id() else {
-        laravel::validation::invalid!(playlist_id => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Playlist"))]));
-    };
     let playlist = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
-        .find(playlist_id)
+        .find(rule.playlist_id().unwrap_or_default())
         .await?
         .or_abort(404)?;
     match save(&playlist, kind, rule, None).await? {
@@ -299,14 +305,14 @@ async fn store(kind: Kind, user: &User, rule: rules::DynamicGroupRule) -> larave
 
 pub async fn store_vod(
     Authenticated(user): Authenticated<User>,
-    Valid(rule): Valid<rules::DynamicGroupRule>,
+    ValidAll((rule, _), _): ValidAll<(rules::DynamicGroupRule, NewGroup)>,
 ) -> laravel::Result<Redirect> {
     store(Kind::Vod, &user, rule).await
 }
 
 pub async fn store_series(
     Authenticated(user): Authenticated<User>,
-    Valid(rule): Valid<rules::DynamicGroupRule>,
+    ValidAll((rule, _), _): ValidAll<(rules::DynamicGroupRule, NewGroup)>,
 ) -> laravel::Result<Redirect> {
     store(Kind::Series, &user, rule).await
 }

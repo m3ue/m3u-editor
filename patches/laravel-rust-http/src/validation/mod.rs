@@ -1279,6 +1279,15 @@ impl Rules {
         self
     }
 
+    /// Checks a field even when the input leaves it out, undoing [`sometimes`](Self::sometimes):
+    /// for a [`Sometimes`] field that a rules hook makes required (`required_without`, ...) while
+    /// the field must be there, so its implicit rules run on a missing value too.
+    #[must_use]
+    pub fn checked_when_missing(mut self, name: impl Into<String>) -> Self {
+        self.0.entry(name.into()).or_default().sometimes = false;
+        self
+    }
+
     /// Accepts another input name for a field, like serde's `alias`. When the input has both
     /// names, the primary name's value is used.
     #[must_use]

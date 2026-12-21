@@ -9,7 +9,7 @@ use laravel::prelude::*;
 
 use super::PATH;
 use crate::http::handlers::ui::content::add_to::{self, Item};
-use crate::http::handlers::ui::content::channels::actions::ids;
+use crate::http::handlers::ui::content::channels::actions::{self as live, ids};
 use crate::http::handlers::ui::content::find_replace;
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, Selection};
 use crate::http::handlers::ui::resource::{Action, Field, Icon, Variant, toast};
@@ -50,16 +50,15 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::select("playlist", "Playlist", playlists)
-                    .required()
                     .sets_on_change(None, &[("group", serde_json::Value::Null)])
                     .help("Select a source - only VODs in the selected source will be moved. Any VODs selected from another source will be ignored."),
             )
             .field(
                 Field::select("group", "Group", Vec::<(String, String)>::new())
-                    .required()
                     .options_from(url("move-groups"), &["playlist"])
                     .help("Select the group you would like to move the items to."),
-            ),
+            )
+            .rules_from::<live::MoveForm>(),
         Action::post("recount", "Renumber Channels", url("recount"))
             .icon(Icon::Hash)
             .confirm(
@@ -69,9 +68,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::number("start", "Start Number", None, None)
-                    .required()
                     .default("1"),
-            ),
+            )
+            .rules_from::<live::RecountForm>(),
     ];
     let logo = vec![
         Action::post("preferred_logo", "Update preferred icon", url("preferred-logo"))
@@ -87,9 +86,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
                     "Preferred Icon",
                     [("channel", "Channel"), ("epg", "EPG")].map(|(value, label)| (value.to_owned(), label.to_owned())),
                 )
-                .required()
                 .help("Prefer logo from channel or EPG."),
-            ),
+            )
+            .rules_from::<live::LogoTypeForm>(),
         Action::post("set_logo_override_url", "Set logo override URL", url("logo-override"))
             .icon(Icon::Link)
             .confirm(
@@ -215,9 +214,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
                     Default::default(),
                 )
                 .single()
-                .required()
                 .help("To use as the master for the selected channel."),
-            ),
+            )
+            .rules_from::<live::FailoverForm>(),
     ];
     let probing = vec![
         Action::post("enable-probing", "Enable Probing", url("enable-probing"))

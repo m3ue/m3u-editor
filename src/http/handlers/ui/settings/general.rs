@@ -172,7 +172,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                             env_timezone.is_some(),
                         ),
                         Field::select("date_format_preset", "Date Format", date_formats)
-                            .required()
                             .default(DEFAULT_DATE_FORMAT)
                             .help("Format applied to dates throughout the application (e.g. next sync, last synced)."),
                         Field::text("date_format_custom", "Custom Date Format String")
@@ -219,7 +218,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         )],
         values,
         submit_label: "Save changes".into(),
-    };
+    }
+    .rules_from::<GeneralForm>();
 
     Ok(SettingsPage {
         title: "General".into(),
@@ -232,10 +232,10 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                 .confirm("Test WebSocket", None, "Submit")
                 .field(
                     Field::text("message", "Message")
-                        .required()
                         .default("Testing WebSocket connection")
                         .help("Sent through the WebSocket server as a pop-up notification. If nothing appears, check your WebSocket configuration."),
-                ),
+                )
+                .rules_from::<TestWebSocket>(),
         ],
     }
     .render())
@@ -283,6 +283,7 @@ pub struct GeneralForm {
     privacy_mode: Sometimes<bool>,
     suppress_success_notifications: Sometimes<bool>,
     app_timezone: Sometimes<Option<String>>,
+    #[validate(required, label = "Date Format")]
     date_format_preset: Sometimes<Option<String>>,
     #[validate(ValidDateFormat, label = "Custom Date Format String")]
     date_format_custom: Sometimes<Option<String>>,

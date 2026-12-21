@@ -375,9 +375,9 @@ pub(super) async fn table(network: &NetworkRow, query: &TableQuery) -> laravel::
                         &format!("Select Movies from {}", server.name),
                         "Search and Select Movies",
                     )
-                    .required()
                     .help("Select movies to add to this network. Once added, you can sort them using drag and drop in the main table."),
-                ),
+                )
+                .rules_from::<MoviesForm>(),
         );
         header_actions.push(
             Action::post("add_episodes", "Add Episodes", format!("{base}/episodes"))
@@ -400,9 +400,9 @@ pub(super) async fn table(network: &NetworkRow, query: &TableQuery) -> laravel::
                         &format!("Select Episodes from {}", server.name),
                         "Search and Select Episodes",
                     )
-                    .required()
                     .help("Select episodes to add to this network. Once added, you can sort them using drag and drop in the main table."),
-                ),
+                )
+                .rules_from::<EpisodesForm>(),
         );
     }
     let days: Vec<(String, String)> = DAYS
@@ -447,7 +447,7 @@ pub(super) async fn table(network: &NetworkRow, query: &TableQuery) -> laravel::
                 .icon(Icon::Pencil)
                 .icon_only()
                 .confirm("Edit", None, "Save changes")
-                .field(Field::number("sort_order", "Sort Order", None, None).required())
+                .field(Field::number("sort_order", "Sort Order", None, None))
                 .field(
                     Field::number("weight", "Weight (for shuffle)", Some(1), None)
                         .help("Higher weight = more likely to appear when shuffling"),
@@ -461,7 +461,8 @@ pub(super) async fn table(network: &NetworkRow, query: &TableQuery) -> laravel::
                     Field::text("pin_time_of_day", "Pin Time (HH:MM)")
                         .placeholder("20:00")
                         .help("Time in 24-hour format, e.g. 20:00 for 8pm"),
-                ),
+                )
+                .rules_from::<ItemForm>(),
         ],
         bulk_actions: vec![
             Action::post("chain", "Link as Chain", format!("{base}/chain"))

@@ -100,7 +100,8 @@ pub(super) async fn table(playlist: &CombinedPlaylist, kind: TagKind, query: &Ta
                 .icon(Icon::Plus)
                 .variant(Variant::Default)
                 .confirm(created, None, "Create")
-                .field(Field::text("name", "Name").required()),
+                .field(Field::text("name", "Name"))
+                .rules_from::<TagForm>(),
         ],
         row_actions: vec![
             Action::delete("delete", "Delete", format!("{base}/{{key}}"))

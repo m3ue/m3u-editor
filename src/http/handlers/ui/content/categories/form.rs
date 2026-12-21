@@ -50,9 +50,8 @@ async fn header_actions(user: &User, category: &Category) -> laravel::Result<Vec
 /// The Category Settings section: a merged category has only its name and sort order.
 async fn form(user: &User, category: &Category) -> laravel::Result<Form> {
     let mut fields = vec![
-        Field::text("name", "Name").required(),
+        Field::text("name", "Name"),
         Field::number("sort_order", "Sort Order", Some(0), None)
-            .required()
             .help("Enter a number to define the sort order (e.g., 1, 2, 3). Lower numbers appear first."),
     ];
     let mut values = BTreeMap::from([
@@ -92,7 +91,8 @@ async fn form(user: &User, category: &Category) -> laravel::Result<Form> {
         )],
         values,
         submit_label: "Save changes".to_owned(),
-    })
+    }
+    .rules_from::<CategoryForm>())
 }
 
 /// The category's edit page.

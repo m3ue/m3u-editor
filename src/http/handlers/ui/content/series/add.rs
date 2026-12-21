@@ -31,13 +31,11 @@ pub fn action(sources: &[(String, String)]) -> Action {
         )
         .field(
             Field::select("playlist", "Source", sources.to_vec())
-                .required()
                 .help("Select the Xtream source to add Series from.")
                 .sets_on_change(None, &[("category", Value::Null), ("series", json!([]))]),
         )
         .field(
             Field::select("category", "Series Category", Vec::<(String, String)>::new())
-                .required()
                 .placeholder("Select a category")
                 .options_from(format!("{PATH}/add/categories"), &["playlist"])
                 .help("Select the category you would like to add Series from.")
@@ -55,6 +53,7 @@ pub fn action(sources: &[(String, String)]) -> Action {
                 .help("Select the Series you would like to import.")
                 .hidden_when_all(&[("import_all", json!(true))]),
         )
+        .rules_from::<AddForm>()
 }
 
 #[laravel::query]

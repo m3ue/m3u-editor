@@ -58,9 +58,8 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
         FormSection::new(
             None,
             vec![
-                Field::text("name", "Name").required().column_span_full(),
+                Field::text("name", "Name").column_span_full(),
                 Field::select("playlist_id", "Playlist", options)
-                    .required()
                     .help("Select the playlist whose channels you want to scrub."),
                 Field::toggle("recurring", "Recurring")
                     .help("Automatically run this scrubber after each source sync."),
@@ -78,7 +77,6 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
                         Choice::new("ffprobe", "FFprobe").description("Uses ffprobe to attempt to open each stream and verify it returns valid media data. Much more reliable and accurate, but significantly slower - expect long run times for large playlists."),
                     ],
                 )
-                .required()
                 .column_span_full(),
             ],
         ),
@@ -89,7 +87,6 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
                     .info("Dispatches jobs simultaneously instead of sequentially. Leave off if you encounter issues or run into provider limitations.")
                     .help("Process in parallel rather than one-at-a-time for significantly faster results."),
                 Field::number("probe_timeout", "Probe timeout (seconds)", Some(3), Some(30))
-                    .required()
                     .info("How long to wait for each stream to respond before marking it dead. Lower values are faster but may produce false positives on slow providers.")
                     .help("Seconds to wait per stream (3-30). Streams that do not respond within this window are marked dead."),
             ],
@@ -138,7 +135,8 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
         tabs: vec![FormTab::new("scrubber", "Channel Scrubber", sections)],
         values: values(scrubber),
         submit_label: submit.to_owned(),
-    })
+    }
+    .rules_from::<ScrubberForm>())
 }
 
 /// The form's values: a new scrubber's defaults, else the record's.

@@ -36,7 +36,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/aliases", index);
     route.delete("/aliases", destroy_selected);
     route.get("/aliases/create", form::create);
-    route.post("/aliases", form::store);
+    route.post("/aliases", form::store).precognitive();
     route.post("/aliases/provider-urls", form::provider_urls);
     route.get("/aliases/{record}", show);
     route.get("/aliases/{record}/edit", form::edit);
@@ -375,11 +375,8 @@ pub async fn index(
                     Action::post("duplicate", "Duplicate", "/aliases/{key}/duplicate")
                         .icon(Icon::Copy)
                         .confirm("Duplicate", Some("Duplicate this alias now?"), "Yes, duplicate now")
-                        .field(
-                            Field::text("name", "Alias name")
-                                .required()
-                                .help("This will be the name of the duplicated alias."),
-                        ),
+                        .field(Field::text("name", "Alias name").help("This will be the name of the duplicated alias."))
+                        .rules_from::<DuplicateForm>(),
                     Action::delete("delete", "Delete", "/aliases/{key}").confirm(
                         "Delete",
                         Some("Are you sure you would like to do this?"),

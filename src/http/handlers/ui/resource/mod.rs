@@ -966,6 +966,14 @@ impl Action {
         self
     }
 
+    /// Marks its dialog's fields required as `T`, the input its route validates, declares them
+    /// (see `Form::rules_from`).
+    #[must_use]
+    pub fn rules_from<T: Validate>(mut self) -> Self {
+        apply_declared::<T>(&mut self.fields);
+        self
+    }
+
     /// A row action for one record, for a page header: `{key}` filled in, a menu keeping only
     /// the actions `offered` names, and those `disabled` names shown but not usable.
     pub fn for_record(mut self, key: &str, offered: &[&str], disabled: &[&str]) -> Self {
@@ -1074,6 +1082,13 @@ impl CreateOption {
     /// The form's fields it sends with its own.
     pub fn sends(mut self, fields: &[&str]) -> Self {
         self.sends = fields.iter().map(|field| (*field).to_owned()).collect();
+        self
+    }
+
+    /// Marks its fields required as `T`, the input its route validates, declares them.
+    #[must_use]
+    pub fn rules_from<T: Validate>(mut self) -> Self {
+        apply_declared::<T>(&mut self.fields);
         self
     }
 }
@@ -2577,6 +2592,9 @@ impl Field {
         self
     }
 
+    /// Marks the field required by hand, for a form built from data rather than an input type
+    /// (a plugin's settings, from its manifest). Every other form declares its rules on the
+    /// type it validates and reads them with `rules_from`.
     pub fn required(mut self) -> Self {
         self.required = true;
         self
@@ -2717,6 +2735,15 @@ fn declared_rules<T: Validate>() -> HashMap<String, Vec<Rule>> {
     T::declared_rules().declared().into_iter().collect()
 }
 
+/// Marks `fields` required as `T` declares them, each by its name.
+fn apply_declared<'a, T: Validate>(fields: impl IntoIterator<Item = &'a mut Field>) {
+    let rules = declared_rules::<T>();
+    for field in fields {
+        let path = field.name.clone();
+        field.apply_rules(&path, &rules);
+    }
+}
+
 impl Field {
     /// Marks the field required as `rules` declare it at `path`, and its repeater's item fields
     /// as they're declared under `path.*.`.
@@ -2788,16 +2815,12 @@ impl Form {
     /// form shows them. A form whose handler validates several types calls it for each.
     #[must_use]
     pub fn rules_from<T: Validate>(mut self) -> Self {
-        let rules = declared_rules::<T>();
-        for field in self
-            .tabs
-            .iter_mut()
-            .flat_map(|tab| &mut tab.sections)
-            .flat_map(|section| &mut section.fields)
-        {
-            let path = field.name.clone();
-            field.apply_rules(&path, &rules);
-        }
+        apply_declared::<T>(
+            self.tabs
+                .iter_mut()
+                .flat_map(|tab| &mut tab.sections)
+                .flat_map(|section| &mut section.fields),
+        );
         self
     }
 }

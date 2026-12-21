@@ -141,9 +141,7 @@ async fn output_playlists(user: &User) -> laravel::Result<Vec<(String, String)>>
 /// Network Info step).
 fn detail_fields(creating: bool) -> Vec<Field> {
     vec![
-        Field::text("name", "Network Name")
-            .required()
-            .placeholder("e.g., Movie Classics, 80s TV, Kids Zone"),
+        Field::text("name", "Network Name").placeholder("e.g., Movie Classics, 80s TV, Kids Zone"),
         Field::number("channel_number", "Channel Number", Some(1), None)
             .placeholder("e.g., 100")
             .help(if creating {
@@ -168,7 +166,6 @@ fn detail_fields(creating: bool) -> Vec<Field> {
 fn schedule_fields(creating: bool, playlists: Vec<(String, String)>) -> Vec<Field> {
     vec![
         Field::select("schedule_type", "Schedule Type", pairs(SCHEDULE_TYPES))
-            .required()
             .default("sequential")
             .help("How content is ordered in the schedule. Manual lets you place items on a visual timeline."),
         Field::select("manual_schedule_recurrence", "Recurrence Mode", pairs(RECURRENCES))
@@ -188,8 +185,9 @@ fn schedule_fields(creating: bool, playlists: Vec<(String, String)>) -> Vec<Fiel
             .create_option(CreateOption::new(
                 "Create output playlist",
                 "/networks/output-playlists",
-                vec![Field::text("name", "Playlist Name").placeholder("e.g., My Networks").required()],
-            ))
+                vec![Field::text("name", "Playlist Name").placeholder("e.g., My Networks")],
+            )
+            .rules_from::<NewOutputPlaylist>())
             .column_span_full()
             .help("Select a network output playlist. Only playlists created for Networks are eligible. New playlists created here are marked for network output."),
         Field::toggle("enabled", "Enabled").column_span_full().help(if creating {
@@ -209,7 +207,6 @@ fn broadcast_timing_fields(creating: bool) -> Vec<Field> {
             "Output Format",
             pairs(&[("hls", "HLS (recommended)"), ("mpegts", "MPEG-TS")]),
         )
-        .required()
         .default("hls")
         .visible_when("broadcast_enabled")
         .help(&help("", "HLS provides better compatibility")),
@@ -255,7 +252,6 @@ fn create_tabs(servers: Vec<(String, String)>, playlists: Vec<(String, String)>)
                     None,
                     vec![
                         Field::select("media_server_integration_id", "Media Server", servers)
-                            .required()
                             .placeholder("Select a media server...")
                             .help("This network will use VOD content (movies/series) from this media server."),
                     ],
@@ -328,7 +324,6 @@ async fn edit_tabs(
                 Choice::new("local", "Local (FFmpeg via Proxy)").icon(Icon::ArrowLeftRight),
             ],
         )
-        .required()
         .default("local")
         .column_span_full()
         .help("Choose if and where transcoding should occur. Restart the broadcast after changing this setting."),
@@ -394,7 +389,6 @@ async fn edit_tabs(
                 Some("Media Server"),
                 vec![
                     Field::select("media_server_integration_id", "Media Server", servers)
-                        .required()
                         .disabled(has_content)
                         .help(if has_content {
                             "Cannot change once content has been added to this network."
@@ -594,7 +588,8 @@ async fn form(network: &NetworkRow, user: &User, root: &str) -> laravel::Result<
             values,
             submit_label: lang::trans("Save changes", &[]),
         }
-    })
+    }
+    .rules_from::<NetworkForm>())
 }
 
 pub async fn create(
@@ -709,14 +704,14 @@ pub struct NetworkForm {
     broadcast_on_demand: Sometimes<bool>,
     broadcast_schedule_enabled: Sometimes<bool>,
     broadcast_scheduled_start: Sometimes<Option<String>>,
-    #[validate(one_of(["hls", "mpegts"]), label = "Output Format")]
+    #[validate(required, one_of(["hls", "mpegts"]), label = "Output Format")]
     output_format: Sometimes<Option<String>>,
     #[validate(min_value(2), max_value(30), label = "Segment Duration")]
     segment_duration: Sometimes<Option<i64>>,
     #[validate(min_value(1), max_value(30), label = "Schedule Window")]
     schedule_window_days: Sometimes<Option<i64>>,
     auto_regenerate_schedule: Sometimes<bool>,
-    #[validate(one_of(["direct", "server", "local"]), label = "Transcode Mode")]
+    #[validate(required, one_of(["direct", "server", "local"]), label = "Transcode Mode")]
     transcode_mode: Sometimes<Option<String>>,
     #[validate(min_value(0), label = "Video Bitrate")]
     video_bitrate: Sometimes<Option<i64>>,

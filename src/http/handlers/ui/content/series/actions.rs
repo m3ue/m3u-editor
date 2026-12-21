@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values};
 use laravel::prelude::*;
+use laravel_http::validation::ValidAll;
 
 use super::{PATH, find, owned};
 use crate::http::handlers::ui::content::add_to::{self, CustomPlaylistForm, Item};
 use crate::http::handlers::ui::content::categories::actions::{TargetSearch, move_targets_for};
 use crate::http::handlers::ui::content::channels::actions::probe_items;
-use crate::http::handlers::ui::content::find_replace::{self, FindReplaceForm};
+use crate::http::handlers::ui::content::find_replace::{self, FindReplaceForm, Pattern};
 use crate::http::handlers::ui::content::tmdb;
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, Selection, fresh_timestamp};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, Variant, toast};
@@ -51,9 +52,9 @@ pub(super) fn row_actions() -> Vec<Action> {
                             BTreeMap::new(),
                         )
                         .single()
-                        .required()
                         .help("Select the category you would like to move the series to."),
-                    ),
+                    )
+                    .rules_from::<MoveForm>(),
                 Action::post("fetch_tmdb_ids", "Fetch TMDB Metadata", format!("{one}/fetch-tmdb"))
                     .icon(Icon::Film)
                     .confirm(
@@ -119,7 +120,8 @@ pub(in crate::http::handlers::ui::content) fn cache_seasons_action(
             )),
             "Cache seasons",
         )
-        .field(Field::checkboxes("seasons", "Seasons", seasons).required())
+        .field(Field::checkboxes("seasons", "Seasons", seasons))
+        .rules_from::<SeasonsForm>()
 }
 
 /// Cache seasons for a series' page header (`EditSeries` and `ViewSeries`): while caching is
@@ -205,7 +207,7 @@ pub async fn cache_all(user: Authenticated<User>, Params(id): Params<i64>) -> la
 #[laravel::input]
 #[validate(anyone)]
 pub struct SeasonsForm {
-    #[validate(required, min_items(1))]
+    #[validate(required, min_items(1), label = "Seasons")]
     seasons: Vec<String>,
 }
 
@@ -273,9 +275,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             .field(
                 Field::search_select("category", "Category", url("move-targets"), &[], BTreeMap::new())
                     .single()
-                    .required()
                     .help("Select the category you would like to move the series to."),
-            ),
+            )
+            .rules_from::<MoveForm>(),
     ];
     let poster = vec![
         Action::post("set_poster_url", "Set poster URL", url("poster"))
@@ -772,11 +774,10 @@ pub async fn sync_strm_selected(user: Authenticated<User>, Valid(input): Valid<S
 /// "Find & Replace" on the selection (`FindReplaceSeries` with `ids`).
 pub async fn find_replace_selected(
     user: Authenticated<User>,
-    Valid(input): Valid<FindReplaceForm>,
+    ValidAll((input, pattern), _): ValidAll<(FindReplaceForm, Pattern)>,
 ) -> laravel::Result<Redirect> {
-    let pattern = input.pattern()?;
     let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
-    let column = match input.column.as_deref() {
+    let column = match input.column().as_deref() {
         Some(column @ ("name" | "genre" | "plot")) => column.to_owned(),
         _ => "name".to_owned(),
     };
@@ -787,9 +788,9 @@ pub async fn find_replace_selected(
             target: "series".to_owned(),
             reset: false,
             column: Some(column),
-            use_regex: input.use_regex,
-            find_replace: pattern,
-            replace_with: input.replace_with.clone().unwrap_or_default(),
+            use_regex: pattern.use_regex,
+            find_replace: pattern.find(),
+            replace_with: pattern.replacement(),
             scope: Scope {
                 ids: Some(ids),
                 user_id: Some(user.id),

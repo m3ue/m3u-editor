@@ -119,13 +119,11 @@ async fn form(user: &User, auth: Option<&PlaylistAuth>) -> laravel::Result<Form>
             None,
             vec![
                 Field::text("name", "Name")
-                    .required()
                     .help("Used to reference this auth internally.")
                     .column_span(3),
                 Field::toggle("enabled", "Enabled").on().column_span(3),
-                Field::text("username", "Username").required().column_span(2),
+                Field::text("username", "Username").column_span(2),
                 Field::password("password", "Password")
-                    .required()
                     .generate_url_safe()
                     .column_span(2),
                 Field::datetime("expires_at", "Expiration (date & time)")
@@ -169,7 +167,6 @@ async fn form(user: &User, auth: Option<&PlaylistAuth>) -> laravel::Result<Form>
                     .visible_when("proxy_enabled")
                     .column_span_full(),
                     Field::multi_select("proxy_stream_profile_ids", "Allowed Profiles", named("stream_profiles", user).await?)
-                        .required()
                         .help("Only these profiles will be offered to (and accepted from) this user.")
                         .visible_when("proxy_enabled")
                         .visible_when_equals("proxy_profile_access", "selected")
@@ -280,7 +277,8 @@ async fn form(user: &User, auth: Option<&PlaylistAuth>) -> laravel::Result<Form>
         tabs: vec![FormTab::new("auth", "Playlist Auth", sections)],
         values: values(auth, assigned),
         submit_label: submit.to_owned(),
-    })
+    }
+    .rules_from::<AuthForm>())
 }
 
 /// A JSON list column's items as strings (the multi-select's values).
@@ -418,6 +416,7 @@ pub struct AuthForm {
     proxy_enabled: Sometimes<bool>,
     #[validate(one_of(["all", "selected", "none"]), label = "Transcoding Profile Access")]
     proxy_profile_access: Sometimes<Option<String>>,
+    #[validate(required_if(proxy_profile_access, "selected"), label = "Allowed Profiles")]
     proxy_stream_profile_ids: Sometimes<Vec<String>>,
     request_enabled: Sometimes<bool>,
     auto_approve_requests: Sometimes<bool>,

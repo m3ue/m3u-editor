@@ -10,6 +10,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use laravel::validation::{InvalidInput, Sometimes, invalid};
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -183,12 +184,8 @@ async fn source_options(user: &User, table: &str) -> laravel::Result<Vec<Choice>
 async fn general_tab(alias: &AliasRow, user: &User) -> laravel::Result<FormTab> {
     let creating = alias.id == 0;
     let mut fields = vec![
-        Field::text("name", "Name")
-            .required()
-            .help("Enter the name of the alias. Internal use only."),
-        Field::text("user_agent", "User agent")
-            .required()
-            .help("User agent string to use for making requests."),
+        Field::text("name", "Name").help("Enter the name of the alias. Internal use only."),
+        Field::text("user_agent", "User agent").help("User agent string to use for making requests."),
         Field::textarea("description", "Description")
             .column_span_full()
             .help("Optional description for your reference."),
@@ -197,7 +194,6 @@ async fn general_tab(alias: &AliasRow, user: &User) -> laravel::Result<FormTab> 
         fields.extend([
             Field::toggle("edit_uuid", "View/Update Unique Identifier").column_span_full(),
             Field::text("uuid", "Unique Identifier")
-                .required()
                 .column_span_full()
                 .visible_when("edit_uuid")
                 .help("3-36 characters. Only letters, numbers, hyphens, and underscores are allowed.")
@@ -220,7 +216,6 @@ async fn general_tab(alias: &AliasRow, user: &User) -> laravel::Result<FormTab> 
                 ("merged_playlist", "Merged Playlist"),
             ]),
         )
-        .required()
         .default("playlist")
         .sets_on_change(None, &[("source_id", json!(""))])
         .help("Choose the kind of playlist this alias points at. Changing it clears the selected playlist."),
@@ -231,7 +226,6 @@ async fn general_tab(alias: &AliasRow, user: &User) -> laravel::Result<FormTab> 
                 .iter()
                 .map(|choice| (choice.value.clone(), choice.label.clone())),
         )
-        .required()
         .options_when("source_type", "playlist", standard)
         .options_when("source_type", "custom_playlist", custom)
         .options_when("source_type", "merged_playlist", merged)
@@ -315,7 +309,6 @@ fn providers_tab(alias: &AliasRow) -> FormTab {
                         "Providers",
                         vec![
                             Field::text("url", "Provider URL")
-                                .required()
                                 .column_span(2)
                                 .help("The provider URL the source streams use, in <url>:<port> format - without trailing slash (/)."),
                             Field::text("username", "Xtream API Username"),
@@ -324,7 +317,6 @@ fn providers_tab(alias: &AliasRow) -> FormTab {
                                 .column_span(2)
                                 .help("Send streams from this provider to a different URL, e.g. a VPN-only address. The rest of the stream URL is kept. Credentials are optional when enabled - leave them empty to keep the provider's own."),
                             Field::text("replace_url", "Replacement URL")
-                                .required()
                                 .visible_when("replace_url_enabled")
                                 .column_span(2)
                                 .help("Clients receive this URL in place of the provider URL. When the proxy is enabled, the proxy fetches from it instead, so it must be reachable from the proxy server."),
@@ -393,7 +385,6 @@ async fn output_tab(user: &User) -> laravel::Result<FormTab> {
     }
     streaming.push(
         Field::number("streams", "HDHR/Xtream API Streams", Some(0), None)
-            .required()
             .column_span_full()
             .info("Enter 0 to use to use provider defined value. This value is also used when generating the Xtream API user info response.")
             .help("Number of streams available for HDHR and Xtream API service (if using)."),
@@ -408,7 +399,6 @@ async fn output_tab(user: &User) -> laravel::Result<FormTab> {
             None,
             vec![
                 Field::number("available_streams", "Available Streams", Some(0), None)
-                    .required()
                     .hint("Set to 0 for unlimited streams.")
                     .help("Number of streams available for this provider. If set to a value other than 0, will prevent any streams from starting if the number of active streams exceeds this value."),
                 toggle("strict_live_ts", "Enable Strict Live TS Handling")
@@ -447,12 +437,8 @@ async fn output_tab(user: &User) -> laravel::Result<FormTab> {
                     "custom_headers",
                     "",
                     vec![
-                        Field::text("header", "Header")
-                            .required()
-                            .placeholder("e.g. Authorization"),
-                        Field::text("value", "Value")
-                            .required()
-                            .placeholder("e.g. Bearer abc123"),
+                        Field::text("header", "Header").placeholder("e.g. Authorization"),
+                        Field::text("value", "Value").placeholder("e.g. Bearer abc123"),
                     ],
                     2,
                 )
@@ -619,12 +605,29 @@ pub async fn edit(
 pub struct ProviderItem {
     #[validate(required, max_length(4000), url, UrlIsAllowed, label = "Provider URL")]
     url: Option<String>,
-    #[validate(max_length(255), label = "Xtream API Username")]
+    // Optional only while the entry replaces the provider URL, and then as a pair
+    #[validate(
+        required_unless(replace_url_enabled, true),
+        required_with(password),
+        max_length(255),
+        label = "Xtream API Username"
+    )]
     username: Option<String>,
-    #[validate(max_length(255), label = "Xtream API Password")]
+    #[validate(
+        required_unless(replace_url_enabled, true),
+        required_with(username),
+        max_length(255),
+        label = "Xtream API Password"
+    )]
     password: Option<String>,
     replace_url_enabled: Option<bool>,
-    #[validate(max_length(4000), url, UrlIsAllowed, label = "Replacement URL")]
+    #[validate(
+        required_if(replace_url_enabled, true),
+        max_length(4000),
+        url,
+        UrlIsAllowed,
+        label = "Replacement URL"
+    )]
     replace_url: Option<String>,
 }
 
@@ -672,9 +675,9 @@ pub struct AliasForm {
     m3u_url_template: Sometimes<Option<String>>,
     enable_proxy: Sometimes<bool>,
     enable_logo_proxy: Sometimes<bool>,
-    #[validate(min_value(0), label = "HDHR/Xtream API Streams")]
+    #[validate(required, min_value(0), label = "HDHR/Xtream API Streams")]
     streams: Sometimes<i32>,
-    #[validate(min_value(0), label = "Available Streams")]
+    #[validate(required, min_value(0), label = "Available Streams")]
     available_streams: Sometimes<i32>,
     strict_live_ts: Sometimes<bool>,
     use_sticky_session: Sometimes<bool>,
@@ -707,12 +710,13 @@ async fn taken(tables: &[&str], column: &str, value: &str, alias_id: i64) -> lar
 
 /// The form's values onto a copy of the alias (a blank one, creating), once every check passes,
 /// with the Channel Filter tab's.
-async fn prepare(user: &User, alias: &AliasRow, request: &Request) -> laravel::Result<(AliasRow, filter::Saved)> {
-    let input: AliasForm = request.validate().await?;
-    let filter_input: FilterForm = request.validate().await?;
+async fn prepare(
+    user: &User,
+    alias: &AliasRow,
+    (input, filter_input): (AliasForm, FilterForm),
+) -> laravel::Result<(AliasRow, filter::Saved)> {
     let mut after = alias.clone();
     let mut errors = InvalidInput::new();
-    let filled = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.trim().is_empty());
 
     // The source playlist: one of the user's own (`ownedSourceIdField()`)
     if let (Sometimes::Present(kind), Sometimes::Present(id)) = (&input.source_type, &input.source_id) {
@@ -823,29 +827,6 @@ async fn prepare(user: &User, alias: &AliasRow, request: &Request) -> laravel::R
                 ),
             );
         }
-        // Credentials are optional only when the entry replaces the provider URL, and then
-        // go as a pair
-        for (index, provider) in providers.iter().enumerate() {
-            let replaces = provider.replace_url_enabled.unwrap_or(false);
-            if (!replaces || filled(&provider.password)) && !filled(&provider.username) {
-                errors.add(
-                    format!("xtream_config.{index}.username"),
-                    message("The :attribute field is required.", "Xtream API Username", &[]),
-                );
-            }
-            if (!replaces || filled(&provider.username)) && !filled(&provider.password) {
-                errors.add(
-                    format!("xtream_config.{index}.password"),
-                    message("The :attribute field is required.", "Xtream API Password", &[]),
-                );
-            }
-            if replaces && !filled(&provider.replace_url) {
-                errors.add(
-                    format!("xtream_config.{index}.replace_url"),
-                    message("The :attribute field is required.", "Replacement URL", &[]),
-                );
-            }
-        }
     }
     let live_profile = profile_id(&mut errors, "stream_profile_id", &input.stream_profile_id, user.id).await?;
     let vod_profile = profile_id(
@@ -950,8 +931,11 @@ async fn prepare(user: &User, alias: &AliasRow, request: &Request) -> laravel::R
 }
 
 /// Create it, then on to its edit page (`getRedirectUrl()`).
-pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
-    let (after, _) = prepare(&user, &blank(&user), &request).await?;
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    ValidAll(inputs, _): ValidAll<(AliasForm, FilterForm)>,
+) -> laravel::Result<Redirect> {
+    let (after, _) = prepare(&user, &blank(&user), inputs).await?;
     let id = insert(&after, fresh_timestamp().await?).await?;
     toast("success", "Created", None)?;
     Ok(Redirect::to(format!("{PATH}/{id}/edit")))
@@ -960,10 +944,10 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
-    request: Request,
+    ValidAll(inputs, request): ValidAll<(AliasForm, FilterForm)>,
 ) -> laravel::Result<Redirect> {
     let before = super::find(&user, id).await?;
-    let (after, saved) = prepare(&user, &before, &request).await?;
+    let (after, saved) = prepare(&user, &before, inputs).await?;
     let root = crate::http::base_url::root_url(&request);
     save(&before, &after, &root, fresh_timestamp().await?).await?;
     if let Some(bouquets) = saved.bouquets {

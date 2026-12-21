@@ -94,7 +94,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                             "Provider",
                             PROVIDERS.map(|(value, label)| (value.to_owned(), label.to_owned())),
                         )
-                        .required()
                         .help("The AI provider to use for the Copilot assistant."),
                         model,
                         Field::password("copilot_api_key", "API Key")
@@ -143,10 +142,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                             "Quick Actions",
                             vec![
                                 Field::text("label", "Label")
-                                    .required()
                                     .placeholder("e.g. Help me find a channel"),
                                 Field::textarea("prompt", "Prompt")
-                                    .required()
                                     .placeholder("e.g. Help me find a channel by name."),
                             ],
                             2,
@@ -161,7 +158,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         )],
         values,
         submit_label: "Save changes".into(),
-    };
+    }
+    .rules_from::<CopilotForm>();
 
     Ok(SettingsPage {
         title: "AI Copilot".into(),
@@ -187,7 +185,7 @@ pub struct QuickAction {
 #[validate(anyone)]
 pub struct CopilotForm {
     copilot_enabled: Sometimes<bool>,
-    #[validate(one_of(["openai", "anthropic", "gemini", "ollama"]), label = "Provider")]
+    #[validate(required, one_of(["openai", "anthropic", "gemini", "ollama"]), label = "Provider")]
     copilot_provider: Sometimes<Option<String>>,
     copilot_model: Sometimes<Option<String>>,
     copilot_api_key: Sometimes<Option<String>>,

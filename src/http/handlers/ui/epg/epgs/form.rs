@@ -10,7 +10,7 @@ use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{Sometimes, invalid};
+use laravel::validation::{Rules, Sometimes, invalid};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ use crate::epg::actions;
 use crate::epg::schedules_direct::{self, Client, SdError};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::rules::Cron;
-use crate::http::handlers::ui::resource::rules::UrlOrLocalPath;
+use crate::http::handlers::ui::resource::rules::{UrlOrLocalPath, url_or_upload};
 use crate::http::handlers::ui::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, toast,
 };
@@ -201,10 +201,10 @@ pub(super) fn sd_actions(epg: &Epg) -> Vec<Action> {
             )
             .field(
                 Field::select("lineup_to_remove", "Lineup to Remove", Vec::new())
-                    .required()
                     .options_from(format!("{path}/sd-account-lineups"), &[])
                     .help("Select the lineup you want to remove from your SchedulesDirect account."),
-            ),
+            )
+            .rules_from::<RemoveLineup>(),
         );
     }
     actions
@@ -243,11 +243,7 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
     let date_format = settings.string("date_format").unwrap_or_else(|| "Y-m-d H:i:s".into());
 
     // `source_type` is `hiddenOn('edit')`
-    let mut general = vec![
-        Field::text("name", "Name")
-            .required()
-            .help("Enter the name of the EPG. Internal use only."),
-    ];
+    let mut general = vec![Field::text("name", "Name").help("Enter the name of the EPG. Internal use only.")];
     if creating {
         let mut types = vec![Choice::new("url", "File, URL or Path").icon(Icon::Link)];
         if sd_enabled {
@@ -274,14 +270,12 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
     }
     schedules_direct.extend([
         Field::text("sd_username", "Username")
-            .required()
             .link("SchedulesDirect", "https://www.schedulesdirect.org/"),
-        Field::password("sd_password", "Password").required(),
+        Field::password("sd_password", "Password"),
         Field::select("sd_country", "Country", Vec::new())
-            .required()
             .default("USA")
             .options_from(format!("{path}/sd-countries"), &[]),
-        Field::text("sd_postal_code", "Postal Code").required(),
+        Field::text("sd_postal_code", "Postal Code"),
         Field::search_select(
             "sd_lineup_ids",
             "Lineups",
@@ -292,7 +286,6 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
         .search_by_post()
         .help("Select one or more SchedulesDirect lineups. Lineups not yet on your SchedulesDirect account are added on the next sync."),
         Field::number("sd_days_to_import", "Days to Import", Some(1), Some(14))
-            .required()
             .default("3")
             .help("Number of days to import from SchedulesDirect (1-14)"),
         Field::toggle("sd_metadata_enabled", "Import  Metadata").help(
@@ -338,7 +331,6 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
     }
     xmltv.extend([
         Field::text("user_agent", "User Agent")
-            .required()
             .column_span(2)
             .help("User agent string to use for fetching the EPG."),
         Field::toggle("disable_ssl_verification", "Disable SSL verification")
@@ -506,7 +498,8 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
         tabs: vec![FormTab::new("general", "General", sections)],
         values,
         submit_label: if creating { "Create" } else { "Save changes" }.to_owned(),
-    })
+    }
+    .rules_from::<EpgForm>())
 }
 
 /// The saved lineups' labels (`getOptionLabelsUsing()`): "Name - ID (transport)" from the
@@ -595,7 +588,7 @@ async fn provider_hosts_mismatch(url: Option<&str>, playlist_id: Option<i64>) ->
 
 /// The form's fields, each sent only while it's drawn and visible.
 #[laravel::input]
-#[validate(anyone)]
+#[validate(anyone, rules = Self::rules)]
 pub struct EpgForm {
     #[validate(required, max_length(255), label = "Name")]
     name: Sometimes<String>,
@@ -630,6 +623,26 @@ pub struct EpgForm {
     auto_resync_retries: Sometimes<i16>,
     #[validate(max_length(10), label = "Preferred Locale")]
     preferred_local: Sometimes<Option<String>>,
+}
+
+impl EpgForm {
+    /// A file, URL or path EPG needs a URL without a file (`requiredWithout('uploads')`), unless
+    /// it already has an uploaded file.
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let stored = match request.route_as::<i64>("record") {
+            Ok(id) => Epg::find(id).await?,
+            Err(_) => None,
+        };
+        let source_type = match &self.source_type {
+            Sometimes::Present(source_type) => Some(source_type.as_str()),
+            Sometimes::Missing => stored.as_ref().and_then(|epg| epg.source_type.as_deref()),
+        };
+        let url_type = source_type.unwrap_or("url") == "url";
+        if !url_type || stored.and_then(|epg| epg.upload_path()).is_some() {
+            return Ok(rules);
+        }
+        Ok(url_or_upload(rules))
+    }
 }
 
 /// The form's values onto a copy of the EPG, once every check passes: nothing is saved yet.
@@ -682,18 +695,6 @@ async fn prepare(user: &User, epg: &Epg, request: &Request) -> laravel::Result<E
     }
     if let Sometimes::Present(url) = input.url {
         after.url = url.filter(|url| !url.is_empty());
-    }
-    // `requiredWithout('uploads')` (and the file's `required` without a URL): a file, URL or
-    // path EPG needs one, and a file already uploaded counts
-    let url_type = after.source_type.as_deref().unwrap_or("url") == "url";
-    if url_type && after.url.is_none() && input.uploads.is_none() && epg.upload_path().is_none() {
-        invalid!(url => lang::trans(
-            "The :attribute field is required when :values is not present.",
-            &[
-                ("attribute", &lang::trans("URL or Local file path", &[])),
-                ("values", &lang::trans("File", &[])),
-            ],
-        ));
     }
     if let Some(file) = input.uploads {
         // `FileUpload::make('uploads')->disk('local')->directory('epg')`, its path cast to JSON

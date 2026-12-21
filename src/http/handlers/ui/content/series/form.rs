@@ -174,7 +174,7 @@ async fn form(user: &User, series: &Series) -> laravel::Result<Form> {
         FormSection::new(
             Some("Series Details"),
             vec![
-                Field::text("name", "Name").required(),
+                Field::text("name", "Name"),
                 Field::toggle("enabled", "Enabled"),
                 Field::search_select(
                     "category_id",
@@ -294,7 +294,8 @@ async fn form(user: &User, series: &Series) -> laravel::Result<Form> {
         tabs: vec![FormTab::new("general", "General", sections)],
         values,
         submit_label: "Save changes".to_owned(),
-    })
+    }
+    .rules_from::<SeriesForm>())
 }
 
 /// The form's fields, each sent only while it's drawn.

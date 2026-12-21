@@ -66,7 +66,12 @@ pub(super) async fn bulk_actions(kind: Kind, user: &User) -> laravel::Result<(Ve
         Some("Groups from a different playlist than the merged group are skipped. Channels are not affected."),
         "Confirm",
     )
-    .field(Field::select("merged_group_id", "Merged Group", merged_groups(kind, user).await?).required());
+    .field(Field::select(
+        "merged_group_id",
+        "Merged Group",
+        merged_groups(kind, user).await?,
+    ))
+    .rules_from::<MergedGroupForm>();
     Ok((
         vec![
             add_to::custom_playlist_action(

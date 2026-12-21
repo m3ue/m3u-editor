@@ -3,12 +3,13 @@
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
+use laravel_http::validation::ValidAll;
 use serde_json::json;
 
 use super::PATH;
 use crate::http::handlers::ui::content::add_to::{self, CategoriesQuery, CustomPlaylistForm, Item};
 use crate::http::handlers::ui::content::find_replace;
-use crate::http::handlers::ui::epg::maps::{self as epg_maps, MapSettings};
+use crate::http::handlers::ui::epg::maps::{self as epg_maps, MapEpg, MapSettings};
 use crate::http::handlers::ui::resource::list::{Selected, Selection, fresh_timestamp};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, Variant, toast};
 use crate::jobs::{ProbeLiveStreams, ProbeVodStreams};
@@ -46,16 +47,15 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::select("playlist", "Playlist", playlists)
-                    .required()
                     .sets_on_change(None, &[("group", serde_json::Value::Null)])
                     .help("Select a source - only channels in the selected source will be moved. Any channels selected from another source will be ignored."),
             )
             .field(
                 Field::select("group", "Group", Vec::<(String, String)>::new())
-                    .required()
                     .options_from(url("move-groups"), &["playlist"])
                     .help("Select the group you would like to move the items to."),
-            ),
+            )
+            .rules_from::<MoveForm>(),
         Action::post("recount", "Renumber Channels", url("recount"))
             .icon(Icon::Hash)
             .confirm(
@@ -65,9 +65,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::number("start", "Start Number", None, None)
-                    .required()
                     .default("1"),
-            ),
+            )
+            .rules_from::<RecountForm>(),
     ];
     let logo = vec![
         Action::post("preferred_logo", "Update preferred icon", url("preferred-logo"))
@@ -83,9 +83,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
                     "Preferred Icon",
                     [("channel", "Channel"), ("epg", "EPG")].map(|(value, label)| (value.to_owned(), label.to_owned())),
                 )
-                .required()
                 .help("Prefer logo from channel or EPG."),
-            ),
+            )
+            .rules_from::<LogoTypeForm>(),
         Action::post("set_logo_override_url", "Set logo override URL", url("logo-override"))
             .icon(Icon::Link)
             .confirm(
@@ -143,9 +143,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::select("aed_profile_id", "AED Profile", AedProfile::choices(user.id).await?)
-                    .required()
                     .help("Assign an AED profile to generate smart dummy EPG from channel titles."),
-            ),
+            )
+            .rules_from::<AedForm>(),
         Action::post("remove-aed-profile", "Remove AED Profile", url("remove-aed-profile"))
             .icon(Icon::Cpu)
             .variant(Variant::Outline)
@@ -163,10 +163,10 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::number("shift", "Timeshift value", Some(0), None)
-                    .required()
                     .default("0")
                     .help("Set the timeshift (in hours) for the selected channels. Use 0 to disable catch-up."),
-            ),
+            )
+            .rules_from::<ShiftForm>(),
         Action::post("set-epg-shift", "Set EPG shift", url("epg-shift"))
             .icon(Icon::Clock)
             .confirm(
@@ -176,10 +176,10 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             )
             .field(
                 Field::number("tvg_shift", "EPG Shift value", None, None)
-                    .required()
                     .default("0")
                     .help("Shift the EPG time for the selected channels by this many hours. Use values like -2, -1, 0, 1, 2, etc. Use 0 to reset."),
-            ),
+            )
+            .rules_from::<EpgShiftForm>(),
         Action::post("set-tvg-id", "Set TVG ID", url("tvg-id"))
             .icon(Icon::IdCard)
             .confirm(
@@ -273,9 +273,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
                     Default::default(),
                 )
                 .single()
-                .required()
                 .help("To use as the master for the selected channel."),
-            ),
+            )
+            .rules_from::<FailoverForm>(),
     ];
     let probing = vec![
         Action::post("enable-probing", "Enable Probing", url("enable-probing"))
@@ -570,9 +570,12 @@ pub async fn refresh_logo_cache(user: Authenticated<User>, Valid(input): Valid<S
 }
 
 /// "Map EPG to selected" (`MapChannelsToEpg` with `ids`).
-pub async fn map(user: Authenticated<User>, Valid(input): Valid<MapSettings>) -> laravel::Result<Redirect> {
-    let ids = ids(&user, &input.keys, input.selection.as_ref()).await?;
-    epg_maps::map_selected(&user, ids, &input).await?;
+pub async fn map(
+    user: Authenticated<User>,
+    ValidAll(inputs, _): ValidAll<(MapSettings, MapEpg)>,
+) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &inputs.0.keys, inputs.0.selection.as_ref()).await?;
+    epg_maps::map_selected(&user, ids, &inputs).await?;
     Ok(Redirect::back())
 }
 

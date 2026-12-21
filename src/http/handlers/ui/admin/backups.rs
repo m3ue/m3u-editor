@@ -108,8 +108,9 @@ pub async fn index(
                 .field(
                     Field::select("backup", "Backup file", choices)
                         .help("Select the backup you would like to restore.")
-                        .required(),
-                ),
+                        ,
+                )
+                .rules_from::<RestoredBackup>(),
             Action::post("upload", "Upload Backup", "/backups/upload")
                 .icon(Icon::Upload)
                 .confirm(
@@ -120,8 +121,9 @@ pub async fn index(
                 .field(
                     Field::file("backup", "Backup file (.ZIP files only)", &[".zip", "application/zip"])
                         .help("Select the backup file you would like to upload.")
-                        .required(),
-                ),
+                        ,
+                )
+                .rules_from::<UploadedBackup>(),
             Action::post("create", "Create Backup", "/backups")
                 .icon(Icon::DatabaseBackup)
                 .variant(Variant::Default)

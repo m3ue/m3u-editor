@@ -10,7 +10,7 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, col};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, invalid};
+use laravel::validation::{Rules, Sometimes, invalid};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -298,7 +298,7 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
     // General Settings
     let mut general = Vec::new();
     if creating {
-        general.push(Field::text("title", "Title").required());
+        general.push(Field::text("title", "Title"));
     } else {
         general.push(
             Field::text("title_custom", "Title")
@@ -480,7 +480,6 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
                         ("epg".to_owned(), "EPG".to_owned()),
                     ],
                 )
-                .required()
                 .default("channel")
                 .help("Prefer icon from channel or EPG."),
                 Field::text("tvg_shift", "EPG Shift")
@@ -634,7 +633,8 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
         tabs: vec![FormTab::new("general", "General", sections)],
         values,
         submit_label: if creating { "Create" } else { "Save changes" }.to_owned(),
-    })
+    }
+    .rules_from::<ChannelForm>())
 }
 
 /// A live channel's catchup fields: a custom channel's own catchup and source, and the channel
@@ -735,7 +735,7 @@ async fn epg_channel_label(epg_channel: &EpgChannel) -> laravel::Result<String> 
 
 /// The form's fields, each sent only while it's drawn and visible.
 #[laravel::input]
-#[validate(anyone)]
+#[validate(anyone, rules = Self::rules)]
 pub struct ChannelForm {
     enabled: Sometimes<bool>,
     sort: Sometimes<Option<String>>,
@@ -744,7 +744,8 @@ pub struct ChannelForm {
     probe_enabled: Sometimes<bool>,
     playlist_id: Sometimes<Option<String>>,
     custom_playlist_id: Sometimes<Option<String>>,
-    #[validate(max_length(255), label = "Title")]
+    // A new custom channel's, which its edit form draws as `title_custom`
+    #[validate(required, max_length(255), label = "Title")]
     title: Sometimes<Option<String>>,
     #[validate(max_length(255), label = "Title")]
     title_custom: Sometimes<Option<String>>,
@@ -839,6 +840,18 @@ pub struct ChannelForm {
     pub(in crate::http::handlers::ui::content) info_backdrop_path: Sometimes<Vec<String>>,
     #[validate(each(max_length(100)), label = "Language")]
     pub(in crate::http::handlers::ui::content) info_subtitles: Sometimes<Vec<String>>,
+}
+
+impl ChannelForm {
+    /// A new channel needs its title even when the request leaves it out (an edit draws
+    /// `title_custom` instead).
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(if request.route_as::<i64>("record").is_err() {
+            rules.checked_when_missing("title")
+        } else {
+            rules
+        })
+    }
 }
 
 /// The columns a save writes, and the failovers it syncs.
@@ -975,14 +988,7 @@ async fn prepare(
                 changes.custom_playlist_id = Some(id);
             }
         }
-        let title = match input.title {
-            Sometimes::Present(title) => blank(title),
-            Sometimes::Missing => None,
-        };
-        let Some(title) = title else {
-            invalid!(title => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Title"))]));
-        };
-        changes.set("title", Some(title), None);
+        changes.set("title", blank(input.title.present().cloned().flatten()), None);
     }
 
     for (column, value, current) in [

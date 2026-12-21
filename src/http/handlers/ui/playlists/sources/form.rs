@@ -12,9 +12,7 @@ use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{
-    Field as InputField, InvalidInput, Rule, RuleError, Rules, Sometimes, ValidationRule, invalid,
-};
+use laravel::validation::{Field as InputField, InvalidInput, RuleError, Rules, Sometimes, ValidationRule, invalid};
 use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
@@ -25,7 +23,7 @@ use crate::http::handlers::ui::playlists::default_auth::{self, UrlSafeCredential
 use crate::http::handlers::ui::playlists::tabs::{self as playlist_tabs, Owner};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::rules::Cron;
-use crate::http::handlers::ui::resource::rules::{UrlIsAllowed, UrlOrLocalPath};
+use crate::http::handlers::ui::resource::rules::{UrlIsAllowed, UrlOrLocalPath, url_or_upload};
 use crate::http::handlers::ui::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, persistent_toast,
     toast,
@@ -1008,11 +1006,10 @@ impl SourceForm {
             Ok(id) => Playlist::find(id).await?.and_then(|playlist| playlist.upload_path()),
             Err(_) => None,
         };
-        Ok(if stored.is_some() {
-            rules
-        } else {
-            rules.field("url", [Rule::required_without(["uploads"])])
-        })
+        if stored.is_some() {
+            return Ok(rules);
+        }
+        Ok(url_or_upload(rules))
     }
 }
 

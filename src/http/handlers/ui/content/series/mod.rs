@@ -13,10 +13,11 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use laravel::validation::Sometimes;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 
 use super::custom_playlist::CustomScope;
-use super::find_replace;
+use super::find_replace::{self, Pattern};
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{
@@ -694,10 +695,10 @@ fn scope_fields(action: Action, help: &str, playlist_help: &str, playlists: &[(S
         .field(Field::toggle("all_playlists", "All Sources").on().help(help))
         .field(
             Field::select("playlist", "Playlist", playlists.to_vec())
-                .required()
                 .visible_when_equals("all_playlists", false)
                 .help(playlist_help),
         )
+        .rules_from::<PlaylistForm>()
 }
 
 /// `getHeaderActions()`'s menu: Merge and Unmerge Series, Fetch Provider Metadata, Fetch TMDB
@@ -772,7 +773,6 @@ async fn header_actions(
             )
             .field(
                 Field::select("playlist", "Playlist", playlists.to_vec())
-                    .required()
                     .help("Select the Source you would like to sort Series by date for."),
             )
             .field(
@@ -784,7 +784,6 @@ async fn header_actions(
                         ("recent_activity".to_owned(), "Most Recent Activity".to_owned()),
                     ],
                 )
-                .required()
                 .default("release_date")
                 .help("Most Recent Activity orders series by their latest released episode, falling back to the series release date."),
             )
@@ -797,9 +796,9 @@ async fn header_actions(
                         ("ASC".to_owned(), "Oldest first (1950 to 2026)".to_owned()),
                     ],
                 )
-                .required()
                 .default("DESC"),
-            ),
+            )
+            .rules_from::<PlaylistForm>(),
         find_replace::series_header_action(user, &format!("{PATH}/find-replace"), &format!("{PATH}/search")).await?,
     ];
     let mut header = vec![Action::group("actions", "Actions", actions)];
@@ -841,13 +840,15 @@ pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlayl
 pub struct PlaylistForm {
     #[serde(default)]
     all_playlists: bool,
+    #[validate(required_if(all_playlists, false), label = "Playlist")]
     playlist: Option<String>,
     #[serde(default)]
     overwrite_existing: bool,
-    #[validate(one_of(["release_date", "recent_activity"]), label = "Sort By")]
-    column: Option<String>,
-    #[validate(one_of(["ASC", "DESC"]), label = "Sort Order")]
-    sort: Option<String>,
+    // Sort by Date's, required when sent (a request without them sorts by release date, newest first)
+    #[validate(required, one_of(["release_date", "recent_activity"]), label = "Sort By")]
+    column: Sometimes<Option<String>>,
+    #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
+    sort: Sometimes<Option<String>>,
 }
 
 impl PlaylistForm {
@@ -969,8 +970,18 @@ pub async fn sync_strm(user: Authenticated<User>, Valid(input): Valid<PlaylistFo
 /// "Sort by Date" over a playlist (`SortSeriesByDateAction::forPlaylist()`).
 pub async fn sort_date(user: Authenticated<User>, Valid(input): Valid<PlaylistForm>) -> laravel::Result<Redirect> {
     let playlist = input.playlist(&user).await?;
-    let column = input.column.clone().unwrap_or_else(|| "release_date".to_owned());
-    let direction = input.sort.clone().unwrap_or_else(|| "DESC".to_owned());
+    let column = input
+        .column
+        .present()
+        .cloned()
+        .flatten()
+        .unwrap_or_else(|| "release_date".to_owned());
+    let direction = input
+        .sort
+        .present()
+        .cloned()
+        .flatten()
+        .unwrap_or_else(|| "DESC".to_owned());
     rules::sort_playlist_series(playlist.id, &direction, &column).await?;
     let recent = column == "recent_activity";
     toast(
@@ -996,26 +1007,17 @@ pub struct FindReplaceForm {
     #[serde(default)]
     all_series: bool,
     #[serde(default)]
+    #[validate(required_if(all_series, false), label = "Series")]
     series: Vec<String>,
-    #[serde(default)]
-    use_regex: bool,
     #[validate(required, one_of(["name", "genre", "plot"]), label = "Column to modify")]
     column: Option<String>,
-    find_replace: Option<String>,
-    replace_with: Option<String>,
 }
 
 /// "Find & Replace" (`FindReplaceSeries` with `SeriesFindAndReplace`).
 pub async fn find_replace(
     user: Authenticated<User>,
-    Valid(input): Valid<FindReplaceForm>,
+    ValidAll((input, pattern), _): ValidAll<(FindReplaceForm, Pattern)>,
 ) -> laravel::Result<Redirect> {
-    let Some(pattern) = input.find_replace.clone().filter(|find| !find.is_empty()) else {
-        laravel::validation::invalid!(find_replace => lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::get(if input.use_regex { "Pattern to replace" } else { "String to replace" }))],
-        ));
-    };
     let series_id = if input.all_series {
         None
     } else {
@@ -1034,9 +1036,9 @@ pub async fn find_replace(
             target: "series".to_owned(),
             reset: false,
             column: input.column.clone(),
-            use_regex: input.use_regex,
-            find_replace: pattern,
-            replace_with: input.replace_with.clone().unwrap_or_default(),
+            use_regex: pattern.use_regex,
+            find_replace: pattern.find(),
+            replace_with: pattern.replacement(),
             scope: Scope {
                 user_id: Some(user.id),
                 series_id,

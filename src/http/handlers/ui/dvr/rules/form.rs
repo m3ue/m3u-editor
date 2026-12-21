@@ -11,7 +11,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
-use laravel::validation::InvalidInput;
+use laravel::validation::{InvalidInput, Sometimes};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -144,14 +144,13 @@ async fn form(user: &User, rule: Option<&DvrRecordingRule>) -> laravel::Result<F
     let fields = vec![
         Field::toggle("enabled", "Enabled").on().column_span_full(),
         Field::select("dvr_setting_id", "DVR Setting (Playlist)", settings_options(user).await?)
-            .required()
             .sets_on_change(None, &[("channel_id", json!([]))]),
         Field::select(
             "type",
             "Rule Type",
             TYPES.iter().map(|(value, label, _)| ((*value).to_owned(), (*label).to_owned())),
         )
-        .required(),
+        ,
         Field::datetime("manual_start", "Manual Start").visible_when_equals("type", manual()),
         Field::datetime("manual_end", "Manual End").visible_when_equals("type", manual()),
         Field::search_select(
@@ -176,7 +175,6 @@ async fn form(user: &User, rule: Option<&DvrRecordingRule>) -> laravel::Result<F
                 .iter()
                 .map(|(value, label)| ((*value).to_owned(), (*label).to_owned())),
         )
-        .required()
         .help("Set per-playlist defaults under Playlists → Edit → DVR Settings.")
         .visible_when_equals("type", series()),
         Field::number("sports_dedup_days", "Sports Dedup Window (Days)", Some(0), None)
@@ -194,7 +192,7 @@ async fn form(user: &User, rule: Option<&DvrRecordingRule>) -> laravel::Result<F
         .placeholder("Inherit from DVR Setting")
         .info("When not set, the DVR Setting default is used. Comskip detects and marks commercials in recordings. The Emby.ComSkiper plugin for Emby is available at https://github.com/BillOatmanWork/Emby.ComSkipper"),
         Field::number("keep_last", "Keep Last N Recordings", Some(1), None).placeholder("Leave blank to keep all"),
-        Field::number("priority", "Priority", None, None).required(),
+        Field::number("priority", "Priority", None, None),
     ];
     let sections = vec![
         FormSection::new(None, fields).columns(2),
@@ -226,7 +224,8 @@ async fn form(user: &User, rule: Option<&DvrRecordingRule>) -> laravel::Result<F
         tabs: vec![FormTab::new("rule", "Recording Rule", sections)],
         values: values(rule, &timezone),
         submit_label: submit.to_owned(),
-    })
+    }
+    .rules_from::<RuleForm>())
 }
 
 /// The form's values: a new rule's defaults, else the record's.
@@ -328,12 +327,16 @@ pub struct RuleForm {
     dvr_setting_id: String,
     #[validate(required, label = "Rule Type")]
     r#type: String,
+    #[validate(required_if(r#type, "manual"), label = "Manual Start")]
     manual_start: Option<String>,
+    #[validate(required_if(r#type, "manual"), label = "Manual End")]
     manual_end: Option<String>,
     channel_id: Option<Vec<String>>,
-    #[validate(max_length(255), label = "Series Title")]
+    #[validate(required_if(r#type, "series"), max_length(255), label = "Series Title")]
     series_title: Option<String>,
-    series_mode: Option<String>,
+    // Required when sent; a request without it records unique episodes
+    #[validate(required, label = "Record Episodes")]
+    series_mode: Sometimes<Option<String>>,
     #[validate(min_value(0), label = "Sports Dedup Window (Days)")]
     sports_dedup_days: Option<i64>,
     enable_comskip: Option<String>,
@@ -396,14 +399,18 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
     if !TYPES.iter().any(|(value, ..)| *value == input.r#type) {
         errors.add("type", message("The selected :attribute is invalid.", "Rule Type"));
     }
-    let series_mode = input.series_mode.clone().unwrap_or_else(|| "unique_se".to_owned());
+    let series_mode = input
+        .series_mode
+        .present()
+        .cloned()
+        .flatten()
+        .unwrap_or_else(|| "unique_se".to_owned());
     if !DVR_SERIES_MODES.iter().any(|(value, _)| *value == series_mode) {
         errors.add(
             "series_mode",
             message("The selected :attribute is invalid.", "Record Episodes"),
         );
     }
-    let is_manual = input.r#type == "manual";
     let is_series = input.r#type == "series";
     let start = parse_local(input.manual_start.as_deref(), &timezone);
     let end = parse_local(input.manual_end.as_deref(), &timezone);
@@ -411,14 +418,8 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
         ("manual_start", "Manual Start", &start),
         ("manual_end", "Manual End", &end),
     ] {
-        match parsed {
-            Err(()) => {
-                errors.add(field, message("The :attribute field must be a valid date.", label));
-            }
-            Ok(None) if is_manual => {
-                errors.add(field, message("The :attribute field is required.", label));
-            }
-            Ok(_) => {}
+        if parsed.is_err() {
+            errors.add(field, message("The :attribute field must be a valid date.", label));
         }
     }
     let (start, end) = (start.unwrap_or(None), end.unwrap_or(None));
@@ -442,12 +443,6 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map(str::to_owned);
-    if is_series && series_title.is_none() {
-        errors.add(
-            "series_title",
-            message("The :attribute field is required.", "Series Title"),
-        );
-    }
     // The channel: one of the setting's owner's, or the rule's original source
     let picked = input
         .channel_id

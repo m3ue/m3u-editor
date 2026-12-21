@@ -626,7 +626,7 @@ fn form(url: String, method: Method, values: BTreeMap<String, Value>, submit: &s
                 Tone::Info,
             )
             .column_span_full(),
-            Field::text("name", "Profile Name").required(),
+            Field::text("name", "Profile Name"),
             Field::textarea("description", "Description"),
             Field::toggle("is_default", "Default profile").help(
                 "Applies to your own login, alias logins and Playlist Auths without a profile. Only one profile can be the default.",
@@ -646,6 +646,7 @@ fn form(url: String, method: Method, values: BTreeMap<String, Value>, submit: &s
         values,
         submit_label: submit.to_owned(),
     }
+    .rules_from::<ProfileInput>()
 }
 
 /// A profile's values, its settings as the mode and value fields.
@@ -725,7 +726,7 @@ pub async fn edit(
 #[laravel::input]
 #[validate(anyone)]
 pub struct ProfileInput {
-    #[validate(required, max_length(255))]
+    #[validate(required, max_length(255), label = "Profile Name")]
     name: String,
     #[validate(max_length(255))]
     description: Option<String>,

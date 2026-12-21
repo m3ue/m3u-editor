@@ -309,7 +309,8 @@ pub async fn index(
                 .icon(Icon::Upload)
                 .variant(Variant::Default)
                 .confirm("Upload Asset", None, "Submit")
-                .field(Field::file("file", "Asset file", &assets::SAFE_IMAGE_MIME_TYPES).required()),
+                .field(Field::file("file", "Asset file", &assets::SAFE_IMAGE_MIME_TYPES))
+                .rules_from::<Upload>(),
             Action::group("actions", "Actions", menu),
         ],
         row_actions: vec![

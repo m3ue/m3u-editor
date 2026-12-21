@@ -14,11 +14,12 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use laravel::validation::Sometimes;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::Value;
 
 use super::custom_playlist::CustomScope;
-use super::find_replace::{self, FindReplaceForm};
+use super::find_replace::{self, FindReplaceForm, Pattern};
 use super::import_export;
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
@@ -1209,8 +1210,13 @@ pub(super) async fn update_logo_type(channel: &Channel, input: LogoType) -> lara
 }
 
 /// "Find & Replace" on channels: the selected channels, or a playlist's (or every) channel.
-async fn run_find_replace(user: &User, input: &FindReplaceForm, reset: bool) -> laravel::Result<Redirect> {
-    let find = if reset { String::new() } else { input.pattern()? };
+async fn run_find_replace(
+    user: &User,
+    input: &FindReplaceForm,
+    pattern: Option<&Pattern>,
+) -> laravel::Result<Redirect> {
+    let reset = pattern.is_none();
+    let (use_regex, find, replace_with) = Pattern::parts(pattern);
     let mut scope = Scope {
         user_id: Some(user.id),
         ..Scope::default()
@@ -1231,14 +1237,10 @@ async fn run_find_replace(user: &User, input: &FindReplaceForm, reset: bool) -> 
         Options {
             target: "channels".to_owned(),
             reset,
-            column: Some(input.column.clone().unwrap_or_else(|| "title".to_owned())),
-            use_regex: !reset && input.use_regex,
+            column: Some(input.column().unwrap_or_else(|| "title".to_owned())),
+            use_regex,
             find_replace: find,
-            replace_with: if reset {
-                String::new()
-            } else {
-                input.replace_with.clone().unwrap_or_default()
-            },
+            replace_with,
             scope,
         },
     )
@@ -1253,16 +1255,16 @@ async fn run_find_replace(user: &User, input: &FindReplaceForm, reset: bool) -> 
 
 pub async fn find_replace(
     user: Authenticated<User>,
-    Valid(input): Valid<FindReplaceForm>,
+    ValidAll((input, pattern), _): ValidAll<(FindReplaceForm, Pattern)>,
 ) -> laravel::Result<Redirect> {
-    run_find_replace(&user, &input, false).await
+    run_find_replace(&user, &input, Some(&pattern)).await
 }
 
 pub async fn find_replace_reset(
     user: Authenticated<User>,
     Valid(input): Valid<FindReplaceForm>,
 ) -> laravel::Result<Redirect> {
-    run_find_replace(&user, &input, true).await
+    run_find_replace(&user, &input, None).await
 }
 
 #[cfg(test)]

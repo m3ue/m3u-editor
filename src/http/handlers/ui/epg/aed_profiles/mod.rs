@@ -191,7 +191,8 @@ fn menu(user: &User, refresh: Option<&str>, users: &[Choice]) -> Action {
                     Some("Select one or more users to copy this record to."),
                     "Copy",
                 )
-                .field(Field::multi_select("user_ids", "Users", users.to_vec()).required()),
+                .field(Field::multi_select("user_ids", "Users", users.to_vec()))
+                .rules_from::<CopyTargets>(),
         );
     }
     if let Some(name) = refresh {

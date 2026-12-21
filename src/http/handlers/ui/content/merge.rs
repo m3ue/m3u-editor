@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use laravel::prelude::*;
+use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, toast};
@@ -196,7 +197,6 @@ pub async fn merge_action(
         .confirm(label, Some(description), "Merge now")
         .field(
             Field::select("playlist_id", "Preferred Source", playlists.clone())
-                .required()
                 .column_span_full()
                 .help("Select a source to prioritize as the master during the merge process."),
         )
@@ -204,7 +204,7 @@ pub async fn merge_action(
             Field::repeater(
                 "failover_playlists",
                 "Failover Sources",
-                vec![Field::select("playlist_failover_id", "Failover Sources", playlists).required()],
+                vec![Field::select("playlist_failover_id", "Failover Sources", playlists)],
                 1,
             )
             .repeater_items(
@@ -224,7 +224,6 @@ pub async fn merge_action(
                 "Merge key",
                 options(&[("stream_id", "Stream ID"), ("tmdb_id", "TMDB ID")]),
             )
-            .required()
             .default("stream_id")
             .help("Use TMDB ID to merge the same movie across providers when stream IDs differ. Entries without a TMDB ID are skipped."),
         );
@@ -249,7 +248,7 @@ pub async fn merge_action(
         );
     // A series merge has no priority scoring
     if series {
-        return Ok(action);
+        return Ok(action.rules_from::<MergeForm>());
     }
     if content == Content::Live {
         action = action
@@ -275,7 +274,6 @@ pub async fn merge_action(
                         ("normalized_name_and_alias_rules", "Normalized name and alias rules"),
                     ]),
                 )
-                .required()
                 .default("normalized_name")
                 .visible_when("fallback_name_matching_enabled"),
             )
@@ -285,7 +283,6 @@ pub async fn merge_action(
                     "Fallback alias groups",
                     vec![
                         Field::text("label", "Group label")
-                            .required()
                             .placeholder(r#"e.g. "BBC One variants""#),
                         Field::tags("aliases", "Aliases", &[]).placeholder(r#"e.g. "BBC One, BBC 1, BBC1, BBC One HD""#),
                     ],
@@ -323,9 +320,8 @@ pub async fn merge_action(
                 "group_priorities",
                 "Group Priority Weights",
                 vec![
-                    Field::select("group_id", "Group", pairs(&merge_group_choices(Some(user.id)).await?)).required(),
+                    Field::select("group_id", "Group", pairs(&merge_group_choices(Some(user.id)).await?)),
                     Field::number("weight", "Weight", Some(1), Some(1000))
-                        .required()
                         .help("1-1000, higher = more preferred"),
                 ],
                 2,
@@ -352,7 +348,7 @@ pub async fn merge_action(
         Field::repeater(
             "priority_attributes",
             "Priority Order",
-            vec![Field::select("attribute", "Attribute", attributes).required()],
+            vec![Field::select("attribute", "Attribute", attributes)],
             1,
         )
         .repeater_items("Add priority attribute", &["attribute"], "New", BTreeMap::new())
@@ -361,7 +357,8 @@ pub async fn merge_action(
         .help(
             "Drag to reorder priority attributes. First attribute has highest priority. Leave empty for default order.",
         ),
-    ))
+    )
+    .rules_from::<MergeForm>())
 }
 
 /// The failover list's first, empty card (`defaultItems(1)`), for a row's values.
@@ -377,8 +374,9 @@ pub struct MergeForm {
     playlist_id: String,
     #[validate(required, min_items(1), label = "Failover Sources")]
     failover_playlists: Vec<FailoverPlaylist>,
-    #[validate(one_of(["stream_id", "tmdb_id"]))]
-    merge_key: Option<String>,
+    // Required when sent (VOD's); the others merge by stream ID
+    #[validate(required, one_of(["stream_id", "tmdb_id"]), label = "Merge key")]
+    merge_key: Sometimes<Option<String>>,
     #[serde(default)]
     by_resolution: bool,
     #[serde(default)]
@@ -391,8 +389,12 @@ pub struct MergeForm {
     exclude_disabled_groups: bool,
     #[serde(default)]
     fallback_name_matching_enabled: bool,
-    #[validate(one_of(["normalized_name", "alias_rules", "normalized_name_and_alias_rules"]))]
-    fallback_name_matching_mode: Option<String>,
+    #[validate(
+        required,
+        one_of(["normalized_name", "alias_rules", "normalized_name_and_alias_rules"]),
+        label = "Fallback match mode"
+    )]
+    fallback_name_matching_mode: Sometimes<Option<String>>,
     #[serde(default)]
     fallback_alias_rules: Vec<AliasGroup>,
     prefer_codec: Option<String>,
@@ -431,7 +433,7 @@ impl MergeForm {
         self.fallback_name_matching_enabled.then(|| {
             json!({
                 "enabled": true,
-                "mode": self.fallback_name_matching_mode.as_deref().unwrap_or("normalized_name"),
+                "mode": self.fallback_name_matching_mode.present().and_then(|mode| mode.as_deref()).unwrap_or("normalized_name"),
                 "alias_rules": alias_groups(&self.fallback_alias_rules),
             })
         })
@@ -494,7 +496,7 @@ pub async fn merge(user: &User, form: &MergeForm, content: Content, group: Optio
         return Ok(());
     }
     // `MergeChannels`' constructor: a TMDB ID key merges VOD only
-    let merge_key = match (content, form.merge_key.as_deref()) {
+    let merge_key = match (content, form.merge_key.present().and_then(|key| key.as_deref())) {
         (Content::Vod, Some("tmdb_id")) => "tmdb_id",
         _ => "stream_id",
     };

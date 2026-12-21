@@ -3,6 +3,7 @@
 //! Add to Bouquet (`getAddToBouquetSchema()` with `AddGroupsToBouquet`).
 
 use laravel::prelude::*;
+use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
@@ -81,7 +82,6 @@ pub async fn custom_playlist_action(
         )
         .field(
             Field::select("playlist", "Custom Playlist", custom_playlists(user).await?)
-                .required()
                 .help(&format!(
                     "Select the custom playlist you would like to add the selected {item_label} to."
                 ))
@@ -93,7 +93,6 @@ pub async fn custom_playlist_action(
                 &format!("{group} Selection"),
                 modes.iter().map(|(value, label)| ((*value).to_owned(), label.clone())),
             )
-            .required()
             .default("select")
             .hidden_when_all(&no_playlist),
         )
@@ -108,7 +107,8 @@ pub async fn custom_playlist_action(
             Field::text("new_category", &format!("New {group} Name"))
                 .visible_when_equals("mode", "create")
                 .hidden_when_all(&no_playlist),
-        ))
+        )
+        .rules_from::<CustomPlaylistForm>())
 }
 
 /// What "Add to Custom Playlist" posts.
@@ -121,8 +121,9 @@ pub struct CustomPlaylistForm {
     pub selection: Option<crate::http::handlers::ui::resource::list::Selection>,
     #[validate(required, label = "Custom Playlist")]
     playlist: String,
-    #[validate(one_of(["select", "create", "original"]))]
-    mode: Option<String>,
+    // Required when sent; a request without it selects
+    #[validate(required, one_of(["select", "create", "original"]), label = "Selection")]
+    mode: Sometimes<Option<String>>,
     category: Option<String>,
     new_category: Option<String>,
 }
@@ -166,7 +167,7 @@ async fn request(
         .first()
         .await?
         .or_abort(404)?;
-    let mode = form.mode.as_deref().unwrap_or("select");
+    let mode = form.mode.present().and_then(|mode| mode.as_deref()).unwrap_or("select");
     let group = if item.series() { "Category" } else { "Group" };
     let filled = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.trim().is_empty());
     if mode == "select" && !filled(&form.category) {
@@ -250,9 +251,9 @@ pub async fn bouquet_action(user: &User, url: impl Into<String>, description: &s
         .confirm("Add to Bouquet", Some(description), "Add now")
         .field(
             Field::select("bouquet", "Bouquet", bouquets::choices(user.id).await?)
-                .required()
                 .help("Bouquets are scoped to a single playlist; the selected groups must belong to it. Create bouquets under Playlist Bouquets."),
-        ))
+        )
+        .rules_from::<BouquetForm>())
 }
 
 /// What "Add to Bouquet" posts.

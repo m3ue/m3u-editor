@@ -407,11 +407,20 @@ async fn home_screens_are_laid_out_per_playlist(app: Application) -> laravel::Re
             "sections": sports_row(json!([]), 50),
         }))
         .await
-        .assert_invalid(&[
-            "sections.0.rows.1.leagues",
-            "sections.0.rows.1.limit",
-            "sections.0.rows.1.window_to",
-        ]);
+        .assert_invalid(&["sections.0.rows.1.window_to"]);
+    // The section's own checks run once the declared rules pass
+    let mut sections = sports_row(json!([]), 50);
+    sections[0]["rows"][1]["window_to"] = json!("2000-01-05");
+    app.post("/devices/home-screens")
+        .acting_as(&admin)
+        .json(json!({
+            "name": "Family layout",
+            "mode": "enforced",
+            "target_key": format!("playlist_id:{playlist}"),
+            "sections": sections,
+        }))
+        .await
+        .assert_invalid(&["sections.0.rows.1.leagues", "sections.0.rows.1.limit"]);
 
     let mut sections = sports_row(json!(["nfl"]), 5);
     sections[0]["rows"][1]["window_to"] = json!("2000-01-05");

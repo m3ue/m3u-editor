@@ -517,11 +517,8 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
             Action::post("duplicate", "Duplicate", "/playlists/{key}/duplicate")
                 .icon(Icon::Copy)
                 .confirm("Duplicate", Some("Duplicate source now?"), "Yes, duplicate now")
-                .field(
-                    Field::text("name", "Source name")
-                        .required()
-                        .help("This will be the name of the duplicated source."),
-                ),
+                .field(Field::text("name", "Source name").help("This will be the name of the duplicated source."))
+                .rules_from::<Duplicate>(),
             copy_changes_action(copy_targets),
             Action::visit(
                 "migrate_provider",
@@ -582,7 +579,7 @@ fn copy_changes_action(targets: Vec<(String, String)>) -> Action {
             Some("Select the target playlist and channel attributes to copy"),
             "Copy now",
         )
-        .field(Field::select("target_playlist_id", "Target Playlist", targets).required())
+        .field(Field::select("target_playlist_id", "Target Playlist", targets))
         .field(
             Field::multi_select(
                 "channel_match_attributes",
@@ -597,7 +594,6 @@ fn copy_changes_action(targets: Vec<(String, String)>) -> Action {
                     ("channel", "Channel Number (tvg-chno/num)"),
                 ]),
             )
-            .required()
             .default("url")
             .info("Select the channel attributes to match channels between the source and target playlists. Channels will be matched based on these attributes. If multiple attributes are selected, all must match for a channel to be considered the same."),
         )
@@ -627,7 +623,6 @@ fn copy_changes_action(targets: Vec<(String, String)>) -> Action {
                     ("sort", "Sort Order"),
                 ]),
             )
-            .required()
             .help("Select the channel attributes you want to copy to the target playlist.")
             .visible_when_equals("all_attributes", false),
         )
@@ -636,6 +631,7 @@ fn copy_changes_action(targets: Vec<(String, String)>) -> Action {
                 .on()
                 .info("If enabled, existing custom attributes in the target playlist will be overwritten. If disabled, only empty custom attributes will be updated."),
         )
+        .rules_from::<CopyChanges>()
 }
 
 /// `Playlist::isMediaServerPlaylist()`.

@@ -12,6 +12,7 @@ use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
+use laravel::validation::Sometimes;
 use laravel_rust_wayfinder::Page;
 use serde_json::Value;
 
@@ -893,9 +894,7 @@ pub(in crate::http::handlers::ui) fn sorted(
 }
 
 fn playlist_field(help: &str, playlists: &[(String, String)]) -> Field {
-    Field::select("playlist", "Playlist", playlists.to_vec())
-        .required()
-        .help(help)
+    Field::select("playlist", "Playlist", playlists.to_vec()).help(help)
 }
 
 /// `getHeaderActions()`: Merge and Unmerge Same ID, Fetch Provider Metadata, Fetch TMDB
@@ -921,7 +920,8 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
                 "Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.",
             ))
-            .field(playlist_field("Select the Source you would like to fetch VOD metadata for.", playlists)),
+            .field(playlist_field("Select the Source you would like to fetch VOD metadata for.", playlists))
+            .rules_from::<PlaylistForm>(),
         Action::post("fetch_tmdb_ids", "Fetch TMDB Metadata", format!("{PATH}/fetch-tmdb"))
             .icon(Icon::Search)
             .confirm(
@@ -932,7 +932,8 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
                 "Overwrite existing TMDB metadata? If disabled, only items missing metadata are fetched.",
             ))
-            .field(playlist_field("Select the Source you would like to fetch TMDB IDs for.", playlists)),
+            .field(playlist_field("Select the Source you would like to fetch TMDB IDs for.", playlists))
+            .rules_from::<PlaylistForm>(),
         Action::post("sync", "Sync VOD .strm files", format!("{PATH}/sync-strm"))
             .icon(Icon::FileDown)
             .confirm(
@@ -940,7 +941,8 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
                 Some("Sync selected VOD .strm files now? This will generate .strm files for the selected VOD channels at the path set for the channels."),
                 "Yes, sync now",
             )
-            .field(playlist_field("Select the Source you would like to fetch VOD metadata for.", playlists)),
+            .field(playlist_field("Select the Source you would like to fetch VOD metadata for.", playlists))
+            .rules_from::<PlaylistForm>(),
         Action::post("sort_release_date", "Sort by Release Date", format!("{PATH}/sort-release-date"))
             .icon(Icon::CalendarDays)
             .confirm(
@@ -961,9 +963,9 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
                         ("ASC".to_owned(), "Oldest first (1950 to 2026)".to_owned()),
                     ],
                 )
-                .required()
                 .default("DESC"),
-            ),
+            )
+            .rules_from::<PlaylistForm>(),
         find_replace::header_action(
             user,
             "channels",
@@ -1033,8 +1035,9 @@ pub struct PlaylistForm {
     playlist: Option<String>,
     #[serde(default)]
     overwrite_existing: bool,
-    #[validate(one_of(["ASC", "DESC"]), label = "Sort Order")]
-    sort: Option<String>,
+    // Sort by Release Date's, required when sent (a request without it sorts newest first)
+    #[validate(required, one_of(["ASC", "DESC"]), label = "Sort Order")]
+    sort: Sometimes<Option<String>>,
 }
 
 impl PlaylistForm {
@@ -1142,7 +1145,12 @@ pub async fn sort_release_date(
     Valid(input): Valid<PlaylistForm>,
 ) -> laravel::Result<Redirect> {
     let playlist = input.playlist(&user).await?;
-    let direction = input.sort.clone().unwrap_or_else(|| "DESC".to_owned());
+    let direction = input
+        .sort
+        .present()
+        .cloned()
+        .flatten()
+        .unwrap_or_else(|| "DESC".to_owned());
     crate::playlist::rules::sort_playlist_vod_by_release_date(playlist.id, &direction).await?;
     toast(
         "success",

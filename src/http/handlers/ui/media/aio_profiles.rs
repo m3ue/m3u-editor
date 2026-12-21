@@ -322,7 +322,7 @@ fn form(profile: Option<&ProfileRow>) -> Form {
             vec![
                 Field::text("name", "Name")
                     .placeholder("e.g. 4K English, fall back to 1080p")
-                    .required(),
+                    ,
                 Field::text("description", "Description"),
             ],
         )
@@ -524,6 +524,7 @@ fn form(profile: Option<&ProfileRow>) -> Form {
         values,
         submit_label: submit.to_owned(),
     }
+    .rules_from::<ProfileForm>()
 }
 
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {

@@ -338,7 +338,6 @@ pub(super) async fn actions(user: &User, plex: &Integration, root: &str) -> lara
             .iter()
             .map(|playlist| (playlist.uuid.clone(), playlist.label.clone())),
     )
-    .required()
     .help("Select the playlist to use for HDHR/EPG endpoints.");
     for candidate in &playlists {
         playlist = playlist.sets_on_change(
@@ -378,26 +377,23 @@ pub(super) async fn actions(user: &User, plex: &Integration, root: &str) -> lara
         )
         .field(
             Field::text("hdhr_base_url", "HDHR Base URL")
-                .required()
                 .help("This URL must be reachable from your Plex server. Uses the Proxy URL Override or APP_URL. Adjust if Plex reaches m3u-editor via a different address (e.g. Docker internal IP)."),
         )
         .field(
             Field::text("epg_url", "EPG URL")
-                .required()
                 .help("XMLTV EPG guide URL. Must also be reachable from Plex. Adjust if needed."),
         )
         .field(
             Field::text("dvr_country", "Country Code")
-                .required()
                 .default("us")
                 .help("ISO country code for the DVR guide (e.g. us, de, gb)."),
         )
         .field(
             Field::text("dvr_language", "Language Code")
-                .required()
                 .default("en")
                 .help("ISO language code for the DVR guide (e.g. en, de, fr)."),
-        ),
+        )
+        .rules_from::<AddTuner>(),
     );
 
     if !registered.is_empty() {
@@ -417,7 +413,8 @@ pub(super) async fn actions(user: &User, plex: &Integration, root: &str) -> lara
                     Some("Select a tuner to remove from the DVR. If it is the last tuner, the entire DVR will be removed."),
                     "Confirm",
                 )
-                .field(Field::select("device_key", "Tuner", options).required()),
+                .field(Field::select("device_key", "Tuner", options))
+                .rules_from::<RemoveTuner>(),
         );
     }
     if has_dvr(plex) {

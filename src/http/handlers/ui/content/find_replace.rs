@@ -2,6 +2,7 @@
 //! form, a header action's (with its playlist scope), the header's undo, and the queued run.
 
 use laravel::prelude::*;
+use laravel::validation::{Rules, Sometimes};
 use serde_json::{Value, json};
 
 use crate::http::handlers::ui::resource::{Action, Field, Icon, RegexTester, Variant, toast};
@@ -73,7 +74,6 @@ fn pattern_fields(action: Action, target: &str) -> Action {
     action
         .field(
             Field::text("find_replace", "Pattern to replace")
-                .required()
                 .label_when("use_regex", false, "String to replace")
                 .placeholder("^(US- |UK- |CA- )")
                 .placeholder_when("use_regex", false, "US -")
@@ -89,13 +89,14 @@ fn pattern_fields(action: Action, target: &str) -> Action {
                 ),
         )
         .field(Field::text("replace_with", "Replace with (optional)").placeholder("Leave empty to remove"))
+        .rules_from::<Pattern>()
 }
 
 fn column_field(label: &str, columns: &[(&str, &str)]) -> Field {
     let options = columns
         .iter()
         .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()));
-    Field::select("column", label, options).required().default(columns[0].0)
+    Field::select("column", label, options).default(columns[0].0)
 }
 
 /// The playlist scope of a header action: "All Sources" (`all_on` by default), else one.
@@ -112,7 +113,6 @@ fn playlist_fields(
     }
     action.field(all).field(
         Field::select("playlist", "Playlist", playlists.to_vec())
-            .required()
             .visible_when_equals("all_playlists", false)
             .help(playlist_help),
     )
@@ -138,7 +138,7 @@ pub async fn bulk_action(
     if !columns.is_empty() {
         action = action.field(column_field("Column to modify", columns));
     }
-    Ok(pattern_fields(action, target))
+    Ok(pattern_fields(action, target).rules_from::<FindReplaceForm>())
 }
 
 /// The bulk "Undo Find & Replace" (with the `columns` it may reset, when there are several).
@@ -150,7 +150,7 @@ pub fn bulk_reset_action(url: &str, description: &str, columns: &[(&str, &str)])
     if !columns.is_empty() {
         action = action.field(column_field("Column to reset", columns));
     }
-    action
+    action.rules_from::<FindReplaceForm>()
 }
 
 /// `getHeaderActionSchema()`: the header action, over a playlist's rows or all of them
@@ -181,7 +181,7 @@ pub async fn header_action(
     if !columns.is_empty() {
         action = action.field(column_field("Column to modify", columns));
     }
-    Ok(pattern_fields(action, target))
+    Ok(pattern_fields(action, target).rules_from::<FindReplaceForm>())
 }
 
 /// The Series list's header action (`ListSeries`' `find-replace`): over all the user's series,
@@ -208,13 +208,12 @@ pub async fn series_header_action(user: &User, url: &str, series_url: &str) -> l
         .field(
             Field::search_select("series", "Series", series_url, &[], std::collections::BTreeMap::new())
                 .single()
-                .required()
                 .visible_when_equals("all_series", false)
                 .help("Select the Series you would like to apply changes to."),
         )
         .field(use_regex_field())
         .field(column_field("Column to modify", COLUMNS));
-    Ok(pattern_fields(action, "series"))
+    Ok(pattern_fields(action, "series").rules_from::<super::series::FindReplaceForm>())
 }
 
 /// `getHeaderResetSchema()`: the header's "Undo Find & Replace".
@@ -236,7 +235,7 @@ pub fn header_reset_action(
     if !columns.is_empty() {
         action = action.field(column_field("Column to reset", columns));
     }
-    action
+    action.rules_from::<FindReplaceForm>()
 }
 
 /// What the Find & Replace forms post: a bulk action's `keys`, or a header action's playlist
@@ -249,24 +248,54 @@ pub struct FindReplaceForm {
     /// Select all's rows instead (`list::Selection`).
     pub selection: Option<crate::http::handlers::ui::resource::list::Selection>,
     pub all_playlists: Option<bool>,
+    #[validate(required_if(all_playlists, false), label = "Playlist")]
     pub playlist: Option<String>,
+    /// Drawn only when the target has several columns.
+    #[validate(required, label = "Column")]
+    pub column: Sometimes<Option<String>>,
+}
+
+/// What a Find & Replace run looks for, and what it puts in its place (an undo has neither).
+#[laravel::input]
+#[validate(anyone, rules = Self::rules)]
+pub struct Pattern {
     #[serde(default)]
     pub use_regex: bool,
-    pub column: Option<String>,
+    #[validate(required, label = "Pattern to replace")]
     pub find_replace: Option<String>,
     pub replace_with: Option<String>,
 }
 
+impl Pattern {
+    /// The pattern is a plain string while regex is off, and its message says so.
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(if self.use_regex {
+            rules
+        } else {
+            rules.label("find_replace", "String to replace")
+        })
+    }
+
+    pub fn find(&self) -> String {
+        self.find_replace.clone().unwrap_or_default()
+    }
+
+    pub fn replacement(&self) -> String {
+        self.replace_with.clone().unwrap_or_default()
+    }
+
+    /// A run's regex switch, pattern and replacement, or an undo's (`None`): none of them.
+    pub fn parts(pattern: Option<&Self>) -> (bool, String, String) {
+        pattern.map_or((false, String::new(), String::new()), |pattern| {
+            (pattern.use_regex, pattern.find(), pattern.replacement())
+        })
+    }
+}
+
 impl FindReplaceForm {
-    /// The pattern, which a run requires.
-    pub fn pattern(&self) -> laravel::Result<String> {
-        let Some(find) = self.find_replace.clone().filter(|find| !find.is_empty()) else {
-            laravel::validation::invalid!(find_replace => lang::trans(
-                "The :attribute field is required.",
-                &[("attribute", &lang::get(if self.use_regex { "Pattern to replace" } else { "String to replace" }))],
-            ));
-        };
-        Ok(find)
+    /// The picked column, when the form drew one.
+    pub fn column(&self) -> Option<String> {
+        self.column.present().cloned().flatten()
     }
 
     /// A header action's playlist: none for "All Sources" (or a bulk action), else the user's
@@ -275,14 +304,9 @@ impl FindReplaceForm {
         if !self.keys.is_empty() || self.all_playlists != Some(false) {
             return Ok(None);
         }
-        let Some(playlist_id) = self.playlist.as_deref().and_then(|id| id.parse::<i64>().ok()) else {
-            laravel::validation::invalid!(playlist => lang::trans(
-                "The :attribute field is required.",
-                &[("attribute", &lang::get("Playlist"))],
-            ));
-        };
+        let playlist_id = self.playlist.as_deref().and_then(|id| id.parse::<i64>().ok());
         let playlist = Playlist::query()
-            .filter(Playlist::id.eq(playlist_id) & Playlist::user_id.eq(user.id))
+            .filter(Playlist::id.eq(playlist_id.unwrap_or_default()) & Playlist::user_id.eq(user.id))
             .first()
             .await?
             .or_abort(404)?;

@@ -117,7 +117,8 @@ async fn an_alias_is_created_edited_duplicated_and_deleted(app: Application) -> 
         "streams": 0,
         "available_streams": 0,
     });
-    // Someone else's playlist, two providers for a standard playlist, and missing credentials
+    // Someone else's playlist, missing credentials (declared, so they answer first), and two
+    // providers for a standard playlist
     app.post("/aliases")
         .acting_as(&alice)
         .json(base.clone())
@@ -131,9 +132,15 @@ async fn an_alias_is_created_edited_duplicated_and_deleted(app: Application) -> 
     ]);
     app.post("/aliases")
         .acting_as(&alice)
+        .json(invalid.clone())
+        .await
+        .assert_invalid(&["xtream_config.1.username", "xtream_config.1.password"]);
+    invalid["xtream_config"][1] = json!({"url": "http://two.test", "username": "c", "password": "d"});
+    app.post("/aliases")
+        .acting_as(&alice)
         .json(invalid)
         .await
-        .assert_invalid(&["xtream_config", "xtream_config.1.username", "xtream_config.1.password"]);
+        .assert_invalid(&["xtream_config"]);
 
     let mut valid = base.clone();
     valid["source_id"] = json!(mine.to_string());

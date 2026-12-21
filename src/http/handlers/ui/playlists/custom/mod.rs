@@ -4,7 +4,7 @@
 //! `CategoriesRelationManager`) in `tags`.
 
 pub(super) mod form;
-mod items;
+pub(in crate::http::handlers::ui) mod items;
 mod tags;
 
 use laravel::auth::Authenticated;
@@ -250,9 +250,9 @@ pub async fn index(
                         )
                         .field(
                             Field::text("name", "Playlist name")
-                                .required()
                                 .help("This will be the name of the duplicated playlist."),
-                        ),
+                        )
+                        .rules_from::<DuplicateForm>(),
                     Action::delete("delete", "Delete", "/custom-playlists/{key}").confirm(
                         "Delete",
                         Some("Are you sure you would like to do this?"),

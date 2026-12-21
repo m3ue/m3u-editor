@@ -42,7 +42,6 @@ fn sort_date_action(url: String, description: &str) -> Action {
                     ("recent_activity".to_owned(), "Most Recent Activity".to_owned()),
                 ],
             )
-            .required()
             .default("release_date")
             .help("Most Recent Activity orders series by their latest released episode, falling back to the series release date."),
         )
@@ -55,9 +54,9 @@ fn sort_date_action(url: String, description: &str) -> Action {
                     ("ASC".to_owned(), "Oldest first (1950 to 2026)".to_owned()),
                 ],
             )
-            .required()
             .default("DESC"),
         )
+        .rules_from::<SortDateForm>()
 }
 
 fn process_action(url: String) -> Action {
@@ -156,9 +155,9 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
                     BTreeMap::new(),
                 )
                 .single()
-                .required()
                 .help("Select the category you would like to move the series to."),
-            ),
+            )
+            .rules_from::<MoveForm>(),
         Action::post(
             "add_to_merged_category",
             "Add to Merged Category",
@@ -170,7 +169,12 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             Some("Categories from a different playlist than the merged category are skipped. Series are not affected."),
             "Confirm",
         )
-        .field(Field::select("merged_category_id", "Merged Category", merged_categories(user).await?).required()),
+        .field(Field::select(
+            "merged_category_id",
+            "Merged Category",
+            merged_categories(user).await?,
+        ))
+        .rules_from::<MergedCategoryForm>(),
         sort_date_action(
             format!("{PATH}/sort-date"),
             "Sort all series in the selected categories by date? This will update the sort order.",
@@ -471,9 +475,9 @@ pub(super) fn move_action(category: &Category) -> Action {
             BTreeMap::new(),
         )
         .single()
-        .required()
         .help("Select the category you would like to move the series to."),
     )
+    .rules_from::<MoveForm>()
 }
 
 #[laravel::query]

@@ -227,7 +227,6 @@ async fn groups_table_for(
                         .iter()
                         .map(|(value, label)| ((*value).to_owned(), (*label).to_owned())),
                 )
-                .required()
                 .default("title"),
             )
             .field(
@@ -238,9 +237,9 @@ async fn groups_table_for(
                         .iter()
                         .map(|(value, label)| ((*value).to_owned(), (*label).to_owned())),
                 )
-                .required()
                 .default("ASC"),
-            ),
+            )
+            .rules_from::<super::groups::SortForm>(),
         Action::delete("delete", "Delete", format!("{path}/{{key}}"))
             .icon(Icon::Trash2)
             .variant(Variant::Destructive)
@@ -274,7 +273,8 @@ async fn groups_table_for(
             Action::post("create", "New Group", new_group)
                 .icon(Icon::Plus)
                 .confirm("New Group", None, "Create")
-                .field(Field::text("name", "Name").required()),
+                .field(Field::text("name", "Name"))
+                .rules_from::<NewGroup>(),
             Action::post("renumber", "Renumber all groups", renumber)
                 .icon(Icon::Hash)
                 .variant(Variant::Outline)
@@ -283,11 +283,12 @@ async fn groups_table_for(
                     Some("Renumber every channel across all groups in this playlist, in the current group and channel sort order."),
                     "Confirm",
                 )
-                .field(Field::number("start", "Start Number", Some(1), None).required().default("1"))
+                .field(Field::number("start", "Start Number", Some(1), None).default("1"))
                 .field(
                     Field::toggle("active_only", "Active channels only")
                         .help("When enabled, only active channels are renumbered; disabled channels keep their current numbers."),
-                ),
+                )
+                .rules_from::<RenumberForm>(),
         ],
         row_actions: vec![
             Action::visit("select", "Show channels", "/easy-editor").icon(Icon::EyeOff).icon_only(),

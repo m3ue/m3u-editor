@@ -16,6 +16,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
+use laravel::validation::Sometimes;
 use laravel_rust_wayfinder::Page;
 
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp, since};
@@ -42,7 +43,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/networks/logo", logo_selected);
     route.post("/networks/refresh-logos", refresh_logos_selected);
     route.get("/networks/create", form::create);
-    route.post("/networks", form::store);
+    route.post("/networks", form::store).precognitive();
     route.post("/networks/output-playlists", form::create_output_playlist);
     route.get("/networks/{record}/edit", form::edit);
     route.put("/networks/{record}", form::update);
@@ -290,9 +291,9 @@ pub(super) fn generate_action(url: &str, window_days: i16, schedule_type: &str) 
                     )),
                 ],
             )
-            .required()
             .default("continue"),
         )
+        .rules_from::<GenerateForm>()
 }
 
 /// The Start Broadcast confirmation, noting a scheduled start.
@@ -719,8 +720,8 @@ pub async fn flags(
 #[laravel::input]
 #[validate(anyone)]
 pub struct GenerateForm {
-    #[validate(one_of(["continue", "reset"]))]
-    mode: Option<String>,
+    #[validate(required, one_of(["continue", "reset"]), label = "Mode")]
+    mode: Sometimes<Option<String>>,
 }
 
 /// Generate Schedule (`GenerateNetworkSchedules`): a fresh start (`reset`) restarts a running
@@ -734,7 +735,7 @@ pub async fn generate(
     let network = find(&user, id).await?;
     laravel::abort_if(network.network_playlist_id.is_none(), 422)?;
     let model = Network::query().find(id).await?.or_abort(404)?;
-    let reset = input.mode.as_deref() == Some("reset");
+    let reset = input.mode.present().and_then(|mode| mode.as_deref()) == Some("reset");
     GenerateNetworkSchedule::requested(&model, reset).dispatch().await?;
     toast(
         "info",

@@ -10,6 +10,7 @@ use laravel::auth::Authenticated;
 use laravel::db::col;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use laravel_http::validation::ValidAll;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Map, Value, json};
 
@@ -274,17 +275,13 @@ fn header_actions(epgs: &[(String, String)], playlists: &[(String, String)], tri
                     Some("Map the selected EPG to the selected Playlist channels."),
                     "Map now",
                 )
-                .field(
-                    Field::select("epg_id", "EPG", epgs)
-                        .required()
-                        .help("Select the EPG you would like to map from."),
-                )
+                .field(Field::select("epg_id", "EPG", epgs).help("Select the EPG you would like to map from."))
                 .field(
                     Field::select("playlist_id", "Playlist", playlists.clone())
-                        .required()
                         .sets_on_change(None, &[("group_ids", json!([]))])
                         .help("Select the playlist you would like to map to."),
-                ),
+                )
+                .rules_from::<MapTarget>(),
             trigram,
         ),
         Action::post("unmap", "Undo EPG Map", "/epg-maps/unmap")
@@ -295,10 +292,9 @@ fn header_actions(epgs: &[(String, String)], playlists: &[(String, String)], tri
                 "Reset now",
             )
             .field(
-                Field::select("playlist_id", "Playlist", playlists.clone())
-                    .required()
-                    .help("Playlist to clear EPG mappings for."),
-            ),
+                Field::select("playlist_id", "Playlist", playlists.clone()).help("Playlist to clear EPG mappings for."),
+            )
+            .rules_from::<UnmapForm>(),
     ]
 }
 
@@ -315,24 +311,22 @@ pub(crate) async fn map_selected_action(user: &User, url: impl Into<String>) -> 
             )
             .field(
                 Field::select("epg_id", "EPG", epg_choices(user).await?)
-                    .required()
                     .help("Select the EPG you would like to map from."),
-            ),
+            )
+            .rules_from::<MapEpg>(),
         trigram_available().await?,
     ))
 }
 
 /// "Map EPG to selected" (`MapChannelsToEpg` with `ids`): a map of the user's selected channels
 /// (`ids`, already scoped to them), queued.
-pub(crate) async fn map_selected(user: &User, ids: Vec<i64>, input: &MapSettings) -> laravel::Result<()> {
-    let Some(epg_id) = input.epg_id else {
-        laravel::validation::invalid!(epg_id => lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::trans("EPG", &[]))],
-        ));
-    };
+pub(crate) async fn map_selected(
+    user: &User,
+    ids: Vec<i64>,
+    (input, target): &(MapSettings, MapEpg),
+) -> laravel::Result<()> {
     let epg = Epg::query()
-        .filter(Epg::id.eq(epg_id) & Epg::user_id.eq(user.id))
+        .filter(Epg::id.eq(target.epg_id.unwrap_or_default()) & Epg::user_id.eq(user.id))
         .first()
         .await?
         .or_abort(404)?;
@@ -638,9 +632,6 @@ pub struct MapSettings {
     pub(crate) keys: Vec<String>,
     /// Select all's channels instead (`list::Selection`).
     pub(crate) selection: Option<crate::http::handlers::ui::resource::list::Selection>,
-    /// Map EPG to Playlist's (the edit form shows the map's playlist, but doesn't save it).
-    epg_id: Option<i64>,
-    playlist_id: Option<i64>,
     #[serde(default)]
     group_ids: Vec<String>,
     #[serde(default)]
@@ -737,26 +728,17 @@ impl MapSettings {
 }
 
 /// "Map EPG to Playlist" (`MapChannelsToEpg`): the map, queued to run.
-pub async fn store(user: Authenticated<User>, Valid(input): Valid<MapSettings>) -> laravel::Result<Redirect> {
-    let required = |label: &str| {
-        lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::trans(label, &[]))],
-        )
-    };
-    let Some(epg_id) = input.epg_id else {
-        laravel::validation::invalid!(epg_id => required("EPG"));
-    };
-    let Some(playlist_id) = input.playlist_id else {
-        laravel::validation::invalid!(playlist_id => required("Playlist"));
-    };
+pub async fn store(
+    user: Authenticated<User>,
+    ValidAll((input, target), _): ValidAll<(MapSettings, MapTarget)>,
+) -> laravel::Result<Redirect> {
     let epg = Epg::query()
-        .filter(Epg::id.eq(epg_id) & Epg::user_id.eq(user.id))
+        .filter(Epg::id.eq(target.epg_id.unwrap_or_default()) & Epg::user_id.eq(user.id))
         .first()
         .await?
         .or_abort(404)?;
     let playlist = Playlist::query()
-        .filter(Playlist::id.eq(playlist_id) & Playlist::user_id.eq(user.id))
+        .filter(Playlist::id.eq(target.playlist_id.unwrap_or_default()) & Playlist::user_id.eq(user.id))
         .first()
         .await?
         .or_abort(404)?;
@@ -781,6 +763,24 @@ pub async fn store(user: Authenticated<User>, Valid(input): Valid<MapSettings>) 
         )),
     )?;
     Ok(Redirect::back())
+}
+
+/// Map EPG to Playlist's picks, beside its settings.
+#[laravel::input]
+#[validate(anyone)]
+pub struct MapTarget {
+    #[validate(required, label = "EPG")]
+    epg_id: Option<i64>,
+    #[validate(required, label = "Playlist")]
+    playlist_id: Option<i64>,
+}
+
+/// Map EPG to selected's pick, beside its settings.
+#[laravel::input]
+#[validate(anyone)]
+pub struct MapEpg {
+    #[validate(required, label = "EPG")]
+    epg_id: Option<i64>,
 }
 
 #[laravel::input]

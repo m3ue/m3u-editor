@@ -286,7 +286,6 @@ pub async fn show(user: Authenticated<User>, request: Request) -> laravel::Resul
                                 ("qsv".to_owned(), "Intel Quick Sync (QSV)".to_owned()),
                             ],
                         )
-                        .required()
                         .info("CPU is the default and retains the proxy CPU custom profile configuration. VAAPI requires a compatible GPU; QSV requires a compatible Intel GPU with Quick Sync support. QSV currently supports single-program H.264 input with one AAC or AC-3 audio stream, using software decoding and deinterlacing with hardware encoding. Both GPU modes require a render device available to the proxy worker and use worker-owned presets and hardware probes. Applies only to normalized live streams, not Stream Profiles.")
                         .visible_when("proxy_normalize_live_output")
                         .column_span_full(),
@@ -307,7 +306,6 @@ pub async fn show(user: Authenticated<User>, request: Request) -> laravel::Resul
                         )
                         .column_span_full(),
                         Field::number("proxy_watch_history_retention_days", "Keep history for", Some(0), Some(3650))
-                            .required()
                             .suffix("days")
                             .help("Older entries are removed once a day. Enter 0 to never remove.")
                             .visible_when("proxy_track_watch_history"),
@@ -338,7 +336,8 @@ pub async fn show(user: Authenticated<User>, request: Request) -> laravel::Resul
         )],
         values,
         submit_label: "Save changes".into(),
-    };
+    }
+    .rules_from::<ProxyForm>();
 
     let docs = format!("{}/docs", public_url(&request));
     let mut header_actions =
