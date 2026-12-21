@@ -144,11 +144,13 @@ pub async fn update(ids: &[i64], update: Update, vod: bool, now: Timestamp) -> l
 /// `start` in sort order (ties by id), then the EPG caches of their playlists cleared, and a
 /// live renumber's Plex DVR sync.
 pub async fn recount(ids: &[i64], start: i64, vod: bool) -> laravel::Result<()> {
-    // A window function update, which the query builder has no form for
+    // A window function update, which the query builder has no form for. The ids are unnested
+    // once: as `id = ANY($2::bigint[])`, a table not yet analyzed after an import is scanned with
+    // the text array cast again for every row (minutes over a provider's channels)
     sql::connection()?
         .query(AssertSqlSafe(
             "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn \
-             FROM channels WHERE id = ANY($2::bigint[])) t WHERE channels.id = t.id",
+             FROM channels WHERE id IN (SELECT unnest($2::bigint[]))) t WHERE channels.id = t.id",
         ))
         .bind((start - 1).max(0))
         .bind(sql::int_array(ids))
