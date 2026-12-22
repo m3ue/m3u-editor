@@ -117,6 +117,12 @@ return [
             'search_path' => 'public',
             'sslmode' => 'prefer',
             'timezone' => env('DB_TIMEZONE', env('TZ', 'UTC')),
+            // Backups (spatie/laravel-backup): skip `COMMENT ON EXTENSION`, which
+            // only the extension owner (the postgres superuser on the embedded
+            // database) may run, so restoring as the app role would fail.
+            'dump' => [
+                'add_extra_option' => '--no-comments',
+            ],
         ],
 
         'pg_test' => [
