@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use app::backup;
 use app::jobs::{BackupBeforePlaylistImport, CreateBackup, ImportPlaylistChunks, RestoreBackup};
 use app::models::User;
+use app::support::php_cache::CacheLock;
 use laravel::db::{self, Values, col};
 use laravel::http::client::Attachment;
 use laravel::process;
@@ -444,6 +445,65 @@ async fn a_playlist_backs_up_before_its_chunks_import(_app: Application) -> lara
     }
     .dispatch_sync()
     .await?;
+    assert_eq!(backup::list().await?.len(), 1);
+    queue.assert_pushed_where::<ImportPlaylistChunks>(|job| job.options.playlist_id == playlist_id);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_backup_waits_for_its_turn_without_failing_the_import(app: Application) -> laravel::Result<()> {
+    let _turn = backups_directory().await;
+    let owner = user("owner@example.com", true).await?;
+    let playlist_id: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Playlist")
+                .set("uuid", format!("uuid-{}", laravel::str::random(8)))
+                .set("url", "http://provider.test/playlist.m3u")
+                .set("user_id", owner.id),
+            "id",
+        )
+        .await?;
+    let queue = queue::fake().only::<ImportPlaylistChunks>();
+    let stage_file = std::env::temp_dir().join(format!("stage-{}.jsonl", laravel::str::random(8)));
+    std::fs::write(&stage_file, "")?;
+    let job = || -> laravel::Result<_> {
+        Ok(BackupBeforePlaylistImport {
+            playlist_id,
+            options: serde_json::from_value(serde_json::json!({
+                "playlist_id": playlist_id,
+                "user_id": owner.id,
+                "batch_no": "batch-1",
+                "stage_file": stage_file,
+                "live_chunks": 1,
+                "vod_chunks": 0,
+            }))?,
+            context: Default::default(),
+        })
+    };
+
+    // Waiting is bounded by time, ending before a sync counts as stuck (240 minutes by
+    // default), and only real failures count toward the limit
+    for options in [
+        <CreateBackup as queue::Job>::options(),
+        <BackupBeforePlaylistImport as queue::Job>::options(),
+    ] {
+        assert_eq!(options.tries, None);
+        assert_eq!(options.max_errors, Some(2));
+        assert_eq!(options.retry_for.map(|window| window.as_secs()), Some(210 * 60));
+    }
+
+    // Another backup holds the overlap lock, so the backup is released well past its old tries
+    let overlap = "laravel-queue-overlap:backup.create:create-backup";
+    CacheLock::force_release(overlap).await;
+    let lock = CacheLock::try_acquire(overlap, 3600).await.expect("the overlap lock");
+    app.job(job()?).attempt(5).await.assert_released_after(15.seconds());
+    queue.assert_nothing_pushed();
+    assert!(backup::list().await?.is_empty());
+
+    // Its turn comes, and the import goes on
+    lock.release().await;
+    app.job(job()?).attempt(6).await.assert_succeeded();
     assert_eq!(backup::list().await?.len(), 1);
     queue.assert_pushed_where::<ImportPlaylistChunks>(|job| job.options.playlist_id == playlist_id);
     Ok(())
