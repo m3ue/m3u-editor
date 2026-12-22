@@ -4,7 +4,7 @@
 
   <h3>m3u editor</h3>
 
-  [English](./README.md) | 中文
+[English](./README.md) | 中文
 
 </div>
 
@@ -14,7 +14,7 @@
 
 支持 XMLTV 格式的 EPG 数据，包括本地或远程 XMLTV 文件、XMLTV URL，以及完整的 **Schedules Direct** 集成。
 
-![feature-card](https://m3ue.sparkison.dev/img/social-card.jpg)
+![feature-card](https://m3ue.sparkison.dev/img/social-card.jpg?v=2)
 
 ### 问题 / 异常 / 建议
 
@@ -35,23 +35,25 @@
 查看文档：[m3u editor docs](https://sparkison.github.io/m3u-editor-docs/)（英文版本，这部分我们也很欢迎您帮助汉化与更新……）
 
 ## 🐳 Docker 快速开始 <sup><small><code>v0.8.x+</code></small></sup>
+
 > [!IMPORTANT]
+>
 > - **默认用户名：** admin
 > - **默认密码：** admin
 > - **默认端口：** 36400
 
-| 使用场景 | 文件 | 说明 |
-| --------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| **模块化部署** | [docker-compose.proxy.yml](./docker-compose.proxy.yml) | ⭐⭐ 推荐！ 将编辑器、代理服务及 Redis 拆分为独立容器运行。这种方案控制粒度更细，且支持硬件加速（需配合外部代理）。你也可以根据需要轻松扩展 Postgres 或 NGINX 容器。|
-| **模块化 + VPN** | [docker-compose.proxy-vpn](./docker-compose.proxy-vpn.yml) | 在模块化部署的基础上，集成了 Gluetun VPN 的配置示例，适合对网络环境有特殊需求的情况。 |
-| **一体化部署** | [docker-compose.aio.yml](./docker-compose.aio.yml) | 极简首选。 所有服务均集成在单个容器中，开箱即用，适合快速上手。但需注意，此方案不支持硬件加速。 |
+| 使用场景         | 文件                                                       | 说明                                                                                                                                                                 |
+| ---------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **模块化部署**   | [docker-compose.proxy.yml](./docker-compose.proxy.yml)     | ⭐⭐ 推荐！ 将编辑器、代理服务及 Redis 拆分为独立容器运行。这种方案控制粒度更细，且支持硬件加速（需配合外部代理）。你也可以根据需要轻松扩展 Postgres 或 NGINX 容器。 |
+| **模块化 + VPN** | [docker-compose.proxy-vpn](./docker-compose.proxy-vpn.yml) | 在模块化部署的基础上，集成了 Gluetun VPN 的配置示例，适合对网络环境有特殊需求的情况。                                                                                |
+| **一体化部署**   | [docker-compose.aio.yml](./docker-compose.aio.yml)         | 极简首选。 所有服务均集成在单个容器中，开箱即用，适合快速上手。但需注意，此方案不支持硬件加速。                                                                      |
 
 ### 🔥 高级 Docker 配置 <sup><small><code>v0.8.x+</code></small></sup>
 
-| 使用场景 | 文件 | 说明 |
-| --------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **完全模块化（Nginx）** | [docker-compose.external-all.yml](./docker-compose.external-all.yml) | 深度拆分所有组件并配合 Nginx 进行反向代理。详细配置与案例可参考[外部服务配置文档](./docs/docker-compose.external-services.md) |
-| **完全模块化（Caddy）** | [docker-compose.external-all-caddy.yml](./docker-compose.external-all-caddy.yml) | 类似于 Nginx 方案，但改用 Caddy 作为网关。Caddy 的优势在于能自动处理 HTTPS 证书，配置更省心。|
+| 使用场景                | 文件                                                                             | 说明                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **完全模块化（Nginx）** | [docker-compose.external-all.yml](./docker-compose.external-all.yml)             | 深度拆分所有组件并配合 Nginx 进行反向代理。详细配置与案例可参考[外部服务配置文档](./docs/docker-compose.external-services.md) |
+| **完全模块化（Caddy）** | [docker-compose.external-all-caddy.yml](./docker-compose.external-all-caddy.yml) | 类似于 Nginx 方案，但改用 Caddy 作为网关。Caddy 的优势在于能自动处理 HTTPS 证书，配置更省心。                                 |
 
 快来查阅我们的[入门指南](https://sparkison.github.io/m3u-editor-docs/docs/about/getting-started/)吧！只需短短几分钟，就能轻松完成部署并开启你的使用之旅！🥳
 
@@ -59,19 +61,19 @@
 
 ## 📸 截图
 
-![Dashboard](./screenshots/v0.13.4/m3ue-home.png)
+![Dashboard](./screenshots/v1.0.0-alpha/dashboard.png)
 
-![Series detail](./screenshots/v0.13.4/m3ue-series-detail.png)
+![Source detail with the guide and in-app player](./screenshots/v1.0.0-alpha/source-detail.png)
 
-![Series editor](./screenshots/v0.13.4/m3ue-series-editor.png)
+![Movies](./screenshots/v1.0.0-alpha/movies.png)
 
-![Playlist output options](./screenshots/v0.13.4/m3ue-output-options.png)
+![Movie detail](./screenshots/v1.0.0-alpha/vod-detail.png)
 
-![Media servers](./screenshots/v0.13.4/m3ue-servers.png)
+![Series detail](./screenshots/v1.0.0-alpha/series-mgmt.png)
 
-![Proxy stream monitor](./screenshots/v0.13.4/m3ue-proxy-monitor.png)
+![DVR recordings](./screenshots/v1.0.0-alpha/dvr.png)
 
-![API](./screenshots/v0.13.4/m3ue-api.png)
+![Stream monitor](./screenshots/v1.0.0-alpha/stream-monitor.png)
 
 ---
 
@@ -93,12 +95,12 @@
 
 ---
 
-## ⚖️ 许可证  
+## ⚖️ 许可证
 
-> m3u editor 使用 **CC BY-NC-SA 4.0** 许可证：  
+> m3u editor 使用 **CC BY-NC-SA 4.0** 许可证：
 
-- **BY**：保留原作者署名。  
-- **NC**：禁止商业用途。  
-- **SA**：若基于本项目进行再创作，需以相同方式共享。  
+- **BY**：保留原作者署名。
+- **NC**：禁止商业用途。
+- **SA**：若基于本项目进行再创作，需以相同方式共享。
 
 完整许可证内容请参阅 [LICENSE](https://creativecommons.org/licenses/by-nc-sa/4.0/)。

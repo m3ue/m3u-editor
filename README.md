@@ -14,7 +14,7 @@ Works with m3u, m3u8, m3u+ and Xtream codes api!
 
 EPG support for XMLTV files (local or remote), XMLTV URLs, and full **Schedules Direct** integration.
 
-![feature-card](https://m3ue.sparkison.dev/img/social-card.jpg)
+![feature-card](https://m3ue.sparkison.dev/img/social-card.jpg?v=2)
 
 ### Questions/issues/suggestions
 
@@ -28,7 +28,7 @@ Join our [Discord](https://discord.gg/rS3abJ5dz7) server to ask questions and ge
 
 ### Managed Hosting
 
-Fully managed **M3U Editor** instances available via [ElfHosted](https://store.elfhosted.com/product/m3u-editor/) – no setup required 🪄
+Fully managed **M3U Editor** instances available via [ElfHosted](https://store.elfhosted.com/product/m3u-editor/) - no setup required 🪄
 
 - https://store.elfhosted.com/product/m3u-editor/
 
@@ -39,23 +39,25 @@ Fully managed **M3U Editor** instances available via [ElfHosted](https://store.e
 - [Docker](https://www.docker.com/) installed and setup on your system
 
 #### 🐳 Docker quick start <sup><small><code>v0.8.x+</code></small></sup>
+
 > [!IMPORTANT]
+>
 > - **Default Username:** admin
 > - **Default password:** admin
 > - **Default port:** 36400
 
-| Use Case                    | File                                                    | Description                                                                                            |
-| --------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Modular Deployment**      | [docker-compose.proxy.yml](./docker-compose.proxy.yml)         | ⭐⭐ Recommended! Separate containers for **m3u-editor**, **m3u-proxy** (_the external proxy setup is required for hardware acceleration_), and **Redis** — perfect if you want more granular control (_Postgres and NGINX can be easily added as a seperate container as well_). |
-| **Modular + VPN** | [docker-compose.proxy-vpn](./docker-compose.proxy-vpn.yml) | Example of modular deployment using Gluetun VPN.          |
-| **All-in-One Deployment**   | [docker-compose.aio.yml](./docker-compose.aio.yml) | A simple, all-in-one solution — everything runs in a single container for quick setup (_hardware acceleration is not supported in this setup_).  |
+| Use Case                  | File                                                       | Description                                                                                                                                                                                                                                                                      |
+| ------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Modular Deployment**    | [docker-compose.proxy.yml](./docker-compose.proxy.yml)     | ⭐⭐ Recommended! Separate containers for **m3u-editor**, **m3u-proxy** (_the external proxy setup is required for hardware acceleration_), and **Redis**, perfect if you want more granular control (_Postgres and NGINX can be easily added as a seperate container as well_). |
+| **Modular + VPN**         | [docker-compose.proxy-vpn](./docker-compose.proxy-vpn.yml) | Example of modular deployment using Gluetun VPN.                                                                                                                                                                                                                                 |
+| **All-in-One Deployment** | [docker-compose.aio.yml](./docker-compose.aio.yml)         | A simple, all-in-one solution: everything runs in a single container for quick setup (_hardware acceleration is not supported in this setup_).                                                                                                                                   |
 
 ### 🔥 Advanced docker setup <sup><small><code>v0.8.x+</code></small></sup>
 
-| Use Case                    | File                                                    | Description                                                                                            |
-| --------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Fully Modular (Nginx)** | [docker-compose.external-all.yml](./docker-compose.external-all.yml) | Example of fully modular deployment with Nginx. See [External Services Setup](./docs/docker-compose.external-services.md) for full details and examples          |
-| **Fully Modular (Caddy)** | [docker-compose.external-all-caddy.yml](./docker-compose.external-all-caddy.yml) | Example of fully modular deployment with Caddy (alternative to Nginx). Includes automatic HTTPS support.          |
+| Use Case                  | File                                                                             | Description                                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fully Modular (Nginx)** | [docker-compose.external-all.yml](./docker-compose.external-all.yml)             | Example of fully modular deployment with Nginx. See [External Services Setup](./docs/docker-compose.external-services.md) for full details and examples |
+| **Fully Modular (Caddy)** | [docker-compose.external-all-caddy.yml](./docker-compose.external-all-caddy.yml) | Example of fully modular deployment with Caddy (alternative to Nginx). Includes automatic HTTPS support.                                                |
 
 View more in our [getting started](https://sparkison.github.io/m3u-editor-docs/docs/about/getting-started/) docs to get up and running in minutes! 🥳
 
@@ -63,19 +65,19 @@ View more in our [getting started](https://sparkison.github.io/m3u-editor-docs/d
 
 ## 📸 Screenshots
 
-![Dashboard](./screenshots/v0.13.4/m3ue-home.png)
+![Dashboard](./screenshots/v1.0.0-alpha/dashboard.png)
 
-![Series detail](./screenshots/v0.13.4/m3ue-series-detail.png)
+![Source detail with the guide and in-app player](./screenshots/v1.0.0-alpha/source-detail.png)
 
-![Series editor](./screenshots/v0.13.4/m3ue-series-editor.png)
+![Movies](./screenshots/v1.0.0-alpha/movies.png)
 
-![Playlist output options](./screenshots/v0.13.4/m3ue-output-options.png)
+![Movie detail](./screenshots/v1.0.0-alpha/vod-detail.png)
 
-![Media servers](./screenshots/v0.13.4/m3ue-servers.png)
+![Series detail](./screenshots/v1.0.0-alpha/series-mgmt.png)
 
-![Proxy stream monitor](./screenshots/v0.13.4/m3ue-proxy-monitor.png)
+![DVR recordings](./screenshots/v1.0.0-alpha/dvr.png)
 
-![API](./screenshots/v0.13.4/m3ue-api.png)
+![Stream monitor](./screenshots/v1.0.0-alpha/stream-monitor.png)
 
 ---
 
@@ -99,12 +101,12 @@ To run the editor locally, see [Local Development](docs/local-development.md).
 
 ---
 
-## ⚖️ License  
+## ⚖️ License
 
-> m3u editor is licensed under **CC BY-NC-SA 4.0**:  
+> m3u editor is licensed under **CC BY-NC-SA 4.0**:
 
-- **BY**: Give credit where credit’s due.  
-- **NC**: No commercial use.  
-- **SA**: Share alike if you remix.  
+- **BY**: Give credit where credit’s due.
+- **NC**: No commercial use.
+- **SA**: Share alike if you remix.
 
 For full license details, see [LICENSE](https://creativecommons.org/licenses/by-nc-sa/4.0/).

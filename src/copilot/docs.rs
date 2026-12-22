@@ -1,6 +1,7 @@
 //! `CopilotDocsSearch`: the documentation index the docs site publishes
-//! (`/data/copilot-docs.json`, built from the docs on every deploy), ranked against a question,
-//! so the Copilot cites pages that exist.
+//! (`/data/copilot-docs-1.x.json`, built from the docs on every deploy), ranked against a question,
+//! so the Copilot cites pages that exist. The docs site is versioned: `/data/copilot-docs.json` is
+//! the 0.x (PHP) docs' index, which those installs still fetch.
 
 use std::collections::BTreeMap;
 
@@ -11,8 +12,8 @@ use serde_json::Value;
 /// `config('dev.docs_url')`.
 pub const DOCS_URL: &str = "https://m3ue.sparkison.dev";
 
-const FRESH_CACHE_KEY: &str = "copilot-docs-index";
-const STALE_CACHE_KEY: &str = "copilot-docs-index-stale";
+const FRESH_CACHE_KEY: &str = "copilot-docs-index-1.x";
+const STALE_CACHE_KEY: &str = "copilot-docs-index-1.x-stale";
 
 const STOP_WORDS: &[&str] = &[
     "a", "an", "the", "is", "are", "was", "were", "be", "been", "has", "have", "had", "do", "does", "did", "will",
@@ -32,7 +33,7 @@ pub struct Result {
 }
 
 fn index_url() -> String {
-    format!("{DOCS_URL}/data/copilot-docs.json")
+    format!("{DOCS_URL}/data/copilot-docs-1.x.json")
 }
 
 /// `loadIndex()`: the published index, cached for six hours, or the last good copy (kept a month)
