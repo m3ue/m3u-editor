@@ -88,6 +88,13 @@ choose_from_arg_or_prompt() {
 
 run_compose() {
 	local file="$1"
+	echo "Building ${file} and starting..."
+	docker compose --env-file "$ENV_FILE" -f "$file" build --build-arg GIT_BRANCH=local --build-arg GIT_COMMIT=local --build-arg GIT_TAG=local
+	docker compose --env-file "$ENV_FILE" -f "$file" up --remove-orphans
+}
+
+run_compose_no_cache() {
+	local file="$1"
 	echo "Building ${file} (no-cache) and starting..."
 	docker compose --env-file "$ENV_FILE" -f "$file" build --no-cache --build-arg GIT_BRANCH=local --build-arg GIT_COMMIT=local --build-arg GIT_TAG=local
 	docker compose --env-file "$ENV_FILE" -f "$file" up --remove-orphans
