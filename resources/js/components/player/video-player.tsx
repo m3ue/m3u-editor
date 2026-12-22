@@ -12,9 +12,9 @@ import {
     Volume2,
     VolumeX,
 } from 'lucide-react';
+import { type Attached, attachStream, type Engine, type PlaybackError, type StreamDetails } from '@m3ue/web';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { type Attached, attachStream, type StreamDetails } from '@/components/player/engine';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Slider } from '@/components/ui/slider';
@@ -182,7 +182,7 @@ export function VideoPlayer({
     const [attempt, setAttempt] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [details, setDetails] = useState<StreamDetails>({ engine: '' });
+    const [details, setDetails] = useState<Partial<StreamDetails>>({});
     const [playing, setPlaying] = useState(false);
     const [time, setTime] = useState(0);
     const [duration, setDuration] = useState(0);
@@ -202,19 +202,26 @@ export function VideoPlayer({
         setLoading(true);
         setError(null);
         const url = `${item.url}${item.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`;
-        const attached: Attached = attachStream(video, url, item.format, live, {
-            onReady: () => {
-                setLoading(false);
-                // An engine that attaches its source late (an MKV) starts once it's there
-                if (autoPlay && video.paused) video.play().catch(() => {});
+        const attached: Attached = attachStream(
+            video,
+            { url, format: item.format, live },
+            {
+                onReady: () => {
+                    setLoading(false);
+                    // An engine that attaches its source late (an MKV) starts once it's there
+                    if (autoPlay && video.paused) video.play().catch(() => {});
+                },
+                onError: (failure) => {
+                    setLoading(false);
+                    setError(errorMessage(failure));
+                },
+                onDetails: (found) =>
+                    setDetails((current) => ({
+                        ...current,
+                        ...Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined)),
+                    })),
             },
-            onError: (message) => {
-                setLoading(false);
-                setError(message);
-            },
-            onDetails: (found) =>
-                setDetails((current) => ({ ...current, ...Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined)) })),
-        });
+        );
         if (autoPlay) video.play().catch(() => {});
         return () => attached.destroy();
     }, [video, item.url, item.format, live, clientId, attempt, autoPlay]);
@@ -448,13 +455,49 @@ export function VideoPlayer({
     );
 }
 
+/** Why the stream can't play, in the user's language where the engine's code says why. */
+function errorMessage(error: PlaybackError): string {
+    switch (error.code) {
+        case 'unsupported_audio':
+            return __("This video's audio (:codec) can't play in this browser.", { codec: error.detail ?? '' });
+        case 'unsupported_video':
+            return __("This video's format (:codec) can't play in this browser.", { codec: error.detail ?? '' });
+        case 'no_video':
+            return __('This MKV file has no video track.');
+        case 'unreadable':
+            return __("The server didn't return a playable video file. The provider may be down, or this title's link may be broken.");
+        case 'unsupported_format':
+            return __("This browser can't play this channel's format.");
+        default:
+            return error.message;
+    }
+}
+
+const ENGINE_NAMES: Record<Engine, string> = {
+    hls: 'HLS',
+    'hls-native': 'HLS (Native)',
+    mpegts: 'MPEG-TS',
+    mkv: 'MKV (Mediabunny)',
+    native: 'Native',
+};
+
 /** What the player knows about the stream. */
-function StreamDetailsList({ details, format }: { details: StreamDetails; format: string }) {
+function StreamDetailsList({ details, format }: { details: Partial<StreamDetails>; format: string }) {
+    const engine = !details.engine
+        ? undefined
+        : details.engine === 'mpegts' && details.audioConverted
+          ? __('MPEG-TS (AC-3 to AAC)')
+          : ENGINE_NAMES[details.engine];
+    // An MKV's audio is converted from the codec it names
+    const audioCodec =
+        details.engine === 'mkv' && details.audioConverted && details.audioCodec
+            ? __(':codec to AAC', { codec: details.audioCodec })
+            : details.audioCodec;
     const rows: [string, string | undefined][] = [
-        [__('Format'), [details.engine, format.toUpperCase()].filter(Boolean).join(' / ')],
+        [__('Format'), [engine, format.toUpperCase()].filter(Boolean).join(' / ')],
         [__('Resolution'), details.resolution],
         [__('Video codec'), details.videoCodec],
-        [__('Audio codec'), details.audioCodec],
+        [__('Audio codec'), audioCodec],
         [__('Audio channels'), details.audioChannels],
         [__('Bitrate'), details.bitrate ? `${Math.round(details.bitrate / 1000).toLocaleString()} kbps` : undefined],
         [__('Frame rate'), details.framerate ? `${Math.round(details.framerate * 100) / 100} fps` : undefined],
