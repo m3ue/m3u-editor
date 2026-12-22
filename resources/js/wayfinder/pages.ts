@@ -301,7 +301,7 @@ export type EditorVersion = { installed: string,
 /**
  * Empty when GitHub couldn't be read.
  */
-latest: string, update_available: boolean, branch: string | null, releases_url: string, };
+latest: string, update_available: boolean, branch: string | null, releases_url: string, docs_url: string, };
 
 /**
  * Values a field sets on others when it changes: to `when`, or to anything without one.

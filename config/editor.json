@@ -5,5 +5,6 @@
     "repo": "m3ue/m3u-editor",
     "tv_repo": "m3ue/m3u-tv",
     "tv_releases_url": "https://m3ue.sparkison.dev/tv",
-    "support_url": "https://ko-fi.com/sparkison"
+    "support_url": "https://ko-fi.com/sparkison",
+    "docs_url": "https://m3ue.sparkison.dev"
 }

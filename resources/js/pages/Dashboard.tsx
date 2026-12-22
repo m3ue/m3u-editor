@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import {
     ArrowUpCircle,
     ArrowUpRight,
+    BookOpen,
     Activity,
     CircleCheck,
     CircleAlert,
@@ -149,7 +150,7 @@ function Attention({ items }: { items: AttentionItem[] }) {
     );
 }
 
-/** The editor: its installed version and branch, whether an update is out, and its release notes. */
+/** The editor: its installed version and branch, whether an update is out, its release notes and its docs. */
 function EditorTile({ editor }: { editor: EditorVersion }) {
     return (
         <AppTile
@@ -177,6 +178,12 @@ function EditorTile({ editor }: { editor: EditorVersion }) {
                     <NotebookText />
                     {__('Release notes')}
                 </Link>
+            </Button>
+            <Button variant="ghost" size="sm" asChild>
+                <a href={editor.docs_url} target="_blank" rel="noreferrer">
+                    <BookOpen />
+                    {__('Documentation')}
+                </a>
             </Button>
         </AppTile>
     );

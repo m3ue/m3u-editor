@@ -46,6 +46,7 @@ pub struct EditorVersion {
     update_available: bool,
     branch: Option<String>,
     releases_url: String,
+    docs_url: String,
 }
 
 /// The m3u-proxy: whether it answers, its version and the newest published, and what it's
@@ -181,6 +182,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
                 update_available,
                 branch: version::branch(&version::base_path()),
                 releases_url: "/release-logs".to_owned(),
+                docs_url: version::editor().docs_url.clone(),
             }),
         )
     } else {

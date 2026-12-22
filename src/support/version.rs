@@ -20,6 +20,10 @@ pub struct Editor {
     pub tv_repo: String,
     pub tv_releases_url: String,
     pub support_url: String,
+    /// The docs for this version. Defaulted, since the update check reads other branches' copies,
+    /// which may not have it yet.
+    #[serde(default)]
+    pub docs_url: String,
 }
 
 impl Editor {
