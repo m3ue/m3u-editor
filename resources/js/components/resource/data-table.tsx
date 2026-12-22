@@ -488,8 +488,10 @@ function TableTabs({ table }: { table: Table }) {
     const pick = (name: string) => visit(table, { activeTab: name, page: null });
     const count = (badge: number | null | undefined) => (badge !== null && badge !== undefined ? ` (${badge.toLocaleString()})` : '');
     // Many tabs (a playlist each) scroll sideways inside the rounded bar; the picked one is kept
-    // in view, and a mouse wheel scrolls them too
+    // in view, and a mouse wheel scrolls them too. The bar has no scrollbar, so an edge with more
+    // tabs past it fades out under an arrow that scrolls that way.
     const scroller = useRef<HTMLDivElement>(null);
+    const [overflow, setOverflow] = useState({ left: false, right: false });
     useEffect(() => {
         const list = scroller.current;
         const tab = list?.querySelector<HTMLElement>('[data-state="active"]');
@@ -502,15 +504,39 @@ function TableTabs({ table }: { table: Table }) {
         if (!list) {
             return;
         }
+        const measure = () => {
+            const left = list.scrollLeft > 1;
+            const right = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+            setOverflow((was) => (was.left === left && was.right === right ? was : { left, right }));
+        };
         const onWheel = (event: WheelEvent) => {
             if (list.scrollWidth > list.clientWidth && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
                 event.preventDefault();
                 list.scrollLeft += event.deltaY;
             }
         };
+        const resize = new ResizeObserver(measure);
+        resize.observe(list);
+        if (list.firstElementChild) {
+            resize.observe(list.firstElementChild);
+        }
+        measure();
         list.addEventListener('wheel', onWheel, { passive: false });
-        return () => list.removeEventListener('wheel', onWheel);
+        list.addEventListener('scroll', measure, { passive: true });
+        return () => {
+            resize.disconnect();
+            list.removeEventListener('wheel', onWheel);
+            list.removeEventListener('scroll', measure);
+        };
     }, []);
+    const scrollBy = (direction: number) => {
+        const list = scroller.current;
+        list?.scrollBy({ left: direction * list.clientWidth * 0.8, behavior: 'smooth' });
+    };
+    const fade = '2.5rem';
+    const mask = `linear-gradient(to right, ${overflow.left ? `transparent, black ${fade}` : 'black'}, ${
+        overflow.right ? `black calc(100% - ${fade}), transparent` : 'black'
+    })`;
     return (
         <>
             <Select value={active} onValueChange={pick}>
@@ -527,24 +553,49 @@ function TableTabs({ table }: { table: Table }) {
                 </SelectContent>
             </Select>
             <Tabs value={active} onValueChange={pick} className="hidden min-w-0 sm:flex">
-                <div
-                    ref={scroller}
-                    className="relative w-fit max-w-full min-w-0 self-center overflow-x-auto rounded-lg bg-muted p-[3px] dark:bg-muted/50 scrollbar-none"
-                >
-                    <TabsList className="w-max justify-start rounded-none bg-transparent p-0 dark:bg-transparent">
-                        {table.tabs.map((tab) => {
-                            const Icon = tab.icon ? icons[tab.icon] : null;
-                            return (
-                                <TabsTrigger key={tab.name} value={tab.name} className="h-8 flex-none">
-                                    {Icon && <Icon />}
-                                    {__(tab.label)}
-                                    {tab.badge !== null && tab.badge !== undefined && (
-                                        <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">{tab.badge.toLocaleString()}</Badge>
-                                    )}
-                                </TabsTrigger>
-                            );
-                        })}
-                    </TabsList>
+                <div className="relative flex w-fit max-w-full min-w-0 self-center rounded-lg bg-muted p-[3px] dark:bg-muted/50">
+                    {overflow.left && (
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="absolute top-[3px] left-[3px] z-10"
+                            aria-label={__('Scroll left')}
+                            onClick={() => scrollBy(-1)}
+                        >
+                            <ChevronLeft />
+                        </Button>
+                    )}
+                    <div
+                        ref={scroller}
+                        className="relative min-w-0 overflow-x-auto scrollbar-none"
+                        style={{ maskImage: mask, WebkitMaskImage: mask }}
+                    >
+                        <TabsList className="w-max justify-start rounded-none bg-transparent p-0 dark:bg-transparent">
+                            {table.tabs.map((tab) => {
+                                const Icon = tab.icon ? icons[tab.icon] : null;
+                                return (
+                                    <TabsTrigger key={tab.name} value={tab.name} className="h-8 flex-none">
+                                        {Icon && <Icon />}
+                                        {__(tab.label)}
+                                        {tab.badge !== null && tab.badge !== undefined && (
+                                            <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">{tab.badge.toLocaleString()}</Badge>
+                                        )}
+                                    </TabsTrigger>
+                                );
+                            })}
+                        </TabsList>
+                    </div>
+                    {overflow.right && (
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="absolute top-[3px] right-[3px] z-10"
+                            aria-label={__('Scroll right')}
+                            onClick={() => scrollBy(1)}
+                        >
+                            <ChevronRight />
+                        </Button>
+                    )}
                 </div>
             </Tabs>
         </>
