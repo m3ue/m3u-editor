@@ -472,9 +472,11 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
     if let Some(ids) = channel_filter {
         // One bound array, not a parameter per id: a Select all can name a whole provider's
         // channels, past PostgreSQL's 65,535 parameters (raw, as the builder binds lists per item).
-        // Unnested once, as `= ANY(...)` can cast the text array again for every row scanned
+        // Cast once, in an InitPlan: as `= ANY(...)` the text array can be cast again for every
+        // row scanned, and as `IN (SELECT unnest(...))` a table a vacuum counted as empty is
+        // planned as a nested loop over every pair
         let ids = crate::playlist::import::sql::int_array(ids);
-        query = query.filter(db::raw!("channels.id IN (SELECT unnest({ids}::bigint[]))"));
+        query = query.filter(db::raw!("channels.id = ANY(ARRAY(SELECT unnest({ids}::bigint[])))"));
     } else if let Some(groups) = options.group_ids.as_ref().filter(|ids| !ids.is_empty()) {
         query = query.filter(Channel::group_id.is_in(groups.iter().copied()));
     }

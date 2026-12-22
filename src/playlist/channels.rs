@@ -144,13 +144,16 @@ pub async fn update(ids: &[i64], update: Update, vod: bool, now: Timestamp) -> l
 /// `start` in sort order (ties by id), then the EPG caches of their playlists cleared, and a
 /// live renumber's Plex DVR sync.
 pub async fn recount(ids: &[i64], start: i64, vod: bool) -> laravel::Result<()> {
-    // A window function update, which the query builder has no form for. The ids are unnested
-    // once: as `id = ANY($2::bigint[])`, a table not yet analyzed after an import is scanned with
-    // the text array cast again for every row (minutes over a provider's channels)
+    // A window function update, which the query builder has no form for. The numbering joins
+    // from the unnested ids, so it holds whatever the table's statistics say: filtered with
+    // `id = ANY($2::bigint[])` a table not yet analyzed is scanned with the text array cast again
+    // for every row, and with `id IN (SELECT unnest(...))` a table a vacuum counted as empty (one
+    // that ran while an import's rows were uncommitted) is planned as a nested loop over every
+    // pair of channels (hours over a provider's)
     sql::connection()?
         .query(AssertSqlSafe(
-            "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn \
-             FROM channels WHERE id IN (SELECT unnest($2::bigint[]))) t WHERE channels.id = t.id",
+            "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT c.id, ROW_NUMBER() OVER (ORDER BY c.sort, c.id) AS rn \
+             FROM unnest($2::bigint[]) AS s(id) JOIN channels c ON c.id = s.id) t WHERE channels.id = t.id",
         ))
         .bind((start - 1).max(0))
         .bind(sql::int_array(ids))
