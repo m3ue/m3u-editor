@@ -17,6 +17,10 @@ use crate::notifications::Notification;
 /// `VerifyDumpsAction::BYTES_TO_INSPECT`: how much of a dump is looked through for statements.
 const BYTES_TO_INSPECT: usize = 1_048_576;
 
+/// The line that starts a COPY's data, which runs to its `\.` line.
+static COPY_FROM_STDIN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^\s*COPY\s.*\sFROM\s+stdin\s*;\s*\n?$").expect("valid pattern"));
+
 /// `RestoreBackup::handle()`: restore the archive at `path` on the `local` disk. The admin hears
 /// how it went; a failure is reported, never returned.
 pub async fn restore(path: &str) -> laravel::Result<()> {
@@ -51,8 +55,16 @@ async fn notify(path: &str, outcome: laravel::Result<()>) -> laravel::Result<()>
             )
         }
     };
-    if let Some(admin) = super::admin().await? {
-        notification.title(title).body(message).send_to(admin).await?;
+    // A failed import can leave no users or notifications table to tell the admin through
+    let told: laravel::Result<()> = async {
+        if let Some(admin) = super::admin().await? {
+            notification.title(title).body(message).send_to(admin).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = told {
+        tracing::warn!(error = %error, "Couldn't tell the admin how the backup restore went");
     }
     Ok(())
 }
@@ -157,18 +169,49 @@ fn extract_dumps(archive: &Path, password: Option<&str>, directory: &Path) -> la
         } else {
             Box::new(input)
         };
-        let mut output = std::fs::File::create(&target)?;
-        std::io::copy(&mut reader, &mut output)?;
+        let mut head = Vec::new();
+        (&mut reader).take(5).read_to_end(&mut head)?;
+        let custom_format = head == b"PGDMP";
+        let reader = std::io::Cursor::new(head).chain(reader);
+        let mut output = std::io::BufWriter::new(std::fs::File::create(&target)?);
+        if custom_format {
+            std::io::copy(&mut BufReader::new(reader), &mut output)?;
+        } else {
+            strip_extension_comments(BufReader::new(reader), &mut output)?;
+        }
         output.flush()?;
-        let mut head = [0u8; 5];
-        let read = std::fs::File::open(&target)?.read(&mut head)?;
         dumps.push(Dump {
             path: target,
-            custom_format: &head[..read] == b"PGDMP",
+            custom_format,
         });
     }
     dumps.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(dumps)
+}
+
+/// A plain dump without pg_dump's `COMMENT ON EXTENSION` statements, a line at a time. The
+/// container's superuser creates the extensions, so the app's role can't comment on them, and
+/// `ON_ERROR_STOP` would end the import there, after the reset. COPY data is kept as is.
+fn strip_extension_comments(mut reader: impl BufRead, mut writer: impl Write) -> std::io::Result<()> {
+    static EXTENSION_COMMENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^COMMENT ON EXTENSION \S+ IS '(?:[^']|'')*';\r?\n?$").expect("valid pattern"));
+
+    let mut in_copy_data = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        if in_copy_data {
+            in_copy_data = trim_line_end(&line) != b"\\.";
+        } else if EXTENSION_COMMENT.is_match(&line) {
+            continue;
+        } else {
+            in_copy_data = COPY_FROM_STDIN.is_match(&line);
+        }
+        writer.write_all(&line)?;
+    }
 }
 
 /// The dump's file name when the entry is one: `db-dumps/<name>`.
@@ -347,6 +390,8 @@ async fn import(dump: &Dump, client: &crate::config::PostgresClient, binaries: O
     let mut command = vec![binary, "--no-password".to_owned()];
     if dump.custom_format {
         command.push("--no-owner".into());
+        let list = restore_list(&dump.path, binaries).await?;
+        command.push(format!("--use-list={}", list.to_string_lossy()));
     } else {
         command.extend(["--set".into(), "ON_ERROR_STOP=1".into()]);
     }
@@ -383,6 +428,38 @@ async fn import(dump: &Dump, client: &crate::config::PostgresClient, binaries: O
     Ok(())
 }
 
+/// A custom-format dump's table of contents without its extension comments (as
+/// `strip_extension_comments` leaves them out of a plain dump), for `pg_restore --use-list`.
+async fn restore_list(dump: &Path, binaries: Option<&Path>) -> laravel::Result<PathBuf> {
+    let binary = binaries.map_or_else(
+        || "pg_restore".to_owned(),
+        |path| path.join("pg_restore").to_string_lossy().into_owned(),
+    );
+    let result = Process::new([binary, "--list".to_owned(), dump.to_string_lossy().into_owned()])
+        .forever()
+        .run()
+        .await?;
+    if result.failed() {
+        return Err(laravel::Error::msg(format!(
+            "pg_restore couldn't read the dump: {}",
+            result.error_output().trim().replace('\n', " ")
+        )));
+    }
+    let entries: String = result
+        .output()
+        .lines()
+        .filter(|entry| !entry.contains(" COMMENT - EXTENSION "))
+        .map(|entry| format!("{entry}\n"))
+        .collect();
+    let list = dump.with_extension("list");
+    laravel::task::spawn_blocking({
+        let list = list.clone();
+        move || std::fs::write(list, entries)
+    })
+    .await??;
+    Ok(list)
+}
+
 /// wnx's `PsqlMetaCommandScanner`: psql runs backslash meta-commands from its input, and `\!`
 /// runs a shell command, so a dump is refused when it holds one pg_dump doesn't itself write.
 /// String, dollar-quote and comment state carries across lines, and a backslash inside a
@@ -417,9 +494,6 @@ impl MetaCommandScanner {
     }
 
     fn line(&mut self, line: &[u8], number: usize) -> Result<(), String> {
-        static COPY_FROM_STDIN: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?i)^\s*COPY\s.*\sFROM\s+stdin\s*;\s*\n?$").expect("valid pattern"));
-
         if self.in_copy_data {
             if trim_line_end(line) == b"\\." {
                 self.in_copy_data = false;
@@ -536,7 +610,7 @@ fn guard_against_meta_command(rest: &[u8], number: usize) -> Result<(), String> 
 mod tests {
     use std::io::Write;
 
-    use super::{MetaCommandScanner, extract_dumps, mentions_baseline};
+    use super::{MetaCommandScanner, extract_dumps, mentions_baseline, strip_extension_comments};
 
     #[test]
     fn extracts_only_the_dumps_decrypted_and_decompressed() {
@@ -625,6 +699,40 @@ mod tests {
         // A plain string ends at its quote, so the backslash after it is psql's
         let error = scan("SELECT 'a\\';\\! x\n").unwrap_err();
         assert!(error.contains("`\\!` on line 1"), "{error}");
+    }
+
+    #[test]
+    fn strips_extension_comments_but_not_copy_data() {
+        let dump = "COMMENT ON EXTENSION fuzzystrmatch IS 'determine similarities and distance between strings';\n\
+            COMMENT ON EXTENSION \"uuid-ossp\" IS 'generate universally unique identifiers (UUIDs)';\n\
+            COMMENT ON EXTENSION pg_trgm IS 'it''s text similarity';\r\n\
+            COMMENT ON COLUMN public.epgs.processing_phase IS 'import, cache, or null';\n\
+            COPY public.notes (body) FROM stdin;\n\
+            COMMENT ON EXTENSION pg_trgm IS 'a note';\n\
+            \\.\n\
+            CREATE TABLE t ();\n";
+        let mut stripped = Vec::new();
+        strip_extension_comments(dump.as_bytes(), &mut stripped).unwrap();
+        assert_eq!(
+            String::from_utf8(stripped).unwrap(),
+            "COMMENT ON COLUMN public.epgs.processing_phase IS 'import, cache, or null';\n\
+            COPY public.notes (body) FROM stdin;\n\
+            COMMENT ON EXTENSION pg_trgm IS 'a note';\n\
+            \\.\n\
+            CREATE TABLE t ();\n"
+        );
+    }
+
+    #[test]
+    fn passes_an_escaped_quote_after_a_multibyte_character() {
+        // wnx's scanner reads the backslash after a byte of 0x80 or more as an escape (for SJIS)
+        let dump = "SET client_encoding = 'UTF8';\n\
+            COPY public.channels (title) FROM stdin;\n\
+            He said\u{2019}\\\\\"Kick\n\
+            \\.\n\
+            INSERT INTO public.channels VALUES (E'He said\u{2019}\\\\\"Kick');\n\
+            INSERT INTO public.channels VALUES ('He said\u{2019}\\\"Kick');\n";
+        assert_eq!(scan(dump), Ok(()));
     }
 
     #[test]

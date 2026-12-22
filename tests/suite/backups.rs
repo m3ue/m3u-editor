@@ -4,6 +4,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use app::backup;
 use app::jobs::{BackupBeforePlaylistImport, CreateBackup, ImportPlaylistChunks, RestoreBackup};
@@ -11,7 +12,7 @@ use app::models::User;
 use app::support::php_cache::CacheLock;
 use laravel::db::{self, Values, col};
 use laravel::http::client::Attachment;
-use laravel::process;
+use laravel::process::{self, Invocation};
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::SignedDuration;
@@ -373,6 +374,110 @@ async fn a_restore_refuses_a_backup_from_before_v0_14_0_before_dropping_anything
     processes.assert_not_ran("*psql*").assert_not_ran("* migrate --force");
     // Nothing was dropped
     assert_eq!(User::query().filter(col("id").eq(admin.id)).count().await?, 1);
+    Ok(())
+}
+
+/// v0.14.0's last migration, which a restorable dump records.
+const BASELINE_MIGRATION: &str = "2026_10_28_081405_add_auto_sort_categories_to_playlists";
+
+/// The file a faked `psql` or `pg_restore` was handed in `flag` (`--file` takes the next
+/// argument, `--use-list=` its own value), read while it still exists.
+fn handed_file(process: &Invocation, flag: &str) -> String {
+    let arguments: Vec<String> = process
+        .arguments()
+        .iter()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    let path = match flag.strip_suffix('=') {
+        Some(_) => arguments.iter().find_map(|argument| argument.strip_prefix(flag)),
+        None => arguments
+            .iter()
+            .position(|argument| argument == flag)
+            .and_then(|index| arguments.get(index + 1))
+            .map(String::as_str),
+    };
+    std::fs::read_to_string(path.expect("the file argument")).expect("the handed file")
+}
+
+#[laravel::test]
+async fn a_restore_imports_a_plain_dump_without_its_extension_comments(_app: Application) -> laravel::Result<()> {
+    let _turn = backups_directory().await;
+    user("admin@example.com", true).await?;
+    let imported = Arc::new(Mutex::new(String::new()));
+    let processes = process::fake().with("*psql*", {
+        let imported = Arc::clone(&imported);
+        move |process: &Invocation| {
+            *imported.lock().unwrap() = handed_file(process, "--file");
+            process::result()
+                .error_output("psql:/dump.sql:3: ERROR:  relation \"t\" already exists\n")
+                .exit_code(3)
+        }
+    });
+    let dump = format!(
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;\n\
+         COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching based on trigrams';\n\
+         CREATE TABLE t ();\n\
+         COPY public.migrations (id, migration, batch) FROM stdin;\n\
+         1\t{BASELINE_MIGRATION}\t1\n\
+         \\.\n"
+    );
+    let path = archive(1, &[("db-dumps/postgresql-m3ue.sql", dump.as_bytes())]);
+
+    // The failed import leaves no users table to find the admin in, which mustn't fail the job too
+    RestoreBackup { path }.dispatch_sync().await?;
+
+    let imported = imported.lock().unwrap().clone();
+    assert_eq!(
+        imported,
+        dump.replace(
+            "COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching based on trigrams';\n",
+            ""
+        )
+    );
+    processes.assert_not_ran("* migrate --force");
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_restore_leaves_the_extension_comments_out_of_a_custom_format_dump(_app: Application) -> laravel::Result<()> {
+    let _turn = backups_directory().await;
+    user("admin@example.com", true).await?;
+    let list = Arc::new(Mutex::new(String::new()));
+    let _processes = process::fake()
+        .with(
+            "*pg_restore --data-only*",
+            format!("COPY public.migrations (id, migration, batch) FROM stdin;\n1\t{BASELINE_MIGRATION}\t1\n\\.\n"),
+        )
+        .with(
+            "*pg_restore --list*",
+            ";\n; Archive created at 2026-12-22 10:00:00 UTC\n;\n\
+             3; 3079 16385 EXTENSION - pg_trgm \n\
+             4521; 0 0 COMMENT - EXTENSION pg_trgm \n\
+             215; 1259 16390 TABLE public t m3ue\n",
+        )
+        .with("*pg_restore --no-password*", {
+            let list = Arc::clone(&list);
+            move |process: &Invocation| {
+                *list.lock().unwrap() = handed_file(process, "--use-list=");
+                process::result()
+            }
+        });
+    let path = archive(
+        1,
+        &[(
+            "db-dumps/postgresql-m3ue.sql",
+            b"PGDMP\x01\x0e\x00CREATE TABLE public.t ();",
+        )],
+    );
+
+    RestoreBackup { path }.dispatch_sync().await?;
+
+    assert_eq!(
+        *list.lock().unwrap(),
+        ";\n; Archive created at 2026-12-22 10:00:00 UTC\n;\n\
+         3; 3079 16385 EXTENSION - pg_trgm \n\
+         215; 1259 16390 TABLE public t m3ue\n"
+    );
     Ok(())
 }
 
