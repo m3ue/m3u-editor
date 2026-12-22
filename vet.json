@@ -254,8 +254,8 @@
             "hash": "tree-v2:98c53b19343aa05c919bf1b833a2be31c09af378119d79db886f88f160211282"
         },
         "league/commonmark": {
-            "version": "2.10.12",
-            "hash": "tree-v2:a2884f5ec2a4b892e48c2256bc6341fbec1bae643f5ac59c6384743d965eda69"
+            "version": "2.11.1",
+            "hash": "tree-v2:316f13425bf92758f4f85d396c88b69798568f4ce56869238c8189929720dd34"
         },
         "league/config": {
             "version": "v1.2.0",
@@ -334,8 +334,8 @@
             "hash": "tree-v2:7625b75a3a2acea1ad9332eb6664f2adcb20d87434d7213d74b907114c04bddb"
         },
         "paragonie/constant_time_encoding": {
-            "version": "v3.1.3",
-            "hash": "tree-v2:49dd6b293347e87932021f7c295f914e69623eafd76080a2799b14139a1a51e8"
+            "version": "v3.1.5",
+            "hash": "tree-v2:a578e065cef14d6e936641aa2cdde238968c1e9e398f69f1f9cb9881900b7ee7"
         },
         "paragonie/random_compat": {
             "version": "v9.99.100",
@@ -354,8 +354,8 @@
             "hash": "tree-v2:88bf58174c3d5e79cc8ba99f6a072fc4c26e4aea72ad093b5d5a43d3d46ccea4"
         },
         "phpseclib/phpseclib": {
-            "version": "4.0.4",
-            "hash": "tree-v2:cf72d18fc18a7f65ca75f4a787024997d21344bce7290668568e4059d37d0d3c"
+            "version": "4.0.5",
+            "hash": "tree-v2:18b0e3d88f2d20348cf3223eb81be545e97b28f1e651b3e9567c1bd16c5c6c29"
         },
         "phpstan/phpdoc-parser": {
             "version": "2.4.1",
