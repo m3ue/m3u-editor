@@ -165,7 +165,7 @@ FROM alpine:3.24.2 AS runtime
 LABEL org.opencontainers.image.title="m3u-editor" \
       org.opencontainers.image.description="M3U Editor - IPTV playlist management" \
       org.opencontainers.image.vendor="sparkison" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="CC-BY-NC-SA-4.0"
 
 WORKDIR /var/www/html
 
