@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\User;
 use App\Services\PostgresDumpBinaryResolver;
+use DateTimeInterface;
 use Exception;
 use Filament\Notifications\Notification;
 use Illuminate\Console\Command;
@@ -18,8 +19,9 @@ class CreateBackup implements ShouldQueue
 {
     use Queueable;
 
-    // Only try to process the job twice
-    public $tries = 2;
+    // Waiting for the overlap lock counts as an attempt, so retryUntil() bounds the
+    // waiting and $maxExceptions bounds real failures (exceptions, timeouts).
+    public $maxExceptions = 2;
 
     // Giving a timeout of 60 minutes to the Job to process the mapping.
     // Large database dumps (multi-GB) can take well beyond 10 minutes; a
@@ -45,7 +47,22 @@ class CreateBackup implements ShouldQueue
      */
     public function middleware(): array
     {
-        return [(new WithoutOverlapping('create-backup'))->releaseAfter(60)->expireAfter($this->timeout + 60)];
+        return [(new WithoutOverlapping('create-backup'))->releaseAfter(15)->expireAfter($this->timeout + 60)];
+    }
+
+    /**
+     * How long a backup may keep waiting for its turn. This job also runs ahead of
+     * playlist imports, where failing it cancels the import chained after it.
+     *
+     * The wait must end before RefreshPlaylist treats the waiting playlist as stuck
+     * (dev.stuck_processing_minutes) and dispatches a fresh import; otherwise the
+     * original chain could later run alongside the new one.
+     */
+    public function retryUntil(): DateTimeInterface
+    {
+        $stuckMinutes = (int) config('dev.stuck_processing_minutes', 240);
+
+        return now()->addMinutes(max($stuckMinutes - 30, 15));
     }
 
     /**
