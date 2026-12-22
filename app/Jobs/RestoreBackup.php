@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Str;
+use Throwable;
 
 class RestoreBackup implements ShouldQueue
 {
@@ -124,8 +125,15 @@ class RestoreBackup implements ShouldQueue
             // Log the error
             logger()->error('Failed to restore backup', ['error' => $e->getMessage()]);
 
-            // Notify the admin that the backup was restored
-            $user = User::where('is_admin', true)->first();
+            // Notify the admin that the restore failed. A failed restore can
+            // leave the database without a users table, so the lookup itself
+            // may throw: the failure is already logged above.
+            try {
+                $user = User::where('is_admin', true)->first();
+            } catch (Throwable) {
+                $user = null;
+            }
+
             if ($user) {
                 $message = "Backup restore (\"$this->backupPath\") failed: {$e->getMessage()}";
                 Notification::make()
