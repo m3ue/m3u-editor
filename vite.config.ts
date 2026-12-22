@@ -2,7 +2,50 @@ import inertia from '@inertiajs/vite';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
-import { defineConfig, lazyPlugins } from 'vite-plus';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineConfig, lazyPlugins, type Plugin } from 'vite-plus';
+
+const licenseFile = '.vite/license.md';
+
+// `build.license` lists @m3ue/web's own license, not the libraries built into it (hls.js, mpegts.js,
+// Mediabunny and its FFmpeg coders), so this adds theirs from the licenses the package ships, at
+// the versions it pins
+function bundledPlayerLicenses(): Plugin {
+    const root = 'node_modules/@m3ue/web';
+    return {
+        name: 'm3u-editor:bundled-player-licenses',
+        apply: 'build',
+        generateBundle: {
+            order: 'post',
+            handler(_, bundle) {
+                const asset = bundle[licenseFile];
+                const dir = join(root, 'dist/licenses');
+                if (asset?.type !== 'asset' || !existsSync(dir)) {
+                    return;
+                }
+                const pinned: Record<string, string> = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8')).devDependencies ?? {};
+                const packages = readdirSync(dir).flatMap((name) =>
+                    name.startsWith('@') ? readdirSync(join(dir, name)).map((sub) => `${name}/${sub}`) : [name],
+                );
+                let text = '\n# Built into @m3ue/web\n';
+                for (const name of packages.sort()) {
+                    // The LICENSE first (FFmpeg's says which of its COPYING files applies)
+                    const files = readdirSync(join(dir, name))
+                        .filter((file) => statSync(join(dir, name, file)).isFile())
+                        .sort((a, b) => Number(b.startsWith('LICENSE')) - Number(a.startsWith('LICENSE')) || a.localeCompare(b));
+                    text += `\n## ${name}${pinned[name] ? ` - ${pinned[name]}` : ''}\n`;
+                    for (const file of files) {
+                        // A Markdown license's own headings nest under its package's
+                        const license = readFileSync(join(dir, name, file), 'utf-8').trim();
+                        text += `\n${file.endsWith('.md') ? license.replace(/^#/gm, '###') : license}\n`;
+                    }
+                }
+                asset.source = `${String(asset.source)}${text}`;
+            },
+        },
+    };
+}
 
 export default defineConfig(({ isSsrBuild }) => ({
     lint: {
@@ -31,7 +74,10 @@ export default defineConfig(({ isSsrBuild }) => ({
         inertia({ ssr: false }),
         react(),
         tailwindcss(),
+        bundledPlayerLicenses(),
     ]),
+    // The licenses of the packages the build bundles, which its minifier strips from the files
+    build: { license: { fileName: licenseFile } },
     ssr: isSsrBuild ? { noExternal: true } : undefined,
     server: {
         host: 'localhost',
