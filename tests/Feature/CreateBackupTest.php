@@ -70,7 +70,7 @@ it('keeps waiting for a running backup instead of failing the chained import', f
 
     // Collide more often than the two attempts the job used to be limited to
     foreach (range(1, 5) as $collision) {
-        $this->artisan('queue:work', ['--once' => true, '--tries' => 3]);
+        $this->artisan('queue:work', ['--once' => true]);
         $this->travel(61)->seconds();
     }
 
@@ -80,10 +80,19 @@ it('keeps waiting for a running backup instead of failing the chained import', f
     $lock->release();
 
     // The waiting backup, then the job chained after it
-    $this->artisan('queue:work', ['--once' => true, '--tries' => 3]);
-    $this->artisan('queue:work', ['--once' => true, '--tries' => 3]);
+    $this->artisan('queue:work', ['--once' => true]);
+    $this->artisan('queue:work', ['--once' => true]);
 
     expect($backupRuns)->toBe(1)
         ->and(Cache::get('backup-chain-continued'))->toBeTrue()
         ->and(Cache::get('backup-chain-failed'))->toBeNull();
+});
+
+it('stops waiting for its turn before the playlist would be reset as stuck', function () {
+    config(['dev.stuck_processing_minutes' => 240]);
+    $this->freezeTime();
+
+    expect((new CreateBackup)->retryUntil())
+        ->toBeLessThan(now()->addMinutes(240))
+        ->toBeGreaterThan(now()->addHour());
 });

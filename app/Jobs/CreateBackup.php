@@ -19,8 +19,8 @@ class CreateBackup implements ShouldQueue
 {
     use Queueable;
 
-    // Waiting for another backup to finish uses up attempts, so attempts are bounded
-    // by retryUntil() and only real failures (exceptions, timeouts) are counted here.
+    // Waiting for the overlap lock counts as an attempt, so retryUntil() bounds the
+    // waiting and $maxExceptions bounds real failures (exceptions, timeouts).
     public $maxExceptions = 2;
 
     // Giving a timeout of 60 minutes to the Job to process the mapping.
@@ -53,10 +53,16 @@ class CreateBackup implements ShouldQueue
     /**
      * How long a backup may keep waiting for its turn. This job also runs ahead of
      * playlist imports, where failing it cancels the import chained after it.
+     *
+     * The wait must end before RefreshPlaylist treats the waiting playlist as stuck
+     * (dev.stuck_processing_minutes) and dispatches a fresh import; otherwise the
+     * original chain could later run alongside the new one.
      */
     public function retryUntil(): DateTimeInterface
     {
-        return now()->addHours(6);
+        $stuckMinutes = (int) config('dev.stuck_processing_minutes', 240);
+
+        return now()->addMinutes(max($stuckMinutes - 30, 15));
     }
 
     /**
