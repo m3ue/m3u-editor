@@ -17,7 +17,7 @@
         "@inertiajs/react": "^3.11.0",
         "@inertiajs/vite": "^3.11.0",
         "@laravel/echo-react": "^2.6.3",
-        "@m3ue/web": "0.1.0",
+        "@m3ue/web": "0.2.0",
         "@tailwindcss/vite": "^4.3.3",
         "@types/react": "^19.3.0",
         "@types/react-dom": "^19.3.0",
