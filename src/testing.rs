@@ -21,7 +21,10 @@ pub fn configure() -> ApplicationBuilder {
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         // The app keeps its cache in Redis (`crate::configure()`); each test keeps its own
-        .with_config(|config, _| config.cache.default = "memory".into())
+        .with_config(|config, _| {
+            config.cache.default = "memory".into();
+            config.session.driver = laravel::config::session::Driver::Memory;
+        })
         .with_envs([
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),

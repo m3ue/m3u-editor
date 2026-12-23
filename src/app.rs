@@ -64,6 +64,10 @@ pub fn configure() -> ApplicationBuilder {
             // Redis, which the UI and the Horizon workers share. The framework's default,
             // `memory`, is each process's own (the tests keep it, `testing::configure()`).
             config.cache.default = "redis".into();
+            // Sessions are in Redis too, as the PHP app's were: the framework's default, the
+            // encrypted cookie, loses any session over the browsers' 4 KB (a form state an action
+            // fills, such as a media server's discovered libraries). Tests keep theirs in memory.
+            config.session.driver = laravel::config::session::Driver::Redis;
             // Every email goes through Settings > SMTP, from its sender (`SmtpMailService::apply()`).
             config.mail.add_mailer("smtp", MailerConfig::custom("smtp"));
             config.mail.default = "smtp".into();

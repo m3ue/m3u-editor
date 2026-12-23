@@ -561,6 +561,49 @@ async fn creating_a_media_server_starts_its_sync(app: Application) -> laravel::R
     Ok(())
 }
 
+fn app_with_redis_sessions() -> Application {
+    app::testing::configure()
+        .with_config(|config, _| config.session.driver = laravel::config::session::Driver::Redis)
+        .create()
+}
+
+// Issue #1954: a server's discovered libraries outgrew the cookie session, and the browser
+// dropped the redirect's toast and form state
+#[laravel::test(app = app_with_redis_sessions)]
+async fn discovered_libraries_survive_the_redirect_past_a_cookies_size(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let root = std::env::temp_dir().join(format!("m3ue-media-{}", laravel::str::uuid()));
+    let paths: Vec<String> = (0..40)
+        .map(|index| {
+            let folder = root.join(format!("a fairly long library folder name number {index}"));
+            std::fs::create_dir_all(&folder).map_err(|error| laravel::Error::msg(error.to_string()))?;
+            Ok(folder.to_string_lossy().to_string())
+        })
+        .collect::<laravel::Result<_>>()?;
+    let local_media_paths: Vec<_> = paths
+        .iter()
+        .map(|path| json!({"path": path, "type": "movies"}))
+        .collect();
+
+    let response = app
+        .post("/media-server-integrations/create/scan-local")
+        .acting_as(&alice)
+        .from("/media-server-integrations/create")
+        .json(json!({"type": "local", "local_media_paths": local_media_paths}))
+        .await;
+    response.assert_redirect();
+    let ids: Vec<String> = paths.iter().map(|path| app::support::hash::md5(path)).collect();
+    app.get("/media-server-integrations/create")
+        .acting_as(&alice)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Scan Complete")
+        .flash("form_state.selected_library_ids", json!(ids));
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
 #[laravel::test]
 async fn managing_a_plex_server(app: Application) -> laravel::Result<()> {
     let _http = laravel::http::client::fake()
