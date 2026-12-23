@@ -92,6 +92,8 @@ const DEFINITIONS: &[(&str, Setting)] = &[
     ("hdr_enabled", Setting::Bool),
     ("deinterlace", Setting::Bool),
     ("prebuffer_live", Setting::Bool),
+    ("surround_sound", Setting::Bool),
+    ("audio_passthrough", Setting::Bool),
     ("show_playback_diagnostics", Setting::Bool),
     ("hide_overlay_on_start", Setting::Bool),
     ("back_minimizes_player", Setting::Bool),

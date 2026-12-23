@@ -299,6 +299,24 @@ const DEFINITIONS: &[Definition] = &[
         None,
     ),
     bool(
+        "surround_sound",
+        "playback",
+        "Surround sound on Mac (HDMI 5.1)",
+        Some(
+            "Apple TV, iPhone, iPad and Android devices send surround sound on their own. A Mac needs this to output 5.1 over HDMI.",
+        ),
+        false,
+        None,
+    ),
+    bool(
+        "audio_passthrough",
+        "playback",
+        "Dolby Digital and DTS passthrough on Mac",
+        Some("Android devices already pass these through. Applies only with Mac surround sound on."),
+        false,
+        None,
+    ),
+    bool(
         "show_playback_diagnostics",
         "playback",
         "Show playback diagnostics",
