@@ -483,18 +483,11 @@ impl Espn {
 
     /// `pauseIfRefused()`: a refused (403/429) or mostly failed batch pauses requests.
     async fn pause_if_refused(&self, answers: &[Answer]) {
-        let mut failed = 0;
-        let mut refused = false;
-        for answer in answers {
-            if answer.status() == Some(404) {
-                continue;
-            }
-            if !answer.successful() {
-                failed += 1;
-                refused = refused || matches!(answer.status(), Some(403 | 429));
-            }
-        }
-        if refused || (failed >= PAUSE_MIN_FAILURES && failed * 2 >= answers.len()) {
+        let outcomes: Vec<_> = answers
+            .iter()
+            .map(|answer| (answer.successful(), answer.status()))
+            .collect();
+        if let Some(failed) = pause_for(&outcomes) {
             php_cache::put(&self.pause_key(), &json!(true), PAUSE_MINUTES * 60).await;
             tracing::warn!(
                 minutes = PAUSE_MINUTES,
@@ -1020,9 +1013,54 @@ pub fn strcasecmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     fold(a).cmp(&fold(b))
 }
 
+/// Whether a batch's answers (each `(successful, status)`) pause ESPN requests, and if so how
+/// many failed. A refusal (403 or 429) always does, and so does most of a batch failing with
+/// ESPN down or slow (a 5xx, or no answer). Any other 4xx is about that one request (a league
+/// or day ESPN doesn't serve), so it pauses nothing: one bad league must not stop the scores
+/// of every other.
+fn pause_for(outcomes: &[(bool, Option<u16>)]) -> Option<usize> {
+    let mut failed = 0;
+    let mut refused = false;
+    for (successful, status) in outcomes {
+        if *successful {
+            continue;
+        }
+        match status {
+            Some(403 | 429) => {
+                failed += 1;
+                refused = true;
+            }
+            Some(400..=499) => {}
+            _ => failed += 1,
+        }
+    }
+    (refused || (failed >= PAUSE_MIN_FAILURES && failed * 2 >= outcomes.len())).then_some(failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_refusals_and_outages_pause_requests() {
+        let ok = (true, Some(200));
+        // One league ESPN answers 400 for, on every day of a batch
+        assert_eq!(pause_for(&[(false, Some(400)); 6]), None);
+        assert_eq!(
+            pause_for(&[(false, Some(404)), (false, Some(422)), (false, Some(400))]),
+            None
+        );
+        assert_eq!(pause_for(&[ok, (false, Some(429))]), Some(1));
+        assert_eq!(pause_for(&[ok, (false, Some(403))]), Some(1));
+        assert_eq!(
+            pause_for(&[(false, Some(503)), (false, None), (false, Some(500)), ok]),
+            Some(3)
+        );
+        assert_eq!(
+            pause_for(&[(false, Some(503)), (false, None), ok, ok, ok, ok, ok]),
+            None
+        );
+    }
 
     #[test]
     fn maps_a_scoreboard_event() {
