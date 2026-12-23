@@ -115,6 +115,11 @@
             "laravel/vet": true,
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "audit": {
+            "ignore": {
+                "PKSA-fzw3-cjhk-3239": "openspout ODS/XLSX reader DoS (GHSA-84qc-g7hh-cwgg); only fixed in 5.16.1 but filament/actions pins ^4.23, and the app only uses the XLSX writer. Remove once Filament allows a patched openspout."
+            }
         }
     },
     "minimum-stability": "dev",
