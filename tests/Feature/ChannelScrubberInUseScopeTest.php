@@ -91,6 +91,32 @@ it('checks primaries and disabled native failovers but not unrelated disabled st
     expect($this->scrubber->fresh()->channel_count)->toBe(4);
 })->with([true, false])->with([true, false]);
 
+it('skips refused stream URLs in scoped scans without changing their health or recovery membership', function (string $checkMethod) {
+    $this->user->update(['is_admin' => false]);
+    config()->set('proxy.allow_private_stream_checks', false);
+    $this->scrubber->update(['check_method' => $checkMethod, 'enable_live' => true]);
+
+    $primary = ($this->channel)(['enabled' => true, 'url' => 'http://127.0.0.1/live.ts']);
+    $backup = ($this->channel)(['last_scrubber_live' => false, 'url' => 'http://192.168.1.10/backup.ts']);
+    $retry = ($this->channel)(['last_scrubber_live' => false, 'url' => 'http://169.254.169.254/retry.ts']);
+    ($this->link)($primary, $backup);
+    $this->scrubber->recoveryChannels()->attach($retry->id);
+
+    expect(($this->scanIds)())->toBe([$primary->id, $backup->id, $retry->id]);
+    ($this->probe)(($this->scan)());
+
+    Http::assertNothingSent();
+    expect($primary->fresh()->enabled)->toBeTrue()
+        ->and($primary->fresh()->last_scrubbed_at)->toBeNull()
+        ->and($backup->fresh()->enabled)->toBeFalse()
+        ->and($backup->fresh()->last_scrubber_live)->toBeFalse()
+        ->and($backup->fresh()->last_scrubbed_at)->toBeNull()
+        ->and($retry->fresh()->enabled)->toBeFalse()
+        ->and($retry->fresh()->last_scrubber_live)->toBeFalse()
+        ->and($retry->fresh()->last_scrubbed_at)->toBeNull()
+        ->and($this->scrubber->recoveryChannels()->pluck('channels.id')->all())->toBe([$retry->id]);
+})->with(['http', 'ffprobe']);
+
 it('preserves both legacy scan modes when the new scope is off', function (bool $scanAll) {
     $this->scrubber->update(['scan_in_use' => false, 'scan_all' => $scanAll]);
     $primary = ($this->channel)(['enabled' => true]);
