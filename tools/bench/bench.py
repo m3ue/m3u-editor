@@ -228,7 +228,8 @@ def compare(args: argparse.Namespace):
         rows.append((f"{label} ({size:.1f} MB)", cells))
     for index, load in enumerate(results[0]["load"]):
         cells = [describe_load(result["load"][index]) if index < len(result["load"]) else "-" for result in results]
-        rows.append((f"{load['clients']} clients refreshing at once", cells))
+        clients = load["clients"]
+        rows.append(("1 client refreshing" if clients == 1 else f"{clients} clients refreshing at once", cells))
 
     print("| " + " | ".join([rows[0][0], *rows[0][1]]) + " |")
     print("|" + "---|" * (len(results) + 1))
