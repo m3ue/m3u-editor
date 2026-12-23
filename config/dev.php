@@ -9,5 +9,5 @@
 return [
     'version' => '1.0.0',
     'dev_version' => '1.0.0-beta.1',
-    'experimental_version' => '1.0.0-alpha.8',
+    'experimental_version' => '1.0.0-alpha.9',
 ];
