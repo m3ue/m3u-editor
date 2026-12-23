@@ -17,9 +17,15 @@ function DropdownMenuTrigger({ ...props }: React.ComponentProps<typeof DropdownM
     return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
 }
 
-function DropdownMenuContent({ className, align = 'start', sideOffset = 4, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+function DropdownMenuContent({
+    className,
+    align = 'start',
+    sideOffset = 4,
+    container,
+    ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & Pick<React.ComponentProps<typeof DropdownMenuPrimitive.Portal>, 'container'>) {
     return (
-        <DropdownMenuPrimitive.Portal>
+        <DropdownMenuPrimitive.Portal container={container}>
             <DropdownMenuPrimitive.Content
                 data-slot="dropdown-menu-content"
                 sideOffset={sideOffset}

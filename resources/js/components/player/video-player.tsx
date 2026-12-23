@@ -8,14 +8,24 @@ import {
     Play,
     RotateCcw,
     RotateCw,
+    Subtitles,
     TriangleAlert,
     Volume2,
     VolumeX,
 } from 'lucide-react';
-import { type Attached, attachStream, type Engine, type PlaybackError, type StreamDetails } from '@m3ue/web';
+import { type Attached, attachStream, type Engine, type PlaybackError, type StreamDetails, type Tracks } from '@m3ue/web';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuLabel,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Slider } from '@/components/ui/slider';
 import { Spinner } from '@/components/ui/spinner';
@@ -191,6 +201,9 @@ export function VideoPlayer({
     const [idle, setIdle] = useState(false);
     const [fullscreen, setFullscreen] = useState(false);
     const [detailsOpen, setDetailsOpen] = useState(false);
+    const [tracksOpen, setTracksOpen] = useState(false);
+    const [tracks, setTracks] = useState<Tracks | null>(null);
+    const attachedRef = useRef<Attached | null>(null);
     const live = item.content_type === 'live';
     const seekable = !live && Number.isFinite(duration) && duration > 0;
     const progress = useWatchProgress(item, video);
@@ -201,6 +214,7 @@ export function VideoPlayer({
         if (!video) return;
         setLoading(true);
         setError(null);
+        setTracks(null);
         const url = `${item.url}${item.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`;
         const attached: Attached = attachStream(
             video,
@@ -220,10 +234,15 @@ export function VideoPlayer({
                         ...current,
                         ...Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined)),
                     })),
+                onTracks: setTracks,
             },
         );
+        attachedRef.current = attached;
         if (autoPlay) video.play().catch(() => {});
-        return () => attached.destroy();
+        return () => {
+            attachedRef.current = null;
+            attached.destroy();
+        };
     }, [video, item.url, item.format, live, clientId, attempt, autoPlay]);
 
     // Follow the video element's own state
@@ -301,10 +320,16 @@ export function VideoPlayer({
 
     const hidden = idle && playing && !error;
 
-    // The stream details close with the controls they open from
+    // The stream details and tracks close with the controls they open from
     useEffect(() => {
-        if (hidden) setDetailsOpen(false);
+        if (hidden) {
+            setDetailsOpen(false);
+            setTracksOpen(false);
+        }
     }, [hidden]);
+
+    // Offered when there's a choice: a second audio track, or any subtitles
+    const pickable = !!tracks && (tracks.audio.length > 1 || tracks.subtitles.length > 0);
 
     return (
         <div
@@ -313,7 +338,17 @@ export function VideoPlayer({
             onMouseLeave={() => playing && setIdle(true)}
             className={cn('group/video-player relative isolate overflow-hidden bg-black', hidden && 'cursor-none', className)}
         >
-            <video ref={setVideo} playsInline onClick={toggle} onDoubleClick={toggleFullscreen} className="size-full object-contain" />
+            {/* Subtitles move up over the controls while they show (Chromium and Safari let the cue box move) */}
+            <video
+                ref={setVideo}
+                playsInline
+                onClick={toggle}
+                onDoubleClick={toggleFullscreen}
+                className={cn(
+                    'size-full object-contain [&::-webkit-media-text-track-container]:transition-transform [&::-webkit-media-text-track-container]:duration-300',
+                    !hidden && '[&::-webkit-media-text-track-container]:[transform:translateY(-4.5rem)]',
+                )}
+            />
 
             {loading && !error && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -424,6 +459,50 @@ export function VideoPlayer({
                         )}
                     </span>
                     <div className="ml-auto flex items-center gap-0.5">
+                        {pickable && (
+                            <DropdownMenu open={tracksOpen} onOpenChange={setTracksOpen}>
+                                <DropdownMenuTrigger asChild>
+                                    <Button size="icon-sm" variant="ghost" aria-label={__('Audio and subtitles')}>
+                                        <Subtitles />
+                                    </Button>
+                                </DropdownMenuTrigger>
+                                {/* In full screen only the player is drawn, so the menu opens inside it */}
+                                <DropdownMenuContent align="end" container={fullscreen ? container.current : undefined} className="max-h-72 w-64">
+                                    {tracks.audio.length > 1 && (
+                                        <>
+                                            <DropdownMenuLabel>{__('Audio')}</DropdownMenuLabel>
+                                            <DropdownMenuRadioGroup
+                                                value={tracks.audioId ?? ''}
+                                                onValueChange={(id) => attachedRef.current?.setAudioTrack(id)}
+                                            >
+                                                {tracks.audio.map((track) => (
+                                                    <DropdownMenuRadioItem key={track.id} value={track.id} title={track.label}>
+                                                        <span className="truncate">{track.label}</span>
+                                                    </DropdownMenuRadioItem>
+                                                ))}
+                                            </DropdownMenuRadioGroup>
+                                        </>
+                                    )}
+                                    {tracks.audio.length > 1 && tracks.subtitles.length > 0 && <DropdownMenuSeparator />}
+                                    {tracks.subtitles.length > 0 && (
+                                        <>
+                                            <DropdownMenuLabel>{__('Subtitles')}</DropdownMenuLabel>
+                                            <DropdownMenuRadioGroup
+                                                value={tracks.subtitleId ?? ''}
+                                                onValueChange={(id) => attachedRef.current?.setSubtitleTrack(id || null)}
+                                            >
+                                                <DropdownMenuRadioItem value="">{__('Off')}</DropdownMenuRadioItem>
+                                                {tracks.subtitles.map((track) => (
+                                                    <DropdownMenuRadioItem key={track.id} value={track.id} title={track.label}>
+                                                        <span className="truncate">{track.label}</span>
+                                                    </DropdownMenuRadioItem>
+                                                ))}
+                                            </DropdownMenuRadioGroup>
+                                        </>
+                                    )}
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        )}
                         <Popover open={detailsOpen} onOpenChange={setDetailsOpen}>
                             <PopoverTrigger asChild>
                                 <Button size="icon-sm" variant="ghost" aria-label={__('Stream details')}>
