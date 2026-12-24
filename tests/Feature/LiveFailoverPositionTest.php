@@ -123,7 +123,7 @@ it('identifies the initial live source independently of the profile URL', functi
         $context = MergedPlaylist::factory()->create(['user_id' => $primary->user_id]);
         $context->playlists()->attach($scope === 'merged' ? $primary->playlist_id : $source->id);
     }
-    if ($scope === 'removed') {
+    if ($scope === 'removed' && $expected === null) {
         Redis::shouldReceive('hset')->never();
     } else {
         Redis::shouldReceive('hset')->once()->with('playlist_invalid', $primary->playlist->uuid, Mockery::any());
@@ -139,6 +139,7 @@ it('identifies the initial live source independently of the profile URL', functi
     'merged profile matches backup URL' => ['merged', 'https://example.test/b.ts', null],
     'removed source' => ['removed', 'https://profile.test/a.ts', null],
     'removed source matches backup URL' => ['removed', 'https://example.test/b.ts', null],
+    'removed source matches primary URL' => ['removed', 'https://example.test/a.ts', 'https://example.test/b.ts'],
 ]);
 
 it('respects rate limits without penalizing an unidentified source', function (bool $shared, int $status) {

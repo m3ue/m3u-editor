@@ -3632,9 +3632,6 @@ class M3uProxyService
                     && $contextPlaylist->playlists()->whereKey($channel->playlist_id)->exists()));
             if ($knownPrimary) {
                 $failed = $channel->playlist->uuid;
-            } elseif ($markInvalid && $index === -1 && ! $channel->is_vod && ! $channel->is_custom && $contextPlaylist instanceof MergedPlaylist) {
-                // A removed source cannot be identified by matching its profile URL to a backup.
-                $matched = null;
             } elseif (! $channel->is_vod && ($markInvalid || ($index >= 0 && $currentUrl !== ''))) {
                 // The proxy counts switches, not skipped candidates. Locate the failed source before marking it.
                 $failoverChannels->loadMissing(['playlist', 'customPlaylist']);
@@ -3665,6 +3662,10 @@ class M3uProxyService
                     }
                     $matched ??= $position;
                     $failed = $source->uuid;
+                }
+                // After unlinking, only a primary match can identify the initial source, never a backup URL.
+                if ($index === -1 && ! $channel->is_custom && $contextPlaylist instanceof MergedPlaylist && $matched !== 0) {
+                    $matched = null;
                 }
                 if ($matched !== null && $matched > 0) {
                     $index = max($index, $matched);
