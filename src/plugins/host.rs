@@ -212,6 +212,15 @@ impl Host {
                 self.require("yt_dlp")?;
                 self.youtube_metadata(&args).await
             }
+            "state.read" => {
+                self.require("db_read")?;
+                self.read_state().await
+            }
+            "state.replace" => {
+                self.require("db_read")?;
+                self.require("db_write")?;
+                self.replace_state(&args).await
+            }
             "files.read" => {
                 self.require("filesystem_read")?;
                 let disk = laravel::storage::disk("local").map_err(failed)?;

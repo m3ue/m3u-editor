@@ -17,6 +17,7 @@ pub mod manager;
 pub mod manifest;
 pub mod official;
 mod runtime;
+mod state;
 mod youtube;
 
 pub use manager::{dispatch_hook, settings_for};

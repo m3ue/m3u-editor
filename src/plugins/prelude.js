@@ -77,6 +77,13 @@
                     request({ ...options, method: 'PATCH', url, ...(typeof body === 'string' ? { body } : { json: body ?? null }) }),
             }),
 
+            state: Object.freeze({
+                /** One JSON document per plugin and run owner. Revision zero means no saved state. */
+                read: () => call('state.read', {}),
+                /** A stale revision fails. A dry run validates without advancing the revision. */
+                replace: (revision, value) => call('state.replace', { revision, value }),
+            }),
+
             /** The plugin's own files, under storage's plugin-data/<plugin id> folder. */
             files: Object.freeze({
                 read: (name) => call('files.read', { name }),
