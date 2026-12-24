@@ -22,7 +22,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::media::{self, server_actions};
 use crate::models::{Channel, MediaServerIntegration, Playlist, Series, User};
-use crate::support::{app_time, lang, php_url};
+use crate::support::{app_time, php_url};
+use laravel::lang;
 
 const PATH: &str = "/media-server-integrations";
 
@@ -72,7 +73,7 @@ impl ServerQuery {
 pub(super) fn type_options() -> Vec<(&'static str, String)> {
     let mut options = vec![
         ("emby", "Emby".to_owned()),
-        ("jellyfin", lang::get("Jellyfin (and compatible APIs)")),
+        ("jellyfin", lang::get!("Jellyfin (and compatible APIs)")),
         ("plex", "Plex".to_owned()),
         ("local", "Local Media".to_owned()),
         ("webdav", "WebDAV".to_owned()),
@@ -212,8 +213,8 @@ pub async fn index(
         filters: vec![type_filter, enabled_filter],
     };
     Ok(Index {
-        subheading: lang::get(
-            "Connect media servers (Emby, Jellyfin, Plex), local media libraries, and WebDAV shares.",
+        subheading: lang::get!(
+            "Connect media servers (Emby, Jellyfin, Plex), local media libraries, and WebDAV shares."
         ),
         table,
     }

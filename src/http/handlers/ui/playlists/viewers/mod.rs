@@ -17,8 +17,9 @@ use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, Tone, persistent_toast, toast,
 };
 use crate::models::{PlaylistViewer, User};
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// The viewers' routes.
 pub(super) fn routes(route: &mut Router) {
@@ -136,7 +137,7 @@ fn scope_field(playlists: &[(&str, i64, String)]) -> Field {
             .iter()
             .find(|kind| kind.0 == *morph)
             .map_or("Playlist", |kind| kind.3);
-        (format!("{morph}|{id}"), format!("{name} ({})", lang::get(label)))
+        (format!("{morph}|{id}"), format!("{name} ({})", lang::get!(label)))
     });
     Field::select("playlist_scope", "Scope", options)
         .placeholder("All playlists")
@@ -196,7 +197,7 @@ pub async fn index(
             if viewer.is_admin {
                 row = row
                     .disable("delete")
-                    .tooltip("delete", lang::get("Admin viewers cannot be deleted"))
+                    .tooltip("delete", lang::get!("Admin viewers cannot be deleted"))
                     .unselectable();
             }
             if count == 0 {
@@ -393,14 +394,12 @@ pub async fn preview_relink(
     persistent_toast(
         "info",
         "Relink preview",
-        Some(&lang::trans(
+        Some(&lang::get!(
             ":checked entries checked: :backfilled would be backfilled, :relinked would be relinked, :deleted would be removed as unrecoverable.",
-            &[
-                ("checked", &counts.checked),
-                ("backfilled", &counts.backfilled),
-                ("relinked", &counts.relinked),
-                ("deleted", &counts.deleted),
-            ],
+            checked = counts.checked,
+            backfilled = counts.backfilled,
+            relinked = counts.relinked,
+            deleted = counts.deleted
         )),
     )?;
     Ok(Redirect::back())
@@ -418,14 +417,12 @@ pub async fn relink(
     toast(
         "success",
         "Watch progress relinked",
-        Some(&lang::trans(
+        Some(&lang::get!(
             ":checked entries checked: :backfilled backfilled, :relinked relinked, :deleted removed as unrecoverable.",
-            &[
-                ("checked", &counts.checked),
-                ("backfilled", &counts.backfilled),
-                ("relinked", &counts.relinked),
-                ("deleted", &counts.deleted),
-            ],
+            checked = counts.checked,
+            backfilled = counts.backfilled,
+            relinked = counts.relinked,
+            deleted = counts.deleted
         )),
     )?;
     Ok(Redirect::back())

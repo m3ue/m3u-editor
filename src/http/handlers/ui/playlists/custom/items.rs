@@ -21,7 +21,7 @@ use crate::http::handlers::ui::resource::{Choice, persistent_toast, toast};
 use crate::jobs::{AddItemsToCustomPlaylist, DetachItemsFromCustomPlaylist, SyncPlexDvr};
 use crate::models::{Channel, Playlist, Series, User};
 use crate::playlist::import::rules::channel_number;
-use crate::support::lang;
+use laravel::lang;
 
 /// The relation's routes, under `/custom-playlists/{record}/items/` (`live`, `vod` and `series`).
 pub(super) fn routes(route: &mut Router) {
@@ -78,7 +78,7 @@ async fn owned(
             Members::Series => selection::List::Series,
         };
         if selection::list(selection)? != expected {
-            laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."));
+            laravel::validation::invalid!(selection => laravel::lang::get!("The selection is invalid."));
         }
         return match members {
             Members::Series => selection::series_ids(user, selection).await,
@@ -172,7 +172,7 @@ pub async fn attach_options(
             .limit(50)
             .get()
             .await?;
-        let unknown = lang::get("Unknown");
+        let unknown = lang::get!("Unknown");
         let choices = series
             .iter()
             .map(|series| {
@@ -231,7 +231,7 @@ pub async fn attach(
     let (playlist, members) = find(&user, id, &items).await?;
     let ids = owned(&user, &input.record_ids, None, members).await?;
     if ids.is_empty() {
-        invalid!(record_ids => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Channel"))]));
+        invalid!(record_ids => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Channel")));
     }
     // Once each (the panel's select offered attached ones again, and attached them twice)
     let already = attached(playlist.id, members, &ids).await?;
@@ -250,8 +250,8 @@ pub async fn attach(
         persistent_toast(
             "info",
             "Proxy Enabled",
-            Some(&lang::get(
-                "Proxy mode was automatically enabled because this playlist now contains channels from source playlists with Provider Profiles enabled.",
+            Some(&lang::get!(
+                "Proxy mode was automatically enabled because this playlist now contains channels from source playlists with Provider Profiles enabled."
             )),
         )?;
     }
@@ -294,21 +294,19 @@ pub async fn pivot(
             let number = match number.as_deref().map(|number| number.trim().parse::<i64>()) {
                 None => None,
                 Some(Ok(number)) if number >= 0 => Some(number),
-                Some(Ok(_)) => invalid!(channel => lang::trans(
-                    "The :attribute field must be at least :min.",
-                    &[("attribute", &"channel"), ("min", &0)],
-                )),
-                Some(Err(_)) => invalid!(channel => lang::trans(
-                    "The :attribute field must be an integer.",
-                    &[("attribute", &"channel")],
-                )),
+                Some(Ok(_)) => {
+                    invalid!(channel => lang::get!("The :attribute field must be at least :min.", attribute = "channel", min = 0))
+                }
+                Some(Err(_)) => {
+                    invalid!(channel => lang::get!("The :attribute field must be an integer.", attribute = "channel"))
+                }
             };
             values = values.set("channel_number", number);
         } else {
             if let Some(number) = number.as_deref()
                 && !valid_channel_number(number)
             {
-                invalid!(channel => lang::get("Use a whole number, or a sub-channel like 5.1."));
+                invalid!(channel => lang::get!("Use a whole number, or a sub-channel like 5.1."));
             }
             let (major, minor) = channel_number(number.map(serde_json::Value::String).as_ref());
             values = values.set("channel_number", major).set("channel_minor", minor);
@@ -369,7 +367,7 @@ pub async fn detach_selected(
     toast(
         "info",
         "Detaching from playlist",
-        Some(&lang::get(if members == Members::Series {
+        Some(&lang::get!(if members == Members::Series {
             "The selected series are being detached from the custom playlist in the background. You will be notified when complete."
         } else {
             "The selected channels are being detached from the custom playlist in the background. You will be notified when complete."
@@ -402,8 +400,8 @@ pub async fn recount(
     toast(
         "success",
         "Custom Playlist Channels Renumbered",
-        Some(&lang::get(
-            "The selected channels were renumbered for this custom playlist only.",
+        Some(&lang::get!(
+            "The selected channels were renumbered for this custom playlist only."
         )),
     )?;
     Ok(Redirect::back())
@@ -440,7 +438,7 @@ pub async fn sort(
     toast(
         "success",
         "Channels Sorted",
-        Some(&lang::get("The selected channels have been sorted alphabetically.")),
+        Some(&lang::get!("The selected channels have been sorted alphabetically.")),
     )?;
     Ok(Redirect::back())
 }
@@ -518,16 +516,16 @@ pub async fn add_to_group(
         toast(
             "info",
             "Adding to category",
-            Some(&lang::get(
-                "The selected series are being added to the custom category in the background. You will be notified when complete.",
+            Some(&lang::get!(
+                "The selected series are being added to the custom category in the background. You will be notified when complete."
             )),
         )?;
     } else {
         toast(
             "info",
             "Adding to group",
-            Some(&lang::get(
-                "The selected channels are being added to the custom group in the background. You will be notified when complete.",
+            Some(&lang::get!(
+                "The selected channels are being added to the custom group in the background. You will be notified when complete."
             )),
         )?;
     }

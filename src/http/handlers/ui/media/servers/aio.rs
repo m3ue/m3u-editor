@@ -20,9 +20,9 @@ use crate::http::handlers::ui::resource::{Action, Choice, Column, Field, Icon, T
 use crate::jobs::{NotifyAioStreamsResolutionComplete, ResolveAioStreamsChannel, ResolveAioStreamsEpisode};
 use crate::media::aiostreams_candidates::{CandidateRow, Item, Resolver};
 use crate::models::{AioStreamsMatchProfile, Channel, Episode, Series, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 use crate::xtream::features::Integration;
+use laravel::lang;
 
 const MOVIES: &str = "/media-server-integrations/aio-movies";
 const SERIES: &str = "/media-server-integrations/aio-series";
@@ -135,7 +135,7 @@ pub(crate) async fn preview(
 pub(crate) async fn apply_manual(item: &Item, integration_id: Option<i64>, keys: &[String]) -> laravel::Result<()> {
     let keys: Vec<String> = keys.iter().filter(|key| !key.is_empty()).cloned().collect();
     if keys.is_empty() {
-        laravel::validation::invalid!(candidates => lang::get("Select at least one stream"));
+        laravel::validation::invalid!(candidates => lang::get!("Select at least one stream"));
     }
     let stored = match resolver_for(integration_id).await? {
         Some(resolver) => resolver.apply_manual_selection(item, &keys).await?,
@@ -146,7 +146,7 @@ pub(crate) async fn apply_manual(item: &Item, integration_id: Option<i64>, keys:
     }
     toast(
         "success",
-        &lang::trans(":count stream(s) saved", &[("count", &stored.to_string())]),
+        &lang::get!(":count stream(s) saved", count = stored.to_string()),
         None,
     )
 }
@@ -204,13 +204,13 @@ pub(super) async fn movies_table(
             .insert("aio_resolution_status".into(), status_label(&status).into());
         if is_manual(channel.movie_data.as_ref()) {
             row.descriptions
-                .insert("aio_resolution_status".into(), lang::get("Manually selected"));
+                .insert("aio_resolution_status".into(), lang::get!("Manually selected"));
         }
         row.cells.insert(
             "aio_last_resolved_at".into(),
             channel
                 .aio_last_resolved_at
-                .map_or_else(|| lang::get("Never"), |at| since(at, now, &timezone))
+                .map_or_else(|| lang::get!("Never"), |at| since(at, now, &timezone))
                 .into(),
         );
         row.actions.insert(0, "rescan".into());
@@ -497,10 +497,10 @@ pub async fn rescan_movies(user: Authenticated<User>, Valid(input): Valid<Select
         ResolveAioStreamsChannel::queue(*id).await?;
     }
     let count = ids.len().to_string();
-    notify(ids, Vec::new(), user.id, lang::get("Movie rescan")).await?;
+    notify(ids, Vec::new(), user.id, lang::get!("Movie rescan")).await?;
     toast(
         "success",
-        &lang::trans(":count movie(s) rescanning, check back shortly", &[("count", &count)]),
+        &lang::get!(":count movie(s) rescanning, check back shortly", count = count),
         None,
     )?;
     Ok(Redirect::back())
@@ -539,9 +539,9 @@ async fn rescan_episodes(series_id: i64) -> laravel::Result<Vec<i64>> {
 fn episodes_toast(count: usize) -> laravel::Result<()> {
     toast(
         "success",
-        &lang::trans(
+        &lang::get!(
             ":count episode(s) rescanning, check back shortly",
-            &[("count", &count.to_string())],
+            count = count.to_string()
         ),
         None,
     )
@@ -597,7 +597,7 @@ pub async fn rescan_series_selected(
         ids.extend(rescan_episodes(series_id).await?);
     }
     let count = ids.len();
-    notify(Vec::new(), ids, user.id, lang::get("Series rescan")).await?;
+    notify(Vec::new(), ids, user.id, lang::get!("Series rescan")).await?;
     episodes_toast(count)?;
     Ok(Redirect::back())
 }

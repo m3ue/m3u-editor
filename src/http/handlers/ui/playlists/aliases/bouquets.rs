@@ -23,8 +23,9 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{Bouquet, User};
 use crate::playlist::bouquets::{clear_alias_epg_caches, remove_stale, stale_names};
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 const PATH: &str = "/aliases/bouquets";
 const TABLE: &str = "bouquets";
@@ -128,7 +129,7 @@ async fn target(bouquet: &BouquetRow) -> laravel::Result<(Option<(String, String
             .map(|name| (name, format!("/{path}/{id}/edit"))),
         None => None,
     };
-    Ok((found, lang::trans(label, &[])))
+    Ok((found, lang::get!(label)))
 }
 
 /// The aliases the bouquet is assigned to, by name.
@@ -168,8 +169,8 @@ pub async fn index(
         .into_iter()
         .map(|bouquet| (bouquet.id, bouquet))
         .collect();
-    let allow = lang::trans("Allow", &[]);
-    let block = lang::trans("Block", &[]);
+    let allow = lang::get!("Allow");
+    let block = lang::get!("Block");
 
     let mut rows = Vec::with_capacity(bouquets.len());
     for found in &bouquets {
@@ -188,23 +189,22 @@ pub async fn index(
             None => row,
         };
         let delete_description = if aliases.is_empty() {
-            lang::trans("This bouquet is not assigned to any aliases.", &[])
+            lang::get!("This bouquet is not assigned to any aliases.")
         } else {
             format!(
                 "{} {}",
-                lang::trans(
-                    "This bouquet is assigned to the following aliases; deleting it removes its groups from their filters:",
-                    &[]
+                lang::get!(
+                    "This bouquet is assigned to the following aliases; deleting it removes its groups from their filters:"
                 ),
                 aliases.join(", ")
             )
         };
         let clean_description = if stale.is_empty() {
-            lang::trans("No missing entries found - nothing will be removed.", &[])
+            lang::get!("No missing entries found - nothing will be removed.")
         } else {
             format!(
                 "{} {}",
-                lang::trans("Remove these entries that are no longer selectable?", &[]),
+                lang::get!("Remove these entries that are no longer selectable?"),
                 stale.join(", ")
             )
         };
@@ -287,7 +287,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::trans("No bouquets", &[]),
+        empty: lang::get!("No bouquets"),
     }
     .offer_every_row_action();
     Ok(Index { table }.render())
@@ -397,15 +397,12 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
                     "kind",
                     "Bouquet type",
                     vec![
-                        Choice::new("allow", &lang::trans("Allow", &[]))
+                        Choice::new("allow", &lang::get!("Allow"))
                             .icon(Icon::CircleCheck)
-                            .description(&lang::trans("Aliases using this bouquet include its groups.", &[])),
-                        Choice::new("block", &lang::trans("Block", &[]))
+                            .description(&lang::get!("Aliases using this bouquet include its groups.")),
+                        Choice::new("block", &lang::get!("Block"))
                             .icon(Icon::Ban)
-                            .description(&lang::trans(
-                                "Aliases using this bouquet hide its groups, even when something else allows them.",
-                                &[],
-                            )),
+                            .description(&lang::get!("Aliases using this bouquet hide its groups, even when something else allows them.")),
                     ],
                 )
                 .default("allow")
@@ -425,7 +422,7 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
                         ("merged_playlist", "Merged Playlist"),
                     ]
                     .into_iter()
-                    .map(|(value, label)| (value.to_owned(), lang::trans(label, &[]))),
+                    .map(|(value, label)| (value.to_owned(), lang::get!(label))),
                 )
                 .default("playlist")
                 .disabled(!creating)
@@ -456,10 +453,7 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
                         Some("Some saved entries are missing"),
                         format!(
                             "{} {}",
-                            lang::trans(
-                                "These saved entries are no longer selectable and are kept until they return or you remove them (use the clean up action on the bouquet list):",
-                                &[]
-                            ),
+                            lang::get!("These saved entries are no longer selectable and are kept until they return or you remove them (use the clean up action on the bouquet list):"),
                             stale.join(", ")
                         ),
                         Tone::Warning,
@@ -480,7 +474,7 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
             method: Method::Post,
             tabs,
             values: values.into_iter().collect(),
-            submit_label: lang::trans("Create", &[]),
+            submit_label: lang::get!("Create"),
         }
     } else {
         Form {
@@ -488,7 +482,7 @@ async fn form(bouquet: &BouquetRow, user: &User) -> laravel::Result<Form> {
             method: Method::Put,
             tabs,
             values: values.into_iter().collect(),
-            submit_label: lang::trans("Save changes", &[]),
+            submit_label: lang::get!("Save changes"),
         }
     }
     .rules_from::<BouquetForm>())
@@ -659,7 +653,7 @@ async fn pickers(bouquet: &BouquetRow, source: &Source) -> laravel::Result<(Vec<
 
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     Ok(Edit {
-        title: lang::trans("New bouquet", &[]),
+        title: lang::get!("New bouquet"),
         actions: Vec::new(),
         form: form(&blank(&user), &user).await?,
     }
@@ -726,8 +720,8 @@ impl BouquetForm {
 
 /// A field's message, by `key`, for `label`.
 fn message(key: &str, label: &str) -> String {
-    let attribute = lang::trans(label, &[]);
-    lang::trans(key, &[("attribute", &attribute)])
+    let attribute = lang::get!(label);
+    lang::get!(key, attribute = attribute)
 }
 
 /// The form's values onto a copy of the bouquet (a blank one, creating), once every check passes.

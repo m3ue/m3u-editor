@@ -22,8 +22,9 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{Channel, EpgChannel, EpgMap, EpgMapCandidate, Group, User};
 use crate::playlist::output::epg as epg_output;
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// The candidate statuses, as their tabs list them (`EpgMapCandidateStatus::cases()`).
 const STATUSES: [(&str, &str, Icon, Tone); 4] = [
@@ -148,21 +149,21 @@ async fn summary(map: &EpgMap) -> laravel::Result<MapSummary> {
     let timezone = app_time::timezone(Some(&GeneralSettings::load().await?.timezone_name()));
     let running = matches!(map.status.as_str(), "processing" | "pending");
     let subheading = if map.candidates_building {
-        Some(lang::get(
-            "Building candidate review - please wait, this page will refresh automatically.",
+        Some(lang::get!(
+            "Building candidate review - please wait, this page will refresh automatically."
         ))
     } else {
         map.candidates_built_at
-            .map(|at| lang::trans("Candidates last built :when.", &[("when", &since(at, now, &timezone))]))
+            .map(|at| lang::get!("Candidates last built :when.", when = since(at, now, &timezone)))
     };
     Ok(MapSummary {
         id: map.id,
         name: map.name.clone(),
         status: status_label(&map.status),
         progress: if running {
-            lang::trans("In progress - :pct%", &[("pct", &map.progress.round())])
+            lang::get!("In progress - :pct%", pct = map.progress.round())
         } else {
-            lang::get("Complete")
+            lang::get!("Complete")
         },
         mapped_at: map.mapped_at.map(|at| since(at, now, &timezone)),
         total_channel_count: map.total_channel_count,
@@ -337,11 +338,8 @@ async fn candidates_table(map: &EpgMap, query: &ReviewQuery, reviewable: bool) -
                 let epg = Some(candidate.top_matched_value.clone())
                     .filter(|value| !value.is_empty())
                     .or_else(|| candidate.epg_channel_id.and_then(|id| epg_names.get(&id).cloned()))
-                    .unwrap_or_else(|| lang::get("the matched EPG channel"));
-                let description = lang::trans(
-                    "Set :channel to :epg?",
-                    &[("channel", &candidate.original_name), ("epg", &epg)],
-                );
+                    .unwrap_or_else(|| lang::get!("the matched EPG channel"));
+                let description = lang::get!("Set :channel to :epg?", channel = candidate.original_name, epg = epg);
                 row = row.action(apply_action(&path).confirm("Apply", Some(&description), "Confirm"));
             }
             if offered.contains(&"change") {
@@ -351,9 +349,9 @@ async fn candidates_table(map: &EpgMap, query: &ReviewQuery, reviewable: bool) -
                     .value("manual_epg_channel_id", json!([]));
             }
             if offered.contains(&"skip") {
-                let description = lang::trans(
+                let description = lang::get!(
                     "Mark :channel as skipped? You can build candidates again later if needed.",
-                    &[("channel", &candidate.original_name)],
+                    channel = candidate.original_name
                 );
                 row = row.action(skip_action(&path).confirm("Skip", Some(&description), "Confirm"));
             }
@@ -494,20 +492,18 @@ fn change_action(path: &str, map_id: i64, candidate: &EpgMapCandidate) -> Action
         }
         let name = match offered.get("display_name") {
             Some(Value::String(name)) if !name.is_empty() => name.clone(),
-            _ => lang::get("(no name)"),
+            _ => lang::get!("(no name)"),
         };
         let text = |key: &str| match offered.get(key) {
             Some(Value::String(text)) => text.clone(),
             Some(Value::Null) | None => String::new(),
             Some(other) => other.to_string(),
         };
-        let label = lang::trans(
+        let label = lang::get!(
             ":name - :confidence% - :reason",
-            &[
-                ("name", &name),
-                ("confidence", &text("confidence")),
-                ("reason", &text("reason")),
-            ],
+            name = name,
+            confidence = text("confidence"),
+            reason = text("reason")
         );
         options.push((id, label));
     }
@@ -617,7 +613,7 @@ async fn mapped_table(map: &EpgMap, query: &TableQuery, reviewable: bool) -> lar
                 .cell("title", title.clone())
                 .cell(
                     "epg_channel",
-                    epg_name.unwrap_or_else(|| lang::get("EPG channel no longer available")),
+                    epg_name.unwrap_or_else(|| lang::get!("EPG channel no longer available")),
                 )
                 .cell("group", channel.group_id.and_then(|id| groups.get(&id).cloned()))
                 .actions(if reviewable { &["unmap"] } else { &[] });
@@ -625,7 +621,7 @@ async fn mapped_table(map: &EpgMap, query: &TableQuery, reviewable: bool) -> lar
                 row = row.description("epg_channel", channel_id);
             }
             if reviewable {
-                let description = lang::trans("Clear the EPG mapping for :channel?", &[("channel", &title)]);
+                let description = lang::get!("Clear the EPG mapping for :channel?", channel = title);
                 row = row.action(unmap_action(map.id).confirm("Unmap", Some(&description), "Confirm"));
             }
             row
@@ -693,8 +689,8 @@ pub async fn build(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     toast(
         "success",
         "Candidate review is being prepared",
-        Some(&lang::get(
-            "Channels are being scored in the background. This page will refresh automatically when the list is ready.",
+        Some(&lang::get!(
+            "Channels are being scored in the background. This page will refresh automatically when the list is ready."
         )),
     )?;
     Ok(Redirect::back())
@@ -707,8 +703,8 @@ pub async fn reset(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     toast(
         "success",
         "Candidate review reset",
-        Some(&lang::get(
-            "The candidate list has been cleared. You can rebuild it at any time.",
+        Some(&lang::get!(
+            "The candidate list has been cleared. You can rebuild it at any time."
         )),
     )?;
     Ok(Redirect::to(format!("/epg-maps/{}", map.id)))
@@ -738,7 +734,7 @@ fn mapped_toast(channel: &str) -> laravel::Result<()> {
     toast(
         "success",
         "Mapping applied",
-        Some(&lang::trans(":channel mapped.", &[("channel", &channel)])),
+        Some(&lang::get!(":channel mapped.", channel = channel)),
     )
 }
 
@@ -754,14 +750,10 @@ pub async fn apply_selected(
         toast(
             "warning",
             "Nothing to apply",
-            Some(&lang::get("Only pending rows with a top candidate are eligible.")),
+            Some(&lang::get!("Only pending rows with a top candidate are eligible.")),
         )?;
     } else {
-        let message = lang::choice(
-            ":count mapping applied.|:count mappings applied.",
-            applied as i64,
-            &[("count", &applied)],
-        );
+        let message = lang::choice!(applied as i64, ":count mapping applied.", ":count mappings applied.");
         toast("success", &message, None)?;
     }
     Ok(Redirect::back())
@@ -783,10 +775,10 @@ pub async fn skip_selected(
     let map = reviewed(&user, id).await?;
     let skipped = map_review::skip(&map, &ids(&input.keys), fresh_timestamp().await?).await?;
     if skipped > 0 {
-        let message = lang::choice(
-            ":count row marked skipped.|:count rows marked skipped.",
+        let message = lang::choice!(
             skipped as i64,
-            &[("count", &skipped)],
+            ":count row marked skipped.",
+            ":count rows marked skipped."
         );
         toast("success", &message, None)?;
     }
@@ -849,12 +841,14 @@ pub async fn change(
         Changed::InvalidSelection => toast(
             "error",
             "Invalid selection",
-            Some(&lang::get("That EPG channel could not be found.")),
+            Some(&lang::get!("That EPG channel could not be found.")),
         )?,
         Changed::InvalidCandidate => toast(
             "error",
             "Invalid candidate",
-            Some(&lang::get("That EPG channel is not part of this candidate review row.")),
+            Some(&lang::get!(
+                "That EPG channel is not part of this candidate review row."
+            )),
         )?,
         Changed::Applied => mapped_toast(&name)?,
     }
@@ -939,11 +933,7 @@ async fn unmap_channels(map: &EpgMap, ids: &[i64]) -> laravel::Result<Redirect> 
             .await?;
         epg_output::clear_cache_for_channel_ids(chunk).await?;
     }
-    let message = lang::choice(
-        ":count mapping cleared.|:count mappings cleared.",
-        ids.len() as i64,
-        &[("count", &ids.len())],
-    );
+    let message = lang::choice!(ids.len() as i64, ":count mapping cleared.", ":count mappings cleared.");
     toast("success", &message, None)?;
     Ok(Redirect::back())
 }

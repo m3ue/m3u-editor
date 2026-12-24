@@ -96,10 +96,9 @@ pub async fn fetch_with(url: String, query: Vec<(String, String)>, headers: Vec<
 /// exception's message).
 pub fn test_failure(answer: &Answer) -> String {
     match answer {
-        Answer::Response { status, .. } => crate::support::lang::trans(
-            "The API answered with HTTP :status.",
-            &[("status", &status.to_string())],
-        ),
+        Answer::Response { status, .. } => {
+            laravel::lang::get!("The API answered with HTTP :status.", status = status.to_string())
+        }
         Answer::Failed(message) => message.clone(),
     }
 }
@@ -462,10 +461,7 @@ impl Espn {
         match answer.json().get("events") {
             Some(Value::Array(events)) => Ok(events.len()),
             Some(Value::Object(events)) => Ok(events.len()),
-            _ => Err(crate::support::lang::trans(
-                "The API answered, but not with a scoreboard.",
-                &[],
-            )),
+            _ => Err(laravel::lang::get!("The API answered, but not with a scoreboard.")),
         }
     }
 

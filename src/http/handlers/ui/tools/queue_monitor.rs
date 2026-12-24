@@ -17,9 +17,9 @@ use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Icon, Listing, Row, SortKey, Stat, Table, TableFilter, TableTab, Tone, Variant, toast,
 };
 use crate::models::{QueueMonitor, User};
-use crate::support::lang;
 use crate::support::numbers::number_format;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/queue-monitor/queue-monitors", index);
@@ -273,7 +273,7 @@ fn status_label(status: &str) -> String {
     let title: String = characters
         .next()
         .map_or_else(String::new, |first| first.to_uppercase().chain(characters).collect());
-    lang::get(&title)
+    lang::get!(&title)
 }
 
 /// The stats widget: running now, then the recorded attempts' outcomes and average length.
@@ -292,27 +292,27 @@ async fn stats(running: usize) -> laravel::Result<Vec<Stat>> {
     let average = average.unwrap_or(0.0).round() as i64;
     Ok(vec![
         Stat {
-            label: lang::get("Running"),
+            label: lang::get!("Running"),
             value: running.to_string(),
-            description: lang::get("Jobs currently processing"),
+            description: lang::get!("Jobs currently processing"),
             icon: Icon::RefreshCw,
         },
         Stat {
-            label: lang::get("Succeeded"),
+            label: lang::get!("Succeeded"),
             value: number_format(succeeded as f64, 0),
-            description: lang::get("Last 7 days"),
+            description: lang::get!("Last 7 days"),
             icon: Icon::CircleCheck,
         },
         Stat {
-            label: lang::get("Failed"),
+            label: lang::get!("Failed"),
             value: number_format(failed as f64, 0),
-            description: lang::get("Last 7 days"),
+            description: lang::get!("Last 7 days"),
             icon: Icon::CircleX,
         },
         Stat {
-            label: lang::get("Avg. Duration"),
+            label: lang::get!("Avg. Duration"),
             value: average_label(average),
-            description: lang::get("Per completed job"),
+            description: lang::get!("Per completed job"),
             icon: Icon::Clock,
         },
     ])
@@ -356,7 +356,7 @@ fn monitor_row(monitor: &QueueMonitor, now: Timestamp, timezone: &TimeZone) -> R
             vec!["delete"]
         });
     if let Some(batch) = &monitor.batch_name {
-        row = row.description("name", lang::trans("Batch: :name", &[("name", batch)]));
+        row = row.description("name", lang::get!("Batch: :name", name = batch));
     }
     if let Some(message) = &monitor.exception_message {
         row = row.tooltip("exception_message", message.clone());
@@ -533,7 +533,7 @@ pub async fn index(
                 ),
             ]
         },
-        empty: lang::get("No jobs recorded yet"),
+        empty: lang::get!("No jobs recorded yet"),
         record_action: Some(String::new()),
         poll: Some(10),
         select_all: None,

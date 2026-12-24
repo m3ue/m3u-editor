@@ -11,8 +11,8 @@ use crate::media::tmdb::matching::Tmdb;
 use crate::media::tmdb::scope::Scope;
 use crate::models::User;
 use crate::playlist::follow_ups::{FollowUp, TmdbLookup};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// What the actions take: VOD groups or series categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,8 +31,8 @@ pub async fn has_api_key() -> laravel::Result<bool> {
         toast(
             "error",
             "TMDB API Key Required",
-            Some(&lang::get(
-                "Please configure your TMDB API key in Settings > TMDB before using this feature.",
+            Some(&lang::get!(
+                "Please configure your TMDB API key in Settings > TMDB before using this feature."
             )),
         )?;
     }
@@ -91,7 +91,7 @@ pub async fn fetch(user: &User, ids: Vec<i64>, kind: Kind, overwrite_existing: b
             "Only enabled series in the selected category(ies) will be processed. You will be notified when it is complete."
         }
     };
-    toast("success", "TMDB metadata fetch started", Some(&lang::get(body)))
+    toast("success", "TMDB metadata fetch started", Some(&lang::get!(body)))
 }
 
 /// "Reclassify to TMDB Genres", posting to `url`.
@@ -127,7 +127,7 @@ pub async fn reclassify(user: &User, playlist_ids: Vec<i64>, kind: Kind) -> lara
     toast(
         "success",
         "Reclassify started",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )
 }
 
@@ -206,27 +206,26 @@ pub fn applied_toast(result: Option<Value>, series: bool) -> laravel::Result<()>
         Some(result) if series => toast(
             "success",
             "TMDB Metadata Applied",
-            Some(&lang::trans(
+            Some(&lang::get!(
                 "Successfully linked \":name\" to TMDB: :tmdb_id with full metadata.",
-                &[("name", &text("name", &result)), ("tmdb_id", &text("tmdb_id", &result))],
+                name = text("name", &result),
+                tmdb_id = text("tmdb_id", &result)
             )),
         ),
         Some(result) => toast(
             "success",
             "TMDB Metadata Applied",
-            Some(&lang::trans(
+            Some(&lang::get!(
                 "Successfully linked \":name\" to \":title\" (TMDB: :tmdb_id) with full metadata.",
-                &[
-                    ("name", &text("name", &result)),
-                    ("title", &text("title", &result)),
-                    ("tmdb_id", &text("tmdb_id", &result)),
-                ],
+                name = text("name", &result),
+                title = text("title", &result),
+                tmdb_id = text("tmdb_id", &result)
             )),
         ),
         None => toast(
             "error",
             "Error",
-            Some(&lang::get(if series {
+            Some(&lang::get!(if series {
                 "Failed to fetch TMDB data for this series."
             } else {
                 "Failed to fetch TMDB data for this movie."

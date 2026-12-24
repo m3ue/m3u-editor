@@ -14,7 +14,7 @@ use crate::http::handlers::ui::content::channels::form::{
 };
 use crate::http::handlers::ui::resource::{Choice, Field, FormSection};
 use crate::models::{Channel, StreamFileSetting, User};
-use crate::support::lang;
+use laravel::lang;
 
 /// How a metadata field is drawn and stored.
 #[derive(Clone, Copy)]
@@ -341,16 +341,16 @@ fn blank(value: Option<String>) -> Option<String> {
 
 /// A decimal rating within its range (`numeric`, `min`, `max`).
 fn rating(field: &str, label: &str, value: &str, max: f64) -> laravel::Result<f64> {
-    let attribute = lang::get(label);
+    let attribute = lang::get!(label);
     let Ok(rating) = value.trim().parse::<f64>() else {
-        invalid!(field => lang::trans("The :attribute field must be a number.", &[("attribute", &attribute)]));
+        invalid!(field => lang::get!("The :attribute field must be a number.", attribute = attribute));
     };
     if rating < 0.0 && field == "rating_5based" {
-        invalid!(field => lang::trans("The :attribute field must be at least :min.", &[("attribute", &attribute), ("min", &"0")]));
+        invalid!(field => lang::get!("The :attribute field must be at least :min.", attribute = attribute, min = "0"));
     }
     if rating > max {
         let max = max.to_string();
-        invalid!(field => lang::trans("The :attribute field must not be greater than :max.", &[("attribute", &attribute), ("max", &max)]));
+        invalid!(field => lang::get!("The :attribute field must not be greater than :max.", attribute = attribute, max = max));
     }
     Ok(rating)
 }
@@ -404,7 +404,7 @@ pub(in crate::http::handlers::ui::content) async fn prepare(
         if let Some(id) = setting
             && !StreamFileSetting::owned_by(id, user.id, "vod").await?
         {
-            invalid!(stream_file_setting_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Stream File Setting Profile"))]));
+            invalid!(stream_file_setting_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Stream File Setting Profile")));
         }
         changes.set(
             "stream_file_setting_id",

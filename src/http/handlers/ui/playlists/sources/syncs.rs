@@ -19,7 +19,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{Playlist, PlaylistSyncStatus, PlaylistSyncStatusLog, SyncRun, SyncRunPhase, User};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 pub(in crate::http::handlers::ui::playlists) fn routes(route: &mut Router) {
     route.get("/playlists/{record}/sync-runs", runs);
@@ -132,7 +133,7 @@ fn phase_label(phase: Option<&str>) -> String {
     match phase {
         None => "-".to_owned(),
         Some(value) => {
-            SyncRunPhase::from_value(value).map_or_else(|| value.to_owned(), |phase| lang::get(phase.label()))
+            SyncRunPhase::from_value(value).map_or_else(|| value.to_owned(), |phase| lang::get!(phase.label()))
         }
     }
 }
@@ -173,7 +174,7 @@ fn timeline(run: &SyncRun) -> Vec<TimelinePhase> {
             };
             TimelinePhase {
                 phase: phase.value(),
-                label: lang::get(phase.label()),
+                label: lang::get!(phase.label()),
                 status,
                 duration,
                 seconds,
@@ -185,10 +186,10 @@ fn timeline(run: &SyncRun) -> Vec<TimelinePhase> {
 /// What started a run, in words.
 fn trigger_label(trigger: &str) -> String {
     match trigger {
-        "manual_refresh" | "filament_refresh" => lang::get("Manual"),
-        "scheduled_refresh" => lang::get("Scheduled"),
-        "playlist_created" => lang::get("Source Created"),
-        "api_refresh" => lang::get("API"),
+        "manual_refresh" | "filament_refresh" => lang::get!("Manual"),
+        "scheduled_refresh" => lang::get!("Scheduled"),
+        "playlist_created" => lang::get!("Source Created"),
+        "api_refresh" => lang::get!("API"),
         other => crate::support::strings::headline(other),
     }
 }
@@ -207,44 +208,44 @@ fn run_stats(run: &SyncRun, phases: &[TimelinePhase], format: &str, timezone: &T
         .clone()
         .filter(|message| !message.is_empty() && matches!(run.status.as_str(), "running" | "failed"))
         .unwrap_or_else(|| {
-            lang::trans(
+            lang::get!(
                 "Current phase: :phase",
-                &[("phase", &phase_label(run.current_phase.as_deref()))],
+                phase = phase_label(run.current_phase.as_deref())
             )
         });
     let done = phases.iter().filter(|phase| phase.status == "completed").count();
     let skipped = phases.iter().filter(|phase| phase.status == "skipped").count();
     let finished = match run.finished_at {
-        Some(_) => lang::trans("Finished :date", &[("date", &date(run.finished_at, format))]),
+        Some(_) => lang::get!("Finished :date", date = date(run.finished_at, format)),
         None => String::new(),
     };
     vec![
         Stat {
-            label: lang::get("Status"),
-            value: lang::get(&crate::support::strings::headline(&run.status)),
+            label: lang::get!("Status"),
+            value: lang::get!(&crate::support::strings::headline(&run.status)),
             description: status_note,
             icon: status_icon,
         },
         Stat {
-            label: lang::get("Duration"),
+            label: lang::get!("Duration"),
             value: duration(run_seconds(run, timezone)),
             description: finished,
             icon: Icon::Clock,
         },
         Stat {
-            label: lang::get("Phases"),
+            label: lang::get!("Phases"),
             value: format!("{done} / {}", phases.len()),
             description: if skipped > 0 {
-                lang::trans(":count skipped", &[("count", &skipped)])
+                lang::get!(":count skipped", count = skipped)
             } else {
-                lang::get("Completed")
+                lang::get!("Completed")
             },
             icon: Icon::Layers,
         },
         Stat {
-            label: lang::get("Trigger"),
+            label: lang::get!("Trigger"),
             value: trigger_label(&run.trigger),
-            description: lang::trans("Started :date", &[("date", &date(run.started_at, format))]),
+            description: lang::get!("Started :date", date = date(run.started_at, format)),
             icon: Icon::Zap,
         },
     ]
@@ -344,10 +345,10 @@ pub async fn runs(
         poll: Some(5),
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No sync runs"),
+        empty: lang::get!("No sync runs"),
     };
     Ok(SyncList {
-        title: lang::get("Sync Runs"),
+        title: lang::get!("Sync Runs"),
         breadcrumbs: vec![source_crumb(&playlist)],
         actions: vec![back_to_playlist(&playlist)],
         table,
@@ -377,7 +378,7 @@ pub async fn run(
         title: date(run.created_at, &format),
         breadcrumbs: vec![
             source_crumb(&playlist),
-            Crumb::new(lang::get("Sync Runs"), base.clone()),
+            Crumb::new(lang::get!("Sync Runs"), base.clone()),
         ],
         actions: vec![
             Action::visit("back", "Back to Sync Runs", base.clone())
@@ -541,10 +542,10 @@ pub async fn statuses(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No sync logs"),
+        empty: lang::get!("No sync logs"),
     };
     Ok(SyncList {
-        title: lang::get("Sync Logs"),
+        title: lang::get!("Sync Logs"),
         breadcrumbs: vec![source_crumb(&playlist)],
         actions: vec![back_to_playlist(&playlist)],
         table,
@@ -670,9 +671,9 @@ pub async fn status(
         .map_or(Tone::Info, |(_, tone)| tone);
 
     let content_types = vec![
-        Choice::new("live", &lang::get("Live")),
-        Choice::new("vod", &lang::get("VOD")),
-        Choice::new("series", &lang::get("Series")),
+        Choice::new("live", &lang::get!("Live")),
+        Choice::new("vod", &lang::get!("VOD")),
+        Choice::new("series", &lang::get!("Series")),
     ];
     let filter = TableFilter::new(
         "content_type",
@@ -722,9 +723,9 @@ pub async fn status(
     )
     .await?;
     let content_label = |value: &str| match value {
-        "live" => lang::get("Live"),
-        "vod" => lang::get("VOD"),
-        "series" => lang::get("Series"),
+        "live" => lang::get!("Live"),
+        "vod" => lang::get!("VOD"),
+        "series" => lang::get!("Series"),
         other => other.to_owned(),
     };
     let rows = logs
@@ -755,8 +756,8 @@ pub async fn status(
             Column::text("name", "Item Name").sortable().toggleable(),
             Column::badge("content_type", "Content Type")
                 .colors(&[
-                    (lang::get("VOD").as_str(), Tone::Info),
-                    (lang::get("Series").as_str(), Tone::Warning),
+                    (lang::get!("VOD").as_str(), Tone::Info),
+                    (lang::get!("Series").as_str(), Tone::Warning),
                     ("*", Tone::Primary),
                 ])
                 .sortable()
@@ -786,7 +787,7 @@ pub async fn status(
         poll: None,
         select_all: None,
         filters: vec![filter],
-        empty: lang::get("No sync logs"),
+        empty: lang::get!("No sync logs"),
     };
 
     let base = format!("/playlists/{}/playlist-sync-statuses", playlist.id);
@@ -803,7 +804,7 @@ pub async fn status(
         title: date(status.created_at, &format),
         breadcrumbs: vec![
             source_crumb(&playlist),
-            Crumb::new(lang::get("Sync Logs"), base.clone()),
+            Crumb::new(lang::get!("Sync Logs"), base.clone()),
         ],
         actions: vec![
             Action::visit("back", "Back to Sync Statuses", base.clone())

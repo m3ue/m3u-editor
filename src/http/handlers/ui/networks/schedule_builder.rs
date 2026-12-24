@@ -11,8 +11,8 @@ use serde::Serialize;
 use super::{NetworkRow, PATH, access, find};
 use crate::models::User;
 use crate::network::manual_schedule::{Added, Builder, Day, MediaPool, NowPlaying, Programme, Template, browser_zone};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/networks/{record}/schedule-builder", show);
@@ -100,7 +100,7 @@ pub async fn show(
 ) -> laravel::Result<laravel::inertia::Page> {
     let (network, _) = builder(&user, id).await?;
     Ok(ScheduleBuilder {
-        title: lang::get("Schedule Builder"),
+        title: lang::get!("Schedule Builder"),
         network: BuilderNetwork {
             id: network.id,
             name: network.name,
@@ -201,13 +201,13 @@ pub async fn add(
         .await?
     else {
         return Ok(Json(Outcome {
-            toast: toast("error", lang::get("Content not found")),
+            toast: toast("error", lang::get!("Content not found")),
             ..Outcome::default()
         }));
     };
     if let Added::ProgrammeMissing = builder.add(&day, &item, input.after).await? {
         return Ok(Json(Outcome {
-            toast: toast("error", lang::get("Programme not found")),
+            toast: toast("error", lang::get!("Programme not found")),
             ..Outcome::default()
         }));
     }
@@ -289,7 +289,7 @@ pub async fn remove(
     Ok(Json(Outcome {
         success: true,
         programmes: Some(builder.schedule(&day).await?),
-        toast: toast("success", lang::get("Programme removed")),
+        toast: toast("success", lang::get!("Programme removed")),
     }))
 }
 
@@ -317,10 +317,7 @@ pub async fn clear(
     Ok(Json(Outcome {
         success: true,
         programmes: Some(Vec::new()),
-        toast: toast(
-            "success",
-            lang::trans("Cleared :count programme(s)", &[("count", &count)]),
-        ),
+        toast: toast("success", lang::get!("Cleared :count programme(s)", count = count)),
     }))
 }
 
@@ -336,7 +333,7 @@ pub async fn copy(
     let target = resolve(&builder, &target_date, &input.timezone)?;
     let Some(copied) = builder.copy(&source, &target).await? else {
         return Ok(Json(Outcome {
-            toast: toast("warning", lang::get("No programmes to copy from this day")),
+            toast: toast("warning", lang::get!("No programmes to copy from this day")),
             ..Outcome::default()
         }));
     };
@@ -345,9 +342,10 @@ pub async fn copy(
         programmes: Some(builder.schedule(&target).await?),
         toast: toast(
             "success",
-            lang::trans(
+            lang::get!(
                 "Copied :count programme(s) to :date",
-                &[("count", &copied), ("date", &target_date)],
+                count = copied,
+                date = target_date
             ),
         ),
     }))
@@ -363,10 +361,10 @@ pub async fn template(
         Template::OneWeek => Outcome {
             success: true,
             programmes: None,
-            toast: toast("info", lang::get("Schedule window is already one week")),
+            toast: toast("info", lang::get!("Schedule window is already one week")),
         },
         Template::Empty => Outcome {
-            toast: toast("warning", lang::get("No template programmes found in the first week")),
+            toast: toast("warning", lang::get!("No template programmes found in the first week")),
             ..Outcome::default()
         },
         Template::Applied(created) => Outcome {
@@ -374,10 +372,7 @@ pub async fn template(
             programmes: None,
             toast: toast(
                 "success",
-                lang::trans(
-                    "Weekly template applied - :count programmes created",
-                    &[("count", &created)],
-                ),
+                lang::get!("Weekly template applied - :count programmes created", count = created),
             ),
         },
     }))

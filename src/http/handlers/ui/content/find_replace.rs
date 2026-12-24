@@ -9,8 +9,8 @@ use crate::http::handlers::ui::resource::{Action, Field, Icon, RegexTester, Vari
 use crate::jobs::FindAndReplace;
 use crate::models::{Playlist, User};
 use crate::playlist::find_replace::Options;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// `FindReplaceService::getSavedPatterns()`: the user's playlists' saved rules for `target`,
 /// labeled "{playlist} - {rule}".
@@ -333,8 +333,8 @@ pub fn started() -> laravel::Result<()> {
     toast(
         "success",
         "Find & Replace started",
-        Some(&lang::get(
-            "Find & Replace working in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Find & Replace working in the background. You will be notified once the process is complete."
         )),
     )
 }
@@ -344,8 +344,8 @@ pub fn reset_started() -> laravel::Result<()> {
     toast(
         "success",
         "Find & Replace reset started",
-        Some(&lang::get(
-            "Find & Replace reset working in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Find & Replace reset working in the background. You will be notified once the process is complete."
         )),
     )
 }

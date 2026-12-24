@@ -241,10 +241,7 @@ async fn the_user_menu_switches_the_language(app: Application) -> laravel::Resul
         .assert_inertia()
         .equals("locale", "de");
 
-    // The pages' own translated text follows the user's language, not the app's
-    let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-storage/lang");
-    std::fs::create_dir_all(&lang)?;
-    std::fs::write(lang.join("de.json"), r#"{"Download Queue": "Download-Warteschlange"}"#)?;
+    // The pages' own translated text follows the user's language (`lang/de.json`), not the app's
     let admin = self::user(
         "admin@example.com",
         Values::new().set("is_admin", true).set("locale", "de"),

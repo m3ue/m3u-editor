@@ -3,7 +3,7 @@ use laravel::queue::{Queueable, job};
 use crate::media::arr::Arr;
 use crate::models::ArrIntegration;
 use crate::notifications::{Notification, existing_user};
-use crate::support::lang;
+use laravel::lang;
 
 /// `MonitorArrSearch`: half a minute after a movie goes to Radarr, whether any release its
 /// indexers found is approved; the user is warned when none is, so they can pick one by hand.
@@ -37,11 +37,8 @@ impl MonitorArrSearch {
             .all(|release| release["approved"] != serde_json::json!(true))
         {
             Notification::warning()
-                .title(lang::get("No Approved Releases"))
-                .body(lang::trans(
-                    "All releases found for \":title\" are rejected by your quality profile or indexer settings. Try adjusting your settings in Radarr, or use Interactive Search to pick a release manually.",
-                    &[("title", &self.content_title)],
-                ))
+                .title(lang::get!("No Approved Releases"))
+                .body(lang::get!("All releases found for \":title\" are rejected by your quality profile or indexer settings. Try adjusting your settings in Radarr, or use Interactive Search to pick a release manually.", title = self.content_title))
                 .send_to(user_id)
                 .await?;
         }
@@ -53,10 +50,10 @@ impl MonitorArrSearch {
             return Ok(());
         };
         Notification::warning()
-            .title(lang::get("Search Check Failed"))
-            .body(lang::trans(
+            .title(lang::get!("Search Check Failed"))
+            .body(lang::get!(
                 "Could not verify release availability for \":title\". Check Radarr directly.",
-                &[("title", &self.content_title)],
+                title = self.content_title
             ))
             .send_to(user_id)
             .await

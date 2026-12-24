@@ -23,8 +23,9 @@ use crate::media::cached_content_dispatch;
 use crate::media::logos::Logos;
 use crate::models::{Category, Episode, Season, Series, User};
 use crate::playlist::output::m3u::Environment;
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 const PATH: &str = "/episodes";
 
@@ -124,10 +125,10 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
             .cell("cover", logos.episode_logo_url(episode).await?)
             .cell("title", limited(&title))
             .tooltip("title", title)
-            .cell("dvr_source", episode.dvr_recording_id.map(|_| lang::get("DVR")))
+            .cell("dvr_source", episode.dvr_recording_id.map(|_| lang::get!("DVR")))
             .cell("enabled", episode.enabled)
             .cell("plot", plot.as_deref().map(limited))
-            .placeholder("plot", lang::get("No description available"))
+            .placeholder("plot", lang::get!("No description available"))
             .cell("category", category.clone())
             .cell("season", episode.season)
             .cell("episode_num", episode.episode_num)
@@ -156,23 +157,23 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
             row = row.tooltip("plot", plot);
         }
         if episode.dvr_recording_id.is_some() {
-            row = row.tooltip("dvr_source", lang::get("Added to the library from a DVR recording"));
+            row = row.tooltip("dvr_source", lang::get!("Added to the library from a DVR recording"));
         }
         if episode.aio_item_id.is_some() {
             row = row.disable("probe_enabled").tooltip(
                 "probe_enabled",
-                lang::get("AIOStreams-added episodes cannot be probed."),
+                lang::get!("AIOStreams-added episodes cannot be probed."),
             );
         }
 
         // `ProbeStatusColumn`
         let (probe, probe_tooltip) = match episode.stream_stats_probed_at {
-            None => ("never", lang::get("Not probed yet")),
+            None => ("never", lang::get!("Not probed yet")),
             Some(at) if stats_empty(&episode.stream_stats) => (
                 "failed",
                 format!(
                     "{} ({})",
-                    lang::get("Probe ran but returned no stream info"),
+                    lang::get!("Probe ran but returned no stream info"),
                     since(at, now, &timezone)
                 ),
             ),
@@ -180,11 +181,11 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
                 "inferred",
                 format!(
                     "{} ({})",
-                    lang::get("Stream info reused from a probed episode of the same season or series"),
+                    lang::get!("Stream info reused from a probed episode of the same season or series"),
                     since(at, now, &timezone)
                 ),
             ),
-            Some(at) => ("ok", format!("{} {}", lang::get("Probed"), since(at, now, &timezone))),
+            Some(at) => ("ok", format!("{} {}", lang::get!("Probed"), since(at, now, &timezone))),
         };
         rows.push(
             row.cell("stream_stats_probed_at", probe)
@@ -308,7 +309,7 @@ fn details_action(episode: &Episode, series: &str, season: Option<&str>) -> Acti
             image,
             (!eyebrow.is_empty()).then_some(eyebrow),
             chips,
-            Some(info(episode, "plot").unwrap_or_else(|| lang::get("No plot information available."))),
+            Some(info(episode, "plot").unwrap_or_else(|| lang::get!("No plot information available."))),
             facts,
             episode
                 .url
@@ -420,10 +421,7 @@ fn cache_now_action(title: &str) -> Action {
         .icon_only()
         .confirm(
             "Cache this episode?",
-            Some(&lang::trans(
-                "Dispatch a background job to download \":title\" to local storage for offline playback, or request it from Sonarr if Sonarr is set up for caching.",
-                &[("title", &title)],
-            )),
+            Some(&lang::get!("Dispatch a background job to download \":title\" to local storage for offline playback, or request it from Sonarr if Sonarr is set up for caching.", title = title)),
             "Cache now",
         )
 }
@@ -435,12 +433,10 @@ fn episode_title(episode: &Episode) -> String {
         .clone()
         .filter(|title| !title.is_empty() && title != "0")
         .unwrap_or_else(|| {
-            lang::trans(
+            lang::get!(
                 "Episode :seasonx:episode",
-                &[
-                    ("season", &episode.season.unwrap_or(0)),
-                    ("episode", &episode.episode_num.unwrap_or(0)),
-                ],
+                season = episode.season.unwrap_or(0),
+                episode = episode.episode_num.unwrap_or(0)
             )
         })
 }
@@ -539,8 +535,8 @@ fn caching_started() -> laravel::Result<Redirect> {
     toast(
         "success",
         "Caching started",
-        Some(&lang::get(
-            "Cache downloads are being queued in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Cache downloads are being queued in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -585,7 +581,7 @@ pub async fn enable(user: Authenticated<User>, Valid(input): Valid<Selected>) ->
     toast(
         "success",
         "Selected episodes enabled",
-        Some(&lang::get("The selected episodes have been enabled.")),
+        Some(&lang::get!("The selected episodes have been enabled.")),
     )?;
     Ok(Redirect::back())
 }
@@ -595,7 +591,7 @@ pub async fn disable(user: Authenticated<User>, Valid(input): Valid<Selected>) -
     toast(
         "success",
         "Selected episodes disabled",
-        Some(&lang::get("The selected episodes have been disabled.")),
+        Some(&lang::get!("The selected episodes have been disabled.")),
     )?;
     Ok(Redirect::back())
 }
@@ -605,7 +601,9 @@ pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selec
     toast(
         "success",
         "Stream probing enabled",
-        Some(&lang::get("Stream probing has been enabled for the selected episodes.")),
+        Some(&lang::get!(
+            "Stream probing has been enabled for the selected episodes."
+        )),
     )?;
     Ok(Redirect::back())
 }
@@ -615,8 +613,8 @@ pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Sele
     toast(
         "success",
         "Stream probing disabled",
-        Some(&lang::get(
-            "Stream probing has been disabled for the selected episodes.",
+        Some(&lang::get!(
+            "Stream probing has been disabled for the selected episodes."
         )),
     )?;
     Ok(Redirect::back())

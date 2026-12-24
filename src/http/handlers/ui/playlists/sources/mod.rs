@@ -33,7 +33,8 @@ use crate::playlist::output::{self as playlist_output, Kind};
 use crate::proxy::playlist::Pool;
 use crate::proxy::profiles::{self, PlaylistProfile};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 /// The columns the search box reads.
 const SEARCHABLE: &[&str] = &["name", "url"];
@@ -278,7 +279,7 @@ async fn row(
         )
         .description(
             "available_streams",
-            lang::trans("Active: :count", &[("count", &active_streams(playlist).await?)]),
+            lang::get!("Active: :count", count = active_streams(playlist).await?),
         )
         .cell("groups_count", playlist.groups.count())
         .cell("live_channels_count", playlist.live_channels.count())
@@ -654,7 +655,7 @@ fn is_processing(playlist: &Playlist) -> bool {
 }
 
 fn enabled(count: u64) -> String {
-    lang::trans("Enabled: :count", &[("count", &count)])
+    lang::get!("Enabled: :count", count = count)
 }
 
 /// `Playlist::nextScheduledSyncAfter(now())`, while auto sync is on.
@@ -688,7 +689,7 @@ fn expiry(playlist: &Playlist, timezone: &TimeZone) -> String {
 /// The name's second line: a network playlist, or the integration a media server one syncs.
 async fn name_description(playlist: &Playlist, source: &str) -> laravel::Result<Option<String>> {
     if playlist.is_network_playlist {
-        return Ok(Some(lang::trans("Network Playlist", &[])));
+        return Ok(Some(lang::get!("Network Playlist")));
     }
     if !["local_media", "emby", "jellyfin", "aiostreams"].contains(&source) {
         return Ok(None);
@@ -725,10 +726,7 @@ async fn provider_streams(playlist: &Playlist) -> laravel::Result<(Value, Option
     if playlist.profiles_enabled {
         let (capacity, active, profiles) = pool_status(playlist.id).await?;
         let shown = if capacity > 0 { json!(capacity) } else { json!("N/A") };
-        let description = lang::trans(
-            "Active: :active (:count profiles)",
-            &[("active", &active), ("count", &profiles)],
-        );
+        let description = lang::get!("Active: :active (:count profiles)", active = active, count = profiles);
         return Ok((shown, Some(description)));
     }
     if playlist.xtream {
@@ -742,7 +740,7 @@ async fn provider_streams(playlist: &Playlist) -> laravel::Result<(Value, Option
         let active = user_info
             .and_then(|info| info.get("active_cons"))
             .map_or_else(|| "0".to_owned(), crate::support::json::to_string);
-        return Ok((max, Some(lang::trans("Active: :count", &[("count", &active)]))));
+        return Ok((max, Some(lang::get!("Active: :count", count = active))));
     }
     Ok((json!("N/A"), None))
 }
@@ -761,15 +759,15 @@ async fn streaming_stats(playlist: &Playlist) -> laravel::Result<Vec<Stat>> {
         let active = active_streams(playlist).await?;
         let limit = i64::from(playlist.available_streams);
         stats.push(Stat {
-            label: lang::get("Proxy Streams"),
+            label: lang::get!("Proxy Streams"),
             value: match limit {
                 0 => format!("{active}/∞"),
                 limit => format!("{active}/{limit}"),
             },
             description: if limit > 0 && active >= limit {
-                lang::get("Limit reached")
+                lang::get!("Limit reached")
             } else {
-                lang::trans("Active: :count", &[("count", &active)])
+                lang::get!("Active: :count", count = active)
             },
             icon: Icon::Signal,
         });
@@ -779,7 +777,7 @@ async fn streaming_stats(playlist: &Playlist) -> laravel::Result<Vec<Stat>> {
     }
     let (max, active) = provider_streams(playlist).await?;
     stats.push(Stat {
-        label: lang::get("Provider Streams"),
+        label: lang::get!("Provider Streams"),
         value: crate::support::json::to_string(&max),
         description: active.unwrap_or_default(),
         icon: Icon::Server,
@@ -789,11 +787,11 @@ async fn streaming_stats(playlist: &Playlist) -> laravel::Result<Vec<Stat>> {
         let remaining = expires.as_second() - laravel::now().timestamp().as_second();
         let days = (remaining as f64 / 86_400.0).round() as i64;
         stats.push(Stat {
-            label: lang::get("Expires"),
+            label: lang::get!("Expires"),
             value: match days {
-                0 => lang::get("Today"),
-                days if days < 0 => lang::choice(":count day ago|:count days ago", -days, &[("count", &-days)]),
-                days => lang::choice(":count day|:count days", days, &[("count", &days)]),
+                0 => lang::get!("Today"),
+                days if days < 0 => lang::choice!(-days, ":count day ago", ":count days ago"),
+                days => lang::choice!(days, ":count day", ":count days"),
             },
             description: php_date_format::format(&expires.to_zoned_datetime(timezone), "M j, Y g:i A"),
             icon: Icon::CalendarClock,
@@ -1030,18 +1028,16 @@ pub async fn process(user: Authenticated<User>, Params(id): Params<i64>) -> lara
         toast(
             "success",
             "Media server sync started",
-            Some(&lang::trans(
-                "Media server content is being synced in the background. Depending on the size of your library, this may take several minutes. You will be notified on completion.",
-                &[],
+            Some(&lang::get!(
+                "Media server content is being synced in the background. Depending on the size of your library, this may take several minutes. You will be notified on completion."
             )),
         )?;
     } else {
         toast(
             "success",
             "Source is processing",
-            Some(&lang::trans(
-                "Source is being processed in the background. Depending on the size of your source, this may take a while. You will be notified on completion.",
-                &[],
+            Some(&lang::get!(
+                "Source is being processed in the background. Depending on the size of your source, this may take a while. You will be notified on completion."
             )),
         )?;
     }
@@ -1057,9 +1053,8 @@ pub async fn process_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     toast(
         "success",
         "Selected sources are processing",
-        Some(&lang::trans(
-            "The selected sources are being processed in the background. Depending on the size of your source, this may take a while.",
-            &[],
+        Some(&lang::get!(
+            "The selected sources are being processed in the background. Depending on the size of your source, this may take a while."
         )),
     )?;
     Ok(Redirect::back())
@@ -1072,7 +1067,7 @@ pub async fn reset(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     toast(
         "success",
         "Source status reset",
-        Some(&lang::trans("Source status has been reset.", &[])),
+        Some(&lang::get!("Source status has been reset.")),
     )?;
     Ok(Redirect::back())
 }
@@ -1086,7 +1081,7 @@ pub async fn reset_selected(user: Authenticated<User>, Valid(input): Valid<Selec
     toast(
         "success",
         "Source status reset",
-        Some(&lang::trans("Status has been reset for the selected Sources.", &[])),
+        Some(&lang::get!("Status has been reset for the selected Sources.")),
     )?;
     Ok(Redirect::back())
 }
@@ -1098,9 +1093,8 @@ pub async fn reset_processing(user: Authenticated<User>, Params(id): Params<i64>
     toast(
         "success",
         "Processing state reset",
-        Some(&lang::trans(
-            "The source is no longer processing. You can now run new syncs.",
-            &[],
+        Some(&lang::get!(
+            "The source is no longer processing. You can now run new syncs."
         )),
     )?;
     Ok(Redirect::back())
@@ -1124,9 +1118,8 @@ pub async fn process_series(
     toast(
         "success",
         "Source is fetching metadata for Series",
-        Some(&lang::trans(
-            "Source Series are being processed in the background. Depending on the number of enabled Series, this may take a while. You will be notified on completion.",
-            &[],
+        Some(&lang::get!(
+            "Source Series are being processed in the background. Depending on the number of enabled Series, this may take a while. You will be notified on completion."
         )),
     )?;
     Ok(Redirect::back())
@@ -1143,9 +1136,8 @@ pub async fn process_vod(
     toast(
         "success",
         "Source is fetching metadata for VOD channels",
-        Some(&lang::trans(
-            "Source VOD channels are being processed in the background. Depending on the number of enabled VOD channels, this may take a while. You will be notified on completion.",
-            &[],
+        Some(&lang::get!(
+            "Source VOD channels are being processed in the background. Depending on the number of enabled VOD channels, this may take a while. You will be notified on completion."
         )),
     )?;
     Ok(Redirect::back())
@@ -1180,9 +1172,8 @@ async fn fetch_tmdb(user: &User, id: i64, is_vod: bool, overwrite_existing: bool
         toast(
             "error",
             "TMDB API Key Required",
-            Some(&lang::trans(
-                "Please configure your TMDB API key in Settings > TMDB before using this feature.",
-                &[],
+            Some(&lang::get!(
+                "Please configure your TMDB API key in Settings > TMDB before using this feature."
             )),
         )?;
         return Ok(Redirect::back());
@@ -1206,7 +1197,7 @@ async fn fetch_tmdb(user: &User, id: i64, is_vod: bool, overwrite_existing: bool
     } else {
         "Only enabled series in this source will be processed. You will be notified when it is complete."
     };
-    toast("success", "TMDB metadata fetch started", Some(&lang::trans(body, &[])))?;
+    toast("success", "TMDB metadata fetch started", Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -1221,9 +1212,9 @@ pub async fn merge_with_local_media(user: Authenticated<User>, Params(id): Param
         toast(
             "info",
             "Merged playlist already exists",
-            Some(&lang::trans(
+            Some(&lang::get!(
                 "\":name\" already merges this playlist with your media server libraries.",
-                &[("name", &existing.name)],
+                name = existing.name
             )),
         )?;
         return Ok(Redirect::back());
@@ -1232,17 +1223,16 @@ pub async fn merge_with_local_media(user: Authenticated<User>, Params(id): Param
         None => toast(
             "warning",
             "No media server integrations available",
-            Some(&lang::trans(
-                "Enable an Emby, Jellyfin, Plex, or local media integration that has synced a playlist, then try again.",
-                &[],
+            Some(&lang::get!(
+                "Enable an Emby, Jellyfin, Plex, or local media integration that has synced a playlist, then try again."
             )),
         )?,
         Some(merged) => toast(
             "success",
             "Merged playlist created",
-            Some(&lang::trans(
+            Some(&lang::get!(
                 "\":name\" was created. Assign auths to it to start using it.",
-                &[("name", &merged.name)],
+                name = merged.name
             )),
         )?,
     }
@@ -1267,9 +1257,8 @@ pub async fn duplicate(
     toast(
         "success",
         "Source is being duplicated",
-        Some(&lang::trans(
-            "Source is being duplicated in the background. You will be notified on completion.",
-            &[],
+        Some(&lang::get!(
+            "Source is being duplicated in the background. You will be notified on completion."
         )),
     )?;
     Ok(Redirect::back())
@@ -1317,10 +1306,7 @@ pub async fn copy_changes(
         None => None,
     };
     let Some(target) = target else {
-        laravel::validation::invalid!(target_playlist_id => lang::trans(
-            "The selected :attribute is invalid.",
-            &[("attribute", &lang::trans("Target Playlist", &[]))],
-        ));
+        laravel::validation::invalid!(target_playlist_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Target Playlist")));
     };
     actions::copy_changes(
         &source,
@@ -1337,9 +1323,8 @@ pub async fn copy_changes(
     toast(
         "success",
         "Source settings are being copied",
-        Some(&lang::trans(
-            "Source settings are being copied in the background. You will be notified on completion.",
-            &[],
+        Some(&lang::get!(
+            "Source settings are being copied in the background. You will be notified on completion."
         )),
     )?;
     Ok(Redirect::back())

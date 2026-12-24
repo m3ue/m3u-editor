@@ -20,7 +20,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{DvrRecordingRule, DvrSetting, User};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 /// The rules' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -54,14 +55,14 @@ pub(in crate::http::handlers::ui) fn label(options: &[(&str, &str, Tone)], value
     options
         .iter()
         .find(|(option, ..)| *option == value)
-        .map_or_else(|| value.to_owned(), |(_, label, _)| lang::get(label))
+        .map_or_else(|| value.to_owned(), |(_, label, _)| lang::get!(label))
 }
 
 pub(in crate::http::handlers::ui) fn mode_label(mode: &str) -> String {
     crate::models::DVR_SERIES_MODES
         .iter()
         .find(|(value, _)| *value == mode)
-        .map_or_else(|| mode.to_owned(), |(_, label)| lang::get(label))
+        .map_or_else(|| mode.to_owned(), |(_, label)| lang::get!(label))
 }
 
 /// The user's rules (`HasUserFiltering`).
@@ -110,7 +111,7 @@ pub async fn index(
         "Type",
         TYPES
             .iter()
-            .map(|(value, label, _)| Choice::new(value, &lang::get(label)))
+            .map(|(value, label, _)| Choice::new(value, &lang::get!(label)))
             .collect(),
         query.r#type.clone(),
     )];
@@ -174,7 +175,7 @@ pub async fn index(
                     .and_then(|id| programmes.get(&id).cloned())
             });
             let description = match rule.r#type.as_str() {
-                "once" => lang::get("One-time recording"),
+                "once" => lang::get!("One-time recording"),
                 // `manual_start->format('d M Y H:i')`, in the app timezone
                 "manual" => rule.manual_start.map_or_else(
                     || "-".to_owned(),
@@ -214,7 +215,10 @@ pub async fn index(
         })
         .collect();
 
-    let type_colors: Vec<(String, Tone)> = TYPES.iter().map(|(_, label, tone)| (lang::get(label), *tone)).collect();
+    let type_colors: Vec<(String, Tone)> = TYPES
+        .iter()
+        .map(|(_, label, tone)| (lang::get!(label), *tone))
+        .collect();
     let mode_colors: Vec<(String, Tone)> = MODE_TONES
         .iter()
         .map(|(mode, tone)| (mode_label(mode), *tone))

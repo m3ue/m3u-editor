@@ -41,7 +41,7 @@ impl Selection {
         match serde_json::from_value(self.scope.clone()) {
             Ok(scope) => Ok(scope),
             Err(_) => {
-                laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."))
+                laravel::validation::invalid!(selection => laravel::lang::get!("The selection is invalid."))
             }
         }
     }
@@ -54,7 +54,7 @@ impl Selection {
         match serde_json::from_value(Value::Object(query)) {
             Ok(query) => Ok(query),
             Err(_) => {
-                laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."))
+                laravel::validation::invalid!(selection => laravel::lang::get!("The selection is invalid."))
             }
         }
     }

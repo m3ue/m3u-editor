@@ -12,7 +12,8 @@ use crate::playlist::rules::{
 };
 use crate::playlist::sync_pipeline;
 use crate::support::numbers::float_to_string;
-use crate::support::{app_time, lang, lock::RedisLock};
+use crate::support::{app_time, lock::RedisLock};
+use laravel::lang;
 
 /// Queued by the editor's sync pipeline for its Find & Replace / Sort phase, in place of
 /// `RunPlaylistFindReplaceRules` then `RunPlaylistSortAlpha`, or by either job queued on its
@@ -500,22 +501,20 @@ fn channel_merge_body(counts: &crate::playlist::channel_merge::Counts) -> String
 
 /// `MergeEpisodes::notifyCompleted()`.
 async fn notify_series_merge(user_id: i64, counts: &crate::playlist::series_merge::Counts) -> laravel::Result<()> {
-    let mut body = lang::trans(
+    let mut body = lang::get!(
         ":series series linked, :episodes episode failover relationship(s) created or updated.",
-        &[
-            ("series", &counts.linked_series),
-            ("episodes", &counts.processed_episodes),
-        ],
+        series = counts.linked_series,
+        episodes = counts.processed_episodes
     );
     if counts.deactivated_episodes > 0 {
         body.push(' ');
-        body.push_str(&lang::trans(
+        body.push_str(&lang::get!(
             ":count failover episode(s) deactivated.",
-            &[("count", &counts.deactivated_episodes)],
+            count = counts.deactivated_episodes
         ));
     }
     Notification::success()
-        .title(lang::get("Series merge completed"))
+        .title(lang::get!("Series merge completed"))
         .body(body)
         .send_to(user_id)
         .await

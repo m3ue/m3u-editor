@@ -10,7 +10,7 @@ use laravel::db::{self, col};
 use crate::http::handlers::ui::playlists::custom::items;
 use crate::http::handlers::ui::resource::{Action, Choice, Column, Field, Icon, Row, TableFilter, Variant};
 use crate::playlist::groups::decimal;
-use crate::support::lang;
+use laravel::lang;
 
 /// Which of the playlist's relations a table lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,7 +235,7 @@ impl CustomScope {
             .iter()
             .map(|name| Choice::new(name, name))
             .collect();
-        choices.push(Choice::new(UNCATEGORIZED, &lang::get("Uncategorized")));
+        choices.push(Choice::new(UNCATEGORIZED, &lang::get!("Uncategorized")));
         let label = if self.series() {
             "Custom Category"
         } else {
@@ -246,7 +246,8 @@ impl CustomScope {
 
     /// The page's items' pivot values and custom groups.
     pub(super) async fn memberships(&self, ids: &[i64]) -> laravel::Result<HashMap<i64, Membership>> {
-        let locale = lang::locale();
+        // Spatie keys a tag's name and slug by the app locale, not the request's
+        let locale = laravel::config().app.locale.clone();
         let tags = db::table("taggables")
             .join("tags", col("tags.id").eq(col("taggables.tag_id")))
             .select([

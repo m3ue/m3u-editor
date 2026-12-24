@@ -42,7 +42,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Spinner } from '@/components/ui/spinner';
 import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
-import { __ } from '@/lib/i18n';
+import { __, trans_choice } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type PageProps } from '@/wayfinder/pages';
 
@@ -719,7 +719,7 @@ export default function ScheduleBuilder({ title, network }: PageProps<'networks/
                     <Card className="gap-3 self-start lg:sticky lg:top-18">
                         <CardHeader className="flex flex-row items-center justify-between">
                             <CardTitle>{__('Media Pool')}</CardTitle>
-                            <span className="text-xs text-muted-foreground">{__(':count items', { count: filteredPool.length })}</span>
+                            <span className="text-xs text-muted-foreground">{trans_choice(filteredPool.length, ':count item', ':count items')}</span>
                         </CardHeader>
                         <CardContent className="space-y-3">
                             <Input placeholder={__('Search')} value={search} onChange={(event) => setSearch(event.target.value)} />

@@ -12,7 +12,7 @@ use crate::copilot::{Context, Tool, integer, json_argument, schema, string};
 use crate::epg::mapping;
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::models::{Channel, EpgMap};
-use crate::support::lang;
+use laravel::lang;
 
 /// `scopeEligibleForEpgMapping()`.
 fn eligible() -> Condition {
@@ -56,8 +56,8 @@ impl Tool for MappingState {
     fn parameters(&self, _: &Context) -> Value {
         schema(
             json!({
-                "playlist_id": {"type": "integer", "description": lang::get("The playlist ID chosen by the user. Omit on the first call. You must list playlists first so the user can select one.")},
-                "group": {"type": "string", "description": lang::get("Filter to a specific group within the playlist. Omit to show all groups.")},
+                "playlist_id": {"type": "integer", "description": lang::get!("The playlist ID chosen by the user. Omit on the first call. You must list playlists first so the user can select one.")},
+                "group": {"type": "string", "description": lang::get!("Filter to a specific group within the playlist. Omit to show all groups.")},
             }),
             &[],
         )
@@ -222,11 +222,11 @@ impl Tool for ChannelMatcher {
     fn parameters(&self, _: &Context) -> Value {
         schema(
             json!({
-                "playlist_id": {"type": "integer", "description": lang::get("The playlist ID containing the channels to match.")},
-                "group": {"type": "string", "description": lang::get("The channel group name to process (e.g. \"UNITED STATES\").")},
-                "epg_id": {"type": "integer", "description": lang::get("The EPG source ID to match against. Always ask the user which EPG source to use before calling this tool.")},
-                "limit": {"type": "integer", "description": lang::get("Channels to process per call (default: 50, max: 100). Use with offset for pagination.")},
-                "offset": {"type": "integer", "description": lang::get("Channels to skip (default: 0). Increment by limit to page through a large group.")},
+                "playlist_id": {"type": "integer", "description": lang::get!("The playlist ID containing the channels to match.")},
+                "group": {"type": "string", "description": lang::get!("The channel group name to process (e.g. \"UNITED STATES\").")},
+                "epg_id": {"type": "integer", "description": lang::get!("The EPG source ID to match against. Always ask the user which EPG source to use before calling this tool.")},
+                "limit": {"type": "integer", "description": lang::get!("Channels to process per call (default: 50, max: 100). Use with offset for pagination.")},
+                "offset": {"type": "integer", "description": lang::get!("Channels to skip (default: 0). Increment by limit to page through a large group.")},
             }),
             &["playlist_id", "group", "epg_id"],
         )
@@ -407,7 +407,7 @@ impl Tool for MappingApply {
     }
 
     fn approval(&self, _: &Value) -> Option<String> {
-        Some(lang::get("This applies EPG mappings to your channels."))
+        Some(lang::get!("This applies EPG mappings to your channels."))
     }
 
     fn run<'a>(&'a self, context: &'a Context, arguments: Value) -> BoxFuture<'a, laravel::Result<String>> {

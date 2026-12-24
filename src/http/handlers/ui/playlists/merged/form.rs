@@ -10,7 +10,7 @@ use super::KIND;
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{Action, Form, Icon, Table, TableQuery, toast};
 use crate::models::User;
-use crate::support::lang;
+use laravel::lang;
 
 /// The create and edit page.
 #[derive(Page)]
@@ -26,7 +26,7 @@ pub struct Edit {
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     let playlist = combined::blank(&user);
     Ok(Edit {
-        title: lang::trans("New merged playlist", &[]),
+        title: lang::get!("New merged playlist"),
         actions: Vec::new(),
         form: combined::form(KIND, &playlist, &user, (Vec::new(), Vec::new())).await?,
         table: None,

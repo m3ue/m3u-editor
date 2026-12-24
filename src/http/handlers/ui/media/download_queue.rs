@@ -12,8 +12,8 @@ use laravel_rust_wayfinder::Page;
 use crate::http::handlers::ui::resource::toast;
 use crate::media::arr_queue::{self, Orphans, QueueGroup, Reviewed};
 use crate::models::User;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 const SESSION_KEY: &str = "download_queue.live";
 
@@ -46,7 +46,7 @@ pub async fn index(
     let (groups, orphans) = arr_queue::load(user.id, &previous, &timezone).await?;
     session.put(SESSION_KEY, orphans);
     Ok(DownloadQueue {
-        title: lang::get("Download Queue"),
+        title: lang::get!("Download Queue"),
         groups,
     }
     .render())
@@ -65,9 +65,10 @@ pub async fn approve(Authenticated(user): Authenticated<User>, Params(id): Param
         Reviewed::Done { title, server } => toast(
             "success",
             "Request Approved",
-            Some(&lang::trans(
+            Some(&lang::get!(
                 ":title has been sent to :server.",
-                &[("title", &title), ("server", &server)],
+                title = title,
+                server = server
             )),
         )?,
         Reviewed::Failed(error) => toast("error", "Approval Failed", Some(&error))?,
@@ -83,10 +84,7 @@ pub async fn reject(Authenticated(user): Authenticated<User>, Params(id): Params
         toast(
             "warning",
             "Request Rejected",
-            Some(&lang::trans(
-                "\":title\" request has been rejected.",
-                &[("title", &title)],
-            )),
+            Some(&lang::get!("\":title\" request has been rejected.", title = title)),
         )?;
     }
     Ok(Redirect::back())

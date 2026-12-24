@@ -32,7 +32,7 @@ fn mail_view(name: &str, data: impl Serialize) -> View {
                 .app_url
                 .unwrap_or_else(|| "http://localhost".into()),
             docs_url: DOCS_URL,
-            locale: crate::support::lang::locale().replace('_', "-"),
+            locale: laravel::lang::locale().replace('_', "-"),
         },
     )
 }

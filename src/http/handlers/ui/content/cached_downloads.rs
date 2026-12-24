@@ -18,7 +18,8 @@ use crate::http::handlers::ui::resource::{
 use crate::models::{CachedContentFile, Playlist, User};
 use crate::support::numbers::{file_size, number_format};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_cache, php_date_format, storage};
+use crate::support::{app_time, php_cache, php_date_format, storage};
+use laravel::lang;
 
 /// The page's routes.
 pub(super) fn routes(route: &mut Router) {
@@ -53,7 +54,7 @@ fn status_label(status: &str) -> String {
     STATUSES
         .iter()
         .find(|(value, _)| *value == status)
-        .map_or_else(|| status.to_owned(), |(_, label)| lang::get(label))
+        .map_or_else(|| status.to_owned(), |(_, label)| lang::get!(label))
 }
 
 fn in_flight(file: &CachedContentFile) -> bool {
@@ -121,7 +122,7 @@ fn format_bytes(bytes: i64) -> String {
 fn progress_label(file: &CachedContentFile) -> Option<String> {
     match file.status.as_str() {
         "pending" => Some(if file.source == "arr" {
-            lang::get("Waiting on Radarr/Sonarr")
+            lang::get!("Waiting on Radarr/Sonarr")
         } else {
             status_label("pending")
         }),
@@ -227,15 +228,15 @@ fn disk(file: &CachedContentFile) -> &str {
 /// `->dateTime()`: the wall clock as Filament shows it.
 fn date_time(at: Option<Timestamp>, placeholder: &str) -> String {
     at.map_or_else(
-        || lang::get(placeholder),
+        || lang::get!(placeholder),
         |at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), "M j, Y H:i:s"),
     )
 }
 
 fn type_label(kind: &str) -> String {
     match kind {
-        "movie" => lang::get("VOD"),
-        "episode" => lang::get("Episode"),
+        "movie" => lang::get!("VOD"),
+        "episode" => lang::get!("Episode"),
         other => {
             let mut chars = other.chars();
             chars
@@ -267,7 +268,7 @@ fn error_action(file: &CachedContentFile) -> Action {
             "Error message",
             file.last_error_message
                 .clone()
-                .unwrap_or_else(|| lang::get("No error message recorded.")),
+                .unwrap_or_else(|| lang::get!("No error message recorded.")),
         ))
 }
 
@@ -296,7 +297,7 @@ async fn details_action(
         .field(Field::display(
             "managed_by",
             "Source",
-            lang::get(if file.managed_by.is_none() { "Manual" } else { "Auto" }),
+            lang::get!(if file.managed_by.is_none() { "Manual" } else { "Auto" }),
         ))
         .field(Field::display(
             "playlist",
@@ -342,7 +343,7 @@ async fn details_action(
         action = action.field(Field::display(
             "file_present",
             "File on disk",
-            lang::get(if present { "Yes" } else { "No" }),
+            lang::get!(if present { "Yes" } else { "No" }),
         ));
     }
     action = action
@@ -350,7 +351,7 @@ async fn details_action(
         .field(Field::display(
             "file_path",
             "File path",
-            path.clone().unwrap_or_else(|| lang::get("Not written yet")),
+            path.clone().unwrap_or_else(|| lang::get!("Not written yet")),
         ));
     if user.is_admin
         && let Some(path) = &path
@@ -454,45 +455,39 @@ async fn stats(user: &User, status: Option<&str>, kind: Option<&str>) -> laravel
     let in_progress = totals.downloading + totals.pending;
     Ok(vec![
         Stat {
-            label: lang::get("Cached"),
+            label: lang::get!("Cached"),
             value: count(totals.completed),
-            description: lang::trans(
+            description: lang::get!(
                 ":movies movies · :episodes episodes",
-                &[
-                    ("movies", &count(totals.completed_movies)),
-                    ("episodes", &count(totals.completed_episodes)),
-                ],
+                movies = count(totals.completed_movies),
+                episodes = count(totals.completed_episodes)
             ),
             icon: Icon::Film,
         },
         Stat {
-            label: lang::get("Storage Used"),
+            label: lang::get!("Storage Used"),
             value: file_size(totals.storage_bytes, 1),
-            description: lang::trans(
+            description: lang::get!(
                 "Auto :auto · Manual :manual",
-                &[
-                    ("auto", &file_size(totals.auto_bytes, 1)),
-                    ("manual", &file_size(totals.storage_bytes - totals.auto_bytes, 1)),
-                ],
+                auto = file_size(totals.auto_bytes, 1),
+                manual = file_size(totals.storage_bytes - totals.auto_bytes, 1)
             ),
             icon: Icon::HardDrive,
         },
         Stat {
-            label: lang::get("In Progress"),
+            label: lang::get!("In Progress"),
             value: count(in_progress),
-            description: lang::trans(
+            description: lang::get!(
                 ":downloading downloading · :pending pending",
-                &[
-                    ("downloading", &count(totals.downloading)),
-                    ("pending", &count(totals.pending)),
-                ],
+                downloading = count(totals.downloading),
+                pending = count(totals.pending)
             ),
             icon: Icon::Download,
         },
         Stat {
-            label: lang::get("Failed"),
+            label: lang::get!("Failed"),
             value: count(totals.failed),
-            description: lang::get(if totals.failed > 0 {
+            description: lang::get!(if totals.failed > 0 {
                 "Filter by Failed status to review them"
             } else {
                 "Nothing has failed"
@@ -528,7 +523,7 @@ pub async fn index(
             "Status",
             STATUSES
                 .iter()
-                .map(|(value, label)| Choice::new(value, &lang::get(label)))
+                .map(|(value, label)| Choice::new(value, &lang::get!(label)))
                 .collect(),
             query.status.clone(),
         ),
@@ -536,8 +531,8 @@ pub async fn index(
             "content_type",
             "Type",
             vec![
-                Choice::new("movie", &lang::get("VOD")),
-                Choice::new("episode", &lang::get("Episode")),
+                Choice::new("movie", &lang::get!("VOD")),
+                Choice::new("episode", &lang::get!("Episode")),
             ],
             query.content_type.clone(),
         ),
@@ -616,11 +611,11 @@ pub async fn index(
         }
         actions.extend(["delete_cache", "view"]);
         let source_tooltip = match file.managed_by.as_deref() {
-            Some(crate::media::cached_content_dispatch::MANAGED_BY_GROUP) => Some(lang::get(
-                "Cached by a dynamic group. Removed after it leaves the group unless you keep it.",
+            Some(crate::media::cached_content_dispatch::MANAGED_BY_GROUP) => Some(lang::get!(
+                "Cached by a dynamic group. Removed after it leaves the group unless you keep it."
             )),
-            Some(crate::media::cached_content_dispatch::MANAGED_BY_PREFETCH) => Some(lang::get(
-                "Prefetched ahead of playback. Removed after the playlist's prefetch keep days without playback unless you keep it.",
+            Some(crate::media::cached_content_dispatch::MANAGED_BY_PREFETCH) => Some(lang::get!(
+                "Prefetched ahead of playback. Removed after the playlist's prefetch keep days without playback unless you keep it."
             )),
             _ => None,
         };
@@ -636,7 +631,7 @@ pub async fn index(
             .cell("content_type", type_label(&file.content_type))
             .cell(
                 "managed_by",
-                lang::get(if file.managed_by.is_none() { "Manual" } else { "Auto" }),
+                lang::get!(if file.managed_by.is_none() { "Manual" } else { "Auto" }),
             )
             .cell("status", status_label(&file.status))
             .cell("progress", progress_percent(&file))
@@ -671,10 +666,10 @@ pub async fn index(
         .map(|(label, tone)| (label.as_str(), *tone))
         .collect();
     let (vod, episode, manual, auto) = (
-        lang::get("VOD"),
-        lang::get("Episode"),
-        lang::get("Manual"),
-        lang::get("Auto"),
+        lang::get!("VOD"),
+        lang::get!("Episode"),
+        lang::get!("Manual"),
+        lang::get!("Auto"),
     );
     let table = Table {
         tabs: Vec::new(),
@@ -755,7 +750,7 @@ pub async fn index(
         poll: Some(if active { 5 } else { 60 }),
         select_all: None,
         filters,
-        empty: lang::get("No cache activity yet"),
+        empty: lang::get!("No cache activity yet"),
     };
     Ok(Index { stats, table }.render())
 }
@@ -809,7 +804,7 @@ pub async fn keep(Authenticated(user): Authenticated<User>, Params(id): Params<i
     toast(
         "success",
         "Kept",
-        Some(&lang::get("Automatic cleanup will no longer remove this file.")),
+        Some(&lang::get!("Automatic cleanup will no longer remove this file.")),
     )?;
     Ok(Redirect::back())
 }
@@ -822,8 +817,8 @@ pub async fn retry(Authenticated(user): Authenticated<User>, Params(id): Params<
         toast(
             "error",
             "Could not retry",
-            Some(&lang::get(
-                "The source movie or episode no longer exists, or caching is disabled.",
+            Some(&lang::get!(
+                "The source movie or episode no longer exists, or caching is disabled."
             )),
         )?;
     }
@@ -853,9 +848,9 @@ async fn selected(user: &User, input: &Selected) -> laravel::Result<Vec<CachedCo
 /// "1 file" or ":count files", by the PHP's pair of strings.
 fn counted(count: usize, one: &str, many: &str) -> String {
     if count == 1 {
-        lang::get(one)
+        lang::get!(one)
     } else {
-        lang::trans(many, &[("count", &count.to_string())])
+        lang::get!(many, count = count.to_string())
     }
 }
 
@@ -873,7 +868,7 @@ pub async fn keep_selected(
     toast(
         "success",
         &counted(kept, "Kept 1 file", "Kept :count files"),
-        Some(&lang::get("Automatic cleanup will no longer remove these files.")),
+        Some(&lang::get!("Automatic cleanup will no longer remove these files.")),
     )?;
     Ok(Redirect::back())
 }
@@ -893,9 +888,9 @@ pub async fn retry_selected(
         }
     }
     let body = (skipped > 0).then(|| {
-        lang::trans(
+        lang::get!(
             ":skipped row(s) skipped (not Failed, or no source resolvable).",
-            &[("skipped", &skipped.to_string())],
+            skipped = skipped.to_string()
         )
     });
     toast(
@@ -921,9 +916,9 @@ pub async fn cancel_selected(
         cancelled += 1;
     }
     let body = (skipped > 0).then(|| {
-        lang::trans(
+        lang::get!(
             ":skipped row(s) skipped (not in-flight).",
-            &[("skipped", &skipped.to_string())],
+            skipped = skipped.to_string()
         )
     });
     toast(

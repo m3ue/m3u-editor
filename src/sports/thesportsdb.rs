@@ -114,10 +114,7 @@ impl TheSportsDb {
             None => self.api_key.clone(),
         };
         if !is_usable_key(&api_key) {
-            return Err(crate::support::lang::trans(
-                "A paid TheSportsDB API key is required.",
-                &[],
-            ));
+            return Err(laravel::lang::get!("A paid TheSportsDB API key is required."));
         }
         let answer = fetch_with(
             format!("{API_V2_URL}/list/teams/4380"),
@@ -126,9 +123,8 @@ impl TheSportsDb {
         )
         .await;
         if matches!(answer.status(), Some(400 | 401 | 403)) {
-            return Err(crate::support::lang::trans(
-                "TheSportsDB refused this API key. A paid key is required.",
-                &[],
+            return Err(laravel::lang::get!(
+                "TheSportsDB refused this API key. A paid key is required."
             ));
         }
         if !answer.successful() {
@@ -137,10 +133,7 @@ impl TheSportsDb {
         match answer.json().get("list") {
             Some(Value::Array(teams)) => Ok(teams.len()),
             Some(Value::Object(teams)) => Ok(teams.len()),
-            _ => Err(crate::support::lang::trans(
-                "The API answered, but not with a list of teams.",
-                &[],
-            )),
+            _ => Err(laravel::lang::get!("The API answered, but not with a list of teams.")),
         }
     }
 

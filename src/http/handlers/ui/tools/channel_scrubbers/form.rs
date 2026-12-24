@@ -15,7 +15,8 @@ use super::{access, find};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Form, FormSection, FormTab, Method, toast};
 use crate::models::{ChannelScrubber, User};
-use crate::support::{app_time, lang, strings};
+use crate::support::{app_time, strings};
+use laravel::lang;
 
 /// A scrubber's form page.
 #[derive(Page)]
@@ -184,7 +185,7 @@ fn values(scrubber: Option<&ChannelScrubber>) -> BTreeMap<String, Value> {
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Edit {
-        title: lang::get("New channel scrubber"),
+        title: lang::get!("New channel scrubber"),
         actions: Vec::new(),
         form: form(&user, None).await?,
     }
@@ -239,7 +240,7 @@ pub struct ScrubberForm {
 }
 
 fn message(rule: &str, attribute: &str) -> String {
-    lang::trans(rule, &[("attribute", &lang::get(attribute))])
+    lang::get!(rule, attribute = lang::get!(attribute))
 }
 
 /// The columns the form saves, once its playlist is the user's and its method a known one.

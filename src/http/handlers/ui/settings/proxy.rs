@@ -432,9 +432,9 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<ProxyForm>) -
     if input.proxy_track_watch_history.present() == Some(&true) && !settings.bool("proxy_track_watch_history", false) {
         let check = client::check_webhook(streams::webhook_url(&settings).as_deref()).await;
         if !check.ok {
-            let message = crate::support::lang::trans(
+            let message = laravel::lang::get!(
                 "Watch history needs the proxy's webhooks to reach M3U Editor. :reason",
-                &[("reason", &check.message)],
+                reason = check.message
             );
             laravel::validation::invalid!(proxy_track_watch_history => message);
         }

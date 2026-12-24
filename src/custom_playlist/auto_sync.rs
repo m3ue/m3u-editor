@@ -17,7 +17,8 @@ use crate::models::{Category, Group, Playlist, SyncRun, SyncRunPhase};
 use crate::notifications::Notification;
 use crate::playlist::sync_pipeline;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json as php_json, lang, strings};
+use crate::support::{app_time, json as php_json, strings};
+use laravel::lang;
 
 /// `AutoSyncGroupsToCustomPlaylist`'s constructor arguments (its `arguments()`), carried in
 /// the job context between rules.
@@ -345,7 +346,7 @@ async fn shared_tag_for_mode(custom_playlist_id: i64, data: &Value, tag_type: &s
 /// app locale) is the name, else a new one, its slug `Str::slug()` of the name and its order
 /// after every other tag's (`SortableTrait`).
 pub async fn find_or_create_tag(name: &str, tag_type: &str) -> laravel::Result<i64> {
-    let locale = lang::locale();
+    let locale = laravel::config().app.locale.clone();
     let name_path = format!("name->{locale}");
     let slug_path = format!("slug->{locale}");
     let existing = db::table("tags")
@@ -362,7 +363,7 @@ pub async fn find_or_create_tag(name: &str, tag_type: &str) -> laravel::Result<i
 /// `Tag::create(['name' => [$locale => $name], 'type' => $type])`: a new tag, its slug
 /// `Str::slug()` of the name and its order after every other tag's (`SortableTrait`).
 pub async fn create_tag(name: &str, tag_type: &str) -> laravel::Result<i64> {
-    let locale = lang::locale();
+    let locale = laravel::config().app.locale.clone();
     let highest: Option<i64> = db::table("tags").max("order_column").await?;
     let now = app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone()));
     // `name` and `slug` are plain `json` columns, which keep the text as written, so they're
@@ -390,7 +391,7 @@ pub async fn create_tag(name: &str, tag_type: &str) -> laravel::Result<i64> {
 /// locales), its slug following (HasSlug's `saving`), then `Tag::updated`: the new name carried
 /// into the bouquets and alias filters that list it (`TagRenamePropagationService`).
 pub async fn rename_tag(tag_id: i64, name: &str) -> laravel::Result<()> {
-    let locale = lang::locale();
+    let locale = laravel::config().app.locale.clone();
     let Some((names, slugs, tag_type)) = db::table("tags")
         .select(["name", "slug", "type"])
         .filter(col("id").eq(tag_id))
@@ -534,10 +535,10 @@ pub async fn finish(rule: &Rule, active_group_ids: &[i64]) -> laravel::Result<Re
     }
 
     Notification::success()
-        .title(lang::get("Auto-sync to custom playlist completed"))
-        .body(lang::trans(
+        .title(lang::get!("Auto-sync to custom playlist completed"))
+        .body(lang::get!(
             "Groups have been synced to the custom playlist for \":playlist\".",
-            &[("playlist", &target.name)],
+            playlist = target.name
         ))
         .send_to(rule.user_id)
         .await?;

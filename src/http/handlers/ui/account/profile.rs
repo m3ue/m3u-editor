@@ -70,16 +70,16 @@ pub async fn update_locale(
 }
 
 /// The signed-in user's requests translate in the language they picked (the client's
-/// translations follow it too), rather than the app locale.
+/// translations follow it too), rather than the app locale, and so do the jobs they queue.
 #[middleware]
 pub async fn translate_in_user_locale(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let locale = auth
         .user()
         .await?
         .and_then(|user| user.locale)
-        .filter(|locale| crate::support::lang::file(locale).is_some());
-    Ok(match locale {
-        Some(locale) => crate::support::lang::scope(locale, next.run(request)).await,
-        None => next.run(request).await,
-    })
+        .filter(|locale| crate::http::handlers::ui::lang::file(locale).is_some());
+    if let Some(locale) = locale {
+        laravel::lang::set_locale(locale);
+    }
+    Ok(next.run(request).await)
 }

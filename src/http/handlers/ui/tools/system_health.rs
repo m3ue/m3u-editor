@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::http::handlers::ui::resource::{Action, Detail, Icon, Tone, Variant, toast};
 use crate::jobs::DeletePostgresRollbackCopies;
 use crate::models::User;
-use crate::support::lang;
 use crate::support::system_health::{self, file_size};
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/system-health", index);
@@ -58,7 +58,10 @@ fn text(value: &Value) -> Option<String> {
 
 /// `entry()`: the value, or "Unknown".
 fn entry(report: &Value, path: &str, label: &str) -> Detail {
-    Detail::text(label, text(value(report, path)).unwrap_or_else(|| lang::get("Unknown")))
+    Detail::text(
+        label,
+        text(value(report, path)).unwrap_or_else(|| lang::get!("Unknown")),
+    )
 }
 
 /// `toggleEntry()`: Enabled (or `on`) and Disabled (or `off`) as badges.
@@ -75,27 +78,27 @@ fn toggle(
     if state {
         Detail::badge(
             label,
-            lang::get(on),
+            lang::get!(on),
             if warn_when_on { Tone::Warning } else { Tone::Success },
         )
     } else {
-        Detail::badge(label, lang::get(off), off_tone)
+        Detail::badge(label, lang::get!(off), off_tone)
     }
 }
 
 /// `placementEntry()`.
 fn placement(report: &Value, path: &str, label: &str) -> Detail {
     if value(report, path) == "external" {
-        Detail::badge(label, lang::get("External"), Tone::Info)
+        Detail::badge(label, lang::get!("External"), Tone::Info)
     } else {
-        Detail::badge(label, lang::get("Embedded"), Tone::Gray)
+        Detail::badge(label, lang::get!("Embedded"), Tone::Gray)
     }
 }
 
 fn size(report: &Value, path: &str, label: &str) -> Detail {
     match value(report, path).as_u64() {
         Some(bytes) => Detail::text(label, file_size(bytes)),
-        None => Detail::text(label, lang::get("Unknown")),
+        None => Detail::text(label, lang::get!("Unknown")),
     }
 }
 
@@ -139,20 +142,12 @@ fn postgres_upgrade_summary(report: &Value) -> Option<String> {
     let from = text(&postgres["upgrade_from"]).unwrap_or_default();
     let to = text(&postgres["upgrade_to"]).unwrap_or_default();
     match postgres["upgrade_result"].as_str() {
-        Some("upgraded") => Some(lang::trans(
-            "Upgraded from :from to :to",
-            &[("from", &from), ("to", &to)],
-        )),
-        Some("rolled_back") => Some(lang::trans(
-            "Rolled back from :from to :to",
-            &[("from", &from), ("to", &to)],
-        )),
-        Some("failed") => Some(lang::trans(
+        Some("upgraded") => Some(lang::get!("Upgraded from :from to :to", from = from, to = to)),
+        Some("rolled_back") => Some(lang::get!("Rolled back from :from to :to", from = from, to = to)),
+        Some("failed") => Some(lang::get!(
             "Upgrade to :to failed: :message",
-            &[
-                ("to", &to),
-                ("message", &text(&postgres["upgrade_message"]).unwrap_or_default()),
-            ],
+            to = to,
+            message = text(&postgres["upgrade_message"]).unwrap_or_default()
         )),
         _ => None,
     }
@@ -160,7 +155,7 @@ fn postgres_upgrade_summary(report: &Value) -> Option<String> {
 
 fn section(title: &str, icon: Icon, details: Vec<Detail>) -> HealthSection {
     HealthSection {
-        title: lang::get(title),
+        title: lang::get!(title),
         description: None,
         icon,
         collapsed: false,
@@ -188,7 +183,7 @@ fn sections(report: &Value) -> Vec<HealthSection> {
     if services.is_null() {
         service_details.push(Detail::text(
             "Status",
-            lang::get("Service status is only available when running in the m3u-editor Docker container."),
+            lang::get!("Service status is only available when running in the m3u-editor Docker container."),
         ));
     } else {
         for (key, label) in [
@@ -209,7 +204,7 @@ fn sections(report: &Value) -> Vec<HealthSection> {
                 "external" => "External",
                 _ => "Disabled",
             };
-            service_details.push(Detail::badge(label, lang::get(shown), status_tone(status)));
+            service_details.push(Detail::badge(label, lang::get!(shown), status_tone(status)));
         }
     }
 
@@ -217,16 +212,17 @@ fn sections(report: &Value) -> Vec<HealthSection> {
         value(report, "os.memory_available").as_u64(),
         value(report, "os.memory_total").as_u64().filter(|total| *total > 0),
     ) {
-        (Some(available), Some(total)) => lang::trans(
+        (Some(available), Some(total)) => lang::get!(
             ":free free of :total",
-            &[("free", &file_size(available)), ("total", &file_size(total))],
+            free = file_size(available),
+            total = file_size(total)
         ),
-        _ => lang::get("Unknown"),
+        _ => lang::get!("Unknown"),
     };
     let container = if value(report, "os.container").as_bool().unwrap_or(false) {
-        lang::get("Yes")
+        lang::get!("Yes")
     } else {
-        lang::get("No")
+        lang::get!("No")
     };
 
     let mut database = vec![
@@ -253,7 +249,7 @@ fn sections(report: &Value) -> Vec<HealthSection> {
             "PostgreSQL version",
         ));
         let failed = postgres["upgrade_result"] == "failed" || text(&postgres["warning"]).is_some();
-        let summary = postgres_upgrade_summary(report).unwrap_or_else(|| lang::get("No upgrade has run"));
+        let summary = postgres_upgrade_summary(report).unwrap_or_else(|| lang::get!("No upgrade has run"));
         database.push(if failed {
             Detail::badge("Last upgrade result", summary, Tone::Danger)
         } else {
@@ -279,14 +275,14 @@ fn sections(report: &Value) -> Vec<HealthSection> {
     };
     let mut proxy = vec![Detail::badge(
         "Status",
-        lang::get(proxy_status.1),
+        lang::get!(proxy_status.1),
         status_tone(proxy_status.0),
     )];
     if proxy_enabled {
         let or_disabled = |path: &str, label: &str| {
             Detail::text(
                 label,
-                text(value(report, path)).unwrap_or_else(|| lang::get("Disabled")),
+                text(value(report, path)).unwrap_or_else(|| lang::get!("Disabled")),
             )
         };
         proxy.extend([
@@ -303,7 +299,7 @@ fn sections(report: &Value) -> Vec<HealthSection> {
     vec![
         section("Health checks", Icon::ShieldCheck, checks),
         HealthSection {
-            description: Some(lang::get("Processes managed by the container's supervisor.")),
+            description: Some(lang::get!("Processes managed by the container's supervisor.")),
             ..section("Container services", Icon::Server, service_details)
         },
         section(
@@ -338,7 +334,7 @@ fn sections(report: &Value) -> Vec<HealthSection> {
                     "Uptime",
                     value(report, "os.uptime_seconds")
                         .as_u64()
-                        .map_or_else(|| lang::get("Unknown"), uptime),
+                        .map_or_else(|| lang::get!("Unknown"), uptime),
                 ),
                 entry(report, "os.ffmpeg_version", "FFmpeg"),
                 entry(report, "os.caddy_version", "Caddy"),
@@ -397,18 +393,15 @@ fn page(report: &Value) -> SystemHealth {
             .icon(Icon::Trash2)
             .confirm(
                 "Delete PostgreSQL rollback copy",
-                Some(&lang::trans(
-                    "This permanently deletes the retained PostgreSQL cluster(s) from the previous version (about :size). You will no longer be able to roll back to it. The currently active PostgreSQL cluster is not affected.",
-                    &[("size", &file_size(bytes))],
-                )),
+                Some(&lang::get!("This permanently deletes the retained PostgreSQL cluster(s) from the previous version (about :size). You will no longer be able to roll back to it. The currently active PostgreSQL cluster is not affected.", size = file_size(bytes))),
                 "Confirm",
             ),
         );
     }
     SystemHealth {
-        subheading: lang::trans(
+        subheading: lang::get!(
             "Generated :time",
-            &[("time", &text(value(report, "generated_at")).unwrap_or_default())],
+            time = text(value(report, "generated_at")).unwrap_or_default()
         ),
         actions,
         sections: sections(report),

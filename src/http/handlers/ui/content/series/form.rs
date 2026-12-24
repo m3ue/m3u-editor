@@ -20,8 +20,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{Category, Episode, Playlist, Series, SeriesFailover, StreamFileSetting, User};
 use crate::playlist::series_merge::{link_episodes_for_series, unlink_episodes};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// A series' edit page.
 #[derive(Page)]
@@ -113,7 +113,7 @@ async fn failover_label(series: &Series) -> laravel::Result<String> {
     Ok(format!(
         "{} [{}]",
         series.name.as_deref().unwrap_or_default(),
-        playlist.unwrap_or_else(|| lang::get("Unknown"))
+        playlist.unwrap_or_else(|| lang::get!("Unknown"))
     ))
 }
 
@@ -378,7 +378,7 @@ pub async fn update(
                 .exists()
                 .await?
         {
-            invalid!(category_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Category"))]));
+            invalid!(category_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Category")));
         }
         changes.set("category_id", category, series.category_id);
     }
@@ -419,7 +419,7 @@ pub async fn update(
         if let Some(id) = setting
             && !StreamFileSetting::owned_by(id, user.id, "series").await?
         {
-            invalid!(stream_file_setting_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Stream File Setting Profile"))]));
+            invalid!(stream_file_setting_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Stream File Setting Profile")));
         }
         changes.set("stream_file_setting_id", setting, series.stream_file_setting_id);
     }
@@ -444,7 +444,7 @@ pub async fn update(
         let ids: Vec<i64> = picked.into_iter().filter_map(|id| id.parse().ok()).collect();
         let mut seen = HashSet::new();
         if ids.iter().any(|id| !seen.insert(*id)) {
-            invalid!(failovers => lang::trans("The :attribute field has a duplicate value.", &[("attribute", &lang::get("Failover Series"))]));
+            invalid!(failovers => lang::get!("The :attribute field has a duplicate value.", attribute = lang::get!("Failover Series")));
         }
         let owned = Series::query()
             .filter(Series::user_id.eq(user.id))
@@ -453,7 +453,7 @@ pub async fn update(
             .count()
             .await?;
         if owned != ids.len() as u64 {
-            invalid!(failovers => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Failover Series"))]));
+            invalid!(failovers => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Failover Series")));
         }
         failovers = Some(ids);
     }
@@ -571,7 +571,7 @@ pub async fn fetch_metadata(user: Authenticated<User>, Params(id): Params<i64>) 
     toast(
         "success",
         "Series is being processed",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -596,7 +596,7 @@ pub async fn enable_episodes(user: Authenticated<User>, Params(id): Params<i64>)
     toast(
         "success",
         "Series episodes enabled",
-        Some(&lang::get("The series episodes have been enabled.")),
+        Some(&lang::get!("The series episodes have been enabled.")),
     )?;
     Ok(Redirect::back())
 }
@@ -608,7 +608,7 @@ pub async fn disable_episodes(user: Authenticated<User>, Params(id): Params<i64>
     toast(
         "success",
         "Series episodes disabled",
-        Some(&lang::get("The series episodes have been disabled.")),
+        Some(&lang::get!("The series episodes have been disabled.")),
     )?;
     Ok(Redirect::back())
 }

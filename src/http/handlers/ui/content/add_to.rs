@@ -11,7 +11,7 @@ use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, toast};
 use crate::jobs::{AddGroupsToCustomPlaylist, AddItemsToCustomPlaylist};
 use crate::models::{OutputCustomPlaylist, User};
 use crate::playlist::bouquets::{self, Added, Named};
-use crate::support::lang;
+use laravel::lang;
 
 /// What a custom playlist add takes: whole groups (`channel` or `vod`) or series categories
 /// (`series`).
@@ -171,16 +171,10 @@ async fn request(
     let group = if item.series() { "Category" } else { "Group" };
     let filled = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.trim().is_empty());
     if mode == "select" && !filled(&form.category) {
-        laravel::validation::invalid!(category => lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::get(&format!("Select {group}")))],
-        ));
+        laravel::validation::invalid!(category => lang::get!("The :attribute field is required.", attribute = lang::get!(&format!("Select {group}"))));
     }
     if mode == "create" && !filled(&form.new_category) {
-        laravel::validation::invalid!(new_category => lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::get(&format!("New {group} Name")))],
-        ));
+        laravel::validation::invalid!(new_category => lang::get!("The :attribute field is required.", attribute = lang::get!(&format!("New {group} Name"))));
     }
     // The form's state, as Filament hands `$data` over
     let mut data = json!({ "playlist": playlist_id, "mode": mode });
@@ -203,8 +197,8 @@ fn adding() -> laravel::Result<Redirect> {
     toast(
         "info",
         "Adding items to custom playlist",
-        Some(&lang::get(
-            "The selected items are being added to the chosen custom playlist in the background. You will be notified when complete.",
+        Some(&lang::get!(
+            "The selected items are being added to the chosen custom playlist in the background. You will be notified when complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -282,21 +276,22 @@ pub async fn add_to_bouquet(
         Added::Mismatch => toast(
             "danger",
             "Playlist mismatch",
-            Some(&lang::get(
-                "Bouquets are scoped to a single playlist. Select groups from the bouquet's own playlist only.",
+            Some(&lang::get!(
+                "Bouquets are scoped to a single playlist. Select groups from the bouquet's own playlist only."
             )),
         )?,
         Added::Malformed => toast(
             "danger",
             "Bouquet not updated",
-            Some(&lang::get("The bouquet's group selections could not be read.")),
+            Some(&lang::get!("The bouquet's group selections could not be read.")),
         )?,
         Added::Added { added, existing } => toast(
             "success",
             "Added to bouquet",
-            Some(&lang::trans(
+            Some(&lang::get!(
                 ":added added, :existing already present.",
-                &[("added", &added), ("existing", &existing)],
+                added = added,
+                existing = existing
             )),
         )?,
     }

@@ -280,6 +280,8 @@ COPY --from=comskip_builder /usr/local/lib/libargtable2.so.* /usr/lib/
 COPY --from=rust_worker_builder /usr/local/bin/m3ue-worker /usr/local/bin/m3ue-worker
 # The UI's built assets, served from the worker's directory (docker/app.sh)
 COPY --from=ui_builder /ui/public /opt/m3ue-worker/public
+# The translations, which the framework loads from the worker's directory when it starts
+COPY lang /opt/m3ue-worker/lang
 
 # Copy application code (changes more frequently)
 COPY --chown=${WWWUSER}:${WWWGROUP} . /var/www/html

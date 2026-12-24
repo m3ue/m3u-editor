@@ -1869,13 +1869,7 @@ async fn creating_a_source_saves_it_and_queues_its_first_import(app: Application
             .exists()
             .await?
     );
-    // In the user's language, its label too (the tests' lang files are their storage's)
-    let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-storage/lang");
-    std::fs::create_dir_all(&lang)?;
-    std::fs::write(
-        lang.join("fr.json"),
-        r#"{"The :attribute field is required.": "Le champ :attribute est obligatoire.", "Select Existing Auth": "Authentification existante"}"#,
-    )?;
+    // In the user's language (`lang/fr.json`), its label too
     db::table("users")
         .filter(col("id").eq(alice.id))
         .update(Values::new().set("locale", "fr"))
@@ -1889,7 +1883,7 @@ async fn creating_a_source_saves_it_and_queues_its_first_import(app: Application
         .acting_as(&french)
         .json(json!({"name": "Unpicked", "xtream": "0", "url": "http://provider.test/list.m3u", "auth_option": "existing"}))
         .await
-        .assert_invalid_messages(&[("existing_auth_id", "Le champ Authentification existante est obligatoire.")]);
+        .assert_invalid_messages(&[("existing_auth_id", "Le champ Sélectionnez l'authentification existante est obligatoire.")]);
 
     // An M3U source takes an existing unassigned auth
     app.post("/playlists")

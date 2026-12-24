@@ -12,7 +12,7 @@ use crate::jobs::CompleteSyncPhase;
 use crate::models::SyncRunPhase;
 use crate::notifications::{Notification, existing_user};
 use crate::playlist::stream_probe::BreakerSummary;
-use crate::support::lang;
+use laravel::lang;
 
 /// What the probe's context carries (`SyncPipelineService` or the probe actions set it).
 #[derive(Debug, Default, Deserialize)]
@@ -65,17 +65,17 @@ pub async fn started(kind: Kind, playlist_id: i64, total: usize) -> laravel::Res
     };
     let notification = if kind == Kind::Live {
         Notification::info()
-            .title(lang::get("Stream probing started"))
-            .body(lang::trans(
+            .title(lang::get!("Stream probing started"))
+            .body(lang::get!(
                 "Probing :total channel(s). You will be notified when complete.",
-                &[("total", &total)],
+                total = total
             ))
     } else {
         Notification::info()
-            .title(lang::get("VOD stream probing started"))
-            .body(lang::trans(
+            .title(lang::get!("VOD stream probing started"))
+            .body(lang::get!(
                 "Probing :total VOD channel(s) and episode(s). You will be notified when complete.",
-                &[("total", &total)],
+                total = total
             ))
     };
     notification.send_to(user_id).await
@@ -94,7 +94,7 @@ pub async fn finish(kind: Kind, playlist_id: i64, failure: Option<&str>, context
             "VOD stream probing failed"
         };
         Notification::danger()
-            .title(lang::get(title))
+            .title(lang::get!(title))
             .body(message)
             .send_to(user_id)
             .await?;
@@ -148,7 +148,7 @@ pub async fn live_completed(playlist_id: i64, total: usize, start: &str, context
     };
     if let Some(user_id) = user_id {
         Notification::success()
-            .title(lang::get("Stream probing completed"))
+            .title(lang::get!("Stream probing completed"))
             .body(live_body(probed, total, failed))
             .send_to(user_id)
             .await?;
@@ -209,39 +209,26 @@ pub async fn vod_completed(
         let inferred_note = if inferred > 0 {
             format!(
                 " {}",
-                lang::trans(
+                lang::get!(
                     ":count episode(s) reused stream info from a probed episode of the same season or series.",
-                    &[("count", &inferred)],
+                    count = inferred
                 )
             )
         } else {
             String::new()
         };
         let notification = match breaker.filter(|breaker| breaker.tripped) {
-            Some(breaker) => Notification::warning().title(lang::get("VOD stream probing paused")).body(
-                lang::trans(
-                    "Stopped after :failed of :attempted probes failed (more than :threshold%). The provider may be unreachable. Streams that were not probed will be tried again on the next sync.",
-                    &[
-                        ("failed", &breaker.failed),
-                        ("attempted", &breaker.attempted),
-                        ("threshold", &failure_threshold),
-                    ],
-                ) + &inferred_note,
+            Some(breaker) => Notification::warning().title(lang::get!("VOD stream probing paused")).body(
+                lang::get!("Stopped after :failed of :attempted probes failed (more than :threshold%). The provider may be unreachable. Streams that were not probed will be tried again on the next sync.", failed = breaker.failed, attempted = breaker.attempted, threshold = failure_threshold) + &inferred_note,
             ),
             None => {
                 let body = if failed > 0 {
-                    lang::trans(
-                        "Probed :probed of :total VOD channel(s) and episode(s). (:failed failed)",
-                        &[("probed", &probed), ("total", &total), ("failed", &failed)],
-                    )
+                    lang::get!("Probed :probed of :total VOD channel(s) and episode(s). (:failed failed)", probed = probed, total = total, failed = failed)
                 } else {
-                    lang::trans(
-                        "Probed :probed of :total VOD channel(s) and episode(s).",
-                        &[("probed", &probed), ("total", &total)],
-                    )
+                    lang::get!("Probed :probed of :total VOD channel(s) and episode(s).", probed = probed, total = total)
                 };
                 Notification::success()
-                    .title(lang::get("VOD stream probing completed"))
+                    .title(lang::get!("VOD stream probing completed"))
                     .body(body + &inferred_note)
             }
         };

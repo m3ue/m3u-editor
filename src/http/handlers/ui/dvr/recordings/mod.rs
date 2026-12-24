@@ -22,7 +22,8 @@ use crate::http::handlers::ui::resource::{
 use crate::models::User;
 use crate::support::numbers::number_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, carbon, lang, php_date_format};
+use crate::support::{app_time, carbon, php_date_format};
+use laravel::lang;
 
 /// The recordings' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -53,14 +54,14 @@ pub(in crate::http::handlers::ui) fn status_label(status: &str) -> String {
     STATUSES
         .iter()
         .find(|(value, ..)| *value == status)
-        .map_or_else(|| status.to_owned(), |(_, label, _)| lang::get(label))
+        .map_or_else(|| status.to_owned(), |(_, label, _)| lang::get!(label))
 }
 
 /// The status labels' colors, for a badge column.
 pub(in crate::http::handlers::ui) fn status_colors() -> Vec<(String, Tone)> {
     STATUSES
         .iter()
-        .map(|(_, label, tone)| (lang::get(label), *tone))
+        .map(|(_, label, tone)| (lang::get!(label), *tone))
         .collect()
 }
 
@@ -264,49 +265,44 @@ async fn stats(user: &User, timezone: &TimeZone, date_format: &str) -> laravel::
     let count = |value: i64| number_format(value as f64, 0);
     Ok(vec![
         Stat {
-            label: lang::get("Upcoming"),
+            label: lang::get!("Upcoming"),
             value: count(totals.scheduled),
             description: match next {
-                Some(next) => lang::trans(
+                Some(next) => lang::get!(
                     "Next: :title at :date",
-                    &[
-                        ("title", &next.title),
-                        (
-                            "date",
-                            &php_date_format::format(
-                                &next.scheduled_start.to_zoned_datetime(timezone.clone()),
-                                date_format,
-                            ),
-                        ),
-                    ],
+                    title = next.title,
+                    date = php_date_format::format(
+                        &next.scheduled_start.to_zoned_datetime(timezone.clone()),
+                        date_format,
+                    )
                 ),
-                None => lang::get("Nothing scheduled"),
+                None => lang::get!("Nothing scheduled"),
             },
             icon: Icon::CalendarClock,
         },
         Stat {
-            label: lang::get("Recording Now"),
+            label: lang::get!("Recording Now"),
             value: count(totals.recording),
             description: if totals.post_processing > 0 {
-                lang::trans(":count post processing", &[("count", &count(totals.post_processing))])
+                lang::get!(":count post processing", count = count(totals.post_processing))
             } else {
-                lang::get("Nothing post processing")
+                lang::get!("Nothing post processing")
             },
             icon: Icon::Video,
         },
         Stat {
-            label: lang::get("Library"),
+            label: lang::get!("Library"),
             value: count(totals.completed),
-            description: lang::trans(
+            description: lang::get!(
                 "Using :size",
-                &[("size", &crate::support::numbers::file_size(totals.storage_bytes, 1))],
+                size = crate::support::numbers::file_size(totals.storage_bytes, 1)
             ),
             icon: Icon::HardDrive,
         },
         Stat {
-            label: lang::get("Failed"),
+            label: lang::get!("Failed"),
             value: count(totals.failed),
-            description: lang::get(if totals.failed > 0 {
+            description: lang::get!(if totals.failed > 0 {
                 "Filter by Failed status to review them"
             } else {
                 "Nothing has failed"
@@ -372,14 +368,19 @@ pub async fn index(
         guests = guests.filter(col("user_id").eq(user.id));
     }
     let guests: Vec<(i64, String)> = guests.get().await?;
-    let yes_no = || vec![Choice::new("1", &lang::get("Yes")), Choice::new("0", &lang::get("No"))];
+    let yes_no = || {
+        vec![
+            Choice::new("1", &lang::get!("Yes")),
+            Choice::new("0", &lang::get!("No")),
+        ]
+    };
     let filters = vec![
         TableFilter::new(
             "status",
             "Status",
             STATUSES
                 .iter()
-                .map(|(value, label, _)| Choice::new(value, &lang::get(label)))
+                .map(|(value, label, _)| Choice::new(value, &lang::get!(label)))
                 .collect(),
             query.status.clone(),
         ),
@@ -802,12 +803,10 @@ pub async fn nfo_selected(
     toast(
         "success",
         "NFO generation queued",
-        Some(&lang::trans(
+        Some(&lang::get!(
             ":dispatched dispatched, :skipped skipped (no file_path).",
-            &[
-                ("dispatched", &queued.len().to_string()),
-                ("skipped", &skipped.len().to_string()),
-            ],
+            dispatched = queued.len().to_string(),
+            skipped = skipped.len().to_string()
         )),
     )?;
     Ok(Redirect::back())

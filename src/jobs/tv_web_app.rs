@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 
 use crate::notifications::{Notification, existing_user};
-use crate::support::lang;
+use laravel::lang;
 
 /// `InstallM3uTvWebApp`: installs the latest M3U TV web build in the background, then tells
 /// the admin who started it how it went.
@@ -18,15 +18,15 @@ impl InstallM3uTvWebApp {
         let user = existing_user(Some(self.user_id)).await?;
         let notification = match installed {
             Ok(release) => Notification::success()
-                .title(lang::trans("M3U TV web app installed", &[]))
-                .body(lang::trans(
+                .title(lang::get!("M3U TV web app installed"))
+                .body(lang::get!(
                     "Version :version is now served at /m3u-tv/.",
-                    &[("version", &release.version)],
+                    version = release.version
                 )),
             Err(error) => {
                 tracing::error!("M3U TV web app install failed: {error}");
                 Notification::danger()
-                    .title(lang::trans("M3U TV web app install failed", &[]))
+                    .title(lang::get!("M3U TV web app install failed"))
                     .body(error.to_string())
             }
         };

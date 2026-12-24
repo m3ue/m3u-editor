@@ -19,7 +19,7 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{ExtensionPlugin, ExtensionPluginRun, User};
 use crate::plugins::{manager, manifest, official};
-use crate::support::lang;
+use laravel::lang;
 
 #[derive(Page)]
 #[page("plugins/Show")]
@@ -176,7 +176,7 @@ async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Resu
         actions.push(
             Action::post(
                 "install",
-                &lang::trans("Update to :version", &[("version", &version)]),
+                &lang::get!("Update to :version", version = version),
                 format!("{base}/install"),
             )
             .icon(Icon::Download)
@@ -240,9 +240,9 @@ async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Resu
         );
     }
     if !plugin.is_trusted() || plugin.integrity_status != "verified" {
-        let description = lang::trans(
+        let description = lang::get!(
             "Trusting runs this plugin's code with these permissions:\n:permissions",
-            &[("permissions", &permissions)],
+            permissions = permissions
         );
         security.push(
             Action::post("trust", "Trust", format!("{base}/trust"))
@@ -272,7 +272,7 @@ fn permission_description(permission: &str) -> String {
         .find(|(name, _)| *name == permission)
         .map_or_else(
             || permission.to_owned(),
-            |(name, description)| format!("{name}: {}", lang::get(description)),
+            |(name, description)| format!("{name}: {}", lang::get!(description)),
         )
 }
 
@@ -346,7 +346,7 @@ fn described(name: String, known: &[(&str, &str)]) -> PluginEntry {
     let description = known
         .iter()
         .find(|(known, _)| *known == name)
-        .map(|(_, description)| lang::get(description));
+        .map(|(_, description)| lang::get!(description));
     PluginEntry {
         name,
         label: None,
@@ -357,7 +357,7 @@ fn described(name: String, known: &[(&str, &str)]) -> PluginEntry {
 fn overview(plugin: &ExtensionPlugin) -> PluginOverview {
     let check = |key, name: &str, state: &str| PluginCheck {
         key,
-        label: lang::get(name),
+        label: lang::get!(name),
         value: label(state),
         tone: tone(state),
     };
@@ -480,7 +480,7 @@ async fn runs(plugin: &ExtensionPlugin, query: TableQuery) -> laravel::Result<Ta
         poll: active.then_some(3),
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No runs yet"),
+        empty: lang::get!("No runs yet"),
     })
 }
 
@@ -500,7 +500,7 @@ pub async fn show(
             method: Method::Put,
             tabs: vec![FormTab::new("settings", "Settings", sections(&fields, user.id).await?)],
             values: values(&fields, &manager::settings_for(&plugin)),
-            submit_label: lang::get("Save settings"),
+            submit_label: lang::get!("Save settings"),
         })
     };
     Ok(Show {
@@ -596,9 +596,10 @@ pub async fn install(Authenticated(user): Authenticated<User>, Params(id): Param
     };
     match official::install(listed.id, &release, user.id).await {
         Ok(installed) => {
-            let title = lang::trans(
+            let title = lang::get!(
                 "Installed :name :version",
-                &[("name", &installed.name), ("version", &release.version)],
+                name = installed.name,
+                version = release.version
             );
             if installed.is_trusted() {
                 toast("success", &title, None)?;
@@ -624,7 +625,7 @@ pub async fn check_updates(
                 let version = plugin.latest_version.clone().unwrap_or_default();
                 toast(
                     "success",
-                    &lang::trans("Version :version is available", &[("version", &version)]),
+                    &lang::get!("Version :version is available", version = version),
                     None,
                 )?;
             } else {

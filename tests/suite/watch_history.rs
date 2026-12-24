@@ -902,20 +902,26 @@ async fn exports_mdblist_watched_titles_to_sync_watched(_app: Application) -> la
     Ok(())
 }
 
-#[test]
-fn summarizes_what_a_sync_changed() {
-    let stats = SyncStats {
-        imported: 2,
-        unmatched: 1,
-        exported: 3,
-        ..SyncStats::default()
-    };
-    assert_eq!(
-        app::jobs::watch_history_summary(&stats, "Trakt"),
-        "2 added, 3 sent to Trakt, 1 not found in the library."
-    );
-    assert_eq!(
-        app::jobs::watch_history_summary(&SyncStats::default(), "Trakt"),
-        "Nothing to change."
-    );
+// The summary is translated, which needs the application
+#[tokio::test]
+async fn summarizes_what_a_sync_changed() {
+    let application = app::configure().replace_env(laravel::config::Env::default()).create();
+    application
+        .scope(async || {
+            let stats = SyncStats {
+                imported: 2,
+                unmatched: 1,
+                exported: 3,
+                ..SyncStats::default()
+            };
+            assert_eq!(
+                app::jobs::watch_history_summary(&stats, "Trakt"),
+                "2 added, 3 sent to Trakt, 1 not found in the library."
+            );
+            assert_eq!(
+                app::jobs::watch_history_summary(&SyncStats::default(), "Trakt"),
+                "Nothing to change."
+            );
+        })
+        .await;
 }

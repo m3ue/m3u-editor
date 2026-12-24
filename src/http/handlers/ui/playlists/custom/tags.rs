@@ -16,7 +16,7 @@ use crate::http::handlers::ui::resource::{
     Action, Column, Field, Icon, Listing, Row, SortKey, Table, TableQuery, Variant, toast,
 };
 use crate::models::User;
-use crate::support::lang;
+use laravel::lang;
 
 /// Groups or categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,13 +117,10 @@ pub(super) async fn table(playlist: &CombinedPlaylist, kind: TagKind, query: &Ta
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::trans(
-            match kind {
-                TagKind::Groups => "No groups",
-                TagKind::Categories => "No categories",
-            },
-            &[],
-        ),
+        empty: lang::get!(match kind {
+            TagKind::Groups => "No groups",
+            TagKind::Categories => "No categories",
+        }),
     }
     .offer_every_row_action())
 }
@@ -171,9 +168,8 @@ pub async fn store(
     toast(
         "success",
         "Group created",
-        Some(&lang::trans(
-            "You can now assign channels to this group from the Channels tab.",
-            &[],
+        Some(&lang::get!(
+            "You can now assign channels to this group from the Channels tab."
         )),
     )?;
     Ok(Redirect::back())

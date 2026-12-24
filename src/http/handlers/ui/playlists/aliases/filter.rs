@@ -22,7 +22,7 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::User;
 use crate::playlist::output::channels::{CHANNEL_MORPH, SERIES_MORPH};
-use crate::support::lang;
+use laravel::lang;
 
 /// What an alias points at, for its filter.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,7 +229,7 @@ pub(super) async fn custom_group_options(playlist_id: i64, kind: Kind) -> larave
                 .await?
         }
     };
-    let custom = lang::trans("(custom)", &[]);
+    let custom = lang::get!("(custom)");
     Ok(rows
         .into_iter()
         .filter_map(|row| {
@@ -524,16 +524,14 @@ fn contribution_summary(bouquets: &[AssignedBouquet]) -> String {
         }
     }
     let [[live, vod, series], [block_live, block_vod, block_series]] = counts;
-    lang::trans(
+    lang::get!(
         "Allow bouquets add :live live groups, :vod VOD groups and :series series categories. Block bouquets hide :block_live live groups, :block_vod VOD groups and :block_series series categories.",
-        &[
-            ("live", &live),
-            ("vod", &vod),
-            ("series", &series),
-            ("block_live", &block_live),
-            ("block_vod", &block_vod),
-            ("block_series", &block_series),
-        ],
+        live = live,
+        vod = vod,
+        series = series,
+        block_live = block_live,
+        block_vod = block_vod,
+        block_series = block_series
     )
 }
 
@@ -589,7 +587,7 @@ async fn live_order(
             .order_by(col("name").asc())
             .get()
             .await?;
-        let custom = lang::trans("(custom)", &[]);
+        let custom = lang::get!("(custom)");
         for group in groups {
             let Some(internal) = group.name_internal else { continue };
             let name = group.name.unwrap_or_default();
@@ -699,7 +697,7 @@ pub(super) async fn tab(alias: &AliasRow, user: &User) -> laravel::Result<Option
             vec![Field::callout(
                 "what_you_can_select",
                 Some("What you can select"),
-                lang::trans("Groups and categories are listed per source playlist. A selection only allows that group from the playlist it was picked from, so a same-named group in another source stays filtered out unless you select it too.", &[]),
+                lang::get!("Groups and categories are listed per source playlist. A selection only allows that group from the playlist it was picked from, so a same-named group in another source stays filtered out unless you select it too."),
                 Tone::Info,
             )],
         )),
@@ -708,7 +706,7 @@ pub(super) async fn tab(alias: &AliasRow, user: &User) -> laravel::Result<Option
             vec![Field::callout(
                 "what_you_can_select",
                 Some("What you can select"),
-                lang::trans("The lists below combine any groups you created in the custom playlist with the original source playlist groups.", &[]),
+                lang::get!("The lists below combine any groups you created in the custom playlist with the original source playlist groups."),
                 Tone::Info,
             )],
         )),
@@ -1082,7 +1080,7 @@ pub async fn create_bouquet(
         .await?;
     Ok(Json(CreatedOption {
         option: Choice::new(&bouquet.to_string(), &input.name),
-        title: lang::get("Bouquet created"),
-        description: Some(lang::get("Select its groups under Playlist Bouquets.")),
+        title: lang::get!("Bouquet created"),
+        description: Some(lang::get!("Select its groups under Playlist Bouquets.")),
     }))
 }

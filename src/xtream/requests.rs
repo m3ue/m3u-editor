@@ -17,8 +17,9 @@ use crate::media::on_demand;
 use crate::media::tmdb::matching::Tmdb;
 use crate::models::{ArrIntegration, ArrQueueEvent, MediaRequest, PlaylistAuth};
 use crate::playlist::output::{Playlist, items};
-use crate::support::{app_time, json as php, lang, numbers, php_cache::rate_limiter};
+use crate::support::{app_time, json as php, numbers, php_cache::rate_limiter};
 use crate::tv_notifications::{Audience, Recipient, TvNotification};
+use laravel::lang;
 
 /// `requestRateLimit()`: a login's attempts per minute at each action.
 fn rate_limit_for(action: &str) -> Option<i64> {
@@ -980,7 +981,7 @@ async fn announce_transition(
         tracing::warn!("Failed to broadcast a media request status: {error}");
     }
     TvNotification {
-        title: lang::get(title),
+        title: lang::get!(title),
         body: Some(request.title.clone()),
         status: status.into(),
     }

@@ -20,10 +20,11 @@ use crate::http::handlers::ui::resource::{
 use crate::jobs::InstallM3uTvWebApp;
 use crate::models::User;
 use crate::playlist::output::Kind;
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
 use crate::tv_notifications::{self, Audience, Recipient, TvNotification};
 use crate::tv_web_app;
+use laravel::lang;
 
 /// The playlists a test notification may go to, by morph alias.
 const TARGET_KINDS: &[(&str, &str)] = &[
@@ -121,8 +122,8 @@ async fn device_choices(timezone: &laravel::time::tz::TimeZone) -> laravel::Resu
 /// "1.2.0 (build 34)", or "Not installed".
 fn version_label(version: Option<(&str, &str)>) -> String {
     match version {
-        None => lang::get("Not installed"),
-        Some((version, build)) => lang::trans(":version (build :build)", &[("version", &version), ("build", &build)]),
+        None => lang::get!("Not installed"),
+        Some((version, build)) => lang::get!(":version (build :build)", version = version, build = build),
     }
 }
 
@@ -149,13 +150,14 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
             .map(|installed| (installed.version.as_str(), installed.build_number.as_str())),
     );
     let latest_label = match &latest {
-        None => lang::get("No release with a web build found"),
+        None => lang::get!("No release with a web build found"),
         Some(latest) if latest.compatible => {
             version_label(Some((latest.version.as_str(), latest.build_number.as_str())))
         }
-        Some(latest) => lang::trans(
+        Some(latest) => lang::get!(
             ":version (needs M3U Editor :editor or newer)",
-            &[("version", &latest.version), ("editor", &latest.min_editor_version)],
+            version = latest.version,
+            editor = latest.min_editor_version
         ),
     };
     let mut web_actions = Vec::new();
@@ -163,12 +165,9 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         web_actions.push(FieldAction::link("open_web_app", "Open", "/m3u-tv/", true).icon(Icon::ExternalLink));
     }
     if tv_web_app::update_available().await {
-        let description = lang::trans(
+        let description = lang::get!(
             "Download and install M3U TV :version? It runs in the background and you will be notified when it finishes.",
-            &[(
-                "version",
-                &latest.as_ref().map(|latest| latest.version.clone()).unwrap_or_default(),
-            )],
+            version = latest.as_ref().map(|latest| latest.version.clone()).unwrap_or_default()
         );
         let label = if installed.is_none() { "Install" } else { "Update" };
         web_actions.push(
@@ -539,7 +538,7 @@ pub async fn test_push(user: Authenticated<User>, Valid(input): Valid<TestPush>)
         toast("error", "Device not found", None)?;
         return Ok(Redirect::back());
     };
-    let body = lang::get("This is a test push notification. Your push relay integration is working correctly.");
+    let body = lang::get!("This is a test push notification. Your push relay integration is working correctly.");
     match tv_notifications::send_push(&token, &platform, "[TEST] m3u editor", Some(&body)).await {
         Ok(()) => toast(
             "success",
@@ -568,7 +567,7 @@ pub async fn check_web_app(user: Authenticated<User>) -> laravel::Result<Redirec
     admin(&user)?;
     match tv_web_app::latest_release(true).await {
         Some(latest) => {
-            let title = lang::trans("Latest web app release: :version", &[("version", &latest.version)]);
+            let title = lang::get!("Latest web app release: :version", version = latest.version);
             toast("success", &title, None)?;
         }
         None => toast("warning", "No web app release found", None)?,

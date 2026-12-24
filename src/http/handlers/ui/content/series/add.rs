@@ -17,7 +17,8 @@ use crate::models::{Category, Playlist, User};
 use crate::playlist::xtream_account::SeriesOptions;
 use crate::playlist::xtream_connection;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json, lang, php_cache, strings};
+use crate::support::{app_time, json, php_cache, strings};
+use laravel::lang;
 
 /// The header action, offered while the user has an Xtream source.
 pub fn action(sources: &[(String, String)]) -> Action {
@@ -174,7 +175,7 @@ pub async fn series(
 /// the source doesn't have it, then the import queued.
 pub async fn add(user: Authenticated<User>, Valid(input): Valid<AddForm>) -> laravel::Result<Redirect> {
     let Some((playlist, xtream)) = source(&user, Some(&input.playlist.to_string())).await? else {
-        laravel::validation::invalid!(playlist => lang::get("The selected source is not an Xtream source."));
+        laravel::validation::invalid!(playlist => lang::get!("The selected source is not an Xtream source."));
     };
     let owner = playlist.user_id.unwrap_or(user.id);
     let source_category_id = input.category;
@@ -231,7 +232,7 @@ pub async fn add(user: Authenticated<User>, Valid(input): Valid<AddForm>) -> lar
     toast(
         "success",
         "Series have been added and are being processed.",
-        Some(&lang::get("You will be notified when the process is complete.")),
+        Some(&lang::get!("You will be notified when the process is complete.")),
     )?;
     Ok(Redirect::back())
 }

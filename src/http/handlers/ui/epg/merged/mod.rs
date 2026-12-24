@@ -25,9 +25,10 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::jobs::ProcessEpgImport;
 use crate::models::{Epg, User};
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
 use crate::support::url::urlencode;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 const SEARCHABLE: &[&str] = &["id", "name"];
 
@@ -328,7 +329,7 @@ impl MergedEpgForm {
             .await?;
         picked.retain(|id| allowed.contains(id));
         if picked.len() < 2 {
-            laravel::validation::invalid!(source_epgs => lang::trans(MIN_ITEMS, &[("attribute", &lang::trans("Source EPGs", &[]))]));
+            laravel::validation::invalid!(source_epgs => lang::get!(MIN_ITEMS, attribute = lang::get!("Source EPGs")));
         }
         Ok(picked)
     }
@@ -421,7 +422,7 @@ pub async fn process(
     } else {
         "Merged EPG is being processed in the background. You will be notified on completion."
     };
-    toast("success", "Merged EPG is processing", Some(&lang::get(body)))?;
+    toast("success", "Merged EPG is processing", Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -436,8 +437,8 @@ pub async fn process_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     toast(
         "success",
         "Selected merged EPGs are processing",
-        Some(&lang::get(
-            "The selected merged EPGs are being processed in the background.",
+        Some(&lang::get!(
+            "The selected merged EPGs are being processed in the background."
         )),
     )?;
     Ok(Redirect::back())
@@ -450,7 +451,7 @@ pub async fn reset(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     toast(
         "success",
         "EPG status reset",
-        Some(&lang::get("EPG status has been reset.")),
+        Some(&lang::get!("EPG status has been reset.")),
     )?;
     Ok(Redirect::back())
 }

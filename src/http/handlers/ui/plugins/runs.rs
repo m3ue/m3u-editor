@@ -12,7 +12,7 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{ExtensionPlugin, ExtensionPluginRun, ExtensionPluginRunLog, User};
 use crate::plugins::manager;
-use crate::support::lang;
+use laravel::lang;
 
 #[derive(Page)]
 #[page("plugins/Run")]
@@ -107,7 +107,7 @@ pub async fn show(
         poll: active.then_some(3),
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No log lines"),
+        empty: lang::get!("No log lines"),
     };
     let mut actions = Vec::new();
     if active && !run.cancel_requested {
@@ -146,7 +146,7 @@ pub async fn show(
         details.push(Detail::text("Summary", summary));
     }
     if run.cancel_requested && active {
-        details.push(Detail::badge("Cancellation", lang::get("Requested"), Tone::Warning));
+        details.push(Detail::badge("Cancellation", lang::get!("Requested"), Tone::Warning));
     }
     Ok(Run {
         title: name.to_string(),

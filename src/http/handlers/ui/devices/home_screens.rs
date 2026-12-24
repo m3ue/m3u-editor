@@ -23,9 +23,9 @@ use crate::models::User;
 use crate::playlist::output::Kind;
 use crate::sports::Sports;
 use crate::support::json as php_json;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 use crate::xtream::client_config::{SECTIONS, home_screen_categories, layout};
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/devices/home-screens", index);
@@ -104,7 +104,7 @@ fn modes() -> Vec<(String, String)> {
 
 /// A mode's label (an unknown mode reads as `default`).
 fn mode_label(mode: Option<&str>) -> String {
-    lang::get(if mode == Some("enforced") {
+    lang::get!(if mode == Some("enforced") {
         "Enforced (locked)"
     } else {
         "Default (user can change)"
@@ -204,7 +204,7 @@ async fn available_playlists(user: &User, except: Option<i64>) -> laravel::Resul
             playlists = playlists.filter(col("id").is_not_in(taken));
         }
         let playlists: Vec<(i64, Option<String>)> = playlists.select(["id", "name"]).order_by("name").get().await?;
-        let type_label = lang::get(label);
+        let type_label = lang::get!(label);
         for (id, name) in playlists {
             options.push((
                 format!("{column}:{id}"),
@@ -243,7 +243,7 @@ pub async fn index(
                 .map_or("", |(.., label)| label);
             row = row
                 .cell("target", json!(name))
-                .description("target", lang::get(type_label));
+                .description("target", lang::get!(type_label));
         }
         rows.push(row);
     }
@@ -428,7 +428,7 @@ fn form(
             Field::callout(
                 "categories_after_save",
                 None,
-                lang::get("Category rows can be added once the Home screen is saved, from the playlist's categories."),
+                lang::get!("Category rows can be added once the Home screen is saved, from the playlist's categories."),
                 Tone::Info,
             )
             .column_span_full(),
@@ -469,8 +469,8 @@ fn form(
                     vec![
                         Field::callout(
                             "requires",
-                            Some(&lang::trans("Requires M3U TV :version or later", &[("version", &MIN_APP_VERSION)])),
-                            lang::get("Older versions ignore Home Screens and keep their own layout."),
+                            Some(&lang::get!("Requires M3U TV :version or later", version = MIN_APP_VERSION)),
+                            lang::get!("Older versions ignore Home Screens and keep their own layout."),
                             Tone::Info,
                         )
                         .column_span_full(),
@@ -525,7 +525,7 @@ fn section_cards(sections: Option<&Value>, sports_enabled: bool, categories_read
                         return json!({
                             "id": "default",
                             "kind": "default",
-                            "title": lang::get("Built-in row"),
+                            "title": lang::get!("Built-in row"),
                         });
                     }
                     let params = &row["params"];
@@ -544,7 +544,7 @@ fn section_cards(sections: Option<&Value>, sports_enabled: bool, categories_read
                 .collect();
             json!({
                 "section": key,
-                "label": lang::get(section_label(&key)),
+                "label": lang::get!(section_label(&key)),
                 "can_add": can_add,
                 "nav": section["nav"],
                 "home": section["home"],
@@ -590,7 +590,7 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
     let settings = GeneralSettings::load().await?;
     let sports = sports(&settings);
     Ok(HomeScreenForm {
-        title: lang::get("New Home Screen"),
+        title: lang::get!("New Home Screen"),
         actions: Vec::new(),
         form: form(
             "/devices/home-screens".to_owned(),
@@ -693,7 +693,7 @@ pub struct NewHomeScreen {
 }
 
 fn message(rule: &str, attribute: &str) -> String {
-    lang::trans(rule, &[("attribute", &lang::get(attribute))])
+    lang::get!(rule, attribute = lang::get!(attribute))
 }
 
 /// The section cards as the `sections` column holds them, the rows' section dependent fields
@@ -744,21 +744,20 @@ fn posted_sections(cards: &[SectionCard]) -> Result<Value, InvalidInput> {
                     Some(limit) if php_json::float(limit) < 1.0 => {
                         errors.add(
                             path("limit"),
-                            lang::trans(
+                            lang::get!(
                                 "The :attribute field must be at least :min.",
-                                &[("attribute", &lang::get("Games to show")), ("min", &"1")],
+                                attribute = lang::get!("Games to show"),
+                                min = "1"
                             ),
                         );
                     }
                     Some(limit) if php_json::float(limit) > SPORTS_MAX_LIMIT as f64 => {
                         errors.add(
                             path("limit"),
-                            lang::trans(
+                            lang::get!(
                                 "The :attribute field must not be greater than :max.",
-                                &[
-                                    ("attribute", &lang::get("Games to show")),
-                                    ("max", &SPORTS_MAX_LIMIT.to_string()),
-                                ],
+                                attribute = lang::get!("Games to show"),
+                                max = SPORTS_MAX_LIMIT.to_string()
                             ),
                         );
                     }
@@ -972,12 +971,10 @@ pub async fn duplicate(
         .value("name")
         .await?;
     let body = (dropped > 0).then(|| {
-        lang::trans(
+        lang::get!(
             ":count category rows were left out, since :playlist doesn't have those categories.",
-            &[
-                ("count", &dropped.to_string()),
-                ("playlist", &playlist.as_deref().unwrap_or_default()),
-            ],
+            count = dropped.to_string(),
+            playlist = playlist.as_deref().unwrap_or_default()
         )
     });
     toast("success", "Home screen duplicated", body.as_deref())?;

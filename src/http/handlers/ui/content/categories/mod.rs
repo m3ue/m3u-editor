@@ -25,8 +25,9 @@ use crate::models::{Category, Playlist, User};
 use crate::playlist::categories as category_actions;
 use crate::playlist::find_replace::{Options, Scope};
 use crate::playlist::groups::decimal;
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 const PATH: &str = "/categories";
 
@@ -80,9 +81,7 @@ pub async fn index(
 ) -> laravel::Result<laravel::inertia::Page> {
     let table = table(&user, &query).await?;
     Ok(Index {
-        subheading: lang::get(
-            "Manage series categories. Only enabled series will be automatically updated on Source sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
-        ),
+        subheading: lang::get!("Manage series categories. Only enabled series will be automatically updated on Source sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata."),
         table,
         reorder: format!("{PATH}/reorder"),
     }
@@ -244,7 +243,7 @@ async fn table(user: &User, query: &CategoryQuery) -> laravel::Result<Table> {
                 .cell("name", category.name.clone())
                 .placeholder("name", category.name_internal.clone().unwrap_or_default())
                 .cell("sort_order", decimal(&category.sort_order).to_string())
-                .placeholder("sort_order", lang::get("Sort Order"))
+                .placeholder("sort_order", lang::get!("Sort Order"))
                 .cell("enabled", enables_all || category.enabled.unwrap_or(false))
                 .cell("name_internal", category.name_internal.clone())
                 .cell("series_count", total)
@@ -447,8 +446,8 @@ pub async fn store_merged(
     toast(
         "success",
         "Merged category created",
-        Some(&lang::get(
-            r#"Use "Manage Categories" on its row to merge categories into it."#,
+        Some(&lang::get!(
+            r#"Use "Manage Categories" on its row to merge categories into it."#
         )),
     )?;
     Ok(Redirect::to(format!("{PATH}/{}/edit", category.id)))
@@ -489,10 +488,9 @@ pub async fn cells(
             None => 0,
             Some(order) => match order.parse::<i64>() {
                 Ok(order) if order >= 0 => order,
-                _ => laravel::validation::invalid!(sort_order => lang::trans(
-                    "The :attribute field must be at least :min.",
-                    &[("attribute", &lang::get("Sort Order")), ("min", &0)],
-                )),
+                _ => {
+                    laravel::validation::invalid!(sort_order => lang::get!("The :attribute field must be at least :min.", attribute = lang::get!("Sort Order"), min = 0))
+                }
             },
         };
         if decimal(&category.sort_order) != order as f64 {
@@ -592,7 +590,7 @@ async fn categories_enabled(user: &User, keys: &[String], enabled: bool) -> lara
             "The selected categories have been disabled.",
         )
     };
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 

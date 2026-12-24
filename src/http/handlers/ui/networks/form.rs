@@ -23,7 +23,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::User;
 use crate::network::channels;
-use crate::support::{iso639, lang};
+use crate::support::iso639;
+use laravel::lang;
 
 /// The create and edit page.
 #[derive(Page)]
@@ -579,7 +580,7 @@ async fn form(network: &NetworkRow, user: &User, root: &str) -> laravel::Result<
             method: Method::Post,
             tabs: create_tabs(servers, playlists),
             values,
-            submit_label: lang::trans("Create", &[]),
+            submit_label: lang::get!("Create"),
         }
     } else {
         Form {
@@ -587,7 +588,7 @@ async fn form(network: &NetworkRow, user: &User, root: &str) -> laravel::Result<
             method: Method::Put,
             tabs: edit_tabs(network, servers, playlists).await?,
             values,
-            submit_label: lang::trans("Save changes", &[]),
+            submit_label: lang::get!("Save changes"),
         }
     }
     .rules_from::<NetworkForm>())
@@ -600,7 +601,7 @@ pub async fn create(
     access(&user)?;
     let root = crate::http::base_url::root_url(&request);
     Ok(Edit {
-        title: lang::trans("New network", &[]),
+        title: lang::get!("New network"),
         actions: Vec::new(),
         form: form(&blank(user.id), &user, &root).await?,
         table: None,
@@ -735,11 +736,8 @@ pub struct NetworkForm {
 }
 
 /// A field's message, by `key`, for `label`.
-fn message(key: &str, label: &str, extra: &[(&str, &(dyn ToString + Sync))]) -> String {
-    let attribute = lang::trans(label, &[]);
-    let mut replacements: Vec<(&str, &(dyn ToString + Sync))> = vec![("attribute", &attribute)];
-    replacements.extend_from_slice(extra);
-    lang::trans(key, &replacements)
+fn message(key: &str, label: &str) -> String {
+    lang::get!(key, attribute = lang::get!(label))
 }
 
 /// A blank text as null (Filament dehydrates an empty input to null).
@@ -776,7 +774,7 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                 None => {
                     errors.add(
                         "media_server_integration_id",
-                        message("The selected :attribute is invalid.", "Media Server", &[]),
+                        message("The selected :attribute is invalid.", "Media Server"),
                     );
                 }
             }
@@ -797,7 +795,7 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                 if owned.is_none() {
                     errors.add(
                         "network_playlist_id",
-                        message("The selected :attribute is invalid.", "Output Playlist", &[]),
+                        message("The selected :attribute is invalid.", "Output Playlist"),
                     );
                 }
                 owned
@@ -855,10 +853,10 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                     Some(at) if at < wall_clock().await?.with().second(0).build().unwrap_or(at) => {
                         errors.add(
                             "broadcast_scheduled_start",
-                            message(
+                            lang::get!(
                                 "The :attribute field must be a date after or equal to :date.",
-                                "Scheduled Start Time",
-                                &[("date", &"now")],
+                                attribute = lang::get!("Scheduled Start Time"),
+                                date = "now",
                             ),
                         );
                         None
@@ -867,11 +865,7 @@ async fn prepare(user: &User, network: &NetworkRow, input: NetworkForm) -> larav
                     None => {
                         errors.add(
                             "broadcast_scheduled_start",
-                            message(
-                                "The :attribute field must be a valid date.",
-                                "Scheduled Start Time",
-                                &[],
-                            ),
+                            message("The :attribute field must be a valid date.", "Scheduled Start Time"),
                         );
                         None
                     }
@@ -1049,7 +1043,7 @@ pub async fn create_output_playlist(
         .await?;
     Ok(Json(CreatedOption {
         option: Choice::new(&playlist.to_string(), &input.name),
-        title: lang::get("Output playlist created"),
+        title: lang::get!("Output playlist created"),
         description: None,
     }))
 }

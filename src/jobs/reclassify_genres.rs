@@ -5,8 +5,8 @@ use crate::media::tmdb::client::Client;
 use crate::media::tmdb::genre_reclassify;
 use crate::models::Playlist;
 use crate::notifications::Notification;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// "Reclassify to TMDB Genres" (`ReclassifyTmdbGenres`): a playlist's VOD groups (`vod`) or
 /// series categories (`series`) re-routed by TMDB genre, then the notification.
@@ -48,8 +48,8 @@ impl ReclassifyTmdbGenres {
             )
         };
         Notification::success()
-            .title(lang::get(title))
-            .body(lang::get(body))
+            .title(lang::get!(title))
+            .body(lang::get!(body))
             .send_to(self.user_id)
             .await
     }

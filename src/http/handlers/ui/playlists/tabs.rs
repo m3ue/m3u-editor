@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::ui::resource::{Choice, Field, FormSection, FormTab, Icon, Tone};
 use crate::models::{DVR_SERIES_MODES, DvrSetting, PlaylistRequestSetting, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// The record the settings belong to (`HasPolymorphicPlaylistOwner::ownerAttributes()`).
 #[derive(Clone, Copy, Debug)]
@@ -394,9 +394,9 @@ impl PlaylistTabsForm {
             if seconds.is_some_and(|seconds| seconds > MAX_PADDING_SECONDS) {
                 errors.add(
                     format!("{field}_amount"),
-                    lang::trans(
+                    lang::get!(
                         "The padding may not be greater than :max seconds.",
-                        &[("max", &MAX_PADDING_SECONDS)],
+                        max = MAX_PADDING_SECONDS
                     ),
                 );
             }
@@ -412,9 +412,9 @@ impl PlaylistTabsForm {
                     } else {
                         errors.add(
                             "aiostreams_integration_id".to_owned(),
-                            lang::trans(
+                            lang::get!(
                                 "The selected :attribute is invalid.",
-                                &[("attribute", &lang::trans("AIOStreams Integration", &[]))],
+                                attribute = lang::get!("AIOStreams Integration")
                             ),
                         );
                         None

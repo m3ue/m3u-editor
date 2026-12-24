@@ -17,7 +17,7 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::User;
 use crate::proxy::stream_profile::StreamProfile;
-use crate::support::lang;
+use laravel::lang;
 
 /// A profile's form page.
 #[derive(Page)]
@@ -361,7 +361,7 @@ fn values(profile: Option<&StreamProfile>) -> BTreeMap<String, Value> {
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Edit {
-        title: lang::get("New Profile"),
+        title: lang::get!("New Profile"),
         actions: Vec::new(),
         form: form(&user, None).await?,
     }
@@ -445,7 +445,7 @@ pub struct ProfileForm {
 
 /// A required field's message.
 fn required(label: &str) -> String {
-    lang::trans("The :attribute field is required.", &[("attribute", &lang::get(label))])
+    lang::get!("The :attribute field is required.", attribute = lang::get!(label))
 }
 
 /// A profile id the form may point at: one of the user's other non-adaptive profiles.

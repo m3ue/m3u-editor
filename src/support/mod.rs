@@ -16,7 +16,6 @@ pub mod hashids;
 pub mod html_entities;
 pub mod iso639;
 pub mod json;
-pub mod lang;
 pub mod lock;
 pub mod network_guard;
 pub mod numbers;

@@ -6,10 +6,10 @@ use crate::media::aiostreams_candidates::{Item, Resolver};
 use crate::media::aiostreams_library::Library;
 use crate::models::{Channel, Episode, Series};
 use crate::notifications::{Notification, existing_user};
-use crate::support::lang;
 use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
 use crate::xtream::features::{Integration, aiostreams_config_enabled};
+use laravel::lang;
 
 /// `$uniqueFor`: repeated triggers for one item within two minutes collapse into one resolve.
 const RESOLVE_UNIQUE_SECONDS: u64 = 120;
@@ -327,19 +327,17 @@ impl NotifyAioStreamsResolutionComplete {
         let resolved = channels.resolved + episodes.resolved;
         let failed = channels.failed + episodes.failed;
         let unit = unit_label(channels.total, episodes.total);
-        let mut body = lang::trans(
+        let mut body = lang::get!(
             ":total :unit fetched | :resolved resolved | :failed failed",
-            &[
-                ("total", &total),
-                ("unit", &unit),
-                ("resolved", &resolved),
-                ("failed", &failed),
-            ],
+            total = total,
+            unit = unit,
+            resolved = resolved,
+            failed = failed
         );
         // Only past the last poll with items still pending: said, so the counts add up
         if still_pending > 0 {
             body.push_str(" | ");
-            body.push_str(&lang::trans(":count still pending", &[("count", &still_pending)]));
+            body.push_str(&lang::get!(":count still pending", count = still_pending));
         }
         let notification = if failed > 0 && resolved == 0 {
             Notification::warning()
@@ -347,10 +345,7 @@ impl NotifyAioStreamsResolutionComplete {
             Notification::success()
         };
         notification
-            .title(lang::trans(
-                "AIOStreams sync complete: :context",
-                &[("context", &self.context)],
-            ))
+            .title(lang::get!("AIOStreams sync complete: :context", context = self.context))
             .body(body)
             .send_to(user_id)
             .await?;
@@ -369,7 +364,7 @@ fn unit_label(channel_total: i64, episode_total: i64) -> String {
     } else {
         "movies"
     };
-    lang::get(key)
+    lang::get!(key)
 }
 
 /// The resolve a failover resolver asks for when it runs out of an AIOStreams item's streams
@@ -427,9 +422,9 @@ impl AddAioStreamsItemsToLibrary {
             return Ok(());
         };
         Notification::danger()
-            .title(lang::get("AIOStreams bulk add stopped early"))
-            .body(lang::get(
-                "Some titles may not have been added. Titles already added are kept, so you can select the rest again.",
+            .title(lang::get!("AIOStreams bulk add stopped early"))
+            .body(lang::get!(
+                "Some titles may not have been added. Titles already added are kept, so you can select the rest again."
             ))
             .send_to(user_id)
             .await
@@ -518,7 +513,7 @@ impl AddAioStreamsItemsToLibrary {
                 channel_ids: outcome.channel_ids.clone(),
                 episode_ids: outcome.episode_ids.clone(),
                 user_id: library.integration.user_id,
-                context: lang::get("bulk add"),
+                context: lang::get!("bulk add"),
                 attempt: 1,
             }
             .dispatch()
@@ -535,18 +530,18 @@ async fn notify_bulk_add(owner: Option<i64>, outcome: &BulkAdded) -> laravel::Re
     let Some(user_id) = existing_user(owner).await? else {
         return Ok(());
     };
-    let mut lines = vec![lang::choice(
-        ":count title added|:count titles added",
+    let mut lines = vec![lang::choice!(
         outcome.added,
-        &[],
+        ":count title added",
+        ":count titles added"
     )];
     if outcome.skipped > 0 {
-        lines.push(lang::trans(":count already in library", &[("count", &outcome.skipped)]));
+        lines.push(lang::get!(":count already in library", count = outcome.skipped));
     }
     if outcome.failed > 0 {
-        lines.push(lang::trans(
+        lines.push(lang::get!(
             ":count could not be loaded from AIOStreams",
-            &[("count", &outcome.failed)],
+            count = outcome.failed
         ));
     }
     let notification = if outcome.added > 0 {
@@ -555,7 +550,7 @@ async fn notify_bulk_add(owner: Option<i64>, outcome: &BulkAdded) -> laravel::Re
         Notification::warning()
     };
     notification
-        .title(lang::get("AIOStreams bulk add finished"))
+        .title(lang::get!("AIOStreams bulk add finished"))
         .body(lines.join(" | "))
         .send_to(user_id)
         .await

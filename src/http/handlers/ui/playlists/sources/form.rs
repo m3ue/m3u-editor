@@ -37,7 +37,8 @@ use crate::proxy::playlist::Pool;
 use crate::proxy::profiles::PlaylistProfile;
 use crate::support::cron;
 use crate::support::settings::GeneralSettings;
-use crate::support::{json as php_json, lang, php_date_format};
+use crate::support::{json as php_json, php_date_format};
+use laravel::lang;
 
 /// A source's form page.
 #[derive(Page)]
@@ -89,18 +90,15 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     let date_format = settings.string("date_format").unwrap_or_else(|| "Y-m-d H:i:s".into());
     // `DateFormatService::format()`: the columns hold the editor's wall clock, read as UTC
     let last_synced = playlist.synced.map_or_else(
-        || lang::trans("Never", &[]),
+        || lang::get!("Never"),
         |at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format),
     );
     let next_sync = match cron::next_sync(&playlist.sync_interval, &timezone) {
-        Some(at) => lang::trans(
+        Some(at) => lang::get!(
             "Next scheduled sync: :date",
-            &[("date", &php_date_format::format(&at, &date_format))],
+            date = php_date_format::format(&at, &date_format)
         ),
-        None => lang::trans(
-            r#"Specify the CRON schedule for automatic sync, e.g. "0 3 * * *"."#,
-            &[],
-        ),
+        None => lang::get!(r#"Specify the CRON schedule for automatic sync, e.g. "0 3 * * *"."#),
     };
     let cooldown = settings.failed_retry_cooldown_minutes().to_string();
 
@@ -184,10 +182,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
                     .default("3")
                     .visible_when("auto_sync")
                     .visible_when("auto_resync_on_failure")
-                    .help(&lang::trans(
-                        "Number of retry attempts before waiting for the next scheduled sync. Each retry waits :minutes minutes (Settings > Sync Options).",
-                        &[("minutes", &cooldown)],
-                    )),
+                    .help(&lang::get!("Number of retry attempts before waiting for the next scheduled sync. Each retry waits :minutes minutes (Settings > Sync Options).", minutes = cooldown)),
                 Field::display("last_synced", "Last Synced", last_synced).column_span_full(),
             ],
         )
@@ -1039,12 +1034,7 @@ async fn check_auto_add(input: &SourceForm, playlist: &Playlist) -> laravel::Res
     let Sometimes::Present(rules) = &input.auto_sync_to_custom_config else {
         return Ok(());
     };
-    let invalid_choice = |label: &str| {
-        lang::trans(
-            "The selected :attribute is invalid.",
-            &[("attribute", &lang::trans(label, &[]))],
-        )
-    };
+    let invalid_choice = |label: &str| lang::get!("The selected :attribute is invalid.", attribute = lang::get!(label));
     let user_id = playlist.user_id.unwrap_or_default();
     // Every rule's problems at once, as the panel showed them
     let mut errors = InvalidInput::new();
@@ -1111,7 +1101,7 @@ async fn check_auto_merge(input: &SourceForm, user_id: i64) -> laravel::Result<(
         && !id.is_empty()
         && !playlists.contains(id)
     {
-        invalid!(preferred_playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Preferred Source (optional)", &[]))]));
+        invalid!(preferred_playlist_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Preferred Source (optional)")));
     }
     if let Sometimes::Present(items) = &input.failover_playlists {
         let mut seen = Vec::new();
@@ -1119,12 +1109,12 @@ async fn check_auto_merge(input: &SourceForm, user_id: i64) -> laravel::Result<(
             let Some(id) = item.playlist_failover_id.as_ref() else {
                 continue;
             };
-            let attribute = lang::trans("Failover Source", &[]);
+            let attribute = lang::get!("Failover Source");
             if !playlists.contains(id) {
-                invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::trans("The selected :attribute is invalid.", &[("attribute", &attribute)]));
+                invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::get!("The selected :attribute is invalid.", attribute = attribute));
             }
             if seen.contains(&id) {
-                invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::trans("The :attribute field has a duplicate value.", &[("attribute", &attribute)]));
+                invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::get!("The :attribute field has a duplicate value.", attribute = attribute));
             }
             seen.push(id);
         }
@@ -1144,7 +1134,7 @@ async fn check_auto_merge(input: &SourceForm, user_id: i64) -> laravel::Result<(
                 Err(_) => false,
             };
             if !owned {
-                invalid!(format!("group_priorities.{index}.group_id") => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Group", &[]))]));
+                invalid!(format!("group_priorities.{index}.group_id") => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Group")));
             }
         }
     }
@@ -1152,7 +1142,7 @@ async fn check_auto_merge(input: &SourceForm, user_id: i64) -> laravel::Result<(
         let attributes: Vec<_> = items.iter().map(processing::PriorityAttribute::value).collect();
         for (index, attribute) in attributes.iter().enumerate() {
             if attribute.is_some() && attributes[..index].contains(attribute) {
-                invalid!(format!("priority_attributes.{index}.attribute") => lang::trans("The :attribute field has a duplicate value.", &[("attribute", &lang::trans("Attribute", &[]))]));
+                invalid!(format!("priority_attributes.{index}.attribute") => lang::get!("The :attribute field has a duplicate value.", attribute = lang::get!("Attribute")));
             }
         }
     }
@@ -1455,7 +1445,7 @@ async fn prepare(
     }
     if let Sometimes::Present(password) = input.default_auth_password {
         if default_auth::password_taken(user.id, &password, ("playlists", playlist.id)).await? {
-            invalid!(default_auth_password => lang::trans("Another of your playlists already uses this password.", &[]));
+            invalid!(default_auth_password => lang::get!("Another of your playlists already uses this password."));
         }
         after.default_auth_password = Some(password);
     }
@@ -1541,10 +1531,7 @@ async fn prepare(
     if input.profiles_enabled.present() == Some(&true) {
         let token = crate::config::editor().m3u_proxy_token.clone().unwrap_or_default();
         if !after.profiles_redirect && token.trim().is_empty() {
-            invalid!(profiles_enabled => lang::trans(
-                "Provider Profiles require the m3u-proxy to be configured. Please ensure M3U_PROXY_TOKEN is set.",
-                &[],
-            ));
+            invalid!(profiles_enabled => lang::get!("Provider Profiles require the m3u-proxy to be configured. Please ensure M3U_PROXY_TOKEN is set."));
         }
         if !playlist.profiles_enabled || playlist.profiles_redirect != after.profiles_redirect {
             after.enable_proxy = !after.profiles_redirect;
@@ -1625,7 +1612,7 @@ pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
     let playlist = super::new_source(&user).await?;
     let settings = GeneralSettings::load().await?;
     Ok(Edit {
-        title: lang::trans("New source", &[]),
+        title: lang::get!("New source"),
         actions: Vec::new(),
         form: form(&playlist, &settings, &user).await?,
     }
@@ -1679,10 +1666,7 @@ pub async fn store(
                 .filter(|id| offered.iter().any(|choice| choice.value == *id))
                 .and_then(|id| id.parse::<i64>().ok());
             let Some(id) = picked else {
-                invalid!(existing_auth_id => lang::trans(
-                    "The selected :attribute is invalid.",
-                    &[("attribute", &lang::trans("Select Existing Auth", &[]))],
-                ));
+                invalid!(existing_auth_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Select Existing Auth")));
             };
             Some(id)
         }
@@ -1840,7 +1824,7 @@ pub(in crate::http::handlers::ui::playlists) async fn test_connection(
     let user_info = info.get("user_info").filter(|user_info| !user_info.is_null());
     let Some(user_info) = user_info else {
         // A call that threw (rate limited, every URL down) says why, as the `catch` did
-        let message = outcome.error.unwrap_or_else(|| lang::trans(no_response, &[]));
+        let message = outcome.error.unwrap_or_else(|| lang::get!(no_response));
         toast("error", "Connection Failed", Some(&message))?;
         return Ok(());
     };

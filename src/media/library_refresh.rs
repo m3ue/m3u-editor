@@ -6,7 +6,8 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 
 use crate::proxy::media_server::Integration;
-use crate::support::{json, lang};
+use crate::support::json;
+use laravel::lang;
 
 /// What a scan request came to: whether it started, and what to tell the owner.
 #[derive(Debug, PartialEq)]
@@ -60,7 +61,9 @@ async fn refresh_emby(integration: &Integration) -> Result<Outcome, Error> {
     if integration.uses_user_login() {
         return Ok(Outcome::new(
             false,
-            lang::get("Library refresh requires an administrator API key. This integration signs in as a server user."),
+            lang::get!(
+                "Library refresh requires an administrator API key. This integration signs in as a server user."
+            ),
         ));
     }
     let response = send(integration, "POST", "/Library/Refresh").await?;

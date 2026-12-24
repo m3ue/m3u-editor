@@ -27,9 +27,10 @@ use crate::models::{User, ViewerWatchProgress};
 use crate::player::{AioWatch, PlayerItem};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_cache};
+use crate::support::{app_time, php_cache};
 use crate::xtream::aiostreams::{live_playback_url, path_extension};
 use crate::xtream::features::Integration;
+use laravel::lang;
 
 /// How long a catalog page is kept (`AioStreamsCatalogRow::fetchPage()`).
 const ROW_SECONDS: i64 = 5 * 60;
@@ -100,7 +101,7 @@ async fn continue_watching(integration: &Integration) -> laravel::Result<Vec<Con
                 id: row.id,
                 aio_item_id,
                 r#type: if row.season_number.is_some() { "series" } else { "movie" }.to_owned(),
-                title: filled(row.title.clone()).unwrap_or_else(|| lang::get("Unknown")),
+                title: filled(row.title.clone()).unwrap_or_else(|| lang::get!("Unknown")),
                 episode_title: filled(row.episode_title.clone()),
                 season: row.season_number.map(i64::from),
                 episode: row.episode_number.map(i64::from),
@@ -555,7 +556,7 @@ pub async fn streams(
     let kind = if query.r#type == "series" { "series" } else { "movie" };
     let none = |message: &str| TitleStreams {
         streams: Vec::new(),
-        message: Some(lang::get(message)),
+        message: Some(lang::get!(message)),
     };
     let meta = cached_meta(&integration, kind, &query.id).await?.unwrap_or_default();
     let library = Library::new(integration, settings.clone());
@@ -600,7 +601,7 @@ pub async fn streams(
     };
 
     let watch = watch_details(&library.integration, &query.id, &meta, episode, video.as_ref());
-    let mut display_title = watch.title.clone().unwrap_or_else(|| lang::get("Unknown"));
+    let mut display_title = watch.title.clone().unwrap_or_else(|| lang::get!("Unknown"));
     let mut player_id = format!("aiostreams-{}", query.id);
     if let Some((season, episode)) = episode {
         display_title.push_str(&format!(" - S{season:02}E{episode:02}"));
@@ -629,7 +630,7 @@ pub async fn streams(
             name: name
                 .clone()
                 .or_else(|| details.clone())
-                .unwrap_or_else(|| lang::trans("Source :n", &[("n", &(index + 1))])),
+                .unwrap_or_else(|| lang::get!("Source :n", n = (index + 1))),
             details: name.and(details),
             item: PlayerItem {
                 id: player_id.clone(),
@@ -638,7 +639,7 @@ pub async fn streams(
                 playlist_id: None,
                 series_id: None,
                 season_number: episode.map(|(season, _)| season),
-                title: watch.title.clone().unwrap_or_else(|| lang::get("Unknown")),
+                title: watch.title.clone().unwrap_or_else(|| lang::get!("Unknown")),
                 display_title: display_title.clone(),
                 logo: watch.thumbnail_url.clone(),
                 url,
@@ -650,7 +651,7 @@ pub async fn streams(
         });
     }
     Ok(Json(TitleStreams {
-        message: streams.is_empty().then(|| lang::get("No playable streams found")),
+        message: streams.is_empty().then(|| lang::get!("No playable streams found")),
         streams,
     }))
 }
@@ -814,14 +815,14 @@ pub async fn add_episodes(
         toast("warning", "Selected episodes are already in the library", None)?;
         return Ok(Redirect::back());
     }
-    let mut message = lang::choice(
-        ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly",
+    let mut message = lang::choice!(
         added,
-        &[("count", &added)],
+        ":count episode added - resolving streams, check back shortly",
+        ":count episodes added - resolving streams, check back shortly"
     );
     if skipped > 0 {
         message.push(' ');
-        message.push_str(&lang::trans("(:count already in library)", &[("count", &skipped)]));
+        message.push_str(&lang::get!("(:count already in library)", count = skipped));
     }
     toast("success", &message, None)?;
     Ok(Redirect::back())
@@ -867,12 +868,10 @@ pub async fn bulk_add(
     }
     let series_count = items.iter().filter(|item| item["type"] == "series").count();
     if input.include_latest_season && series_count > AIOSTREAMS_ADD_MAX_SERIES_WITH_LATEST_SEASON {
-        let body = lang::trans(
+        let body = lang::get!(
             ":count series selected, the limit with \"Include latest season\" is :max. Turn it off or select fewer series.",
-            &[
-                ("count", &series_count),
-                ("max", &AIOSTREAMS_ADD_MAX_SERIES_WITH_LATEST_SEASON),
-            ],
+            count = series_count,
+            max = AIOSTREAMS_ADD_MAX_SERIES_WITH_LATEST_SEASON
         );
         toast("error", "Too many series to include their latest season", Some(&body))?;
         invalid!("include_latest_season" => body);
@@ -886,10 +885,10 @@ pub async fn bulk_add(
     }
     .dispatch()
     .await?;
-    let message = lang::choice(
-        "Adding :count title to the library|Adding :count titles to the library",
+    let message = lang::choice!(
         count,
-        &[("count", &count)],
+        "Adding :count title to the library",
+        "Adding :count titles to the library"
     );
     toast("success", &message, Some("You'll get a notification when it's done."))?;
     Ok(Redirect::back())

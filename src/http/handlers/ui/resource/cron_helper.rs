@@ -5,8 +5,8 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::support::cron;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 #[laravel::query]
 pub struct Preview {
@@ -33,7 +33,7 @@ pub async fn show(Query(query): Query<Preview>) -> laravel::Result<Json<Schedule
         description: if valid {
             cron::describe(expression)
         } else {
-            lang::trans("Format: minute  hour  day  month  weekday", &[])
+            lang::get!("Format: minute  hour  day  month  weekday")
         },
         runs: if valid {
             cron::next_runs(expression, &timezone, 5)

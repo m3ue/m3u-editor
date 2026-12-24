@@ -131,7 +131,7 @@ pub async fn index(
 /// The page's title: the actor's name as asked for, else "Actor Filmography".
 pub(in crate::http::handlers::ui) fn page_title(name: &str) -> String {
     if name.is_empty() {
-        crate::support::lang::get("Actor Filmography")
+        laravel::lang::get!("Actor Filmography")
     } else {
         name.to_owned()
     }

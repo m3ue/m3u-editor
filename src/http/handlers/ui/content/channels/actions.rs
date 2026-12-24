@@ -17,7 +17,8 @@ use crate::models::{AedProfile, Channel, Group, Playlist, User};
 use crate::playlist::channels::{self as bulk, Update};
 use crate::playlist::stream_probe::{LiveOptions, VodOptions};
 use crate::proxy::stream_profile::StreamProfile;
-use crate::support::{lang, settings::GeneralSettings};
+use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// The bulk actions, a menu per section (`BulkModalActionGroup::section()`).
 pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
@@ -370,17 +371,13 @@ async fn update(user: &User, keys: &[String], selection: Option<&Selection>, upd
 }
 
 fn done(title: &str, body: &str) -> laravel::Result<Redirect> {
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
 /// ":count channel updated|:count channels updated".
 fn updated(title: &str, count: u64) -> laravel::Result<Redirect> {
-    let body = lang::choice(
-        ":count channel updated|:count channels updated",
-        count as i64,
-        &[("count", &count)],
-    );
+    let body = lang::choice!(count as i64, ":count channel updated", ":count channels updated");
     toast("success", title, Some(&body))?;
     Ok(Redirect::back())
 }
@@ -698,10 +695,7 @@ pub async fn epg_shift(user: Authenticated<User>, Valid(input): Valid<EpgShiftFo
         .map(crate::support::json::to_string)
         .unwrap_or_default();
     if !shift.trim().parse::<f64>().is_ok_and(f64::is_finite) {
-        laravel::validation::invalid!(tvg_shift => lang::trans(
-            "The :attribute field must be a number.",
-            &[("attribute", &lang::get("EPG Shift value"))],
-        ));
+        laravel::validation::invalid!(tvg_shift => lang::get!("The :attribute field must be a number.", attribute = lang::get!("EPG Shift value")));
     }
     update(
         &user,

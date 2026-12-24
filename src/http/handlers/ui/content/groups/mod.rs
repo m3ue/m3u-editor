@@ -27,8 +27,9 @@ use crate::models::{AedProfile, Group, Playlist, User};
 use crate::playlist::find_replace::{Options, Scope};
 use crate::playlist::groups::{self as group_actions, groups};
 use crate::proxy::stream_profile::StreamProfile;
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 /// Which groups a page lists: live (`/groups`) or VOD (`/vod-groups`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,7 +135,7 @@ pub async fn index(
 ) -> laravel::Result<laravel::inertia::Page> {
     let table = table(Kind::Live, &user, &query).await?;
     Ok(Index {
-        subheading: lang::get("Manage live groups."),
+        subheading: lang::get!("Manage live groups."),
         table,
         reorder: "/groups/reorder".to_owned(),
     }
@@ -148,7 +149,7 @@ pub async fn vod_index(
 ) -> laravel::Result<laravel::inertia::Page> {
     let table = table(Kind::Vod, &user, &query).await?;
     Ok(VodIndex {
-        subheading: lang::get("Manage VOD groups."),
+        subheading: lang::get!("Manage VOD groups."),
         table,
         reorder: "/vod-groups/reorder".to_owned(),
     }
@@ -345,7 +346,7 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
                 .cell("name", group.name.clone())
                 .placeholder("name", group.name_internal.clone().unwrap_or_default())
                 .cell("sort_order", group_actions::decimal(&group.sort_order).to_string())
-                .placeholder("sort_order", lang::get("Sort Order"))
+                .placeholder("sort_order", lang::get!("Sort Order"))
                 .cell("enabled", enables_all || group.enabled.unwrap_or(false))
                 .cell("name_internal", group.name_internal.clone())
                 .cell(&channels_count, total)
@@ -840,8 +841,8 @@ async fn store_kind(kind: Kind, user: &User, input: &NewGroup) -> laravel::Resul
     toast(
         "success",
         "Group created",
-        Some(&lang::get(
-            "You can now assign channels to this group from the Channels section.",
+        Some(&lang::get!(
+            "You can now assign channels to this group from the Channels section."
         )),
     )?;
     Ok(Redirect::to(format!("{}/{id}/edit", kind.path())))
@@ -861,7 +862,9 @@ async fn store_merged_kind(kind: Kind, user: &User, input: &NewGroup) -> laravel
     toast(
         "success",
         "Merged group created",
-        Some(&lang::get(r#"Use "Manage Groups" on its row to merge groups into it."#)),
+        Some(&lang::get!(
+            r#"Use "Manage Groups" on its row to merge groups into it."#
+        )),
     )?;
     Ok(Redirect::to(format!("{}/{id}/edit", kind.path())))
 }
@@ -915,10 +918,9 @@ async fn save_cells(kind: Kind, user: &User, id: i64, input: Cells) -> laravel::
             None => 0,
             Some(order) => match order.parse::<i64>() {
                 Ok(order) if order >= 0 => order,
-                _ => laravel::validation::invalid!(sort_order => lang::trans(
-                    "The :attribute field must be at least :min.",
-                    &[("attribute", &lang::get("Sort Order")), ("min", &0)],
-                )),
+                _ => {
+                    laravel::validation::invalid!(sort_order => lang::get!("The :attribute field must be at least :min.", attribute = lang::get!("Sort Order"), min = 0))
+                }
             },
         };
         if group_actions::decimal(&group.sort_order) != order as f64 {
@@ -1138,7 +1140,7 @@ async fn move_to(kind: Kind, user: &User, sources: Vec<Group>, input: &MoveForm)
     toast(
         "success",
         "Channels moved to group",
-        Some(&lang::get("The group channels have been moved to the chosen group.")),
+        Some(&lang::get!("The group channels have been moved to the chosen group.")),
     )?;
     Ok(Redirect::back())
 }
@@ -1203,11 +1205,7 @@ async fn stream_profile_for(
         fresh_timestamp().await?,
     )
     .await?;
-    let body = lang::choice(
-        ":count channel updated|:count channels updated",
-        updated as i64,
-        &[("count", &updated)],
-    );
+    let body = lang::choice!(updated as i64, ":count channel updated", ":count channels updated");
     toast("success", "Stream profile updated", Some(&body))?;
     Ok(Redirect::back())
 }
@@ -1305,7 +1303,7 @@ async fn recount_groups(kind: Kind, user: &User, id: Option<i64>, input: &Recoun
     } else {
         "The channels in the selected groups have been renumbered sequentially."
     };
-    toast("success", "Channels Renumbered", Some(&lang::get(body)))?;
+    toast("success", "Channels Renumbered", Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -1396,7 +1394,7 @@ async fn sort_groups(kind: Kind, user: &User, id: Option<i64>, input: &SortForm)
             "The channels in this group have been sorted alphabetically.",
         ),
     };
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -1419,7 +1417,7 @@ async fn channels_enabled(kind: Kind, groups: Vec<Group>, enabled: bool, bulk: b
             "The selected group channels have been disabled.",
         ),
     };
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -1483,7 +1481,7 @@ async fn groups_enabled(kind: Kind, user: &User, keys: &[String], enabled: bool)
     } else {
         ("Selected groups disabled", "The selected groups have been disabled.")
     };
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 

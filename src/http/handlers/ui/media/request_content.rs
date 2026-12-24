@@ -19,8 +19,8 @@ use crate::jobs::MonitorArrSearch;
 use crate::media::arr::Arr;
 use crate::media::tmdb::client::Client as TmdbClient;
 use crate::models::{ArrIntegration, MediaRequest, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 const PATH: &str = "/media-server-integrations/request-content";
 
@@ -78,7 +78,7 @@ pub struct Index {
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Index {
-        title: lang::get("Request Content"),
+        title: lang::get!("Request Content"),
         servers: integrations(&user).await?.len(),
         servers_url: "/media-server-integrations/arr".to_owned(),
         tmdb: tmdb().await?.is_some(),
@@ -239,7 +239,7 @@ pub(in crate::http::handlers::ui) async fn request_on(
         if picked == 0 {
             return Ok(RequestOutcome {
                 success: false,
-                message: lang::get("Please select at least one season to request."),
+                message: lang::get!("Please select at least one season to request."),
             });
         }
         payload.insert("seasons".into(), Value::Array(seasons));
@@ -270,21 +270,24 @@ pub(in crate::http::handlers::ui) async fn request_on(
     Ok(match added {
         Some(_) if sonarr && input.seasons.is_some() => RequestOutcome {
             success: true,
-            message: lang::trans(
+            message: lang::get!(
                 ":title has been added to :server and will begin searching for :count selected season(s).",
-                &[("title", &title), ("server", &server), ("count", &picked)],
+                title = title,
+                server = server,
+                count = picked
             ),
         },
         Some(_) => RequestOutcome {
             success: true,
-            message: lang::trans(
+            message: lang::get!(
                 ":title has been added to :server and will search for releases.",
-                &[("title", &title), ("server", &server)],
+                title = title,
+                server = server
             ),
         },
         None => RequestOutcome {
             success: false,
-            message: lang::get("Request Failed"),
+            message: lang::get!("Request Failed"),
         },
     })
 }
@@ -324,14 +327,14 @@ async fn hold(
     match created {
         Ok(_) => Ok(RequestOutcome {
             success: true,
-            message: lang::trans(
+            message: lang::get!(
                 ":title has been submitted and is awaiting admin approval.",
-                &[("title", &title)],
+                title = title
             ),
         }),
         Err(error) if laravel::db::is_unique_violation(&error) => Ok(RequestOutcome {
             success: false,
-            message: lang::get("This title has already been requested."),
+            message: lang::get!("This title has already been requested."),
         }),
         Err(error) => Err(error),
     }
@@ -387,7 +390,7 @@ pub(in crate::http::handlers::ui) async fn discover_for(
         if !items.is_empty() {
             rows.push(DiscoverRow {
                 key: key.to_owned(),
-                label: lang::get(label),
+                label: lang::get!(label),
                 items,
             });
         }
@@ -561,7 +564,7 @@ impl DetailOutcome {
     fn ok(title: &str, message: Option<String>) -> Json<Self> {
         Json(Self {
             success: true,
-            title: lang::get(title),
+            title: lang::get!(title),
             message,
         })
     }
@@ -569,7 +572,7 @@ impl DetailOutcome {
     fn failed(title: &str, message: impl Into<String>) -> Json<Self> {
         Json(Self {
             success: false,
-            title: lang::get(title),
+            title: lang::get!(title),
             message: Some(message.into()),
         })
     }
@@ -664,8 +667,8 @@ impl ReleaseList {
     fn failed(title: &str, message: &str, library_id: Option<i64>) -> Json<Self> {
         Json(Self {
             success: false,
-            title: Some(lang::get(title)),
-            message: Some(lang::get(message)),
+            title: Some(lang::get!(title)),
+            message: Some(lang::get!(message)),
             releases: Vec::new(),
             library_id,
             episode_id: None,
@@ -834,7 +837,7 @@ pub async fn download(
     Ok(match sent {
         Ok(()) => DetailOutcome::ok(
             "Download Started",
-            Some(lang::get("The release has been sent to your download client.")),
+            Some(lang::get!("The release has been sent to your download client.")),
         ),
         Err(error) => DetailOutcome::failed("Download Failed", error),
     })
@@ -851,7 +854,7 @@ pub async fn automatic_search(
     let Some(library_id) = library_id(&arr, &integration, &input.item).await else {
         return Ok(DetailOutcome::failed(
             "Not in Library",
-            lang::get("This title must be added to the library before triggering a search."),
+            lang::get!("This title must be added to the library before triggering a search."),
         ));
     };
     if let Err(error) = arr.trigger_automatic_search(library_id).await {
@@ -870,9 +873,9 @@ pub async fn automatic_search(
     }
     Ok(DetailOutcome::ok(
         "Search Triggered",
-        Some(lang::trans(
+        Some(lang::get!(
             "Sonarr/Radarr is now searching for releases of :title.",
-            &[("title", &item_title(&input.item, "this title"))],
+            title = item_title(&input.item, "this title")
         )),
     ))
 }
@@ -886,10 +889,10 @@ pub async fn request_episode(
     let integration = detail_server(&user, &input).await?;
     let tvdb_id = item_int(&input.item, "tvdbId");
     let (Some(season), Some(episode)) = (input.season, input.episode) else {
-        return Ok(DetailOutcome::failed("Request Failed", lang::get("Unknown error")));
+        return Ok(DetailOutcome::failed("Request Failed", lang::get!("Unknown error")));
     };
     if !integration.is_sonarr() || tvdb_id == 0 {
-        return Ok(DetailOutcome::failed("Request Failed", lang::get("Unknown error")));
+        return Ok(DetailOutcome::failed("Request Failed", lang::get!("Unknown error")));
     }
     let title = item_title(&input.item, "the show");
     let (s, e) = (format!("{season:02}"), format!("{episode:02}"));
@@ -919,17 +922,21 @@ pub async fn request_episode(
             .await?;
             DetailOutcome::ok(
                 "Series Added - Episode Queued",
-                Some(lang::trans(
+                Some(lang::get!(
                     "\":title\" was added to Sonarr. S:s E:e will be queued for download once indexing completes.",
-                    &[("title", &title), ("s", &s), ("e", &e)],
+                    title = title,
+                    s = s,
+                    e = e
                 )),
             )
         }
         Ok(crate::media::arr::EpisodeRequested::Searched(_)) => DetailOutcome::ok(
             "Episode Requested",
-            Some(lang::trans(
+            Some(lang::get!(
                 "S:s E:e of \":title\" has been queued for download.",
-                &[("s", &s), ("e", &e), ("title", &title)],
+                s = s,
+                e = e,
+                title = title
             )),
         ),
         Err(error) => DetailOutcome::failed("Request Failed", error),

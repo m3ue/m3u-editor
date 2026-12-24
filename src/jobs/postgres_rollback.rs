@@ -2,8 +2,8 @@ use laravel::queue::{Queueable, job};
 
 use crate::models::User;
 use crate::notifications::Notification;
-use crate::support::lang;
 use crate::support::system_health;
+use laravel::lang;
 
 /// `DeletePostgresRollbackCopies`: removes the PostgreSQL clusters `pg-cluster.sh` kept for
 /// rollback after a major upgrade (System Health's "Delete PostgreSQL rollback copy"), then
@@ -37,8 +37,8 @@ impl DeletePostgresRollbackCopies {
             Ok(()) => {
                 if let Some(admin) = admin {
                     Notification::success()
-                        .title(lang::get("PostgreSQL rollback copy deleted"))
-                        .body(lang::get("PostgreSQL rollback copy deleted successfully"))
+                        .title(lang::get!("PostgreSQL rollback copy deleted"))
+                        .body(lang::get!("PostgreSQL rollback copy deleted successfully"))
                         .send_to(admin)
                         .await?;
                 }
@@ -46,15 +46,15 @@ impl DeletePostgresRollbackCopies {
             Err(error) => {
                 tracing::error!("Failed to delete PostgreSQL rollback copy: {error}");
                 if let Some(admin) = admin {
-                    let title = lang::get("Deleting PostgreSQL rollback copy failed");
+                    let title = lang::get!("Deleting PostgreSQL rollback copy failed");
                     Notification::danger()
                         .title(&title)
-                        .body(lang::get("Please check the error logs for details"))
+                        .body(lang::get!("Please check the error logs for details"))
                         .broadcast(admin)
                         .await;
-                    let message = lang::trans(
+                    let message = lang::get!(
                         "Deleting the PostgreSQL rollback copy failed: :error",
-                        &[("error", &error.to_string())],
+                        error = error.to_string()
                     );
                     Notification::danger()
                         .title(&title)

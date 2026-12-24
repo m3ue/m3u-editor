@@ -21,7 +21,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::jobs::GenerateNetworkSchedule;
 use crate::models::{Channel, Episode, NetworkContent, Series, User};
-use crate::support::{json as php_json, lang, php_cache};
+use crate::support::{json as php_json, php_cache};
+use laravel::lang;
 
 const CHANNEL_CLASS: &str = "App\\Models\\Channel";
 const EPISODE_CLASS: &str = "App\\Models\\Episode";
@@ -250,7 +251,7 @@ fn track_preferences_action(network_id: i64, item_id: i64, title: &str) -> Actio
     .icon(Icon::Languages)
     .icon_only()
     .confirm(
-        &lang::trans("Track Preferences: :title", &[("title", &title)]),
+        &lang::get!("Track Preferences: :title", title = title),
         None,
         "Save changes",
     )
@@ -488,9 +489,9 @@ pub(super) async fn table(network: &NetworkRow, query: &TableQuery) -> laravel::
         select_all: None,
         filters: Vec::new(),
         empty: if server.playlist_id.is_some() {
-            lang::trans("No content added yet", &[])
+            lang::get!("No content added yet")
         } else {
-            lang::trans("No media server linked", &[])
+            lang::get!("No media server linked")
         },
     })
 }
@@ -845,12 +846,10 @@ pub async fn update(
     let time = input.pin_time_of_day.filter(|time| !time.is_empty());
     let mut errors = InvalidInput::new();
     let required_with = |label: &str, other: &str| {
-        lang::trans(
+        lang::get!(
             "The :attribute field is required when :values is present.",
-            &[
-                ("attribute", &lang::trans(label, &[])),
-                ("values", &lang::trans(other, &[])),
-            ],
+            attribute = lang::get!(label),
+            values = lang::get!(other)
         )
     };
     if day.is_none() && time.is_some() {
@@ -909,9 +908,10 @@ pub async fn weight(
             let mut errors = InvalidInput::new();
             errors.add(
                 "weight",
-                lang::trans(
+                lang::get!(
                     "The :attribute field must be at least :min.",
-                    &[("attribute", &lang::trans("Weight", &[])), ("min", &1)],
+                    attribute = lang::get!("Weight"),
+                    min = 1
                 ),
             );
             return Err(errors.into());
@@ -1120,7 +1120,7 @@ pub async fn chain(
             "Cannot chain pinned items",
             Some(&format!(
                 "{}{}",
-                lang::get("Unpin the selected item(s) first: "),
+                lang::get!("Unpin the selected item(s) first: "),
                 titles.join(", ")
             )),
         )?;

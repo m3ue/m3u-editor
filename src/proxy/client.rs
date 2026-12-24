@@ -702,24 +702,23 @@ pub struct WebhookCheck {
 /// (registering it once if it isn't), and the proxy delivers a test event to it. The URL
 /// carries the proxy's token, so it's never logged or shown.
 pub async fn check_webhook(webhook_url: Option<&str>) -> WebhookCheck {
-    use crate::support::lang;
+    use laravel::lang;
     let fail = |message: String| WebhookCheck { ok: false, message };
     let (Some(webhook_url), Some(webhooks)) = (webhook_url, endpoint("/webhooks")) else {
-        return fail(lang::trans(
-            "Set the Resolver URL under Settings > Proxy > Failover & Recovery, the address the proxy uses to reach M3U Editor. Webhooks are sent there.",
-            &[],
+        return fail(lang::get!(
+            "Set the Resolver URL under Settings > Proxy > Failover & Recovery, the address the proxy uses to reach M3U Editor. Webhooks are sent there."
         ));
     };
-    let unreachable = || fail(lang::trans("M3U Editor could not reach the proxy.", &[]));
+    let unreachable = || fail(lang::get!("M3U Editor could not reach the proxy."));
 
     let mut registered_once = false;
     loop {
         let listed = match answered(request(client::get(webhooks.clone()), 5).await) {
             Ok(response) => response,
             Err(Failure::Status(status)) => {
-                return fail(lang::trans(
+                return fail(lang::get!(
                     "The proxy answered HTTP :status when listing webhooks.",
-                    &[("status", &status)],
+                    status = status
                 ));
             }
             Err(_) => return unreachable(),
@@ -734,9 +733,8 @@ pub async fn check_webhook(webhook_url: Option<&str>) -> WebhookCheck {
             break;
         }
         if registered_once {
-            return fail(lang::trans(
-                "The webhook isn't registered with the proxy, and registering it failed. Check the proxy's logs.",
-                &[],
+            return fail(lang::get!(
+                "The webhook isn't registered with the proxy, and registering it failed. Check the proxy's logs."
             ));
         }
         // `Artisan::call('m3u-proxy:register-webhook')`, whose failure is only logged
@@ -752,7 +750,7 @@ pub async fn check_webhook(webhook_url: Option<&str>) -> WebhookCheck {
     match answered(test) {
         Ok(_) => WebhookCheck {
             ok: true,
-            message: lang::trans("The proxy delivered a test event to M3U Editor.", &[]),
+            message: lang::get!("The proxy delivered a test event to M3U Editor."),
         },
         Err(Failure::Status(502)) => {
             let parts = crate::support::php_url::parts(webhook_url);
@@ -761,14 +759,14 @@ pub async fn check_webhook(webhook_url: Option<&str>) -> WebhookCheck {
                 parts.host.unwrap_or_default(),
                 parts.port.map(|port| format!(":{port}")).unwrap_or_default()
             );
-            fail(lang::trans(
+            fail(lang::get!(
                 "The proxy couldn't deliver a test event to M3U Editor at :host. Check that the proxy can reach that address, and that both use the same API token.",
-                &[("host", &host)],
+                host = host
             ))
         }
-        Err(Failure::Status(status)) => fail(lang::trans(
+        Err(Failure::Status(status)) => fail(lang::get!(
             "The proxy answered HTTP :status when sending a test event.",
-            &[("status", &status)],
+            status = status
         )),
         Err(_) => unreachable(),
     }

@@ -12,7 +12,7 @@ use laravel_rust_wayfinder::Page;
 use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
 use crate::models::{ExtensionPlugin, User};
 use crate::plugins::manager;
-use crate::support::lang;
+use laravel::lang;
 
 const PATH: &str = "/plugins";
 
@@ -143,7 +143,7 @@ pub async fn index(
             if !plugin.enabled && !ready(&plugin) {
                 row = row
                     .disable("enabled")
-                    .tooltip("enabled", lang::get("Trust the plugin before enabling it."));
+                    .tooltip("enabled", lang::get!("Trust the plugin before enabling it."));
             }
             row
         })
@@ -181,7 +181,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No plugins found"),
+        empty: lang::get!("No plugins found"),
     };
     Ok(Index {
         actions: vec![
@@ -200,7 +200,7 @@ pub async fn discover(Authenticated(user): Authenticated<User>) -> laravel::Resu
     let found = manager::discover().await?;
     toast(
         "success",
-        &lang::trans("Found :count plugin(s)", &[("count", &found.len())]),
+        &lang::get!("Found :count plugin(s)", count = found.len()),
         None,
     )?;
     Ok(Redirect::back())

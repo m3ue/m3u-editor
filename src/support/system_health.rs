@@ -103,16 +103,16 @@ pub async fn checks() -> Vec<Value> {
         let warning = status.get("warning").is_some_and(crate::support::json::filled);
         if failed || warning {
             let detail = if failed {
-                crate::support::lang::trans(
+                laravel::lang::get!(
                     "Upgrade to :version failed",
-                    &[("version", &status["upgrade"]["to"].as_str().unwrap_or("?"))],
+                    version = status["upgrade"]["to"].as_str().unwrap_or("?")
                 )
             } else {
-                crate::support::lang::get("Warning")
+                laravel::lang::get!("Warning")
             };
             checks.push(json!({
                 "key": "postgres_upgrade",
-                "label": crate::support::lang::get("PostgreSQL upgrade"),
+                "label": laravel::lang::get!("PostgreSQL upgrade"),
                 "ok": false,
                 "detail": detail,
             }));
@@ -132,23 +132,23 @@ pub async fn checks() -> Vec<Value> {
     let production = app.env.as_str() == "production";
     checks.push(json!({
         "key": "debug",
-        "label": crate::support::lang::get("Debug mode"),
+        "label": laravel::lang::get!("Debug mode"),
         "ok": !(debug && production),
         "detail": match (debug, production) {
-            (false, _) => crate::support::lang::get("Disabled"),
-            (true, true) => crate::support::lang::get("Enabled"),
-            (true, false) => crate::support::lang::trans("Enabled (:env)", &[("env", &app.env.as_str())]),
+            (false, _) => laravel::lang::get!("Disabled"),
+            (true, true) => laravel::lang::get!("Enabled"),
+            (true, false) => laravel::lang::get!("Enabled (:env)", env = app.env.as_str()),
         },
     }));
 
     let free = disk_free(&version::base_path()).await;
     checks.push(json!({
         "key": "disk",
-        "label": crate::support::lang::get("Disk free"),
+        "label": laravel::lang::get!("Disk free"),
         "ok": free.is_none_or(|free| free >= LOW_DISK_THRESHOLD_BYTES),
         "detail": match free {
-            Some(free) => crate::support::lang::trans(":size free", &[("size", &file_size(free))]),
-            None => crate::support::lang::get("Unknown"),
+            Some(free) => laravel::lang::get!(":size free", size = file_size(free)),
+            None => laravel::lang::get!("Unknown"),
         },
     }));
 
@@ -158,9 +158,9 @@ pub async fn checks() -> Vec<Value> {
 fn check(key: &str, label: &str, ok: bool, detail: &str) -> Value {
     json!({
         "key": key,
-        "label": crate::support::lang::get(label),
+        "label": laravel::lang::get!(label),
         "ok": ok,
-        "detail": crate::support::lang::get(detail),
+        "detail": laravel::lang::get!(detail),
     })
 }
 

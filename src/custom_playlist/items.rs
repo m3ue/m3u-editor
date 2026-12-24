@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use crate::custom_playlist::auto_sync::{attach_tag, find_or_create_tag};
 use crate::custom_playlist::group_sync::CUSTOM_PLAYLIST_MORPH;
 use crate::notifications::Notification;
-use crate::support::{json as php_json, lang};
+use crate::support::json as php_json;
+use laravel::lang;
 
 /// `PlaylistService::CUSTOM_PLAYLIST_CHUNK_SIZE`.
 pub const CHUNK_SIZE: usize = 1000;
@@ -188,14 +189,15 @@ pub async fn finish(notice: &Notice, counts: &Counts) -> laravel::Result<()> {
     if counts.failed > 0 {
         Notification::danger()
             .title(&notice.failed_title)
-            .body(lang::get("Please view your notifications for details."))
+            .body(lang::get!("Please view your notifications for details."))
             .broadcast(user_id)
             .await;
         Notification::danger()
             .title(&notice.failed_title)
-            .body(lang::trans(
+            .body(lang::get!(
                 ":failed of :total chunks failed to process. Check the logs for details.",
-                &[("failed", &counts.failed), ("total", &counts.total)],
+                failed = counts.failed,
+                total = counts.total
             ))
             .send_to_database(user_id)
             .await?;
@@ -261,9 +263,9 @@ impl Operation {
         let (completed_title, completed_body, failed_title) = self.texts();
         Notice {
             user_id,
-            completed_title: lang::get(completed_title),
-            completed_body: lang::get(completed_body),
-            failed_title: lang::get(failed_title),
+            completed_title: lang::get!(completed_title),
+            completed_body: lang::get!(completed_body),
+            failed_title: lang::get!(failed_title),
         }
     }
 }
@@ -498,7 +500,7 @@ pub async fn notify_failed(operation: Operation, user_id: i64, error: &str) -> l
     let title = operation.notice(user_id).failed_title;
     Notification::danger()
         .title(&title)
-        .body(lang::get("Please view your notifications for details."))
+        .body(lang::get!("Please view your notifications for details."))
         .broadcast(user_id)
         .await;
     Notification::danger()

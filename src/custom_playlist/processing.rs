@@ -11,7 +11,8 @@ use serde_json::Value;
 
 use crate::notifications::Notification;
 use crate::playlist::import::sql;
-use crate::support::{json, lang, numbers};
+use crate::support::{json, numbers};
+use laravel::lang;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -197,7 +198,7 @@ pub async fn finish(options: &Options, outcome: &Result<Counts, String>) -> lara
                 parts.push(format!("{} renumber {noun}", counts.renumber_rules));
             }
             Notification::success()
-                .title(lang::get("Processing completed"))
+                .title(lang::get!("Processing completed"))
                 .body(format!(
                     "Ran {} for \"{name}\" in {}s.",
                     parts.join(" and "),
@@ -215,10 +216,10 @@ pub async fn finish(options: &Options, outcome: &Result<Counts, String>) -> lara
                 return Ok(());
             };
             Notification::danger()
-                .title(lang::get("Processing failed"))
-                .body(lang::trans(
+                .title(lang::get!("Processing failed"))
+                .body(lang::get!(
                     "An error occurred while processing \":playlist\". Please check the logs for details.",
-                    &[("playlist", &name)],
+                    playlist = name
                 ))
                 .send_to(user_id)
                 .await

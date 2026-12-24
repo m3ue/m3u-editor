@@ -22,8 +22,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::media::arr::Arr;
 use crate::models::{ArrIntegration, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 const PATH: &str = "/media-server-integrations/arr";
 const SEARCHABLE: &[&str] = &["name", "url"];
@@ -152,7 +152,7 @@ pub async fn index(
                         .last_test_at
                         .map(|at| at.strftime("%b %-d, %Y %H:%M:%S").to_string()),
                 )
-                .placeholder("last_test_at", lang::get("Never"));
+                .placeholder("last_test_at", lang::get!("Never"));
             if caching {
                 row = row.cell("cache_enabled", integration.cache_enabled);
             }
@@ -227,7 +227,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters,
-        empty: lang::get("No Sonarr or Radarr integrations"),
+        empty: lang::get!("No Sonarr or Radarr integrations"),
     }
     .offer_every_row_action();
     Ok(Index { table }.render())
@@ -396,10 +396,7 @@ async fn form(request: &Request, integration: Option<&ArrIntegration>) -> larave
                             .icon(Icon::Link)
                             .confirm(
                                 "Register Webhook",
-                                Some(&lang::trans(
-                                    ":name will send queue updates to the Webhook URL shown here. It tests the URL first and saves nothing if it can't reach it.",
-                                    &[("name", &integration.name.clone().unwrap_or_default())],
-                                )),
+                                Some(&lang::get!(":name will send queue updates to the Webhook URL shown here. It tests the URL first and saves nothing if it can't reach it.", name = integration.name.clone().unwrap_or_default())),
                                 "Confirm",
                             ),
                         ],
@@ -412,7 +409,7 @@ async fn form(request: &Request, integration: Option<&ArrIntegration>) -> larave
         let tested = integration
             .last_test_at
             .map(|at| at.strftime("%b %-d, %Y %H:%M:%S").to_string())
-            .unwrap_or_else(|| lang::get("Never"));
+            .unwrap_or_else(|| lang::get!("Never"));
         sections.push(
             FormSection::new(
                 Some("Status"),
@@ -490,7 +487,7 @@ pub async fn create(
 ) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Edit {
-        title: lang::get("Add Sonarr / Radarr"),
+        title: lang::get!("Add Sonarr / Radarr"),
         actions: Vec::new(),
         form: form(&request, None).await?,
     }
@@ -726,12 +723,10 @@ pub async fn test(Authenticated(user): Authenticated<User>, Params(id): Params<i
             toast(
                 "success",
                 "Connection Successful",
-                Some(&lang::trans(
+                Some(&lang::get!(
                     "Connected to :name (v:version)",
-                    &[
-                        ("name", &integration.name.clone().unwrap_or_default()),
-                        ("version", &version),
-                    ],
+                    name = integration.name.clone().unwrap_or_default(),
+                    version = version
                 )),
             )?;
         }
@@ -744,18 +739,15 @@ pub async fn test(Authenticated(user): Authenticated<User>, Params(id): Params<i
 /// down isn't reported as one with nothing set up.
 fn unread<P, F>(profiles: &Result<P, String>, folders: &Result<F, String>) -> Option<String> {
     match (profiles, folders) {
-        (Err(error), Err(_)) => Some(lang::trans(
+        (Err(error), Err(_)) => Some(lang::get!(
             "The quality profiles and root folders could not be read: :error",
-            &[("error", error)],
+            error = error
         )),
-        (Err(error), Ok(_)) => Some(lang::trans(
+        (Err(error), Ok(_)) => Some(lang::get!(
             "The quality profiles could not be read: :error",
-            &[("error", error)],
+            error = error
         )),
-        (Ok(_), Err(error)) => Some(lang::trans(
-            "The root folders could not be read: :error",
-            &[("error", error)],
-        )),
+        (Ok(_), Err(error)) => Some(lang::get!("The root folders could not be read: :error", error = error)),
         (Ok(_), Ok(_)) => None,
     }
 }
@@ -799,9 +791,10 @@ pub async fn sync_profiles(
             .update(values)
             .await?;
     }
-    let found = lang::trans(
+    let found = lang::get!(
         "Found :profiles profiles and :folders root folders.",
-        &[("profiles", &profiles.len()), ("folders", &folders.len())],
+        profiles = profiles.len(),
+        folders = folders.len()
     );
     match failure {
         Some(failure) => toast("warning", "Partially Synced", Some(&format!("{failure}. {found}")))?,
@@ -918,9 +911,11 @@ pub async fn discover(
     if let Some(saved) = &saved {
         mark_tested(saved.id).await?;
     }
-    let found = lang::trans(
+    let found = lang::get!(
         "Connected to v:version - found :p profiles, :f folders.",
-        &[("version", &version), ("p", &profiles.len()), ("f", &folders.len())],
+        version = version,
+        p = profiles.len(),
+        f = folders.len()
     );
     match failure {
         Some(failure) => toast("warning", "Connection Successful", Some(&format!("{found} {failure}.")))?,
@@ -938,11 +933,11 @@ fn webhook_toast(
 ) -> laravel::Result<()> {
     let name = integration.name.clone().unwrap_or_default();
     match result {
-        Ok(()) => toast("success", success.0, Some(&lang::trans(success.1, &[("name", &name)]))),
+        Ok(()) => toast("success", success.0, Some(&lang::get!(success.1, name = name))),
         Err(error) => {
-            let hint = lang::trans(
+            let hint = lang::get!(
                 ":name must be able to reach the Webhook URL. If this page is open at localhost, open it at the app's LAN address and try again.",
-                &[("name", &name)],
+                name = name
             );
             persistent_toast("error", failure, Some(format!("{error} {hint}").trim()))
         }

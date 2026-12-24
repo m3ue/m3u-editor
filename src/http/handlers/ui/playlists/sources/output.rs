@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use crate::http::handlers::ui::resource::{Field, FieldAction, FormSection, FormTab, Icon, fill_form, toast};
 use crate::models::{Playlist, User};
 use crate::proxy::stream_profile::StreamProfile;
+use crate::support::json as php_json;
 use crate::support::settings::GeneralSettings;
-use crate::support::{json as php_json, lang};
+use laravel::lang;
 
 /// `ManageCacheSettings::cacheRetentionOptions()`.
 pub(crate) const RETENTION_MODES: [(&str, &str); 3] = [
@@ -223,10 +224,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                 vec![
                     toggle("share_cache_across_playlists", "Share cache across playlists").help("Let your other playlists play this playlist's cached files for the same movie or episode instead of downloading their own copy. Only affects playlists you own."),
                     Field::select("cache_retention_mode", "Cache retention mode", pairs(&RETENTION_MODES))
-                        .placeholder(&lang::trans(
-                            "Use global default (:mode)",
-                            &[("mode", &lang::trans(global, &[]))],
-                        ))
+                        .placeholder(&lang::get!("Use global default (:mode)", mode = lang::get!(global)))
                         .help("Overrides the global retention mode for this playlist. Leave empty to use the global setting."),
                     Field::number("cache_prefetch_episodes", "Prefetch next episodes", Some(0), Some(10))
                         .help("When an episode starts playing, download this many of the episodes after it in the background. 0 turns prefetch off."),
@@ -475,10 +473,7 @@ pub(crate) async fn profile_id(
         };
         errors.add(
             field.to_owned(),
-            lang::trans(
-                "The selected :attribute is invalid.",
-                &[("attribute", &lang::trans(label, &[]))],
-            ),
+            lang::get!("The selected :attribute is invalid.", attribute = lang::get!(label)),
         );
     }
     Ok(Some(owned))
@@ -604,9 +599,9 @@ pub async fn provider_timezone(
             toast(
                 "success",
                 "Current Provider Timezone",
-                Some(&lang::trans(
+                Some(&lang::get!(
                     "Provider timezone retrieved from source status: :timezone. Press save changes to apply this value, or you can manually enter a different timezone if needed.",
-                    &[("timezone", &timezone)],
+                    timezone = timezone
                 )),
             )?;
         }

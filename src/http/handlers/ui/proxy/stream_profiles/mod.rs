@@ -17,7 +17,8 @@ use crate::http::handlers::ui::resource::{
 use crate::models::User;
 use crate::proxy::stream_profile::StreamProfile;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json as php, lang};
+use crate::support::{app_time, json as php};
+use laravel::lang;
 
 /// The profiles' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -276,9 +277,9 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Param
             "Profile in use",
             Some(&format!(
                 "{}{}. {}",
-                lang::get("This profile is referenced by the following adaptive profiles: "),
+                lang::get!("This profile is referenced by the following adaptive profiles: "),
                 names(&using),
-                lang::get("Remove the references before deleting.")
+                lang::get!("Remove the references before deleting.")
             )),
         )?;
         return Ok(Redirect::back());
@@ -308,9 +309,9 @@ pub async fn destroy_selected(
             "Some profiles could not be deleted",
             Some(&format!(
                 "{}{}. {}",
-                lang::get("The following profiles are referenced by adaptive profiles and cannot be deleted: "),
+                lang::get!("The following profiles are referenced by adaptive profiles and cannot be deleted: "),
                 names(&blocked),
-                lang::get("Remove the references before deleting.")
+                lang::get!("Remove the references before deleting.")
             )),
         )?;
         return Ok(Redirect::back());
@@ -442,9 +443,9 @@ pub async fn copy_to_users(
         copied += 1;
     }
     let body = if copied == 1 {
-        lang::get("Copied to 1 user.")
+        lang::get!("Copied to 1 user.")
     } else {
-        lang::trans("Copied to :count users.", &[("count", &copied.to_string())])
+        lang::get!("Copied to :count users.", count = copied.to_string())
     };
     toast("success", "Copied successfully", Some(&body))?;
     Ok(Redirect::back())

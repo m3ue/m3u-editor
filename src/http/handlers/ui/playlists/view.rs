@@ -11,8 +11,9 @@ use serde::Serialize;
 use crate::http::handlers::ui::resource::{Action, Icon, Stat};
 use crate::playlist::output::auth::Credentials;
 use crate::playlist::output::{self as playlist_output, Kind, mediaflow};
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 #[derive(Page)]
 #[page("playlists/Show")]
@@ -82,11 +83,9 @@ pub struct PlaylistViewer {
 /// A count tile: the total, with the enabled ones below it.
 pub(super) fn count(label: &str, total: u64, enabled: Option<u64>, icon: Icon) -> Stat {
     Stat {
-        label: lang::get(label),
+        label: lang::get!(label),
         value: total.to_string(),
-        description: enabled.map_or_else(String::new, |enabled| {
-            lang::trans("Enabled: :count", &[("count", &enabled)])
-        }),
+        description: enabled.map_or_else(String::new, |enabled| lang::get!("Enabled: :count", count = enabled)),
         icon,
     }
 }
@@ -116,7 +115,7 @@ pub(super) async fn render(
         ] {
             if let Some(url) = url {
                 links.push(PlaylistLink {
-                    label: lang::get(label),
+                    label: lang::get!(label),
                     url,
                 });
             }
@@ -140,7 +139,7 @@ pub(super) async fn render(
             server: urls.server,
             default: urls
                 .default
-                .map(|login| login_of(lang::get("Default Authentication"), login)),
+                .map(|login| login_of(lang::get!("Default Authentication"), login)),
             auths: urls
                 .auths
                 .into_iter()

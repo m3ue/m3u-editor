@@ -14,7 +14,8 @@ use super::merge::Content;
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{Action, Field, Icon, toast};
 use crate::models::{Channel, Playlist, User};
-use crate::support::{csv, lang, numbers, strings};
+use crate::support::{csv, numbers, strings};
+use laravel::lang;
 
 /// The columns an import maps and an export writes, in order.
 const COLUMNS: [&str; 4] = ["name", "group", "channel", "enabled"];
@@ -95,7 +96,7 @@ async fn source(user: &User, id: Option<i64>) -> laravel::Result<Playlist> {
 async fn import(user: &User, input: ImportForm, content: Content) -> laravel::Result<Redirect> {
     let playlist = source(user, input.playlist).await?;
     let Some(file) = input.file else {
-        laravel::validation::invalid!(file => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("File"))]));
+        laravel::validation::invalid!(file => lang::get!("The :attribute field is required.", attribute = lang::get!("File")));
     };
     let text = String::from_utf8_lossy(&file.bytes().await?).into_owned();
     let mut rows = csv::parse(&text).into_iter();
@@ -111,7 +112,7 @@ async fn import(user: &User, input: ImportForm, content: Content) -> laravel::Re
         .map(|column| header.iter().position(|name| name == column))
         .collect::<Option<Vec<usize>>>()
     else {
-        laravel::validation::invalid!(file => lang::get("The file needs name, group, channel and enabled columns."));
+        laravel::validation::invalid!(file => lang::get!("The file needs name, group, channel and enabled columns."));
     };
 
     let now = fresh_timestamp().await?;
@@ -147,17 +148,19 @@ async fn import(user: &User, input: ImportForm, content: Content) -> laravel::Re
     }
 
     // `getCompletedNotificationBody()`
-    let mut body = lang::choice(
-        "Your channel import has completed and :count row imported.|Your channel import has completed and :count rows imported.",
+    let mut body = lang::choice!(
         imported as i64,
-        &[("count", &numbers::number_format(imported as f64, 0))],
+        "Your channel import has completed and :count row imported.",
+        "Your channel import has completed and :count rows imported.",
+        count = numbers::number_format(imported as f64, 0)
     );
     if failed > 0 {
         body.push(' ');
-        body.push_str(&lang::choice(
-            ":count row failed to import.|:count rows failed to import.",
+        body.push_str(&lang::choice!(
             failed as i64,
-            &[("count", &numbers::number_format(failed as f64, 0))],
+            ":count row failed to import.",
+            ":count rows failed to import.",
+            count = numbers::number_format(failed as f64, 0)
         ));
     }
     toast(

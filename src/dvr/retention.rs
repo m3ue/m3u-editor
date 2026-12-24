@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting};
 use crate::notifications::Notification;
-use crate::support::{app_time, lang};
+use crate::support::app_time;
+use laravel::lang;
 
 const COMPLETED: &str = "completed";
 const PURGED: &str = "purged";
@@ -52,11 +53,8 @@ pub async fn notify_files_missing(missing: &[MissingFiles]) -> laravel::Result<(
             continue;
         };
         Notification::warning()
-            .title(lang::get("DVR recordings missing from storage"))
-            .body(lang::trans(
-                "Files for :count recordings are missing from DVR storage. If storage is unavailable, the disk quota may be paused until it returns. Recordings removed on purpose leave the library after :days days.",
-                &[("count", &files.count), ("days", &MISSING_FILE_GRACE_DAYS)],
-            ))
+            .title(lang::get!("DVR recordings missing from storage"))
+            .body(lang::get!("Files for :count recordings are missing from DVR storage. If storage is unavailable, the disk quota may be paused until it returns. Recordings removed on purpose leave the library after :days days.", count = files.count, days = MISSING_FILE_GRACE_DAYS))
             .send_to(user_id)
             .await?;
     }

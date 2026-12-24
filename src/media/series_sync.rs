@@ -15,9 +15,9 @@ use crate::models::{Episode, Playlist, Series, SyncRun, SyncRunPhase};
 use crate::notifications::{self, Notification};
 use crate::playlist::follow_ups::{self, FollowUp, StrmScope, TmdbLookup};
 use crate::playlist::{sync_pipeline, xtream_connection};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php, strings};
+use laravel::lang;
 
 /// `ProcessM3uImportSeriesEpisodes::BATCH_SIZE`.
 const BATCH_SIZE: usize = 100;
@@ -351,15 +351,9 @@ async fn progressed(
         let started_at = context.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
         let now = app_time::instant().as_millisecond() as f64 / 1000.0;
         let notification = if failed > 0 && failed as i64 >= total {
-            Notification::danger().title("Series Metadata Sync Complete").body(lang::trans(
-                "All :count series metadata fetch(es) failed. Previously fetched metadata was kept; nothing new was retrieved.",
-                &[("count", &failed)],
-            ))
+            Notification::danger().title("Series Metadata Sync Complete").body(lang::get!("All :count series metadata fetch(es) failed. Previously fetched metadata was kept; nothing new was retrieved.", count = failed))
         } else if failed > 0 {
-            Notification::warning().title("Series Metadata Sync Complete").body(lang::trans(
-                ":failed of :total series metadata fetch(es) failed. Successful series were kept; failed ones will be retried on the next sync.",
-                &[("failed", &failed), ("total", &total)],
-            ))
+            Notification::warning().title("Series Metadata Sync Complete").body(lang::get!(":failed of :total series metadata fetch(es) failed. Successful series were kept; failed ones will be retried on the next sync.", failed = failed, total = total))
         } else {
             Notification::success()
                 .title("Series Metadata Sync Complete")
@@ -441,9 +435,9 @@ async fn finish_items(playlist: &Playlist, context: &Value, outcome: &Outcome) -
         }
         None => format!(
             "{}{strm_note}",
-            lang::trans(
+            lang::get!(
                 "Series sync completed successfully for :count series.",
-                &[("count", &succeeded.len())]
+                count = succeeded.len()
             )
         ),
     };

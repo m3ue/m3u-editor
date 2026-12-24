@@ -59,55 +59,107 @@
     ":checked entries checked: :backfilled backfilled, :relinked relinked, :deleted removed as unrecoverable.": "已检查 :checked 条：补充 :backfilled 条，重新关联 :relinked 条，因无法恢复而移除 :deleted 条。",
     ":checked entries checked: :backfilled would be backfilled, :relinked would be relinked, :deleted would be removed as unrecoverable.": "已检查 :checked 个条目：:backfilled 个将被补全，:relinked 个将被重新关联，:deleted 个因无法恢复将被移除。",
     ":codec to AAC": ":codec 转 AAC",
-    ":count DVR recording failed in the last 24h|:count DVR recordings failed in the last 24h": "过去 24 小时内有 :count 个 DVR 录制失败|过去 24 小时内有 :count 个 DVR 录制失败",
+    ":count DVR recordings failed in the last 24h": {
+        "other": "过去 24 小时内有 :count 个 DVR 录制失败"
+    },
     ":count added": "已添加 :count 项",
     ":count already in library": ":count 个已在媒体库中",
     ":count already up to date": ":count 项已是最新",
-    ":count auto-sync playlist has not synced in 48h+|:count auto-sync playlists have not synced in 48h+": "有 :count 个自动同步播放列表超过 48 小时未同步|有 :count 个自动同步播放列表超过 48 小时未同步",
-    ":count auto-sync source has not synced in 48h+|:count auto-sync sources have not synced in 48h+": "有 :count 个自动同步源超过 48 小时未同步|有 :count 个自动同步源超过 48 小时未同步",
-    ":count candidate built.|:count candidates built.": "已构建 :count 个候选项。|已构建 :count 个候选项。",
+    ":count auto-sync playlists have not synced in 48h+": {
+        "other": "有 :count 个自动同步播放列表超过 48 小时未同步"
+    },
+    ":count auto-sync sources have not synced in 48h+": {
+        "other": "有 :count 个自动同步源超过 48 小时未同步"
+    },
+    ":count candidates built.": {
+        "other": "已构建 :count 个候选项。"
+    },
     ":count category rows were left out, since :playlist doesn't have those categories.": "已省略 :count 个分类行，因为 :playlist 没有这些分类。",
-    ":count channel updated|:count channels updated": ":count 个频道已更新|:count 个频道已更新",
-    ":count client|:count clients": ":count 个客户端|:count 个客户端",
+    ":count channels": {
+        "other": ":count 个频道"
+    },
+    ":count channels updated": {
+        "other": ":count 个频道已更新"
+    },
+    ":count clients": {
+        "other": ":count 个客户端"
+    },
     ":count could not be loaded from AIOStreams": ":count 个无法从 AIOStreams 加载",
-    ":count day ago|:count days ago": ":count 天前|:count 天前",
-    ":count day|:count days": ":count 天|:count 天",
+    ":count days": {
+        "other": ":count 天"
+    },
+    ":count days ago": {
+        "other": ":count 天前"
+    },
     ":count devices restored": "已恢复 :count 台设备",
     ":count devices revoked": "已吊销 :count 台设备",
     ":count devices signed out": "已注销 :count 台设备",
     ":count enabled": "已启用 :count 个",
     ":count entries": ":count 条记录",
+    ":count entries matched": {
+        "other": "匹配到 :count 个条目"
+    },
     ":count entry": ":count 条记录",
-    ":count entry matched|:count entries matched": "匹配到 :count 个条目|匹配到 :count 个条目",
-    ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly": "已添加 :count 集 - 正在解析流，请稍后查看|已添加 :count 集 - 正在解析流，请稍后查看",
     ":count episode(s) rescanning, check back shortly": "正在重新扫描 :count 个剧集，请稍后再查看",
     ":count episode(s) reused stream info from a probed episode of the same season or series.": ":count 集复用了同一季或同一剧集中已探测剧集的流信息。",
     ":count episode(s) were reactivated.": "已重新激活 :count 个剧集。",
+    ":count episodes added - resolving streams, check back shortly": {
+        "other": "已添加 :count 集 - 正在解析流，请稍后查看"
+    },
     ":count failed in the last 7 days": "过去 7 天内有 :count 次失败",
     ":count failover episode(s) deactivated.": "已停用 :count 个故障转移分集。",
-    ":count group merged into :name|:count groups merged into :name": ":count 个分组已合并到 :name|:count 个分组已合并到 :name",
-    ":count item added since last sync|:count items added since last sync": "自上次同步以来新增 :count 项|自上次同步以来新增 :count 项",
-    ":count item removed since last sync|:count items removed since last sync": "自上次同步以来移除 :count 项|自上次同步以来移除 :count 项",
-    ":count items": ":count 项",
-    ":count item|:count items": ":count 项|:count 项",
+    ":count games": {
+        "other": ":count 场比赛"
+    },
+    ":count groups merged into :name": {
+        "other": ":count 个分组已合并到 :name"
+    },
+    ":count items": {
+        "other": ":count 项"
+    },
+    ":count items added since last sync": {
+        "other": "自上次同步以来新增 :count 项"
+    },
+    ":count items removed since last sync": {
+        "other": "自上次同步以来移除 :count 项"
+    },
+    ":count leagues selected": {
+        "other": "已选择 :count 个联赛"
+    },
     ":count loaded": "已加载 :count 个",
     ":count local entries cleared": "已清除 :count 条本地记录",
     ":count managed": "已管理 :count 项",
-    ":count mapping applied.|:count mappings applied.": "已应用 :count 个映射。",
-    ":count mapping cleared.|:count mappings cleared.": ":count 个映射已清除。|:count 个映射已清除。",
-    ":count media request awaiting review|:count media requests awaiting review": ":count 条媒体请求待审核|:count 条媒体请求待审核",
+    ":count mappings applied.": {
+        "other": "已应用 :count 个映射。"
+    },
+    ":count mappings cleared.": {
+        "other": ":count 个映射已清除。"
+    },
+    ":count media requests awaiting review": {
+        "other": ":count 条媒体请求待审核"
+    },
     ":count movie(s) rescanning, check back shortly": "正在重新扫描 :count 部电影，请稍后再查看",
     ":count not found in the library": ":count 项未在库中找到",
     ":count of :total selected": "已选择 :count / :total 项",
-    ":count playlist sync failed in the last 24h|:count playlist syncs failed in the last 24h": "过去 24 小时内有 :count 次播放列表同步失败|过去 24 小时内有 :count 次播放列表同步失败",
-    ":count play|:count plays": ":count 次播放|:count 次播放",
-    ":count plugin pending trust review|:count plugins pending trust review": ":count 个插件待信任审核|:count 个插件待信任审核",
+    ":count playlist syncs failed in the last 24h": {
+        "other": "过去 24 小时内有 :count 次播放列表同步失败"
+    },
+    ":count plays": {
+        "other": ":count 次播放"
+    },
+    ":count plugins pending trust review": {
+        "other": ":count 个插件待信任审核"
+    },
     ":count post processing": ":count 个后期处理中",
     ":count processed in the last 7 days": "过去 7 天内已处理 :count 个",
     ":count programme(s)": ":count 个节目",
     ":count recordings failed": ":count 个录制失败",
-    ":count row failed to import.|:count rows failed to import.": ":count 行导入失败。|:count 行导入失败。",
-    ":count row marked skipped.|:count rows marked skipped.": "已将 :count 行标记为跳过。",
+    ":count rows failed to import.": {
+        "other": ":count 行导入失败。"
+    },
+    ":count rows marked skipped.": {
+        "other": "已将 :count 行标记为跳过。"
+    },
     ":count s": ":count 秒",
     ":count seconds": ":count 秒",
     ":count selected": "已选择 :count 个",
@@ -116,15 +168,23 @@
     ":count skipped": "已跳过 :count 个",
     ":count skipped (older app or already revoked)": "已跳过 :count 台（应用版本过旧或已吊销）",
     ":count skipped (older app or revoked)": "已跳过 :count 台（应用较旧或已吊销）",
-    ":count source sync failed in the last 24h|:count source syncs failed in the last 24h": "过去 24 小时内有 :count 次源同步失败|过去 24 小时内有 :count 次源同步失败",
+    ":count source syncs failed in the last 24h": {
+        "other": "过去 24 小时内有 :count 次源同步失败"
+    },
     ":count still pending": "仍有 :count 个待处理",
     ":count stream(s) saved": "已保存 :count 个流",
     ":count syncs, :failed failed": ":count 次同步，:failed 次失败",
-    ":count title added|:count titles added": "已添加 :count 个标题|已添加 :count 个标题",
-    ":count tune-in|:count tune-ins": ":count 次收看|:count 次收看",
+    ":count titles added": {
+        "other": "已添加 :count 个标题"
+    },
+    ":count tune-ins": {
+        "other": ":count 次收看"
+    },
     ":count unread": ":count 条未读",
     ":count updated": "已更新 :count 项",
-    ":count user is over 90% of their DVR storage quota|:count users are over 90% of their DVR storage quota": ":count 位用户的 DVR 存储配额已超过 90%|:count 位用户的 DVR 存储配额已超过 90%",
+    ":count users are over 90% of their DVR storage quota": {
+        "other": ":count 位用户的 DVR 存储配额已超过 90%"
+    },
     ":date (v:version, :size)": ":date (v:version, :size)",
     ":dispatched dispatched, :skipped skipped (no file_path).": ":dispatched 已分派，:skipped 已跳过（无文件路径）。",
     ":downloading downloading · :pending pending": ":downloading 个下载中 · :pending 个待处理",
@@ -146,7 +206,9 @@
     ":name - :confidence% - :reason": ":name - :confidence% - :reason",
     ":name installed": ":name 已安装",
     ":name must be able to reach the Webhook URL. If this page is open at localhost, open it at the app's LAN address and try again.": ":name 必须能够访问该 Webhook URL。如果此页面是通过 localhost 打开的，请改用应用的局域网地址打开后重试。",
-    ":name now merges :count group|:name now merges :count groups": ":name 现在合并了 :count 个分组|:name 现在合并了 :count 个分组",
+    ":name now merges :count groups": {
+        "other": ":name 现在合并了 :count 个分组"
+    },
     ":name reached this app.": ":name 已成功连接到此应用。",
     ":name updated": ":name 已更新",
     ":name will now send queue updates to this app.": ":name 现在会将队列更新发送到此应用。",
@@ -285,7 +347,9 @@
     "Adaptive rules": "自适应规则",
     "Add": "添加",
     "Add \":name\" to Library": "将“:name”添加到媒体库",
-    "Add :count title to Library|Add :count titles to Library": "将 :count 个标题添加到媒体库|将 :count 个标题添加到媒体库",
+    "Add :count titles to Library": {
+        "other": "将 :count 个标题添加到媒体库"
+    },
     "Add Account": "添加账户",
     "Add Dynamic Groups in the Playlist form → Processing → Dynamic Groups (TMDB) section. Synced TMDB lists appear here with their current member counts.": "在播放列表表单的“处理中”标签页下的“动态分组 (TMDB)”部分添加动态分组。已同步的 TMDB 列表会在此处显示其当前成员数量。",
     "Add Episodes": "添加剧集",
@@ -387,7 +451,9 @@
     "Added to merged group": "已添加到合并分组",
     "Added to the library from a DVR recording": "从 DVR 录制添加到媒体库",
     "Added to the title folder name": "添加到标题文件夹名称",
-    "Adding :count title to the library|Adding :count titles to the library": "正在将 :count 个标题添加到媒体库|正在将 :count 个标题添加到媒体库",
+    "Adding :count titles to the library": {
+        "other": "正在将 :count 个标题添加到媒体库"
+    },
     "Adding items to custom playlist": "正在将项目添加到自定义播放列表",
     "Adding to category": "正在添加到分类",
     "Adding to group": "正在添加到分组",
@@ -4910,7 +4976,9 @@
     "Season (Metadata)": "季度（元数据）",
     "Season :n": "第 :n 季",
     "Season :season": "第 :season 季",
-    "Season :season (:count episode)|Season :season (:count episodes)": "第 :season 季（:count 集）|第 :season 季（:count 集）",
+    "Season :season (:count episodes)": {
+        "other": "第 :season 季（:count 集）"
+    },
     "Season :season, Episode :episode": "第 :season 季，第 :episode 集",
     "Season leaders": "赛季领先球员",
     "Season stats": "赛季数据",
@@ -6812,7 +6880,9 @@
     "Your SSO account does not have an email address.": "您的 SSO 帐户没有电子邮件地址。",
     "Your TMDB API key (v3 auth). You can get one for free at themoviedb.org.": "您的 TMDB API 密钥 (v3 认证)。您可以从 themoviedb.org 免费获取。",
     "Your Unsloth Studio API key (starts with sk-unsloth-), created in Studio under Settings > API. Leave blank if keyless API access is enabled in Studio.": "您的 Unsloth Studio API 密钥 (以 sk-unsloth- 开头)，在 Studio 的 设置 > API 中创建。如果 Studio 中已启用免密钥 API 访问，请留空。",
-    "Your channel import has completed and :count row imported.|Your channel import has completed and :count rows imported.": "频道导入已完成，共导入 :count 行。|频道导入已完成，共导入 :count 行。",
+    "Your channel import has completed and :count rows imported.": {
+        "other": "频道导入已完成，共导入 :count 行。"
+    },
     "Your m3u proxy API key": "您的 M3U 代理 API 密钥",
     "Your playlists, guides and library, all in one place.": "您的播放列表、节目指南和媒体库，尽在一处。",
     "Your preferences have been saved successfully.": "您的首选项已成功保存。",
@@ -6873,7 +6943,6 @@
     "eps": "集",
     "eps downloaded": "集 已下载",
     "failed": "失败的",
-    "g:i A|H:i": "g:i A|H:i",
     "group-title": "分组标题",
     "h:mm:ss, m:ss or minutes": "h:mm:ss、m:ss 或分钟数",
     "http://192.168.0.123:36400": "http://192.168.0.123:36400",
@@ -6937,11 +7006,6 @@
     "watch history entry": "观看记录条目",
     "your-api-key-here": "在此输入您的 API 密钥",
     "yt-dlp format selector followed by optional flags. Example: bestvideo+bestaudio/best --no-playlist": "yt-dlp 格式选择器后跟可选标志。示例：bestvideo+bestaudio/best --no-playlist",
-    "{1} :count channel|[2,*] :count channels": "{1} :count 个频道|[2,*] :count 个频道",
-    "{1} :count game|[2,*] :count games": "{1} :count 场比赛|[2,*] :count 场比赛",
-    "{1} :count league selected|[2,*] :count leagues selected": "{1} 已选择 :count 个联赛|[2,*] 已选择 :count 个联赛",
-    "{1}:matched of :total channel matched. Review and apply below.|[2,*]:matched of :total channels matched. Review and apply below.": "{1}:matched of :total channel matched. Review and apply below.|[2,*]:matched of :total channels matched. Review and apply below.",
-    "{1}:name was already pointing at that replacement channel and has been unset.|[2,*]:count source channels were pointing at that replacement channel and have been unset.": "{1}:name was already pointing at that replacement channel and has been unset.|[2,*]:count source channels were pointing at that replacement channel and have been unset.",
     "{url} is replaced with the stream URL, and {url_encoded} with a URL-encoded version for use as a query parameter. In shell commands, put single quotes around {url}.": "{url} 会替换为流 URL，{url_encoded} 会替换为经过 URL 编码的版本，可用作查询参数。在 shell 命令中请用单引号括住 {url}。",
     "⏪ Catch-up/Replay Support": "⏪ 回看/重播支持",
     "⚠️ IPTV WARNING: This will analyze each stream to determine resolution, which may cause rate limiting or blocking with IPTV providers.": "⚠️ IPTV 警告：这将分析每个流以确定分辨率，这可能会导致 IPTV 提供商的速率限制或阻塞。",

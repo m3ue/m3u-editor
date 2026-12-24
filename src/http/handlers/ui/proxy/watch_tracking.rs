@@ -25,8 +25,8 @@ use crate::http::handlers::ui::resource::{
 use crate::jobs::SyncWatchHistoryIntegration;
 use crate::media::watch_history::{Client, DeviceAuth, DeviceAuthStatus, Error};
 use crate::models::{User, WatchHistoryIntegration, WatchHistoryProvider};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// The accounts' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -170,7 +170,7 @@ fn account_fields(action: Action, auths: &[(i64, String)], editing: bool) -> Act
     for choice in PROVIDERS {
         provider = provider.sets_defaults_on_change(
             Some(json!(choice.value())),
-            &[("name", json!(lang::get(choice.label())))],
+            &[("name", json!(lang::get!(choice.label())))],
         );
     }
     let action = action
@@ -212,23 +212,15 @@ fn account_fields(action: Action, auths: &[(i64, String)], editing: bool) -> Act
 /// `syncAction()`, offering the account's own Playlist Auths.
 fn sync_action(auths: &[(i64, String)], provider: &str) -> Action {
     let modes = vec![
-        Choice::new("import", &lang::get("Import from the account")).description(&lang::get(
-            "Adds watched titles and resume points. Local progress that is newer is kept.",
-        )),
-        Choice::new("export", &lang::get("Export to the account")).description(&lang::get(
-            "Marks titles watched locally as watched on the account. Titles it already has are skipped. Resume points are not exported.",
-        )),
-        Choice::new("sync", &lang::get("Import, then export")).description(&lang::get(
-            "Both of the above, so each side ends up with the other's watched titles.",
-        )),
-        Choice::new("replace", &lang::get("Replace local progress with the account's")).description(&lang::get(
-            "Deletes this Playlist Auth's movie and episode progress, then imports. This cannot be undone.",
-        )),
+        Choice::new("import", &lang::get!("Import from the account")).description(&lang::get!("Adds watched titles and resume points. Local progress that is newer is kept.")),
+        Choice::new("export", &lang::get!("Export to the account")).description(&lang::get!("Marks titles watched locally as watched on the account. Titles it already has are skipped. Resume points are not exported.")),
+        Choice::new("sync", &lang::get!("Import, then export")).description(&lang::get!("Both of the above, so each side ends up with the other's watched titles.")),
+        Choice::new("replace", &lang::get!("Replace local progress with the account's")).description(&lang::get!("Deletes this Playlist Auth's movie and episode progress, then imports. This cannot be undone.")),
     ];
     Action::post("sync", "Import / Export", "/watch-history-integrations/{key}/sync")
         .icon(Icon::ArrowLeftRight)
         .confirm(
-            &lang::trans("Sync with :provider", &[("provider", &provider)]),
+            &lang::get!("Sync with :provider", provider = provider),
             Some("Runs in the background; you get a notification when it finishes. Only titles in the library with a TMDB, IMDb or TVDB id are matched."),
             "Start",
         )
@@ -276,7 +268,7 @@ pub async fn index(
     let attached = attached(integrations.iter().map(|integration| integration.id).collect()).await?;
     let now = Timestamp::now();
     let ago = |at: Option<Timestamp>| at.map(|at| since(at, now, &timezone));
-    let not_connected = lang::get("Not connected");
+    let not_connected = lang::get!("Not connected");
 
     let rows = integrations
         .into_iter()
@@ -288,7 +280,7 @@ pub async fn index(
                     .account_name
                     .clone()
                     .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| lang::get("Connected"))
+                    .unwrap_or_else(|| lang::get!("Connected"))
             } else {
                 not_connected.clone()
             };
@@ -307,9 +299,9 @@ pub async fn index(
                 .cell("push_progress", integration.push_progress)
                 .cell("playlist_auths_count", own.len())
                 .cell("last_pushed_at", json!(ago(integration.last_pushed_at)))
-                .placeholder("last_pushed_at", lang::get("Never"))
+                .placeholder("last_pushed_at", lang::get!("Never"))
                 .cell("last_synced_at", json!(ago(integration.last_synced_at)))
-                .placeholder("last_synced_at", lang::get("Never"))
+                .placeholder("last_synced_at", lang::get!("Never"))
                 .value("provider", integration.provider.clone())
                 .value("name", integration.name.clone())
                 .value(
@@ -413,9 +405,9 @@ pub async fn index(
 
 /// `disconnectAction()`.
 fn disconnect_action(provider: &str) -> Action {
-    let description = lang::trans(
+    let description = lang::get!(
         "Signs out of :provider and stops sending progress. The Playlist Auths stay attached so you can reconnect later.",
-        &[("provider", &provider)],
+        provider = provider
     );
     Action::post(
         "disconnect",
@@ -498,11 +490,11 @@ pub async fn store(
     access(&user)?;
     let provider = new.provider.as_deref().and_then(WatchHistoryProvider::from_value);
     let Some(provider) = provider else {
-        let field = lang::get("Service");
+        let field = lang::get!("Service");
         let mut errors = InvalidInput::new();
         errors.add(
             "provider",
-            lang::trans("The selected :attribute is invalid.", &[("attribute", &field)]),
+            lang::get!("The selected :attribute is invalid.", attribute = field),
         );
         return Err(errors.into());
     };
@@ -651,7 +643,7 @@ pub async fn connect(
         method: Method::Post,
         tabs: vec![FormTab {
             name: "connect".to_owned(),
-            label: lang::trans("Sign in to :provider", &[("provider", &label)]),
+            label: lang::get!("Sign in to :provider", provider = label),
             icon: None,
             sections: vec![
                 FormSection::new(None, fields).description(
@@ -666,7 +658,7 @@ pub async fn connect(
         submit_label: "I've approved it".to_owned(),
     };
     Ok(Connect {
-        title: lang::trans("Sign in to :provider", &[("provider", &label)]),
+        title: lang::get!("Sign in to :provider", provider = label),
         actions: vec![
             Action::post("renew", "Get a new code", format!("{path}/renew")).icon(Icon::RefreshCw),
             Action::visit("back", "Back to Watch Tracking", "/watch-history-integrations").icon(Icon::ArrowLeft),
@@ -703,13 +695,13 @@ pub async fn approve(
     match status {
         DeviceAuthStatus::Connected => {
             session.forget(&session_name(id));
-            let title = lang::trans("Connected to :provider", &[("provider", &label)]);
+            let title = lang::get!("Connected to :provider", provider = label);
             let body = client
                 .integration()
                 .account_name
                 .clone()
                 .filter(|name| !name.is_empty())
-                .map(|account| lang::trans("Signed in as :account.", &[("account", &account)]));
+                .map(|account| lang::get!("Signed in as :account.", account = account));
             toast("success", &title, body.as_deref())?;
             Ok(Redirect::to("/watch-history-integrations"))
         }
@@ -755,19 +747,20 @@ pub async fn test_connection(
         Ok(account) => toast(
             "success",
             "Connection Successful",
-            Some(&lang::trans(
+            Some(&lang::get!(
                 "Signed in to :provider as :account.",
-                &[("provider", &label), ("account", &account)],
+                provider = label,
+                account = account
             )),
         )?,
         Err(Error::Remote(failure)) if failure.signed_out => toast(
             "danger",
-            &lang::trans(":provider sign-in is no longer valid", &[("provider", &label)]),
+            &lang::get!(":provider sign-in is no longer valid", provider = label),
             Some("Select Connect to sign in again."),
         )?,
         Err(Error::Remote(failure)) => persistent_toast(
             "danger",
-            &lang::trans("Could not reach :provider", &[("provider", &label)]),
+            &lang::get!("Could not reach :provider", provider = label),
             Some(&failure.message),
         )?,
         Err(Error::App(error)) => return Err(error),

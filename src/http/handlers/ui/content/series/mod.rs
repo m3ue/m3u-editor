@@ -31,8 +31,9 @@ use crate::playlist::follow_ups::{FollowUp, StrmScope, TmdbLookup};
 use crate::playlist::groups::decimal;
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::rules;
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 pub(super) const PATH: &str = "/series";
 
@@ -122,9 +123,7 @@ pub async fn index(
     let root_url = crate::http::base_url::root_url(&request);
     let table = table_in(&user, &query, &root_url, None, None, false, None).await?;
     Ok(Index {
-        subheading: lang::get(
-            "Only enabled series will be automatically updated on Source sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
-        ),
+        subheading: lang::get!("Only enabled series will be automatically updated on Source sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata."),
         table,
     }
     .render())
@@ -283,7 +282,7 @@ async fn table_in(
             Some(count),
         ));
     }
-    tabs.insert(0, TableTab::new("all", &lang::get("All Sources"), None, Some(total)));
+    tabs.insert(0, TableTab::new("all", &lang::get!("All Sources"), None, Some(total)));
     if category.is_some() || playlist.is_some() || custom.is_some() {
         tabs.clear();
     }
@@ -391,10 +390,10 @@ async fn table_in(
             .cell("name", series.name.clone())
             .cell(
                 "dvr_source",
-                (series.import_batch_no.as_deref() == Some("dvr")).then(|| lang::get("DVR")),
+                (series.import_batch_no.as_deref() == Some("dvr")).then(|| lang::get!("DVR")),
             )
             .cell("sort", series.sort.as_ref().map(|sort| decimal(sort).to_string()))
-            .placeholder("sort", lang::get("Sort Order"))
+            .placeholder("sort", lang::get!("Sort Order"))
             .tooltip(
                 "sort",
                 if auto_sorted {
@@ -421,7 +420,7 @@ async fn table_in(
             )
             .cell("genre", series.genre.clone())
             .cell("youtube_trailer", series.youtube_trailer.clone())
-            .placeholder("youtube_trailer", lang::get("No trailer ID set."))
+            .placeholder("youtube_trailer", lang::get!("No trailer ID set."))
             .cell("release_date", series.release_date.clone())
             .cell("rating", series.rating.clone())
             .cell(
@@ -466,7 +465,7 @@ async fn table_in(
             row = row.description("name", plot);
         }
         if series.import_batch_no.as_deref() == Some("dvr") {
-            row = row.tooltip("dvr_source", lang::get("Added to the library from a DVR recording"));
+            row = row.tooltip("dvr_source", lang::get!("Added to the library from a DVR recording"));
         }
         if let Some(scope) = custom {
             row = scope.row(
@@ -715,9 +714,7 @@ async fn header_actions(
             user,
             format!("{PATH}/merge"),
             Content::Series,
-            &lang::get(
-                "Link the same series across sources, then link their episodes as failovers. Series are matched by TMDB ID (or TVDB ID when TMDB is missing), and episodes by TMDB ID or season and episode number.",
-            ),
+            &lang::get!("Link the same series across sources, then link their episodes as failovers. Series are matched by TMDB ID (or TVDB ID when TMDB is missing), and episodes by TMDB ID or season and episode number."),
         )
         .await?,
         merge::unmerge_action(user, format!("{PATH}/unmerge"), Content::Series).await?,
@@ -816,8 +813,8 @@ pub async fn merge(user: Authenticated<User>, Valid(input): Valid<MergeForm>) ->
     toast(
         "success",
         "Episode merge started",
-        Some(&lang::get(
-            "Merging series episodes in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Merging series episodes in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -829,8 +826,8 @@ pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlayl
     toast(
         "success",
         "Episode unmerge started",
-        Some(&lang::get(
-            "Unmerging episodes in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Unmerging episodes in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -857,10 +854,7 @@ impl PlaylistForm {
     /// The picked playlist, the user's own (required).
     async fn playlist(&self, user: &User) -> laravel::Result<Playlist> {
         let Some(id) = self.playlist.as_deref().and_then(|id| id.parse::<i64>().ok()) else {
-            laravel::validation::invalid!(playlist => lang::trans(
-                "The :attribute field is required.",
-                &[("attribute", &lang::get("Playlist"))],
-            ));
+            laravel::validation::invalid!(playlist => lang::get!("The :attribute field is required.", attribute = lang::get!("Playlist")));
         };
         Playlist::query()
             .filter(Playlist::user_id.eq(user.id))
@@ -900,7 +894,7 @@ pub async fn process_metadata(
     toast(
         "success",
         "Series are being processed",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -920,7 +914,7 @@ pub async fn fetch_tmdb(user: Authenticated<User>, Valid(input): Valid<PlaylistF
         toast(
             "warning",
             "No series found",
-            Some(&lang::get("No enabled series found matching the criteria.")),
+            Some(&lang::get!("No enabled series found matching the criteria.")),
         )?;
         return Ok(Redirect::back());
     }
@@ -941,8 +935,8 @@ pub async fn fetch_tmdb(user: Authenticated<User>, Valid(input): Valid<PlaylistF
     toast(
         "success",
         &format!("Fetching TMDB/TVDB IDs for {count} series"),
-        Some(&lang::get(
-            "The TMDB metadata fetch has been started. You will be notified when it is complete.",
+        Some(&lang::get!(
+            "The TMDB metadata fetch has been started. You will be notified when it is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -964,7 +958,7 @@ pub async fn sync_strm(user: Authenticated<User>, Valid(input): Valid<PlaylistFo
     toast(
         "success",
         "Series .strm files are being synced",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -993,7 +987,7 @@ pub async fn sort_date(user: Authenticated<User>, Valid(input): Valid<PlaylistFo
         } else {
             "Series Sorted by Release Date"
         },
-        Some(&lang::get(if recent {
+        Some(&lang::get!(if recent {
             "Series have been sorted by most recent activity across the source."
         } else {
             "Series have been sorted by release date across the source."
@@ -1024,10 +1018,7 @@ pub async fn find_replace(
         None
     } else {
         let Some(id) = input.series.first().and_then(|id| id.parse::<i64>().ok()) else {
-            laravel::validation::invalid!(series => lang::trans(
-                "The :attribute field is required.",
-                &[("attribute", &lang::get("Series"))],
-            ));
+            laravel::validation::invalid!(series => lang::get!("The :attribute field is required.", attribute = lang::get!("Series")));
         };
         Some(find(&user, id).await?.id)
     };

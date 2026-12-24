@@ -16,8 +16,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::media::aiostreams_candidates::Item;
 use crate::models::{Channel, Episode, Series, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 const PATH: &str = "/media-server-integrations/aiostreams-profiles";
 const TABLE: &str = "aio_streams_match_profiles";
@@ -144,7 +144,7 @@ fn label_of(options: &[(&str, &str)], value: &Value) -> String {
     options
         .iter()
         .find(|(key, _)| *key == value)
-        .map_or(value, |(_, label)| lang::get(label))
+        .map_or(value, |(_, label)| lang::get!(label))
 }
 
 fn strings(rules: &Value, key: &str) -> Vec<Value> {
@@ -173,13 +173,10 @@ fn summarize(rules: &Value) -> String {
         .filter_map(|value| value.as_str().map(str::to_owned))
         .collect();
     if !keywords.is_empty() {
-        parts.push(lang::trans(
-            "Excludes: :keywords",
-            &[("keywords", &keywords.join(", "))],
-        ));
+        parts.push(lang::get!("Excludes: :keywords", keywords = keywords.join(", ")));
     }
     if parts.is_empty() {
-        lang::get("Default ranking")
+        lang::get!("Default ranking")
     } else {
         parts.join(" · ")
     }
@@ -286,7 +283,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No AIOStreams profiles"),
+        empty: lang::get!("No AIOStreams profiles"),
     }
     .offer_every_row_action();
     Ok(Index { table }.render())
@@ -303,14 +300,14 @@ pub struct Edit {
 fn choices(options: &[(&str, &str)]) -> Vec<Choice> {
     options
         .iter()
-        .map(|(value, label)| Choice::new(value, &lang::get(label)))
+        .map(|(value, label)| Choice::new(value, &lang::get!(label)))
         .collect()
 }
 
 fn checkbox_options(options: &[(&str, &str)]) -> Vec<(String, String, Option<String>)> {
     options
         .iter()
-        .map(|(value, label)| ((*value).to_owned(), lang::get(label), None))
+        .map(|(value, label)| ((*value).to_owned(), lang::get!(label), None))
         .collect()
 }
 
@@ -401,8 +398,8 @@ fn form(profile: Option<&ProfileRow>) -> Form {
                     "when_no_match",
                     "When no stream matches",
                     vec![
-                        Choice::new("best_available", &lang::get("Use the best available stream")),
-                        Choice::new("leave_unresolved", &lang::get("Leave unresolved")),
+                        Choice::new("best_available", &lang::get!("Use the best available stream")),
+                        Choice::new("leave_unresolved", &lang::get!("Leave unresolved")),
                     ],
                 )
                 .default("best_available")
@@ -529,7 +526,7 @@ fn form(profile: Option<&ProfileRow>) -> Form {
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Edit {
-        title: lang::get("New AIOStreams Profile"),
+        title: lang::get!("New AIOStreams Profile"),
         actions: Vec::new(),
         form: form(None),
     }
@@ -794,7 +791,7 @@ pub async fn test_titles(
                 .unwrap_or_default();
             Choice::new(
                 &format!("channel:{}", channel.id),
-                &lang::trans("Movie: :title", &[("title", &title)]),
+                &lang::get!("Movie: :title", title = title),
             )
         })
         .collect();
@@ -849,10 +846,10 @@ pub async fn test(
     access(&user)?;
     let profile: ProfileForm = request.validate().await?;
     let input: TestPick = request.validate().await?;
-    let heading = lang::get("Test profile");
+    let heading = lang::get!("Test profile");
     let notice = |text: &str| resource::PreviewPanel {
         heading: heading.clone(),
-        notice: Some(lang::get(text)),
+        notice: Some(lang::get!(text)),
         ..Default::default()
     };
     let picked = input.test_item.first().cloned().unwrap_or_default();

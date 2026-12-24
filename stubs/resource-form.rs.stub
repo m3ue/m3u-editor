@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{{ model }}Policy;
 use crate::http::handlers::ui::resource::{Action, Field, Form, FormSection, FormTab, Method, toast};
 use crate::models::{User, {{ model }}};
-use crate::support::lang;
+use laravel::lang;
 
 /// The create and edit page.
 #[derive(Page)]
@@ -53,7 +53,7 @@ fn values({{ var }}: Option<&{{ model }}>) -> BTreeMap<String, Value> {
 pub async fn create(user: Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     user.authorize({{ model }}Policy::view_any, ()).await?;
     Ok(Edit {
-        title: lang::get("New {{ singular }}"),
+        title: lang::get!("New {{ singular }}"),
         actions: Vec::new(),
         form: form(None),
     }
@@ -65,7 +65,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     let {{ var }} = {{ model }}::query().find(id).await?.or_abort(404)?;
     user.authorize({{ model }}Policy::update, &{{ var }}).await?;
     Ok(Edit {
-        title: lang::get("Edit {{ singular }}"),
+        title: lang::get!("Edit {{ singular }}"),
         actions: vec![
             Action::delete("delete", "Delete", format!("{{ path }}/{}?to=index", {{ var }}.id))
                 .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),

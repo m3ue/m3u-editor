@@ -22,8 +22,6 @@ pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11
 /// Reverb server (`reverb:start`), the editor's public routes and the UI (`serve`), and its email
 /// over the SMTP settings.
 pub fn configure() -> ApplicationBuilder {
-    // Validation messages and labels are `lang/*.json` keys, shown in the user's language
-    laravel_http::validation::messages::translate_with(crate::support::lang::get);
     Application::configure()
         // The editor's schema, squashed from the PHP migrations, then the migrations since: the
         // PHP ones after v0.14.0 ported for upgraded databases (under their PHP names, which the
@@ -114,9 +112,6 @@ pub fn configure() -> ApplicationBuilder {
         .with_views(|views, _| {
             // Embedded, since the worker runs from a directory without the source tree.
             views.namespace("editor", laravel::embed!("resources/views"));
-            views.minijinja(|environment| {
-                environment.add_function("__", |key: String| crate::support::lang::get(&key));
-            });
         })
         .with_providers(|providers| {
             providers.add(HorizonServiceProvider::new().configure(supervisors));

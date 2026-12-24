@@ -19,8 +19,9 @@ use crate::http::handlers::ui::playlists::sources::dynamic_groups as rules;
 use crate::http::handlers::ui::resource::list::since;
 use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableTab, Variant, toast};
 use crate::models::{DynamicGroup, Playlist, User};
+use crate::support::json as php_json;
 use crate::support::settings::GeneralSettings;
-use crate::support::{json as php_json, lang};
+use laravel::lang;
 
 /// The Dynamic Groups' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -127,7 +128,7 @@ pub(super) fn source_label(kind: &str, source: &str) -> String {
     rules::sources(kind)
         .iter()
         .find(|(value, _)| *value == source)
-        .map_or_else(|| source.to_owned(), |(_, label)| lang::get(label))
+        .map_or_else(|| source.to_owned(), |(_, label)| lang::get!(label))
 }
 
 /// The table's query.
@@ -189,7 +190,7 @@ async fn index(
         .await?;
     let mut tabs = vec![TableTab::new(
         "all",
-        &lang::get("All Sources"),
+        &lang::get!("All Sources"),
         None,
         Some(counts.values().sum()),
     )];
@@ -274,7 +275,7 @@ async fn index(
 
     let mut cache_column = Column::boolean("cache_enabled", "Caching Enabled");
     if !caching {
-        cache_column = cache_column.tooltip(&lang::get("Caching is currently disabled in Settings."));
+        cache_column = cache_column.tooltip(&lang::get!("Caching is currently disabled in Settings."));
     }
     let mut header_actions = Vec::new();
     if available().await? {
@@ -326,7 +327,7 @@ async fn index(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No Dynamic Groups configured"),
+        empty: lang::get!("No Dynamic Groups configured"),
     };
     let subheading = match kind {
         Kind::Vod => {
@@ -337,8 +338,8 @@ async fn index(
         }
     };
     Ok(Index {
-        title: lang::get("Dynamic Groups"),
-        subheading: lang::get(subheading),
+        title: lang::get!("Dynamic Groups"),
+        subheading: lang::get!(subheading),
         table,
     }
     .render())
@@ -386,10 +387,17 @@ pub async fn destroy(
 mod tests {
     use super::*;
 
-    #[test]
-    fn labels_sources_by_their_content_type() {
-        assert_eq!(source_label("vod", "now_playing"), "In Theatres");
-        assert_eq!(source_label("series", "tmdb_network"), "By TV Network");
-        assert_eq!(source_label("series", "unknown"), "unknown");
+    // The labels are translated, which needs the application
+    #[tokio::test]
+    async fn labels_sources_by_their_content_type() {
+        let app = crate::app::configure()
+            .replace_env(laravel::config::Env::default())
+            .create();
+        app.scope(async || {
+            assert_eq!(source_label("vod", "now_playing"), "In Theatres");
+            assert_eq!(source_label("series", "tmdb_network"), "By TV Network");
+            assert_eq!(source_label("series", "unknown"), "unknown");
+        })
+        .await;
     }
 }

@@ -11,7 +11,7 @@ use crate::copilot::{Context, Tool, integer, schema, string};
 use crate::http::handlers::ui::networks::content::{item_title, regenerate_after_change};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::models::NetworkContent;
-use crate::support::lang;
+use laravel::lang;
 
 const CHANNEL_CLASS: &str = "App\\Models\\Channel";
 
@@ -224,7 +224,7 @@ impl Tool for NetworkBulkAdd {
     }
 
     fn approval(&self, _: &Value) -> Option<String> {
-        Some(lang::get("This adds content to a network playlist."))
+        Some(lang::get!("This adds content to a network playlist."))
     }
 
     fn run<'a>(&'a self, context: &'a Context, arguments: Value) -> BoxFuture<'a, laravel::Result<String>> {
@@ -363,7 +363,7 @@ impl Tool for NetworkPin {
     }
 
     fn approval(&self, _: &Value) -> Option<String> {
-        Some(lang::get("This changes when content airs in a network schedule."))
+        Some(lang::get!("This changes when content airs in a network schedule."))
     }
 
     fn run<'a>(&'a self, context: &'a Context, arguments: Value) -> BoxFuture<'a, laravel::Result<String>> {

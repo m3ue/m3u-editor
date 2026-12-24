@@ -25,7 +25,7 @@ use crate::notifications::{Notification, existing_user};
 use crate::playlist::provider_migration::{
     self, Applied, DEFAULT_FIELDS, DEFAULT_PASSES, LiveChannel, MigrationOptions, PASS_NAME, PASS_TITLE, PASS_TVG_ID,
 };
-use crate::support::lang;
+use laravel::lang;
 
 /// The review table's searchable and sortable columns.
 const SEARCHABLE: &[&str] = &[
@@ -192,11 +192,8 @@ pub async fn show(
     .rules_from::<Configure>();
 
     Ok(MigrateProviderPage {
-        title: lang::trans("Migrate Provider", &[]),
-        subheading: lang::trans(
-            "Move the curated Live TV lineup from \":name\" onto a working replacement source. The replacement keeps its own stream URLs and provider identity.",
-            &[("name", &playlist.name)],
-        ),
+        title: lang::get!("Migrate Provider"),
+        subheading: lang::get!("Move the curated Live TV lineup from \":name\" onto a working replacement source. The replacement keeps its own stream URLs and provider identity.", name = playlist.name),
         form,
         table: table(&playlist, review.as_ref(), &query).await?,
     }
@@ -315,7 +312,7 @@ async fn table(playlist: &Playlist, review: Option<&Review>, query: &ReviewQuery
             (_, Some(candidates)) => {
                 row = row.description(
                     "matched_target_name",
-                    lang::trans("Candidates: :list", &[("list", &candidates)]),
+                    lang::get!("Candidates: :list", list = candidates),
                 );
             }
             (Some(stream_id), None) => row = row.description("matched_target_name", stream_id.clone()),
@@ -331,19 +328,16 @@ async fn table(playlist: &Playlist, review: Option<&Review>, query: &ReviewQuery
     let migrate_custom = review.is_none_or(|review| review.migrate_custom_playlists);
     let apply_description = format!(
         "{} {}",
-        lang::trans(
-            "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement source and the original source is left unchanged, so existing clients must be switched to the replacement source's URLs to use the new provider.",
-            &[],
+        lang::get!(
+            "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement source and the original source is left unchanged, so existing clients must be switched to the replacement source's URLs to use the new provider."
         ),
         if migrate_custom {
-            lang::trans(
-                "Custom Playlists that curated channels from this playlist will be repointed at their replacement, keeping per-custom-playlist channel numbers, sort order and custom groups. Source-only rows with no replacement match are left in place.",
-                &[],
+            lang::get!(
+                "Custom Playlists that curated channels from this playlist will be repointed at their replacement, keeping per-custom-playlist channel numbers, sort order and custom groups. Source-only rows with no replacement match are left in place."
             )
         } else {
-            lang::trans(
-                "Custom Playlist membership is not part of this migration; playlists that curated channels from this source will keep pointing at the old channels.",
-                &[],
+            lang::get!(
+                "Custom Playlist membership is not part of this migration; playlists that curated channels from this source will keep pointing at the old channels."
             )
         }
     );
@@ -406,9 +400,8 @@ async fn table(playlist: &Playlist, review: Option<&Review>, query: &ReviewQuery
             Action::post("include", "Include selected", format!("{base}/include")).icon(Icon::Check),
             Action::post("exclude", "Exclude selected", format!("{base}/exclude")).icon(Icon::X),
         ],
-        empty: lang::trans(
-            "No preview is available yet. Choose a replacement source and build the preview to see how the lineup will migrate.",
-            &[],
+        empty: lang::get!(
+            "No preview is available yet. Choose a replacement source and build the preview to see how the lineup will migrate."
         ),
         record_action: None,
         poll: None,
@@ -550,13 +543,12 @@ pub async fn preview(
             migrate_custom_playlists: input.migrate_custom_playlists,
         },
     );
-    let body = lang::choice(
-        "{1}:matched of :total channel matched. Review and apply below.|[2,*]:matched of :total channels matched. Review and apply below.",
+    let body = lang::choice!(
         preview.total as i64,
-        &[
-            ("matched", &preview.matched.to_string()),
-            ("total", &preview.total.to_string()),
-        ],
+        ":matched of :total channel matched. Review and apply below.",
+        ":matched of :total channels matched. Review and apply below.",
+        matched = preview.matched.to_string(),
+        total = preview.total.to_string()
     );
     toast("success", "Preview ready", Some(&body))?;
     Ok(Redirect::to(format!("/playlists/{}/migrate-provider", playlist.id)))
@@ -728,10 +720,11 @@ pub async fn change_match(
     )
     .await?;
     if let Some(first) = change.displaced.first() {
-        let body = lang::choice(
-            "{1}:name was already pointing at that replacement channel and has been unset.|[2,*]:count source channels were pointing at that replacement channel and have been unset.",
+        let body = lang::choice!(
             change.displaced.len() as i64,
-            &[("name", first), ("count", &change.displaced.len().to_string())],
+            ":name was already pointing at that replacement channel and has been unset.",
+            ":count source channels were pointing at that replacement channel and have been unset.",
+            name = first
         );
         toast("warning", "Match reassigned", Some(&body))?;
     }
@@ -745,7 +738,7 @@ pub async fn apply(user: Authenticated<User>, session: Session, Params(id): Para
         toast(
             "warning",
             "Nothing to migrate",
-            Some(&lang::trans("No channels are selected for migration.", &[])),
+            Some(&lang::get!("No channels are selected for migration.")),
         )?;
         return Ok(Redirect::back());
     };
@@ -770,7 +763,7 @@ pub async fn apply(user: Authenticated<User>, session: Session, Params(id): Para
             toast(
                 "warning",
                 "Nothing to migrate",
-                Some(&lang::trans("No channels are selected for migration.", &[])),
+                Some(&lang::get!("No channels are selected for migration.")),
             )?;
             Ok(Redirect::back())
         }
@@ -779,9 +772,9 @@ pub async fn apply(user: Authenticated<User>, session: Session, Params(id): Para
             toast(
                 "success",
                 "Provider migration started",
-                Some(&lang::trans(
+                Some(&lang::get!(
                     "The lineup is being migrated onto \":name\" in the background. You will be notified on completion.",
-                    &[("name", &target.name)],
+                    name = target.name
                 )),
             )?;
             Ok(Redirect::to(format!("/playlists/{}", playlist.id)))

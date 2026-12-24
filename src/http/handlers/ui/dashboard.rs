@@ -11,7 +11,8 @@ use laravel_rust_wayfinder::{Page, typescript};
 use serde::{Deserialize, Serialize};
 
 use crate::models::User;
-use crate::support::{app_time, lang, update_check, version};
+use crate::support::{app_time, update_check, version};
+use laravel::lang;
 
 /// One of the user's counts, linking to its list.
 #[typescript]
@@ -147,7 +148,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
     };
     let stat = |key: &str, label: &str, value: u64, url: &str| DashboardStat {
         key: key.to_owned(),
-        label: lang::get(label),
+        label: lang::get!(label),
         value,
         url: url.to_owned(),
     };
@@ -365,12 +366,13 @@ async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
         let timezone = app_time::timezone(None);
         let ago = |hours: i64| app_time::column(app_time::instant() - hours.hours(), &timezone);
         let mut items = Vec::new();
-        let mut item = |key: &str, count: u64, label: &str, tone: &str, url: &str| {
+        // `label` is the English singular and plural, `lang::choice!`'s
+        let mut item = |key: &str, count: u64, label: (&str, &str), tone: &str, url: &str| {
             if count > 0 {
                 let count = i64::try_from(count).unwrap_or(i64::MAX);
                 items.push(AttentionItem {
                     key: key.to_owned(),
-                    label: lang::choice(label, count, &[("count", &count)]),
+                    label: lang::choice!(count, label.0, label.1),
                     tone: tone.to_owned(),
                     url: url.to_owned(),
                 });
@@ -384,7 +386,10 @@ async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
         item(
             "syncs",
             failed_syncs,
-            ":count source sync failed in the last 24h|:count source syncs failed in the last 24h",
+            (
+                ":count source sync failed in the last 24h",
+                ":count source syncs failed in the last 24h",
+            ),
             "danger",
             "/playlists",
         );
@@ -395,7 +400,10 @@ async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
         item(
             "recordings",
             failed_recordings,
-            ":count DVR recording failed in the last 24h|:count DVR recordings failed in the last 24h",
+            (
+                ":count DVR recording failed in the last 24h",
+                ":count DVR recordings failed in the last 24h",
+            ),
             "danger",
             "/dvr-recordings",
         );
@@ -410,7 +418,10 @@ async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
         item(
             "stale",
             stale,
-            ":count auto-sync source has not synced in 48h+|:count auto-sync sources have not synced in 48h+",
+            (
+                ":count auto-sync source has not synced in 48h+",
+                ":count auto-sync sources have not synced in 48h+",
+            ),
             "warning",
             "/playlists",
         );
@@ -421,7 +432,10 @@ async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
         item(
             "requests",
             requests,
-            ":count media request awaiting review|:count media requests awaiting review",
+            (
+                ":count media request awaiting review",
+                ":count media requests awaiting review",
+            ),
             "warning",
             "/media-server-integrations/download-queue",
         );
@@ -435,7 +449,10 @@ async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
             item(
                 "plugins",
                 plugins,
-                ":count plugin pending trust review|:count plugins pending trust review",
+                (
+                    ":count plugin pending trust review",
+                    ":count plugins pending trust review",
+                ),
                 "warning",
                 "/plugins",
             );

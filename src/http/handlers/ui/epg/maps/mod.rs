@@ -21,7 +21,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{Epg, EpgMap, Group, Playlist, User};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, strings};
+use crate::support::{app_time, strings};
+use laravel::lang;
 
 const SEARCHABLE: &[&str] = &["name"];
 
@@ -98,7 +99,7 @@ pub async fn index(
                     "group_ids",
                     match group_ids(map) {
                         Some(ids) => ids.len().to_string(),
-                        None => lang::get("All"),
+                        None => lang::get!("All"),
                     },
                 )
                 .cell("total_channel_count", map.total_channel_count)
@@ -346,8 +347,8 @@ pub(crate) async fn map_selected(
     toast(
         "success",
         "EPG to Channel mapping",
-        Some(&lang::get(
-            "Mapping started, you will be notified when the process is complete.",
+        Some(&lang::get!(
+            "Mapping started, you will be notified when the process is complete."
         )),
     )?;
     Ok(())
@@ -758,8 +759,8 @@ pub async fn store(
     toast(
         "success",
         "EPG to Channel mapping",
-        Some(&lang::get(
-            "Channel mapping started, you will be notified when the process is complete.",
+        Some(&lang::get!(
+            "Channel mapping started, you will be notified when the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -801,7 +802,7 @@ pub async fn unmap(user: Authenticated<User>, Valid(input): Valid<UnmapForm>) ->
     toast(
         "success",
         "EPG Channel mapping removed",
-        Some(&lang::get("Channel mapping removed for the selected Playlist.")),
+        Some(&lang::get!("Channel mapping removed for the selected Playlist.")),
     )?;
     Ok(Redirect::back())
 }
@@ -898,7 +899,7 @@ pub async fn run(user: Authenticated<User>, Params(id): Params<i64>) -> laravel:
     toast(
         "success",
         "EPG mapping started",
-        Some(&lang::get("The EPG mapping process has been initiated.")),
+        Some(&lang::get!("The EPG mapping process has been initiated.")),
     )?;
     Ok(Redirect::back())
 }
@@ -910,7 +911,7 @@ pub async fn restart(user: Authenticated<User>, Params(id): Params<i64>) -> lara
     toast(
         "success",
         "EPG mapping restarted",
-        Some(&lang::get("The EPG mapping process has been re-initiated.")),
+        Some(&lang::get!("The EPG mapping process has been re-initiated.")),
     )?;
     Ok(Redirect::back())
 }
@@ -924,8 +925,8 @@ pub async fn run_selected(user: Authenticated<User>, Valid(input): Valid<Selecte
     toast(
         "success",
         "EPG mapping started",
-        Some(&lang::get(
-            "The EPG mapping process has been initiated for the selected mappings.",
+        Some(&lang::get!(
+            "The EPG mapping process has been initiated for the selected mappings."
         )),
     )?;
     Ok(Redirect::back())

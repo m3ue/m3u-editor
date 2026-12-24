@@ -207,10 +207,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
         |value: &Sometimes<Option<String>>| matches!(value, Sometimes::Present(Some(text)) if !text.is_empty());
     // `required(fn () => copilot_enabled)`, and the key while the provider needs one
     if enabled && provider.is_none() {
-        laravel::validation::invalid!(copilot_provider => crate::support::lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &crate::support::lang::get("Provider"))],
-        ));
+        laravel::validation::invalid!(copilot_provider => laravel::lang::get!("The :attribute field is required.", attribute = laravel::lang::get!("Provider")));
     }
     let settings = GeneralSettings::load().await?;
     let stored_key = settings.string("copilot_api_key").is_some_and(|key| !key.is_empty());
@@ -225,10 +222,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
         && !filled(&input.copilot_api_key)
         && !stored_key
     {
-        laravel::validation::invalid!(copilot_api_key => crate::support::lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &crate::support::lang::get("API Key"))],
-        ));
+        laravel::validation::invalid!(copilot_api_key => laravel::lang::get!("The :attribute field is required.", attribute = laravel::lang::get!("API Key")));
     }
 
     let mut changes = Changes::default();

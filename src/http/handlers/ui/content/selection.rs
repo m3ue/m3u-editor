@@ -133,7 +133,7 @@ pub(in crate::http::handlers::ui) async fn channel_ids(
             vods::matching(user, &query, &listed, &tab)
         }
         List::Series => {
-            laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."))
+            laravel::validation::invalid!(selection => laravel::lang::get!("The selection is invalid."))
         }
     };
     records
@@ -148,7 +148,7 @@ pub(in crate::http::handlers::ui) async fn channel_ids(
 pub(in crate::http::handlers::ui) async fn series_ids(user: &User, selection: &Selection) -> laravel::Result<Vec<i64>> {
     let scope: Scope = selection.scope()?;
     if scope.list != List::Series {
-        laravel::validation::invalid!(selection => crate::support::lang::get("The selection is invalid."));
+        laravel::validation::invalid!(selection => laravel::lang::get!("The selection is invalid."));
     }
     let query: series::SeriesQuery = selection.query()?;
     let custom = custom(user, scope.custom_playlist, Members::Series).await?;

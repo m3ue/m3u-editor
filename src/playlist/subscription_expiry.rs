@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use crate::notifications::{Notification, existing_user};
 use crate::proxy::profiles::PlaylistProfile;
 use crate::support::settings::GeneralSettings;
-use crate::support::{alerts, lang, php_cache, php_date_format};
+use crate::support::{alerts, php_cache, php_date_format};
+use laravel::lang;
 
 /// While alerts for expiring subscriptions are on, every Xtream playlist checked. A playlist
 /// that fails is logged and the rest still run.
@@ -116,19 +117,23 @@ impl Checker {
         let date = php_date_format::format(&expires_at.to_zoned_datetime(self.timezone.clone()), "M j, Y");
         let (title, body) = if expired {
             (
-                lang::get("Subscription expired"),
-                lang::trans(
+                lang::get!("Subscription expired"),
+                lang::get!(
                     ":subscription expired on :date.",
-                    &[("subscription", &subscription), ("date", &date)],
+                    subscription = subscription,
+                    date = date
                 ),
             )
         } else {
             (
-                lang::get("Subscription expiring soon"),
-                lang::choice(
-                    ":subscription expires in :days day, on :date.|:subscription expires in :days days, on :date.",
+                lang::get!("Subscription expiring soon"),
+                lang::choice!(
                     days,
-                    &[("subscription", &subscription), ("days", &days), ("date", &date)],
+                    ":subscription expires in :days day, on :date.",
+                    ":subscription expires in :days days, on :date.",
+                    subscription = subscription,
+                    days = days,
+                    date = date
                 ),
             )
         };

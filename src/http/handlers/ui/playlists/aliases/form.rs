@@ -27,7 +27,8 @@ use crate::http::handlers::ui::resource::{
 use crate::models::User;
 use crate::playlist::short_urls;
 use crate::proxy::stream_profile::StreamProfile;
-use crate::support::{app_time, json as php_json, lang};
+use crate::support::{app_time, json as php_json};
+use laravel::lang;
 
 /// The default user agent (`TextInput::make('user_agent')->default(...)`).
 const USER_AGENT: &str =
@@ -559,7 +560,7 @@ async fn form(alias: &AliasRow, user: &User) -> laravel::Result<Form> {
             method: Method::Post,
             tabs,
             values,
-            submit_label: lang::trans("Create", &[]),
+            submit_label: lang::get!("Create"),
         }
     } else {
         Form {
@@ -567,7 +568,7 @@ async fn form(alias: &AliasRow, user: &User) -> laravel::Result<Form> {
             method: Method::Put,
             tabs,
             values,
-            submit_label: lang::trans("Save changes", &[]),
+            submit_label: lang::get!("Save changes"),
         }
     };
     Ok(form.rules_from::<AliasForm>().rules_from::<FilterForm>())
@@ -576,7 +577,7 @@ async fn form(alias: &AliasRow, user: &User) -> laravel::Result<Form> {
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     let alias = blank(&user);
     Ok(Edit {
-        title: lang::trans("New playlist alias", &[]),
+        title: lang::get!("New playlist alias"),
         actions: Vec::new(),
         form: form(&alias, &user).await?,
     }
@@ -688,11 +689,8 @@ pub struct AliasForm {
 }
 
 /// A field's message, by `key`, for `label`.
-fn message(key: &str, label: &str, extra: &[(&str, &(dyn ToString + Sync))]) -> String {
-    let attribute = lang::trans(label, &[]);
-    let mut replacements: Vec<(&str, &(dyn ToString + Sync))> = vec![("attribute", &attribute)];
-    replacements.extend_from_slice(extra);
-    lang::trans(key, &replacements)
+fn message(key: &str, label: &str) -> String {
+    lang::get!(key, attribute = lang::get!(label))
 }
 
 /// Whether another alias, a playlist or a playlist auth holds the value.
@@ -766,7 +764,7 @@ async fn prepare(
         } else {
             errors.add(
                 "source_id".to_owned(),
-                message("The selected :attribute is invalid.", "Playlist", &[]),
+                message("The selected :attribute is invalid.", "Playlist"),
             );
         }
     }
@@ -782,7 +780,7 @@ async fn prepare(
     {
         errors.add(
             "uuid".to_owned(),
-            message("The :attribute has already been taken.", "Unique Identifier", &[]),
+            message("The :attribute has already been taken.", "Unique Identifier"),
         );
     }
     if let Sometimes::Present(Some(username)) = &input.username
@@ -791,7 +789,7 @@ async fn prepare(
     {
         errors.add(
             "username".to_owned(),
-            message("The :attribute has already been taken.", "Username", &[]),
+            message("The :attribute has already been taken.", "Username"),
         );
     }
     let mut expires_at = after.expires_at;
@@ -807,11 +805,7 @@ async fn prepare(
                 Err(_) => {
                     errors.add(
                         "expires_at".to_owned(),
-                        message(
-                            "The :attribute field must be a valid date.",
-                            "Expiration (date & time)",
-                            &[],
-                        ),
+                        message("The :attribute field must be a valid date.", "Expiration (date & time)"),
                     );
                     None
                 }
@@ -824,10 +818,7 @@ async fn prepare(
     {
         errors.add(
             "m3u_url_template".to_owned(),
-            lang::trans(
-                "The format must be a single line and contain {url} or {url_encoded}.",
-                &[],
-            ),
+            lang::get!("The format must be a single line and contain {url} or {url_encoded}."),
         );
     }
     let live_profile = profile_id(&mut errors, "stream_profile_id", &input.stream_profile_id, user.id).await?;
@@ -880,7 +871,7 @@ async fn prepare(
     }
     if let Sometimes::Present(password) = input.default_auth_password {
         if default_auth::password_taken(user.id, &password, (TABLE, alias.id)).await? {
-            invalid!(default_auth_password => lang::trans("Another of your playlists already uses this password.", &[]));
+            invalid!(default_auth_password => lang::get!("Another of your playlists already uses this password."));
         }
         after.default_auth_password = Some(password);
     }

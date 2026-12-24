@@ -3,7 +3,7 @@ use laravel::queue::{Queueable, job};
 use crate::media::arr::Arr;
 use crate::models::ArrIntegration;
 use crate::notifications::{Notification, existing_user};
-use crate::support::lang;
+use laravel::lang;
 
 /// `RequestArrEpisode`: a requested episode monitored and searched once Sonarr has indexed the
 /// series it was just given (`SonarrService::requestEpisode()`). Eight tries five seconds
@@ -37,7 +37,7 @@ impl RequestArrEpisode {
             .await
             .map_err(laravel::Error::msg)?;
         Notification::success()
-            .title(lang::get("Episode Queued"))
+            .title(lang::get!("Episode Queued"))
             .body(self.body("\":show\" S:s E:e has been queued for download."))
             .send_to(user_id)
             .await
@@ -48,7 +48,7 @@ impl RequestArrEpisode {
             return Ok(());
         };
         Notification::danger()
-            .title(lang::get("Episode Request Failed"))
+            .title(lang::get!("Episode Request Failed"))
             .body(self.body(
                 "Could not queue \":show\" S:s E:e after multiple attempts. Sonarr may still be indexing, try again in a moment.",
             ))
@@ -61,6 +61,6 @@ impl RequestArrEpisode {
     fn body(&self, key: &str) -> String {
         let season = format!("{:02}", self.season_number);
         let episode = format!("{:02}", self.episode_number);
-        lang::trans(key, &[("show", &self.show_title), ("s", &season), ("e", &episode)])
+        lang::get!(key, show = self.show_title, s = season, e = episode)
     }
 }

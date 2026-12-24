@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{Channel, ChannelFailover, Episode, EpisodeFailover, Series, SeriesFailover};
 use crate::notifications::Notification;
-use crate::support::{app_time, lang};
+use crate::support::app_time;
+use laravel::lang;
 
 /// Master items per chunk, as the PHP jobs collect them.
 const CHUNK: u64 = 100;
@@ -51,19 +52,16 @@ pub struct Options {
 /// `UnmergeEpisodes`.
 pub async fn notify(options: &Options, reactivated: u64) -> laravel::Result<()> {
     let (title, message) = if options.kind == Kind::Episodes {
-        let mut message = lang::get(if options.playlist_id.is_some() {
+        let mut message = lang::get!(if options.playlist_id.is_some() {
             "Episodes in the specified playlist have been unmerged successfully."
         } else {
             "All episodes have been unmerged successfully."
         });
         if reactivated > 0 {
             message.push(' ');
-            message.push_str(&lang::trans(
-                ":count episode(s) were reactivated.",
-                &[("count", &reactivated)],
-            ));
+            message.push_str(&lang::get!(":count episode(s) were reactivated.", count = reactivated));
         }
-        (lang::get("Unmerge complete"), message)
+        (lang::get!("Unmerge complete"), message)
     } else {
         let mut message = if options.playlist_id.is_some() {
             "Channels in the specified playlist have been unmerged successfully."

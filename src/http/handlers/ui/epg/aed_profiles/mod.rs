@@ -21,7 +21,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{AedProfile, User};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 /// The profiles' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -201,10 +202,7 @@ fn menu(user: &User, refresh: Option<&str>, users: &[Choice]) -> Action {
                 .icon(Icon::RefreshCw)
                 .confirm(
                     "Refresh Games",
-                    Some(&lang::trans(
-                        "Fetch \":name\" games fresh from your sports providers and rebuild the guide for every playlist using this profile. Games already refresh on their own every 15 minutes, so this is only needed when a schedule change should show up right away.",
-                        &[("name", &name)],
-                    )),
+                    Some(&lang::get!("Fetch \":name\" games fresh from your sports providers and rebuild the guide for every playlist using this profile. Games already refresh on their own every 15 minutes, so this is only needed when a schedule change should show up right away.", name = name)),
                     "Refresh now",
                 ),
         );
@@ -275,9 +273,9 @@ pub async fn copy_to_users(
         copied += 1;
     }
     let body = if copied == 1 {
-        lang::get("Copied to 1 user.")
+        lang::get!("Copied to 1 user.")
     } else {
-        lang::trans("Copied to :count users.", &[("count", &copied.to_string())])
+        lang::get!("Copied to :count users.", count = copied.to_string())
     };
     toast("success", "Copied successfully", Some(&body))?;
     Ok(Redirect::back())
@@ -301,8 +299,8 @@ pub async fn refresh_games(
     toast(
         "success",
         "Refreshing games",
-        Some(&lang::get(
-            "Games are being fetched in the background. The guide rebuilds the next time it is requested after that.",
+        Some(&lang::get!(
+            "Games are being fetched in the background. The guide rebuilds the next time it is requested after that."
         )),
     )?;
     Ok(Redirect::back())

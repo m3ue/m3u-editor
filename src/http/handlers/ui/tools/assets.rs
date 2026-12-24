@@ -18,8 +18,9 @@ use crate::http::handlers::ui::resource::{
 use crate::media::assets;
 use crate::models::{Asset, User};
 use crate::support::numbers::{float_to_string, number_format, round};
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 /// The columns the search box reads.
 const SEARCHABLE: &[&str] = &["name", "path", "mime_type"];
@@ -129,34 +130,32 @@ async fn stats() -> laravel::Result<Vec<Stat>> {
     let (count, bytes) = total(None);
     let (uploads, upload_bytes) = total(Some("upload"));
     let (cached, cached_bytes) = total(Some("logo_cache"));
-    let size_total = |bytes| lang::trans(":size total size", &[("size", &format_bytes(bytes))]);
+    let size_total = |bytes| lang::get!(":size total size", size = format_bytes(bytes));
     Ok(vec![
         Stat {
-            label: lang::get("Total Assets"),
+            label: lang::get!("Total Assets"),
             value: number_format(count as f64, 0),
-            description: lang::trans(":images images", &[("images", &number_format(images as f64, 0))]),
+            description: lang::get!(":images images", images = number_format(images as f64, 0)),
             icon: Icon::Image,
         },
         Stat {
-            label: lang::get("Total Storage"),
+            label: lang::get!("Total Storage"),
             value: format_bytes(bytes),
-            description: lang::trans(
+            description: lang::get!(
                 ":uploaded uploaded · :cached cached",
-                &[
-                    ("uploaded", &format_bytes(upload_bytes)),
-                    ("cached", &format_bytes(cached_bytes)),
-                ],
+                uploaded = format_bytes(upload_bytes),
+                cached = format_bytes(cached_bytes)
             ),
             icon: Icon::HardDrive,
         },
         Stat {
-            label: lang::get("Uploaded"),
+            label: lang::get!("Uploaded"),
             value: number_format(uploads as f64, 0),
             description: size_total(upload_bytes),
             icon: Icon::Upload,
         },
         Stat {
-            label: lang::get("Cached Logos"),
+            label: lang::get!("Cached Logos"),
             value: number_format(cached as f64, 0),
             description: size_total(cached_bytes),
             icon: Icon::Bookmark,
@@ -173,7 +172,7 @@ async fn preview_action(asset: &Asset, modified: &str) -> Action {
             Field::callout("metadata", Some("Metadata"), String::new(), Tone::Gray)
                 .callout_code(serde_json::to_string_pretty(&metadata).unwrap_or_default())
         }
-        _ => Field::display("metadata", "Metadata", lang::get("No metadata found for this asset.")),
+        _ => Field::display("metadata", "Metadata", lang::get!("No metadata found for this asset.")),
     };
     Action::post("preview", "Preview", "")
         .icon(Icon::Eye)
@@ -355,7 +354,7 @@ pub struct Upload {
 pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<Upload>) -> laravel::Result<Redirect> {
     access(&user)?;
     let Some(file) = input.file else {
-        laravel::validation::invalid!(file => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Asset file"))]));
+        laravel::validation::invalid!(file => lang::get!("The :attribute field is required.", attribute = lang::get!("Asset file")));
     };
     // Only the name: a client's name can't reach outside the folder
     let name = std::path::Path::new(file.client_name())
@@ -369,7 +368,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
     toast(
         "success",
         "Asset uploaded",
-        Some(&lang::trans("Stored :name.", &[("name", &asset.name)])),
+        Some(&lang::get!("Stored :name.", name = asset.name)),
     )?;
     Ok(Redirect::back())
 }
@@ -382,7 +381,7 @@ pub async fn rescan(Authenticated(user): Authenticated<User>) -> laravel::Result
     toast(
         "success",
         "Asset scan complete",
-        Some(&lang::trans("Indexed :count files.", &[("count", &count.to_string())])),
+        Some(&lang::get!("Indexed :count files.", count = count.to_string())),
     )?;
     Ok(Redirect::back())
 }
@@ -397,9 +396,9 @@ pub async fn refresh_logo_repository(
     toast(
         "success",
         "Logo repository refreshed",
-        Some(&lang::trans(
+        Some(&lang::get!(
             "Indexed :count repository entries.",
-            &[("count", &count.to_string())],
+            count = count.to_string()
         )),
     )?;
     Ok(Redirect::back())

@@ -14,7 +14,8 @@ use serde_json::{Map, Value, json};
 use crate::models::{
     Channel, Episode, Series, ViewerWatchProgress, WatchHistoryIntegration, WatchHistoryProvider, WatchHistorySyncState,
 };
-use crate::support::{app_time, json as php, lang};
+use crate::support::{app_time, json as php};
+use laravel::lang;
 
 /// `WatchHistoryScrobbler::QUIET_SECONDS`: how long a progress row must go without a save
 /// before it's pushed.
@@ -377,7 +378,7 @@ impl Client {
     async fn ensure_fresh_token(&mut self) -> Result<()> {
         if self.access_token()?.is_none() {
             return Err(Failure {
-                message: lang::get("This account is not connected."),
+                message: lang::get!("This account is not connected."),
                 retry_after: None,
                 signed_out: true,
             }
@@ -397,7 +398,7 @@ impl Client {
     /// `refreshTokens()`.
     async fn refresh_tokens(&mut self) -> Result<()> {
         let Some(refresh_token) = self.refresh_token()? else {
-            let reason = lang::get(&format!(
+            let reason = lang::get!(&format!(
                 "{} has no refresh token saved. Reconnect the account.",
                 self.label()
             ));
@@ -455,9 +456,10 @@ impl Client {
             return Err(self.sign_out_rejected().await);
         }
         Err(Failure::new(
-            lang::trans(
+            lang::get!(
                 ":provider could not refresh the sign-in (HTTP :status).",
-                &[("provider", &self.label()), ("status", &status)],
+                provider = self.label(),
+                status = status
             ),
             Some(300),
         )
@@ -468,7 +470,7 @@ impl Client {
     async fn save_tokens(&mut self, data: &Value) -> Result<()> {
         let access_token = data.get("access_token").map(php::to_string).unwrap_or_default();
         if access_token.is_empty() {
-            return Err(Failure::new(lang::get("The sign-in response had no access token."), None).into());
+            return Err(Failure::new(lang::get!("The sign-in response had no access token."), None).into());
         }
         let refresh_token = match data.get("refresh_token").filter(|token| php::filled(token)) {
             Some(token) => Some(crypt::encrypt_string(&php::to_string(token))?),
@@ -524,9 +526,9 @@ impl Client {
     }
 
     async fn sign_out_rejected(&mut self) -> Error {
-        let reason = lang::trans(
+        let reason = lang::get!(
             ":provider rejected the saved sign-in. Reconnect the account.",
-            &[("provider", &self.label())],
+            provider = self.label()
         );
         self.sign_out(reason).await
     }
@@ -556,11 +558,7 @@ impl Client {
                 } else {
                     None
                 };
-                Failure::new(
-                    lang::trans("Trakt returned HTTP :status.", &[("status", &status)]),
-                    retry_after,
-                )
-                .into()
+                Failure::new(lang::get!("Trakt returned HTTP :status.", status = status), retry_after).into()
             }
             WatchHistoryProvider::Simkl => {
                 let code = php::to_string(&error);
@@ -585,10 +583,7 @@ impl Client {
                     String::new()
                 };
                 Failure::new(
-                    lang::trans(
-                        "SIMKL returned HTTP :status:error.",
-                        &[("status", &status), ("error", &suffix)],
-                    ),
+                    lang::get!("SIMKL returned HTTP :status:error.", status = status, error = suffix),
                     retry_after,
                 )
                 .into()
@@ -612,10 +607,7 @@ impl Client {
                     _ => String::new(),
                 };
                 Failure::new(
-                    lang::trans(
-                        "MDBList returned HTTP :status:error.",
-                        &[("status", &status), ("error", &suffix)],
-                    ),
+                    lang::get!("MDBList returned HTTP :status:error.", status = status, error = suffix),
                     retry_after,
                 )
                 .into()
@@ -891,9 +883,7 @@ impl Client {
             WatchHistoryProvider::Mdblist => {
                 if client_id.is_empty() {
                     return Err(Failure::new(
-                        lang::get(
-                            "No MDBList client id is configured. Set MDBLIST_CLIENT_ID to the client id of an MDBList \"Device Code App\".",
-                        ),
+                        lang::get!("No MDBList client id is configured. Set MDBLIST_CLIENT_ID to the client id of an MDBList \"Device Code App\"."),
                         None,
                     )
                     .into());
@@ -911,9 +901,9 @@ impl Client {
         let response = self.send(true, path, None, &body).await?;
         if !response.successful() {
             return Err(Failure::new(
-                lang::trans(
+                lang::get!(
                     &format!("{} did not start the sign-in (HTTP :status).", self.label()),
-                    &[("status", &response.status().as_u16())],
+                    status = response.status().as_u16()
                 ),
                 None,
             )
@@ -1093,9 +1083,9 @@ impl Client {
         let name = self.fetch_account_name().await?.filter(|name| !name.trim().is_empty());
         let Some(name) = name else {
             return Err(Failure::new(
-                lang::trans(
+                lang::get!(
                     ":provider did not return the account. Try again later.",
-                    &[("provider", &self.label())],
+                    provider = self.label()
                 ),
                 None,
             )

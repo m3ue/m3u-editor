@@ -59,55 +59,128 @@
     ":checked entries checked: :backfilled backfilled, :relinked relinked, :deleted removed as unrecoverable.": ":checked entrées vérifiées : :backfilled complétées, :relinked reliées, :deleted supprimées car irrécupérables.",
     ":checked entries checked: :backfilled would be backfilled, :relinked would be relinked, :deleted would be removed as unrecoverable.": ":checked entrées vérifiées : :backfilled seraient complétées, :relinked seraient re-liées et :deleted seraient supprimées car irrécupérables.",
     ":codec to AAC": ":codec vers AAC",
-    ":count DVR recording failed in the last 24h|:count DVR recordings failed in the last 24h": ":count enregistrement DVR a échoué au cours des dernières 24 h|:count enregistrements DVR ont échoué au cours des dernières 24 h",
+    ":count DVR recordings failed in the last 24h": {
+        "one": ":count enregistrement DVR a échoué au cours des dernières 24 h",
+        "other": ":count enregistrements DVR ont échoué au cours des dernières 24 h"
+    },
     ":count added": ":count ajoutés",
     ":count already in library": ":count déjà dans la bibliothèque",
     ":count already up to date": ":count déjà à jour",
-    ":count auto-sync playlist has not synced in 48h+|:count auto-sync playlists have not synced in 48h+": ":count liste en synchronisation auto n'a pas été synchronisée depuis plus de 48 h|:count listes en synchronisation auto n'ont pas été synchronisées depuis plus de 48 h",
-    ":count auto-sync source has not synced in 48h+|:count auto-sync sources have not synced in 48h+": ":count liste en synchronisation auto n'a pas été synchronisée depuis plus de 48 h|:count listes en synchronisation auto n'ont pas été synchronisées depuis plus de 48 h",
-    ":count candidate built.|:count candidates built.": ":count candidat créé.|:count candidats créés.",
+    ":count auto-sync playlists have not synced in 48h+": {
+        "one": ":count liste en synchronisation auto n'a pas été synchronisée depuis plus de 48 h",
+        "other": ":count listes en synchronisation auto n'ont pas été synchronisées depuis plus de 48 h"
+    },
+    ":count auto-sync sources have not synced in 48h+": {
+        "one": ":count liste en synchronisation auto n'a pas été synchronisée depuis plus de 48 h",
+        "other": ":count listes en synchronisation auto n'ont pas été synchronisées depuis plus de 48 h"
+    },
+    ":count candidates built.": {
+        "one": ":count candidat créé.",
+        "other": ":count candidats créés."
+    },
     ":count category rows were left out, since :playlist doesn't have those categories.": ":count lignes de catégorie ont été ignorées, car :playlist n'a pas ces catégories.",
-    ":count channel updated|:count channels updated": ":count chaîne mise à jour|:count chaînes mises à jour",
-    ":count client|:count clients": ":count client|:count clients",
+    ":count channels": {
+        "one": ":count chaîne",
+        "other": ":count chaînes"
+    },
+    ":count channels updated": {
+        "one": ":count chaîne mise à jour",
+        "other": ":count chaînes mises à jour"
+    },
     ":count could not be loaded from AIOStreams": ":count impossible(s) à charger depuis AIOStreams",
-    ":count day ago|:count days ago": "il y a :count jour|il y a :count jours",
-    ":count day|:count days": ":count jour|:count jours",
+    ":count days": {
+        "one": ":count jour",
+        "other": ":count jours"
+    },
+    ":count days ago": {
+        "one": "il y a :count jour",
+        "other": "il y a :count jours"
+    },
     ":count devices restored": ":count appareils rétablis",
     ":count devices revoked": ":count appareils révoqués",
     ":count devices signed out": ":count appareils déconnectés",
     ":count enabled": ":count activés",
     ":count entries": ":count entrées",
+    ":count entries matched": {
+        "one": ":count entrée correspondante",
+        "other": ":count entrées correspondantes"
+    },
     ":count entry": ":count entrée",
-    ":count entry matched|:count entries matched": ":count entrée correspondante|:count entrées correspondantes",
-    ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly": ":count épisode ajouté - résolution des flux, revenez bientôt|:count épisodes ajoutés - résolution des flux, revenez bientôt",
     ":count episode(s) rescanning, check back shortly": ":count épisode(s) en cours de réanalyse, revenez dans un instant",
     ":count episode(s) reused stream info from a probed episode of the same season or series.": ":count épisode(s) ont réutilisé les informations de flux d'un épisode sondé de la même saison ou série.",
     ":count episode(s) were reactivated.": ":count épisode(s) ont été réactivé(s).",
+    ":count episodes added - resolving streams, check back shortly": {
+        "one": ":count épisode ajouté - résolution des flux, revenez bientôt",
+        "other": ":count épisodes ajoutés - résolution des flux, revenez bientôt"
+    },
     ":count failed in the last 7 days": ":count échec(s) au cours des 7 derniers jours",
     ":count failover episode(s) deactivated.": ":count épisode(s) de secours désactivé(s).",
-    ":count group merged into :name|:count groups merged into :name": ":count groupe fusionné dans :name|:count groupes fusionnés dans :name",
-    ":count item added since last sync|:count items added since last sync": ":count élément ajouté depuis la dernière synchronisation|:count éléments ajoutés depuis la dernière synchronisation",
-    ":count item removed since last sync|:count items removed since last sync": ":count élément supprimé depuis la dernière synchronisation|:count éléments supprimés depuis la dernière synchronisation",
-    ":count items": ":count éléments",
-    ":count item|:count items": ":count élément|:count éléments",
+    ":count games": {
+        "one": ":count match",
+        "other": ":count matchs"
+    },
+    ":count groups merged into :name": {
+        "one": ":count groupe fusionné dans :name",
+        "other": ":count groupes fusionnés dans :name"
+    },
+    ":count items": {
+        "one": ":count élément",
+        "other": ":count éléments"
+    },
+    ":count items added since last sync": {
+        "one": ":count élément ajouté depuis la dernière synchronisation",
+        "other": ":count éléments ajoutés depuis la dernière synchronisation"
+    },
+    ":count items removed since last sync": {
+        "one": ":count élément supprimé depuis la dernière synchronisation",
+        "other": ":count éléments supprimés depuis la dernière synchronisation"
+    },
+    ":count leagues selected": {
+        "one": ":count ligue sélectionnée",
+        "other": ":count ligues sélectionnées"
+    },
     ":count loaded": ":count chargées",
     ":count local entries cleared": ":count entrées locales effacées",
     ":count managed": ":count gérés",
-    ":count mapping applied.|:count mappings applied.": ":count association appliquée.|:count associations appliquées.",
-    ":count mapping cleared.|:count mappings cleared.": ":count mappage efface.|:count mappages effaces.",
-    ":count media request awaiting review|:count media requests awaiting review": ":count demande de contenu en attente de révision|:count demandes de contenu en attente de révision",
+    ":count mappings applied.": {
+        "one": ":count association appliquée.",
+        "other": ":count associations appliquées."
+    },
+    ":count mappings cleared.": {
+        "one": ":count mappage efface.",
+        "other": ":count mappages effaces."
+    },
+    ":count media requests awaiting review": {
+        "one": ":count demande de contenu en attente de révision",
+        "other": ":count demandes de contenu en attente de révision"
+    },
     ":count movie(s) rescanning, check back shortly": ":count film(s) en cours de réanalyse, revenez dans un instant",
     ":count not found in the library": ":count introuvables dans la bibliothèque",
     ":count of :total selected": ":count sur :total sélectionnés",
-    ":count playlist sync failed in the last 24h|:count playlist syncs failed in the last 24h": ":count synchronisation de liste a échoué au cours des dernières 24 h|:count synchronisations de listes ont échoué au cours des dernières 24 h",
-    ":count play|:count plays": ":count lecture|:count lectures",
-    ":count plugin pending trust review|:count plugins pending trust review": ":count plugin en attente de validation de confiance|:count plugins en attente de validation de confiance",
+    ":count playlist syncs failed in the last 24h": {
+        "one": ":count synchronisation de liste a échoué au cours des dernières 24 h",
+        "other": ":count synchronisations de listes ont échoué au cours des dernières 24 h"
+    },
+    ":count plays": {
+        "one": ":count lecture",
+        "other": ":count lectures"
+    },
+    ":count plugins pending trust review": {
+        "one": ":count plugin en attente de validation de confiance",
+        "other": ":count plugins en attente de validation de confiance"
+    },
     ":count post processing": ":count en post-traitement",
     ":count processed in the last 7 days": ":count traité(s) au cours des 7 derniers jours",
     ":count programme(s)": ":count programme(s)",
     ":count recordings failed": ":count enregistrements ont échoué",
-    ":count row failed to import.|:count rows failed to import.": ":count ligne n'a pas pu être importée.|:count lignes n'ont pas pu être importées.",
-    ":count row marked skipped.|:count rows marked skipped.": ":count ligne marquée comme ignorée.|:count lignes marquées comme ignorées.",
+    ":count rows failed to import.": {
+        "one": ":count ligne n'a pas pu être importée.",
+        "other": ":count lignes n'ont pas pu être importées."
+    },
+    ":count rows marked skipped.": {
+        "one": ":count ligne marquée comme ignorée.",
+        "other": ":count lignes marquées comme ignorées."
+    },
     ":count s": ":count s",
     ":count seconds": ":count secondes",
     ":count selected": ":count sélectionné(s)",
@@ -116,15 +189,27 @@
     ":count skipped": ":count ignorées",
     ":count skipped (older app or already revoked)": ":count ignorés (app plus ancienne ou déjà révoqués)",
     ":count skipped (older app or revoked)": ":count ignorés (app plus ancienne ou révoqués)",
-    ":count source sync failed in the last 24h|:count source syncs failed in the last 24h": ":count synchronisation de liste a échoué au cours des dernières 24 h|:count synchronisations de listes ont échoué au cours des dernières 24 h",
+    ":count source syncs failed in the last 24h": {
+        "one": ":count synchronisation de liste a échoué au cours des dernières 24 h",
+        "other": ":count synchronisations de listes ont échoué au cours des dernières 24 h"
+    },
     ":count still pending": ":count encore en attente",
     ":count stream(s) saved": ":count flux enregistré(s)",
     ":count syncs, :failed failed": ":count synchronisations, :failed échouées",
-    ":count title added|:count titles added": ":count titre ajouté|:count titres ajoutés",
-    ":count tune-in|:count tune-ins": ":count connexion|:count connexions",
+    ":count titles added": {
+        "one": ":count titre ajouté",
+        "other": ":count titres ajoutés"
+    },
+    ":count tune-ins": {
+        "one": ":count connexion",
+        "other": ":count connexions"
+    },
     ":count unread": ":count non lues",
     ":count updated": ":count mis à jour",
-    ":count user is over 90% of their DVR storage quota|:count users are over 90% of their DVR storage quota": ":count utilisateur dépasse 90 % de son quota de stockage DVR|:count utilisateurs dépassent 90 % de leur quota de stockage DVR",
+    ":count users are over 90% of their DVR storage quota": {
+        "one": ":count utilisateur dépasse 90 % de son quota de stockage DVR",
+        "other": ":count utilisateurs dépassent 90 % de leur quota de stockage DVR"
+    },
     ":date (v:version, :size)": ":date (v:version, :size)",
     ":dispatched dispatched, :skipped skipped (no file_path).": ":dispatched envoyé, :skipped ignoré (pas de chemin_fichier).",
     ":downloading downloading · :pending pending": ":downloading en téléchargement · :pending en attente",
@@ -146,7 +231,10 @@
     ":name - :confidence% - :reason": ":name - :confidence% - :reason",
     ":name installed": ":name installé",
     ":name must be able to reach the Webhook URL. If this page is open at localhost, open it at the app's LAN address and try again.": ":name doit pouvoir atteindre l'URL du webhook. Si cette page est ouverte sur localhost, ouvrez-la avec l'adresse LAN de l'application et réessayez.",
-    ":name now merges :count group|:name now merges :count groups": ":name fusionne désormais :count groupe|:name fusionne désormais :count groupes",
+    ":name now merges :count groups": {
+        "one": ":name fusionne désormais :count groupe",
+        "other": ":name fusionne désormais :count groupes"
+    },
     ":name reached this app.": ":name a atteint cette application.",
     ":name updated": ":name mis à jour",
     ":name will now send queue updates to this app.": ":name enverra désormais les mises à jour de la file d'attente à cette application.",
@@ -285,7 +373,10 @@
     "Adaptive rules": "Règles adaptatives",
     "Add": "Ajouter",
     "Add \":name\" to Library": "Ajouter \":name\" à la bibliothèque",
-    "Add :count title to Library|Add :count titles to Library": "Ajouter :count titre à la bibliothèque|Ajouter :count titres à la bibliothèque",
+    "Add :count titles to Library": {
+        "one": "Ajouter :count titre à la bibliothèque",
+        "other": "Ajouter :count titres à la bibliothèque"
+    },
     "Add Account": "Ajouter un compte",
     "Add Dynamic Groups in the Playlist form → Processing → Dynamic Groups (TMDB) section. Synced TMDB lists appear here with their current member counts.": "Ajoutez des groupes dynamiques dans le formulaire de la liste de lecture, onglet « Traitement », section « Groupes dynamiques (TMDB) ». Les listes TMDB synchronisées apparaissent ici avec leur nombre de membres actuel.",
     "Add Episodes": "Ajouter des épisodes",
@@ -387,7 +478,10 @@
     "Added to merged group": "Ajouté au groupe fusionné",
     "Added to the library from a DVR recording": "Ajouté à la bibliothèque depuis un enregistrement DVR",
     "Added to the title folder name": "Ajouté au nom du dossier titre",
-    "Adding :count title to the library|Adding :count titles to the library": "Ajout de :count titre à la bibliothèque|Ajout de :count titres à la bibliothèque",
+    "Adding :count titles to the library": {
+        "one": "Ajout de :count titre à la bibliothèque",
+        "other": "Ajout de :count titres à la bibliothèque"
+    },
     "Adding items to custom playlist": "Ajout d'éléments à la liste de lecture personnalisée",
     "Adding to category": "Ajout à la catégorie en cours",
     "Adding to group": "Ajout au groupe en cours",
@@ -4910,7 +5004,10 @@
     "Season (Metadata)": "Saison (métadonnées)",
     "Season :n": "Saison :n",
     "Season :season": "Saison :season",
-    "Season :season (:count episode)|Season :season (:count episodes)": "Saison :season (:count épisode)|Saison :season (:count épisodes)",
+    "Season :season (:count episodes)": {
+        "one": "Saison :season (:count épisode)",
+        "other": "Saison :season (:count épisodes)"
+    },
     "Season :season, Episode :episode": "Saison :season, épisode :episode",
     "Season leaders": "Meneurs de la saison",
     "Season stats": "Statistiques de la saison",
@@ -6812,7 +6909,10 @@
     "Your SSO account does not have an email address.": "Votre compte SSO n'a pas d'adresse e-mail.",
     "Your TMDB API key (v3 auth). You can get one for free at themoviedb.org.": "Votre clé API TMDB (authentification v3). Vous pouvez en obtenir un gratuitement sur themovedb.org.",
     "Your Unsloth Studio API key (starts with sk-unsloth-), created in Studio under Settings > API. Leave blank if keyless API access is enabled in Studio.": "Votre clé API Unsloth Studio (commence par sk-unsloth-), créée dans Studio sous Paramètres > API. Laissez vide si l'accès API sans clé est activé dans Studio.",
-    "Your channel import has completed and :count row imported.|Your channel import has completed and :count rows imported.": "L'importation des chaînes est terminée et :count ligne a été importée.|L'importation des chaînes est terminée et :count lignes ont été importées.",
+    "Your channel import has completed and :count rows imported.": {
+        "one": "L'importation des chaînes est terminée et :count ligne a été importée.",
+        "other": "L'importation des chaînes est terminée et :count lignes ont été importées."
+    },
     "Your m3u proxy API key": "Votre clé API proxy m3u",
     "Your playlists, guides and library, all in one place.": "Vos playlists, guides et bibliothèque, réunis en un seul endroit.",
     "Your preferences have been saved successfully.": "Vos préférences ont été enregistrées avec succès.",
@@ -6873,7 +6973,6 @@
     "eps": "eps",
     "eps downloaded": "eps téléchargé",
     "failed": "échoué",
-    "g:i A|H:i": "g:i A|H:i",
     "group-title": "titre-groupe",
     "h:mm:ss, m:ss or minutes": "h:mm:ss, m:ss ou minutes",
     "http://192.168.0.123:36400": "http://192.168.0.123:36400",
@@ -6937,11 +7036,6 @@
     "watch history entry": "entrée de l'historique de lecture",
     "your-api-key-here": "votre-clé-api-ici",
     "yt-dlp format selector followed by optional flags. Example: bestvideo+bestaudio/best --no-playlist": "sélecteur de format yt-dlp suivi d'indicateurs facultatifs. Exemple : bestvideo+bestaudio/best --no-playlist",
-    "{1} :count channel|[2,*] :count channels": "{1} :count chaîne|[2,*] :count chaînes",
-    "{1} :count game|[2,*] :count games": "{1} :count match|[2,*] :count matchs",
-    "{1} :count league selected|[2,*] :count leagues selected": "{1} :count ligue sélectionnée|[2,*] :count ligues sélectionnées",
-    "{1}:matched of :total channel matched. Review and apply below.|[2,*]:matched of :total channels matched. Review and apply below.": "{1}:matched of :total channel matched. Review and apply below.|[2,*]:matched of :total channels matched. Review and apply below.",
-    "{1}:name was already pointing at that replacement channel and has been unset.|[2,*]:count source channels were pointing at that replacement channel and have been unset.": "{1}:name was already pointing at that replacement channel and has been unset.|[2,*]:count source channels were pointing at that replacement channel and have been unset.",
     "{url} is replaced with the stream URL, and {url_encoded} with a URL-encoded version for use as a query parameter. In shell commands, put single quotes around {url}.": "{url} est remplacé par l'URL du flux et {url_encoded} par une version encodée à utiliser comme paramètre de requête. Dans les commandes shell, placez {url} entre guillemets simples.",
     "⏪ Catch-up/Replay Support": "⏪ Prise en charge du catch-up/replay",
     "⚠️ IPTV WARNING: This will analyze each stream to determine resolution, which may cause rate limiting or blocking with IPTV providers.": "⚠️ AVERTISSEMENT IPTV : cela analysera chaque flux pour déterminer la résolution, ce qui peut entraîner une limitation ou un blocage du débit auprès des fournisseurs IPTV.",

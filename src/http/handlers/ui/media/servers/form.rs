@@ -26,8 +26,8 @@ use crate::http::handlers::ui::resource::{Table, TableTab};
 use crate::media::server_actions;
 use crate::media::server_sync::{self, FormConnection, Login};
 use crate::models::{AioStreamsMatchProfile, Channel, MediaServerIntegration, PlaylistRequestSetting, Series, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// The video file extensions a new integration scans for.
 const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "mkv", "avi", "mov", "wmv", "ts", "m4v"];
@@ -131,13 +131,13 @@ async fn relation_table(
     if let Some((movie_count, series_count)) = counts {
         tabs.push(TableTab::new(
             "movies",
-            &lang::trans("Movies", &[]),
+            &lang::get!("Movies"),
             Some(Icon::Film),
             Some(movie_count),
         ));
         tabs.push(TableTab::new(
             "series",
-            &lang::trans("Series", &[]),
+            &lang::get!("Series"),
             Some(Icon::Video),
             Some(series_count),
         ));
@@ -145,7 +145,7 @@ async fn relation_table(
     if libraries {
         tabs.push(TableTab::new(
             "libraries",
-            &lang::trans("Managed Libraries", &[]),
+            &lang::get!("Managed Libraries"),
             Some(Icon::Layers),
             Some(emby::count(server.id).await?),
         ));
@@ -172,7 +172,7 @@ async fn relation_table(
 /// The create page (`CreateMediaServerIntegration`).
 pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
     Ok(Edit {
-        title: lang::trans("New media server", &[]),
+        title: lang::get!("New media server"),
         actions: Vec::new(),
         form: form(&user, None).await?,
         table: None,
@@ -217,9 +217,9 @@ fn header_actions(server: &MediaServerIntegration) -> Vec<Action> {
 /// A library's checkbox: "Name [Movies] (12 items)", with its path below.
 fn library_choice(library: &Value) -> Choice {
     let kind = match library.get("type").and_then(Value::as_str) {
-        Some("movies") => lang::trans("Movies", &[]),
-        Some("tvshows") => lang::trans("TV Shows", &[]),
-        _ => lang::trans("Mixed", &[]),
+        Some("movies") => lang::get!("Movies"),
+        Some("tvshows") => lang::get!("TV Shows"),
+        _ => lang::get!("Mixed"),
     };
     let name = library.get("name").map(scalar).unwrap_or_default();
     let count = library.get("item_count").and_then(Value::as_i64).unwrap_or(0);
@@ -1063,7 +1063,7 @@ async fn profile(user: &User, field: &str, value: Option<String>) -> laravel::Re
         .exists()
         .await?;
     if !owned {
-        invalid!(field.to_owned() => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans(if field.contains("movie") { "Movies" } else { "Series" }, &[]))]));
+        invalid!(field.to_owned() => lang::get!("The selected :attribute is invalid.", attribute = lang::get!(if field.contains("movie") { "Movies" } else { "Series" })));
     }
     Ok(Some(id))
 }
@@ -1099,11 +1099,11 @@ async fn resolve_user_login(
     server: Option<&MediaServerIntegration>,
 ) -> UserLogin {
     let Some(username) = username.filter(|username| !username.trim().is_empty()) else {
-        return UserLogin::Failed(lang::trans("Enter the server username.", &[]));
+        return UserLogin::Failed(lang::get!("Enter the server username."));
     };
     let Some(password) = password.filter(|password| !password.is_empty()) else {
         if requires_password(username, server) {
-            return UserLogin::Failed(lang::trans("Enter the password to sign in.", &[]));
+            return UserLogin::Failed(lang::get!("Enter the password to sign in."));
         }
         let server = server.expect("a stored login has a record");
         return UserLogin::Resolved {

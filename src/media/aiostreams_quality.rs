@@ -597,7 +597,7 @@ impl Rules {
 
     /// `exclusionReason()`: why the rules skip a stream, or `None` when they allow it.
     fn exclusion_reason(&self, parsed: &Parsed, stream: &Value) -> Option<String> {
-        let reason = |text: &str| Some(crate::support::lang::get(text));
+        let reason = |text: &str| Some(laravel::lang::get!(text));
         if self.avoid_hdr && parsed.hdr {
             return reason("HDR");
         }
@@ -642,10 +642,7 @@ impl Rules {
             return reason("Source");
         }
         if let Some(keyword) = first_matching_keyword(stream, &self.excluded_keywords) {
-            return Some(crate::support::lang::trans(
-                "Keyword: :keyword",
-                &[("keyword", &keyword)],
-            ));
+            return Some(laravel::lang::get!("Keyword: :keyword", keyword = keyword));
         }
         if parsed
             .size()
@@ -855,20 +852,17 @@ pub fn describe(parsed: &Parsed) -> String {
         parts.push(channels.to_owned());
     }
     let languages = if parsed.languages.is_empty() {
-        crate::support::lang::get("untagged")
+        laravel::lang::get!("untagged")
     } else {
         parsed.languages.join(", ")
     };
-    parts.push(crate::support::lang::trans(
-        "Audio: :languages",
-        &[("languages", &languages)],
-    ));
+    parts.push(laravel::lang::get!("Audio: :languages", languages = languages));
     if let Some(size) = parsed.size().filter(|size| *size != 0.0) {
         let gigabytes = (size / 1_073_741_824.0 * 10.0).round() / 10.0;
         parts.push(format!("{} GB", crate::support::numbers::float_to_string(gigabytes)));
     }
     if parsed.cached {
-        parts.push(crate::support::lang::get("Cached"));
+        parts.push(laravel::lang::get!("Cached"));
     }
     if let Some(group) = parsed
         .release_group
@@ -946,34 +940,41 @@ mod tests {
         assert_eq!(names, vec!["B 1080p cached", "D 2160p", "C 2160p", "A 720p"]);
     }
 
-    #[test]
-    fn applies_a_profiles_filters_and_preferences() {
-        let streams = vec![
-            json!({"name": "4K HDR", "description": "Movie.2026.2160p.HDR.x265-A"}),
-            json!({"name": "1080p", "description": "Movie.2026.1080p.WEB-DL.x264-B"}),
-            json!({"name": "720p", "description": "Movie.2026.720p.CAM-C"}),
-        ];
-        let rules = Rules::normalize(&json!({
-            "avoid_hdr": true,
-            "excluded_sources": ["cam"],
-            "resolutions": ["720", "1080"],
-            "prefer_cached": false,
-        }));
-        // The source is read from the name and filename, not the description, so the CAM stays
-        let names: Vec<Value> = rank(&streams, &rules)
-            .into_iter()
-            .map(|candidate| candidate.stream["name"].clone())
-            .collect();
-        assert_eq!(names, vec![json!("720p"), json!("1080p")]);
+    // The labels are translated, which needs the application
+    #[tokio::test]
+    async fn applies_a_profiles_filters_and_preferences() {
+        let app = crate::app::configure()
+            .replace_env(laravel::config::Env::default())
+            .create();
+        app.scope(async || {
+            let streams = vec![
+                json!({"name": "4K HDR", "description": "Movie.2026.2160p.HDR.x265-A"}),
+                json!({"name": "1080p", "description": "Movie.2026.1080p.WEB-DL.x264-B"}),
+                json!({"name": "720p", "description": "Movie.2026.720p.CAM-C"}),
+            ];
+            let rules = Rules::normalize(&json!({
+                "avoid_hdr": true,
+                "excluded_sources": ["cam"],
+                "resolutions": ["720", "1080"],
+                "prefer_cached": false,
+            }));
+            // The source is read from the name and filename, not the description, so the CAM stays
+            let names: Vec<Value> = rank(&streams, &rules)
+                .into_iter()
+                .map(|candidate| candidate.stream["name"].clone())
+                .collect();
+            assert_eq!(names, vec![json!("720p"), json!("1080p")]);
 
-        // Nothing passes: the ordering preferences alone still apply
-        let strict = Rules::normalize(&json!({"excluded_keywords": ["Movie"], "resolutions": ["720"]}));
-        assert!(rank(&streams, &strict).is_empty());
-        let fallback: Vec<Value> = rank(&streams, &strict.ordering_only())
-            .into_iter()
-            .map(|candidate| candidate.stream["name"].clone())
-            .collect();
-        assert_eq!(fallback, vec![json!("720p"), json!("4K HDR"), json!("1080p")]);
+            // Nothing passes: the ordering preferences alone still apply
+            let strict = Rules::normalize(&json!({"excluded_keywords": ["Movie"], "resolutions": ["720"]}));
+            assert!(rank(&streams, &strict).is_empty());
+            let fallback: Vec<Value> = rank(&streams, &strict.ordering_only())
+                .into_iter()
+                .map(|candidate| candidate.stream["name"].clone())
+                .collect();
+            assert_eq!(fallback, vec![json!("720p"), json!("4K HDR"), json!("1080p")]);
+        })
+        .await;
     }
 
     #[test]

@@ -14,8 +14,9 @@ use super::{Changes, ENV_HINT, SettingsPage, admin, stored};
 use crate::http::handlers::ui::resource::{Action, Field, Form, FormSection, FormTab, Icon, Method};
 use crate::models::User;
 use crate::notifications::Notification;
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 /// The preset date formats (`DATE_FORMAT_PRESETS`), with their labels.
 const DATE_FORMAT_PRESETS: &[(&str, &str)] = &[
@@ -358,7 +359,7 @@ pub async fn test_websocket(
 ) -> laravel::Result<Redirect> {
     admin(&user)?;
     Notification::success()
-        .title(lang::trans("WebSocket Connection Test", &[]))
+        .title(lang::get!("WebSocket Connection Test"))
         .body(input.message)
         .persistent()
         .broadcast(user.id)

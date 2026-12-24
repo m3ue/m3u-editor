@@ -19,8 +19,9 @@ use super::sources::can_use_proxy;
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{self, Action, Column, Field, Icon, Row, Table, TableQuery, Variant, toast};
 use crate::models::{OutputCustomPlaylist, User};
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 const KIND: Kind = Kind::Custom;
 
@@ -138,7 +139,7 @@ pub async fn index(
     };
     let records = OutputCustomPlaylist::query().filter(OutputCustomPlaylist::user_id.eq(user.id));
     let (playlists, sort, pagination) = resource::paginate(records, &query, &["name"], SORTABLE, "id").await?;
-    let enabled = |count: u64| lang::trans("Enabled: :count", &[("count", &count)]);
+    let enabled = |count: u64| lang::get!("Enabled: :count", count = count);
     let mut rows = Vec::with_capacity(playlists.len());
     for playlist in playlists {
         let [live, enabled_live, vod, enabled_vod, series, enabled_series] = counts(playlist.id).await?;
@@ -164,9 +165,9 @@ pub async fn index(
             )
             .description(
                 "available_streams",
-                lang::trans(
+                lang::get!(
                     "Active: :count",
-                    &[("count", &active_streams(playlist.id, &playlist.uuid).await?)],
+                    count = active_streams(playlist.id, &playlist.uuid).await?
                 ),
             )
             .cell("live_channels_count", live)
@@ -181,7 +182,7 @@ pub async fn index(
         if pooled {
             row = row
                 .disable("enable_proxy")
-                .tooltip("enable_proxy", lang::trans("Required (pooled sources)", &[]));
+                .tooltip("enable_proxy", lang::get!("Required (pooled sources)"));
         }
         rows.push(row);
     }
@@ -280,7 +281,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::trans("No custom playlists", &[]),
+        empty: lang::get!("No custom playlists"),
     }
     .offer_every_row_action();
     Ok(Index { table }.render())
@@ -335,9 +336,8 @@ pub async fn duplicate(
     toast(
         "success",
         "Custom playlist is being duplicated",
-        Some(&lang::trans(
-            "The custom playlist is being duplicated in the background. You will be notified on completion.",
-            &[],
+        Some(&lang::get!(
+            "The custom playlist is being duplicated in the background. You will be notified on completion."
         )),
     )?;
     Ok(Redirect::back())

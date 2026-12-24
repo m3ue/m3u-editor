@@ -35,7 +35,8 @@ use crate::playlist::follow_ups::{FollowUp, StrmScope, TmdbLookup};
 use crate::playlist::groups::decimal;
 use crate::playlist::output::m3u::Environment;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 const PATH: &str = "/vods";
 
@@ -179,9 +180,7 @@ pub async fn index(
     let root_url = crate::http::base_url::root_url(&request);
     let table = table(&user, &query, &root_url).await?;
     Ok(Index {
-        subheading: lang::get(
-            "NOTE: VOD output order is based on: 1 Sort order, 2 Channel no. and 3 Title - in that order. You can edit your Playlist output to auto sort as well, which will define the sort order based on the playlist order.",
-        ),
+        subheading: lang::get!("NOTE: VOD output order is based on: 1 Sort order, 2 Channel no. and 3 Title - in that order. You can edit your Playlist output to auto sort as well, which will define the sort order based on the playlist order."),
         table,
     }
     .render())
@@ -353,7 +352,7 @@ async fn table_in(
                     Some(count),
                 ));
             }
-            tabs.insert(0, TableTab::new("all", &lang::get("All Sources"), None, Some(total)));
+            tabs.insert(0, TableTab::new("all", &lang::get!("All Sources"), None, Some(total)));
             let active_tab = query
                 .active_tab
                 .clone()
@@ -444,9 +443,9 @@ async fn table_in(
         let mut row = Row::new(channel.id.to_string())
             .cell("logo", logos.channel_logo_url(channel).await?)
             .cell("info", title)
-            .cell("dvr_source", channel.dvr_recording_id.map(|_| lang::get("DVR")))
+            .cell("dvr_source", channel.dvr_recording_id.map(|_| lang::get!("DVR")))
             .cell("sort", channel.sort.as_ref().map(|sort| decimal(sort).to_string()))
-            .placeholder("sort", lang::get("Sort Order"))
+            .placeholder("sort", lang::get!("Sort Order"))
             .tooltip(
                 "sort",
                 if auto_sorted {
@@ -467,14 +466,14 @@ async fn table_in(
             .cell("name_custom", channel.name_custom.clone())
             .placeholder("name_custom", channel.name.clone().unwrap_or_default())
             .cell("channel", channel_number_label(channel))
-            .placeholder("channel", lang::get("Channel No."))
+            .placeholder("channel", lang::get!("Channel No."))
             .cell("url_custom", channel.url_custom.clone())
             .placeholder("url_custom", channel.url.clone().unwrap_or_default())
             .cell("shift", channel.shift)
-            .placeholder("shift", lang::get("Time Shift"))
+            .placeholder("shift", lang::get!("Time Shift"))
             .cell("group", channel.group.clone())
             .cell("tvg_shift", channel.tvg_shift.clone())
-            .placeholder("tvg_shift", lang::get("EPG Shift"))
+            .placeholder("tvg_shift", lang::get!("EPG Shift"))
             .cell("logo_type", channel.logo_type.clone())
             .cell("lang", channel.lang.clone())
             .cell("country", channel.country.clone())
@@ -511,15 +510,15 @@ async fn table_in(
             );
         }
         if channel.dvr_recording_id.is_some() {
-            row = row.tooltip("dvr_source", lang::get("Added to the library from a DVR recording"));
+            row = row.tooltip("dvr_source", lang::get!("Added to the library from a DVR recording"));
         }
         if aio {
             row = row
                 .tooltip(
                     "can_merge",
-                    lang::get("AIOStreams-added VODs use their own internal failover mechanism and cannot be merged."),
+                    lang::get!("AIOStreams-added VODs use their own internal failover mechanism and cannot be merged."),
                 )
-                .tooltip("probe_enabled", lang::get("AIOStreams-added VODs cannot be probed."));
+                .tooltip("probe_enabled", lang::get!("AIOStreams-added VODs cannot be probed."));
         }
 
         // `getTmdbId()` and `getImdbId()`
@@ -548,16 +547,16 @@ async fn table_in(
 
         // `ProbeStatusColumn`
         let (probe, probe_tooltip) = match channel.stream_stats_probed_at {
-            None => ("never", lang::get("Not probed yet")),
+            None => ("never", lang::get!("Not probed yet")),
             Some(at) if stats_empty(&channel.stream_stats) => (
                 "failed",
                 format!(
                     "{} ({})",
-                    lang::get("Probe ran but returned no stream info"),
+                    lang::get!("Probe ran but returned no stream info"),
                     since(at, now, &timezone)
                 ),
             ),
-            Some(at) => ("ok", format!("{} {}", lang::get("Probed"), since(at, now, &timezone))),
+            Some(at) => ("ok", format!("{} {}", lang::get!("Probed"), since(at, now, &timezone))),
         };
         row = row
             .cell("stream_stats_probed_at", probe)
@@ -1008,8 +1007,8 @@ pub async fn merge(user: Authenticated<User>, Valid(input): Valid<MergeForm>) ->
     toast(
         "success",
         "Channel merge started",
-        Some(&lang::get(
-            "Merging channels in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Merging channels in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -1020,8 +1019,8 @@ pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlayl
     toast(
         "success",
         "Channel unmerge started",
-        Some(&lang::get(
-            "Unmerging channels in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Unmerging channels in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -1069,8 +1068,8 @@ pub async fn process_metadata(
     toast(
         "success",
         "Fetching VOD metadata for source",
-        Some(&lang::get(
-            "The VOD metadata fetching and processing has been started. You will be notified when it is complete.",
+        Some(&lang::get!(
+            "The VOD metadata fetching and processing has been started. You will be notified when it is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -1093,7 +1092,7 @@ pub async fn fetch_tmdb(user: Authenticated<User>, Valid(input): Valid<PlaylistF
         toast(
             "warning",
             "No VOD channels found",
-            Some(&lang::get("No enabled VOD channels found in the selected source.")),
+            Some(&lang::get!("No enabled VOD channels found in the selected source.")),
         )?;
         return Ok(Redirect::back());
     }
@@ -1113,8 +1112,8 @@ pub async fn fetch_tmdb(user: Authenticated<User>, Valid(input): Valid<PlaylistF
     toast(
         "success",
         &format!("Fetching TMDB IDs for {count} VOD channel(s)"),
-        Some(&lang::get(
-            "The TMDB metadata fetch has been started. You will be notified when it is complete.",
+        Some(&lang::get!(
+            "The TMDB metadata fetch has been started. You will be notified when it is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -1134,7 +1133,7 @@ pub async fn sync_strm(user: Authenticated<User>, Valid(input): Valid<PlaylistFo
     toast(
         "success",
         ".strm files are being synced for selected VOD channels",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -1155,8 +1154,8 @@ pub async fn sort_release_date(
     toast(
         "success",
         "VOD Sorted by Release Date",
-        Some(&lang::get(
-            "VOD channels have been sorted by release date across the playlist.",
+        Some(&lang::get!(
+            "VOD channels have been sorted by release date across the playlist."
         )),
     )?;
     Ok(Redirect::back())

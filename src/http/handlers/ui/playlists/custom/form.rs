@@ -24,7 +24,7 @@ use crate::http::handlers::ui::resource::{
     Action, Choice, Field, Form, FormSection, FormTab, Icon, Table, TableTab, toast,
 };
 use crate::models::User;
-use crate::support::lang;
+use laravel::lang;
 
 /// The create and edit page.
 #[derive(Page)]
@@ -211,7 +211,7 @@ async fn save_processing(id: i64, input: ProcessingForm) -> laravel::Result<()> 
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     let playlist = combined::blank(&user);
     Ok(Edit {
-        title: lang::trans("New custom playlist", &[]),
+        title: lang::get!("New custom playlist"),
         actions: Vec::new(),
         form: combined::form(KIND, &playlist, &user, (Vec::new(), Vec::new())).await?,
         table: None,
@@ -252,19 +252,19 @@ async fn relation_table(
     let tabs = vec![
         TableTab::new(
             "live",
-            &lang::trans("Live Channels", &[]),
+            &lang::get!("Live Channels"),
             Some(Icon::Film),
             Some(channel_count(playlist.id, false).await?),
         ),
         TableTab::new(
             "vod",
-            &lang::trans("VOD Channels", &[]),
+            &lang::get!("VOD Channels"),
             Some(Icon::Film),
             Some(channel_count(playlist.id, true).await?),
         ),
         TableTab::new(
             "series",
-            &lang::trans("Series", &[]),
+            &lang::get!("Series"),
             Some(Icon::Video),
             Some(
                 db::table("series_custom_playlist")
@@ -275,13 +275,13 @@ async fn relation_table(
         ),
         TableTab::new(
             "groups",
-            &lang::trans("Groups", &[]),
+            &lang::get!("Groups"),
             None,
             Some(tags::count(playlist, TagKind::Groups).await?),
         ),
         TableTab::new(
             "categories",
-            &lang::trans("Categories", &[]),
+            &lang::get!("Categories"),
             None,
             Some(tags::count(playlist, TagKind::Categories).await?),
         ),

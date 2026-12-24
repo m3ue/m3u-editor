@@ -10,7 +10,7 @@ use crate::http::handlers::ui::resource::{Action, Field, Icon, toast};
 use crate::jobs::{ProcessVodMetadata, RunFollowUps};
 use crate::models::{Channel, Group, User};
 use crate::playlist::follow_ups::{FollowUp, StrmScope};
-use crate::support::lang;
+use laravel::lang;
 
 const RECLASSIFY_ONE: &str = "Reclassify this playlist's VOD groups to TMDB genres now? Channels in non-genre-matching groups will be moved to Uncategorized. Groups protected by an Auto-Add to Custom Playlist rule are skipped.";
 const RECLASSIFY_SELECTED: &str = "Reclassify the selected playlists' VOD groups to TMDB genres now? Channels in non-genre-matching groups will be moved to Uncategorized. Groups protected by an Auto-Add to Custom Playlist rule are skipped.";
@@ -123,7 +123,7 @@ async fn process(user: &User, id: Option<i64>, input: &VodForm) -> laravel::Resu
             "The VOD metadata fetching and processing has been started for the selected group channels. Only enabled channels will be processed. You will be notified when it is complete.",
         )
     };
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -202,7 +202,7 @@ async fn sync_strm(user: &User, id: Option<i64>, input: &VodForm) -> laravel::Re
     toast(
         "success",
         title,
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }

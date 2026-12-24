@@ -182,7 +182,7 @@ pub async fn create_merged_with_local_media(
     if media_playlist_ids.is_empty() {
         return Ok(None);
     }
-    let name = crate::support::lang::trans(":name + Local Media", &[("name", &provider.name)]);
+    let name = laravel::lang::get!(":name + Local Media", name = provider.name);
     let merged = db::transaction(async |_| {
         let id: i64 = db::table("merged_playlists")
             .insert_get_id(

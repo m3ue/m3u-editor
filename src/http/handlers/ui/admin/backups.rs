@@ -13,8 +13,9 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::jobs::{CreateBackup, RestoreBackup};
 use crate::models::User;
+use crate::support::numbers;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, numbers};
+use laravel::lang;
 
 /// `Backups::canAccess()` and the `download-backup` and `delete-backup` gates.
 pub struct BackupPolicy;
@@ -192,7 +193,7 @@ pub struct UploadedBackup {
 /// Upload Backup: kept under its own name (`preserveFilenames()`) with the other archives.
 pub async fn upload(Valid(input): Valid<UploadedBackup>) -> laravel::Result<Redirect> {
     let Some(name) = upload_name(input.backup.client_name()) else {
-        laravel::validation::invalid!(backup => lang::get("The backup file name may only contain letters, numbers, dashes, underscores, spaces and dots."));
+        laravel::validation::invalid!(backup => lang::get!("The backup file name may only contain letters, numbers, dashes, underscores, spaces and dots."));
     };
     input.backup.store_as(backup::NAME, name).disk(backup::DISKS[0]).await?;
     toast(
@@ -213,7 +214,7 @@ pub struct RestoredBackup {
 /// Restore Backup.
 pub async fn restore(Valid(input): Valid<RestoredBackup>) -> laravel::Result<Redirect> {
     if !backup::list().await?.iter().any(|entry| entry.path == input.backup) {
-        laravel::validation::invalid!(backup => lang::get("The selected backup file is invalid."));
+        laravel::validation::invalid!(backup => lang::get!("The selected backup file is invalid."));
     }
     RestoreBackup { path: input.backup }.dispatch().await?;
     toast(

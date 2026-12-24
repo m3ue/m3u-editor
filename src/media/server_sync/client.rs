@@ -586,15 +586,12 @@ pub async fn authenticate_by_name(form: &FormConnection, username: &str, passwor
         Err(laravel::http::client::Error::Status(response)) => *response,
         Err(error) => {
             tracing::warn!(integration_id = form.id, %error, "EmbyJellyfinService: User login failed");
-            return Login::Failed(crate::support::lang::trans(
-                "Login failed: :error",
-                &[("error", &error.to_string())],
-            ));
+            return Login::Failed(laravel::lang::get!("Login failed: :error", error = error.to_string()));
         }
     };
     let status = response.status().as_u16();
     if status == 401 || status == 403 {
-        return Login::Failed(crate::support::lang::get("Invalid username or password."));
+        return Login::Failed(laravel::lang::get!("Invalid username or password."));
     }
     let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
     let text = |pointer: &str| {
@@ -605,9 +602,9 @@ pub async fn authenticate_by_name(form: &FormConnection, username: &str, passwor
     };
     match (response.successful(), text("/AccessToken"), text("/User/Id")) {
         (true, Some(access_token), Some(user_id)) => Login::SignedIn { access_token, user_id },
-        _ => Login::Failed(crate::support::lang::trans(
+        _ => Login::Failed(laravel::lang::get!(
             "Login failed. Server returned status: :status",
-            &[("status", &status.to_string())],
+            status = status.to_string()
         )),
     }
 }

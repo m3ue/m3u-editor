@@ -18,7 +18,7 @@ use crate::http::handlers::ui::resource::{
 use crate::models::{Group, User};
 use crate::playlist::bouquets::Named;
 use crate::playlist::groups as group_actions;
-use crate::support::lang;
+use laravel::lang;
 
 impl Kind {
     fn item(self) -> Item {
@@ -203,7 +203,7 @@ async fn children_table(
                 .parent
                 .as_ref()
                 .and_then(|parent| parent.name.clone())
-                .unwrap_or_else(|| lang::get("Not merged"));
+                .unwrap_or_else(|| lang::get!("Not merged"));
             TableSelectRow {
                 value: group.id.to_string(),
                 label: name.clone(),
@@ -251,10 +251,11 @@ async fn manage_children(kind: Kind, user: &User, id: i64, input: &ChildrenForm)
     toast(
         "success",
         "Merged group updated",
-        Some(&lang::choice(
-            ":count group merged into :name|:count groups merged into :name",
+        Some(&lang::choice!(
             count,
-            &[("count", &count), ("name", &name)],
+            ":count group merged into :name",
+            ":count groups merged into :name",
+            name = name
         )),
     )?;
     Ok(Redirect::back())
@@ -299,10 +300,11 @@ async fn add_to_merged_group(kind: Kind, user: &User, input: &MergedGroupForm) -
     toast(
         "success",
         "Added to merged group",
-        Some(&lang::choice(
-            ":name now merges :count group|:name now merges :count groups",
+        Some(&lang::choice!(
             count,
-            &[("name", &name), ("count", &count)],
+            ":name now merges :count group",
+            ":name now merges :count groups",
+            name = name
         )),
     )?;
     Ok(Redirect::back())

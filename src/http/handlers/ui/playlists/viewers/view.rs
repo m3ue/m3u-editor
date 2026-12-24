@@ -22,8 +22,9 @@ use crate::media::logos::Logos;
 use crate::models::{Channel, Episode, Series, User, ViewerWatchProgress};
 use crate::playlist::output::m3u::Environment;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json as php, lang};
+use crate::support::{app_time, json as php};
 use crate::xtream::manual_progress;
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/playlist-viewers/{record}", show);
@@ -370,9 +371,9 @@ async fn describe(
             (
                 filled(&progress.title)
                     .or_else(|| progress.aio_item_id.clone())
-                    .unwrap_or_else(|| lang::get("Unknown")),
+                    .unwrap_or_else(|| lang::get!("Unknown")),
                 join(vec![
-                    Some(lang::get(if season.unwrap_or(0) != 0 { "Series" } else { "Movie" })),
+                    Some(lang::get!(if season.unwrap_or(0) != 0 { "Series" } else { "Movie" })),
                     season_episode(season, episode_number),
                     progress.episode_title.clone(),
                 ]),
@@ -386,7 +387,7 @@ async fn describe(
                 .and_then(|episode| episode.series_id)
                 .and_then(|id| linked.series.get(&id));
             let title = if unlinked {
-                progress.title.clone().unwrap_or_else(|| lang::get("Unknown"))
+                progress.title.clone().unwrap_or_else(|| lang::get!("Unknown"))
             } else {
                 series
                     .and_then(|series| series.name.clone())
@@ -405,7 +406,7 @@ async fn describe(
             (
                 title,
                 join(vec![
-                    Some(lang::get("Series")),
+                    Some(lang::get!("Series")),
                     season_episode(
                         season.or_else(|| found.and_then(|episode| episode.season).map(i64::from)),
                         episode_number.or_else(|| found.and_then(|episode| episode.episode_num).map(i64::from)),
@@ -432,7 +433,7 @@ async fn describe(
                 recording
                     .map(Recording::display_title)
                     .unwrap_or_else(|| format!("Recording #{stream}")),
-                Some(lang::get("DVR Recording")),
+                Some(lang::get!("DVR Recording")),
                 None,
                 recording_poster(stream, recording, linked, logos).await?,
             )
@@ -440,7 +441,7 @@ async fn describe(
         kind => {
             let channel = linked.channels.get(&stream).filter(|_| !unlinked);
             let title = if unlinked {
-                progress.title.clone().unwrap_or_else(|| lang::get("Unknown"))
+                progress.title.clone().unwrap_or_else(|| lang::get!("Unknown"))
             } else {
                 channel
                     .and_then(|channel| channel.title.clone().or_else(|| channel.name.clone()))
@@ -453,7 +454,7 @@ async fn describe(
             };
             let details = if kind == "vod" {
                 join(vec![
-                    Some(lang::get("Movie")),
+                    Some(lang::get!("Movie")),
                     if unlinked {
                         progress.year.clone()
                     } else {
@@ -555,24 +556,16 @@ pub async fn show(
         let (title, details, plot, poster) = describe(progress, &linked, &logos).await?;
         let playable = progress.content_type != "aiostreams" && progress.stream_id.is_some();
         let plays = if live {
-            lang::choice(
-                ":count tune-in|:count tune-ins",
-                i64::from(progress.watch_count),
-                &[("count", &progress.watch_count)],
-            )
+            lang::choice!(i64::from(progress.watch_count), ":count tune-in", ":count tune-ins")
         } else {
-            lang::choice(
-                ":count play|:count plays",
-                i64::from(progress.watch_count),
-                &[("count", &progress.watch_count)],
-            )
+            lang::choice!(i64::from(progress.watch_count), ":count play", ":count plays")
         };
         let mut row = Row::new(progress.id.to_string())
             .cell("poster", poster)
             .cell("title", title)
             .cell(
                 "link_status",
-                is_unlinked(progress).then(|| lang::get("Not in playlist")),
+                is_unlinked(progress).then(|| lang::get!("Not in playlist")),
             )
             .cell("plot", plot.map(|plot| crate::support::strings::str_limit(&plot, 180)))
             .cell("progress", percent(progress))
@@ -582,7 +575,7 @@ pub async fn show(
                 "last_watched_at",
                 format!(
                     "{} {}",
-                    lang::get("Last watched"),
+                    lang::get!("Last watched"),
                     since(progress.last_watched_at, now, &timezone)
                 ),
             )
@@ -686,7 +679,7 @@ pub async fn show(
             unavailable: tmdb_client()
                 .await?
                 .is_none()
-                .then(|| lang::get("Add a TMDB API key in Settings to search titles.")),
+                .then(|| lang::get!("Add a TMDB API key in Settings to search titles.")),
         }),
         _ => None,
     };
@@ -886,12 +879,7 @@ mod tests {
 /// `progressAttributes()`: the position and duration in seconds, the position clamped to a known
 /// duration, or the fields' errors.
 fn progress_attributes(position: &str, duration: Option<&str>) -> laravel::Result<(i64, Option<i64>)> {
-    let invalid = |field: &str| {
-        lang::trans(
-            "The :attribute field format is invalid.",
-            &[("attribute", &lang::get(field))],
-        )
-    };
+    let invalid = |field: &str| lang::get!("The :attribute field format is invalid.", attribute = lang::get!(field));
     if !is_timestamp(position.trim()) {
         laravel::validation::invalid!(position => invalid("Position"));
     }
@@ -930,15 +918,15 @@ pub async fn add_progress(
 ) -> laravel::Result<Redirect> {
     let viewer = find(&user, id).await?;
     let Some(tmdb_id) = input.tmdb_id.filter(|id| *id > 0) else {
-        laravel::validation::invalid!(tmdb_id => lang::get("Select a title from the search results"));
+        laravel::validation::invalid!(tmdb_id => lang::get!("Select a title from the search results"));
     };
     let media_type = manual_progress::MediaType::parse(&input.media_type);
     let series = media_type == manual_progress::MediaType::Tv;
     if series && input.season_number.is_none_or(|season| season < 0) {
-        laravel::validation::invalid!(season_number => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Season"))]));
+        laravel::validation::invalid!(season_number => lang::get!("The :attribute field is required.", attribute = lang::get!("Season")));
     }
     if series && input.episode_number.is_none() {
-        laravel::validation::invalid!(episode_number => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Episode"))]));
+        laravel::validation::invalid!(episode_number => lang::get!("The :attribute field is required.", attribute = lang::get!("Episode")));
     }
     let (position, duration) = progress_attributes(&input.position, input.duration.as_deref())?;
     let Some(tmdb) = tmdb_client().await? else {
@@ -957,7 +945,7 @@ pub async fn add_progress(
             "Watch progress added",
             recorded
                 .unlinked
-                .then(|| lang::get("Not in this playlist yet - added as unlinked."))
+                .then(|| lang::get!("Not in this playlist yet - added as unlinked."))
                 .as_deref(),
         )?,
         None => toast("danger", "Could not load that title from TMDB", None)?,

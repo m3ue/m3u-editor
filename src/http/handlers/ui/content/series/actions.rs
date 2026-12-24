@@ -24,7 +24,7 @@ use crate::media::logo_cache;
 use crate::models::{Category, Episode, Series, User};
 use crate::playlist::find_replace::{Options, Scope};
 use crate::playlist::follow_ups::{FollowUp, StrmScope, TmdbLookup};
-use crate::support::lang;
+use laravel::lang;
 
 const PROBE: &str = "Probe all episodes of this series with ffprobe to collect stream metadata (codec, resolution, bitrate, HDR). This data enables Trash Guide naming with stream-stat-based detection.";
 
@@ -114,10 +114,7 @@ pub(in crate::http::handlers::ui::content) fn cache_seasons_action(
         .icon(Icon::Download)
         .confirm(
             "Cache seasons",
-            Some(&lang::trans(
-                "Queue background downloads of every episode in the selected seasons of \":name\" to local storage, or request them from Sonarr if Sonarr is set up for caching. Episodes that are already cached or queued are skipped.",
-                &[("name", &name)],
-            )),
+            Some(&lang::get!("Queue background downloads of every episode in the selected seasons of \":name\" to local storage, or request them from Sonarr if Sonarr is set up for caching. Episodes that are already cached or queued are skipped.", name = name)),
             "Cache seasons",
         )
         .field(Field::checkboxes("seasons", "Seasons", seasons))
@@ -152,10 +149,7 @@ pub(in crate::http::handlers::ui::content) fn cache_all_action(name: &str) -> Ac
         .icon(Icon::Download)
         .confirm(
             "Cache all episodes?",
-            Some(&lang::trans(
-                "Queue background downloads of every episode of \":name\" to local storage, or add the series to Sonarr if Sonarr is set up for caching. Episodes that are already cached or queued are skipped.",
-                &[("name", &name)],
-            )),
+            Some(&lang::get!("Queue background downloads of every episode of \":name\" to local storage, or add the series to Sonarr if Sonarr is set up for caching. Episodes that are already cached or queued are skipped.", name = name)),
             "Cache all episodes",
         )
 }
@@ -185,10 +179,11 @@ pub(in crate::http::handlers::ui::content) async fn season_choices(
         .get()
         .await?;
     for (series_id, season, count) in rows {
-        let label = lang::choice(
-            "Season :season (:count episode)|Season :season (:count episodes)",
+        let label = lang::choice!(
             count,
-            &[("season", &season), ("count", &count)],
+            "Season :season (:count episode)",
+            "Season :season (:count episodes)",
+            season = season
         );
         choices
             .entry(series_id)
@@ -245,8 +240,8 @@ async fn queue_cache(user: &User, ids: Vec<i64>, seasons: Option<Vec<i64>>) -> l
     toast(
         "success",
         "Caching started",
-        Some(&lang::get(
-            "Cache downloads are being queued in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Cache downloads are being queued in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -493,9 +488,7 @@ async fn move_series(user: &User, id: Option<i64>, input: &MoveForm) -> laravel:
         .await?
         .or_abort(404)?;
     if category.is_merged {
-        laravel::validation::invalid!(category => lang::get(
-            "Series cannot be assigned to a merged category; assign them to one of its child categories instead.",
-        ));
+        laravel::validation::invalid!(category => lang::get!("Series cannot be assigned to a merged category; assign them to one of its child categories instead."));
     }
     let (_, skipped) = crate::playlist::categories::move_series(&ids, &category, fresh_timestamp().await?).await?;
     for name in skipped {
@@ -513,7 +506,7 @@ async fn move_series(user: &User, id: Option<i64>, input: &MoveForm) -> laravel:
     } else {
         "The category series have been moved to the chosen category."
     };
-    toast("success", "Series moved to category", Some(&lang::get(body)))?;
+    toast("success", "Series moved to category", Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -559,7 +552,7 @@ pub async fn poster(user: Authenticated<User>, Valid(input): Valid<PosterForm>) 
     toast(
         "success",
         "Poster URL updated",
-        Some(&lang::get("The poster URL has been updated for the selected series.")),
+        Some(&lang::get!("The poster URL has been updated for the selected series.")),
     )?;
     Ok(Redirect::back())
 }
@@ -652,7 +645,7 @@ pub async fn process(
     toast(
         "success",
         "Series is being processed",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -667,7 +660,7 @@ pub async fn process_selected(
     toast(
         "success",
         "Series are being processed",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -704,8 +697,8 @@ pub async fn fetch_tmdb(
     toast(
         "success",
         "TMDB Search Started",
-        Some(&lang::get(
-            "Fetching metadata from TMDB. Check the logs or refresh the page in a few seconds.",
+        Some(&lang::get!(
+            "Fetching metadata from TMDB. Check the logs or refresh the page in a few seconds."
         )),
     )?;
     Ok(Redirect::back())
@@ -726,8 +719,8 @@ pub async fn fetch_tmdb_selected(
     toast(
         "success",
         &format!("Fetching TMDB/TVDB IDs for {} series", ids.len()),
-        Some(&lang::get(
-            "The TMDB metadata fetch has been started. You will be notified when it is complete.",
+        Some(&lang::get!(
+            "The TMDB metadata fetch has been started. You will be notified when it is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -756,7 +749,7 @@ pub async fn sync_strm(user: Authenticated<User>, Params(id): Params<i64>) -> la
     toast(
         "success",
         "Series .strm files are being synced",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -767,7 +760,7 @@ pub async fn sync_strm_selected(user: Authenticated<User>, Valid(input): Valid<S
     toast(
         "success",
         ".strm files are being synced for selected series",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -834,8 +827,8 @@ pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selec
     toast(
         "success",
         "Stream probing enabled",
-        Some(&lang::get(
-            "Stream probing has been enabled for all episodes of the selected series.",
+        Some(&lang::get!(
+            "Stream probing has been enabled for all episodes of the selected series."
         )),
     )?;
     Ok(Redirect::back())
@@ -846,8 +839,8 @@ pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Sele
     toast(
         "success",
         "Stream probing disabled",
-        Some(&lang::get(
-            "Stream probing has been disabled for all episodes of the selected series.",
+        Some(&lang::get!(
+            "Stream probing has been disabled for all episodes of the selected series."
         )),
     )?;
     Ok(Redirect::back())
@@ -873,8 +866,8 @@ async fn probe_series(user: &User, ids: &[i64]) -> laravel::Result<()> {
         return toast(
             "warning",
             "No episodes queued",
-            Some(&lang::get(
-                "None of the selected series have episodes with stream probing enabled.",
+            Some(&lang::get!(
+                "None of the selected series have episodes with stream probing enabled."
             )),
         );
     }
@@ -886,8 +879,8 @@ pub(super) fn probing_started() -> laravel::Result<()> {
     toast(
         "success",
         "Stream probing started",
-        Some(&lang::get(
-            "Stream probing is running in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Stream probing is running in the background. You will be notified once the process is complete."
         )),
     )
 }
@@ -912,7 +905,7 @@ pub async fn enable(user: Authenticated<User>, Valid(input): Valid<Selected>) ->
     toast(
         "success",
         "Selected series enabled",
-        Some(&lang::get("The selected series have been enabled.")),
+        Some(&lang::get!("The selected series have been enabled.")),
     )?;
     Ok(Redirect::back())
 }
@@ -923,7 +916,7 @@ pub async fn disable(user: Authenticated<User>, Valid(input): Valid<Selected>) -
     toast(
         "success",
         "Selected series disabled",
-        Some(&lang::get("The selected series have been disabled.")),
+        Some(&lang::get!("The selected series have been disabled.")),
     )?;
     Ok(Redirect::back())
 }

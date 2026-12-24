@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::network::broadcast::Broadcaster;
 use crate::notifications::{Notification, existing_user};
-use crate::support::lang;
+use laravel::lang;
 
 /// A network broadcast started, stopped or restarted (`NetworkBroadcastService`), queued by the
 /// panel's Start and Stop Broadcast actions, a network's deletion or last content's removal, a
@@ -45,10 +45,10 @@ impl ControlNetworkBroadcast {
                 {
                     let notification = if started {
                         Notification::success()
-                            .title(lang::get("Broadcast Started"))
+                            .title(lang::get!("Broadcast Started"))
                             .body(format!("Broadcasting started for {}", network.name))
                     } else {
-                        Notification::danger().title(lang::get("Failed to Start")).body(
+                        Notification::danger().title(lang::get!("Failed to Start")).body(
                             network.broadcast_error.clone().unwrap_or_else(|| {
                                 "Could not start broadcast. Check that there is content scheduled.".into()
                             }),

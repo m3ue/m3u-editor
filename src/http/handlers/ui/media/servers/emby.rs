@@ -19,12 +19,12 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::media::emby_managed::{self, Managed};
 use crate::models::{EmbyLibraryMapping, MediaServerIntegration, User};
-use crate::support::lang;
 use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
 use crate::xtream::library::{
     is_path_within_any_writable_root, is_safe_writable_path, json_column, mapping_revision, redact_summary,
 };
+use laravel::lang;
 
 const COLLECTION_TYPES: [&str; 2] = ["movies", "tvshows"];
 const LIBRARY_TYPES: [&str; 3] = ["movies", "tvshows", "mixed"];
@@ -102,7 +102,7 @@ fn library_options(managed: &Managed) -> Vec<(String, String)> {
                 crate::support::json::to_string(&library["id"]),
                 format!(
                     "{} ({})",
-                    text(library, "name").unwrap_or_else(|| lang::get("Unnamed library")),
+                    text(library, "name").unwrap_or_else(|| lang::get!("Unnamed library")),
                     text(library, "type").unwrap_or_default()
                 ),
             )
@@ -135,7 +135,7 @@ fn simple_library_options(managed: &Managed, collection_type: &str) -> Vec<Choic
         .map(|library| {
             Choice::new(
                 &crate::support::json::to_string(&library["id"]),
-                &text(library, "name").unwrap_or_else(|| lang::get("Unnamed library")),
+                &text(library, "name").unwrap_or_else(|| lang::get!("Unnamed library")),
             )
         })
         .collect()
@@ -437,7 +437,7 @@ pub(super) async fn table(server: &MediaServerIntegration, query: &TableQuery) -
             .cell(
                 "last_applied_revision",
                 mapping.last_applied_revision.as_deref().map_or_else(
-                    || lang::get("Not applied"),
+                    || lang::get!("Not applied"),
                     |revision| crate::support::strings::str_limit(revision, 12),
                 ),
             )
@@ -445,12 +445,12 @@ pub(super) async fn table(server: &MediaServerIntegration, query: &TableQuery) -
                 "last_success_at",
                 mapping
                     .last_success_at
-                    .map_or_else(|| lang::get("Never"), |at| since(at, now, &timezone)),
+                    .map_or_else(|| lang::get!("Never"), |at| since(at, now, &timezone)),
             )
             .cell("is_managed", if mapping.is_managed { "yes" } else { "no" })
             .tooltip(
                 "is_managed",
-                lang::get(if mapping.is_managed {
+                lang::get!(if mapping.is_managed {
                     "This library is managed by m3u-editor."
                 } else {
                     "This is an existing Emby library."
@@ -459,7 +459,7 @@ pub(super) async fn table(server: &MediaServerIntegration, query: &TableQuery) -
             .cell(
                 "error_summary",
                 mapping.error_summary.as_deref().map_or_else(
-                    || lang::get("None"),
+                    || lang::get!("None"),
                     |error| crate::support::strings::str_limit(error, 50),
                 ),
             )
@@ -571,7 +571,7 @@ async fn publish_action(server: &MediaServerIntegration, managed: &Managed) -> l
             collection_type,
             bulk_source_options(server, collection_type).await?,
         );
-        let mut libraries = vec![Choice::new(NEW_LIBRARY, &lang::get("Create a new library"))];
+        let mut libraries = vec![Choice::new(NEW_LIBRARY, &lang::get!("Create a new library"))];
         libraries.extend(simple_library_options(managed, collection_type));
         destination = destination.options_when("publication_type", collection_type, libraries);
         if published_keys(server.id, collection_type)
@@ -591,8 +591,8 @@ async fn publish_action(server: &MediaServerIntegration, managed: &Managed) -> l
                 "publication_type",
                 "What do you want to publish?",
                 vec![
-                    Choice::new("movies", &lang::get("Movies")).icon(Icon::Film),
-                    Choice::new("tvshows", &lang::get("TV shows")).icon(Icon::Tv),
+                    Choice::new("movies", &lang::get!("Movies")).icon(Icon::Film),
+                    Choice::new("tvshows", &lang::get!("TV shows")).icon(Icon::Tv),
                 ],
             )
             .default("movies")
@@ -635,19 +635,19 @@ async fn edit_action(
         source_labels.insert(mapping.source_identifier.clone(), label);
     }
     let mut source_kinds = vec![
-        ("vod_group".to_owned(), lang::get("VOD group")),
-        ("series_category".to_owned(), lang::get("Series category")),
+        ("vod_group".to_owned(), lang::get!("VOD group")),
+        ("series_category".to_owned(), lang::get!("Series category")),
     ];
     if crate::config::editor().tmdb_dynamic_groups_enabled()
         || mapping.is_some_and(|mapping| mapping.source_kind == "dynamic_group")
     {
-        source_kinds.push(("dynamic_group".to_owned(), lang::get("Dynamic Group")));
+        source_kinds.push(("dynamic_group".to_owned(), lang::get!("Dynamic Group")));
     }
-    source_kinds.push(("custom_playlist_group".to_owned(), lang::get("Custom playlist group")));
-    source_kinds.push(("all".to_owned(), lang::get("All eligible items")));
+    source_kinds.push(("custom_playlist_group".to_owned(), lang::get!("Custom playlist group")));
+    source_kinds.push(("all".to_owned(), lang::get!("All eligible items")));
     let types = vec![
-        ("movies".to_owned(), lang::get("Movies")),
-        ("tvshows".to_owned(), lang::get("TV shows")),
+        ("movies".to_owned(), lang::get!("Movies")),
+        ("tvshows".to_owned(), lang::get!("TV shows")),
     ];
     Ok(Action::put("edit", "Edit", format!("{base}/{{key}}"))
         .icon(Icon::Pencil)
@@ -659,8 +659,8 @@ async fn edit_action(
                 "destination_mode",
                 "Destination",
                 vec![
-                    Choice::new("existing", &lang::get("Use an existing Emby library")).icon(Icon::Check),
-                    Choice::new("new", &lang::get("Create a managed Emby library")).icon(Icon::Plus),
+                    Choice::new("existing", &lang::get!("Use an existing Emby library")).icon(Icon::Check),
+                    Choice::new("new", &lang::get!("Create a managed Emby library")).icon(Icon::Plus),
                 ],
             )
             .info("Existing libraries keep their Emby name, type, and management settings.")
@@ -699,7 +699,7 @@ async fn edit_action(
             Field::callout(
                 "managed_note",
                 None,
-                lang::get("The Emby companion writes STRM and NFO files to this destination. m3u-editor then creates and manages the Emby library."),
+                lang::get!("The Emby companion writes STRM and NFO files to this destination. m3u-editor then creates and manages the Emby library."),
                 Tone::Info,
             )
             .visible_when_equals("destination_mode", "new"),
@@ -748,8 +748,8 @@ async fn edit_action(
                 "naming",
                 "Naming",
                 vec![
-                    ("media-year".to_owned(), lang::get("Title and year")),
-                    ("title".to_owned(), lang::get("Title only")),
+                    ("media-year".to_owned(), lang::get!("Title and year")),
+                    ("title".to_owned(), lang::get!("Title only")),
                 ],
             )
             .info("Including the year helps Emby match titles that share the same name.")
@@ -760,9 +760,9 @@ async fn edit_action(
                 "cleanup",
                 "Cleanup",
                 vec![
-                    ("replace".to_owned(), lang::get("Replace stale managed files")),
-                    ("keep".to_owned(), lang::get("Keep stale managed files")),
-                    ("disabled".to_owned(), lang::get("Do not clean up files")),
+                    ("replace".to_owned(), lang::get!("Replace stale managed files")),
+                    ("keep".to_owned(), lang::get!("Keep stale managed files")),
+                    ("disabled".to_owned(), lang::get!("Do not clean up files")),
                 ],
             )
             .info("Cleanup affects only files managed for this mapping.")
@@ -793,7 +793,7 @@ async fn source_option_label(
     identifier: &str,
 ) -> laravel::Result<Option<String>> {
     if kind == "all" {
-        return Ok(Some(lang::get("All eligible items")));
+        return Ok(Some(lang::get!("All eligible items")));
     }
     let Ok(id) = identifier.parse::<i64>() else {
         return Ok(None);
@@ -833,7 +833,7 @@ pub async fn sources(
     let server = find(&user, id).await?;
     let search = query.search.as_deref();
     let choices = match first(&query.source_kind) {
-        Some("all") => vec![Choice::new("*", &lang::get("All eligible items"))],
+        Some("all") => vec![Choice::new("*", &lang::get!("All eligible items"))],
         Some("custom_playlist_group") => custom_playlists(server.user_id, search, None)
             .await?
             .into_iter()
@@ -957,11 +957,11 @@ async fn resolve_source(server: &MediaServerIntegration, key: &str, publication_
         return Ok(Source {
             kind: "all".into(),
             identifier: "*".into(),
-            label: lang::get("All eligible items"),
+            label: lang::get!("All eligible items"),
             collection_type: Some(identifier.to_owned()),
         });
     }
-    let unavailable = || fail::<Source>("sources", lang::get("Choose an available source."));
+    let unavailable = || fail::<Source>("sources", lang::get!("Choose an available source."));
     let Ok(id) = identifier.parse::<i64>() else {
         return unavailable();
     };
@@ -1074,7 +1074,7 @@ async fn resolve_destination(
     sources: &[Source],
 ) -> laravel::Result<Destination> {
     let destination = input.destination.clone().unwrap_or_default();
-    let compatible = || fail::<Destination>("destination", lang::get("Choose a compatible Emby library."));
+    let compatible = || fail::<Destination>("destination", lang::get!("Choose a compatible Emby library."));
     if destination != NEW_LIBRARY {
         let libraries = managed.libraries();
         let Some(library) = library(&libraries, Some(&destination)) else {
@@ -1123,7 +1123,7 @@ async fn resolve_destination(
         || !COLLECTION_TYPES.contains(&collection_type.as_str())
         || !is_safe_writable_path(&root)
     {
-        return fail("destination", lang::get("Choose a valid new Emby library."));
+        return fail("destination", lang::get!("Choose a valid new Emby library."));
     }
     let same_library = || {
         mappings(server.id).filter(
@@ -1139,12 +1139,12 @@ async fn resolve_destination(
     {
         return fail(
             "destination",
-            lang::get("Managed library cleanup is pending. Retry after cleanup completes."),
+            lang::get!("Managed library cleanup is pending. Retry after cleanup completes."),
         );
     }
     let prepared = emby_managed::prepare_library(managed, &name, &collection_type).await?;
     let Some(path) = prepared.path.clone().filter(|_| prepared.success) else {
-        return fail("destination", lang::get(&prepared.message));
+        return fail("destination", lang::get!(&prepared.message));
     };
     let known_library_id: Option<String> = same_library()
         .filter(EmbyLibraryMapping::target_library_id.is_not_null())
@@ -1186,7 +1186,7 @@ async fn resolve_destination(
                         )
                         .set("library_create_requested_at", now)
                         .set("status", "pending")
-                        .set("status_summary", lang::get("Pending"))
+                        .set("status_summary", lang::get!("Pending"))
                         .set("created_at", now)
                         .set("updated_at", now),
                     "id",
@@ -1218,7 +1218,7 @@ async fn resolve_destination(
             .update_values(
                 Values::new()
                     .set("status", "cleanup_pending")
-                    .set("status_summary", lang::get("Pending"))
+                    .set("status_summary", lang::get!("Pending"))
                     .set("error_summary", original)
                     .set("updated_at", now),
             )
@@ -1233,7 +1233,7 @@ async fn resolve_destination(
         } else {
             "Emby could not create the managed library. Retry after checking the companion version and administrator credential. Companion cleanup is still pending and will be retried with the same operation."
         };
-        return fail("destination", lang::get(message));
+        return fail("destination", lang::get!(message));
     }
     let committed = match &library_id {
         Some(_) => {
@@ -1268,7 +1268,7 @@ pub async fn publish(
     let Some(lock) = CacheLock::block(&format!("emby-publish:{}", server.id), 900, 1).await else {
         return fail(
             "destination",
-            lang::get("Another Emby publication is already in progress. Retry when it finishes."),
+            lang::get!("Another Emby publication is already in progress. Retry when it finishes."),
         );
     };
     let published = publish_locked(&server, &input).await;
@@ -1289,7 +1289,7 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
         .filter(|kind| COLLECTION_TYPES.contains(&kind.as_str()));
     let sources = if input.publish_all {
         let Some(kind) = &publication_type else {
-            return fail("publication_type", lang::get("Choose movies or TV shows."));
+            return fail("publication_type", lang::get!("Choose movies or TV shows."));
         };
         vec![resolve_source(&server, &format!("all:{kind}"), kind).await?]
     } else {
@@ -1300,7 +1300,7 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
             }
         }
         if keys.is_empty() {
-            return fail("sources", lang::get("Choose at least one group or category."));
+            return fail("sources", lang::get!("Choose at least one group or category."));
         }
         let mut sources = Vec::with_capacity(keys.len());
         for key in &keys {
@@ -1309,7 +1309,7 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
         sources
     };
     let Some(collection_type) = publication_type else {
-        return fail("destination", lang::get("Choose a compatible Emby library."));
+        return fail("destination", lang::get!("Choose a compatible Emby library."));
     };
     let existing: Vec<String> = mappings(server.id)
         .filter(EmbyLibraryMapping::collection_type.eq(collection_type.as_str()))
@@ -1331,7 +1331,7 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
         {
             return fail(
                 "sources",
-                lang::get("Choose sources that match the selected library type."),
+                lang::get!("Choose sources that match the selected library type."),
             );
         }
         if source.kind == "custom_playlist_group" {
@@ -1348,21 +1348,21 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
             if !valid {
                 return fail(
                     "sources",
-                    lang::get("Choose an available group or category from this Custom Playlist."),
+                    lang::get!("Choose an available group or category from this Custom Playlist."),
                 );
             }
         }
         if existing.contains(&format!("{}\0{}\0{}", source.kind, source.identifier, source.label)) {
             return fail(
                 "sources",
-                lang::get("This source is already published to an Emby library of this type."),
+                lang::get!("This source is already published to an Emby library of this type."),
             );
         }
     }
 
     let setup = emby_managed::setup(&managed).await?;
     if !setup.success {
-        return fail("destination", lang::get(&setup.message));
+        return fail("destination", lang::get!(&setup.message));
     }
     // The setup may have stored a new managed root
     let managed = self::managed(&server).await?;
@@ -1415,7 +1415,7 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
                     .set("library_create_requested_at", requested.unwrap_or(now))
                     .set("last_planned_revision", None::<String>)
                     .set("status", "pending")
-                    .set("status_summary", lang::get("Pending"))
+                    .set("status_summary", lang::get!("Pending"))
                     .set("error_summary", None::<String>),
             )
             .await?;
@@ -1427,7 +1427,7 @@ async fn publish_locked(server: &MediaServerIntegration, input: &PublishForm) ->
                     .set("library_create_requested_at", None::<Timestamp>)
                     .set("last_planned_revision", revision)
                     .set("status", "planned")
-                    .set("status_summary", lang::get("Revision planned for companion sync."))
+                    .set("status_summary", lang::get!("Revision planned for companion sync."))
                     .set("error_summary", None::<String>),
             )
             .await?;
@@ -1504,7 +1504,7 @@ pub async fn update(
                     .filter(|name| !name.trim().is_empty() && name.chars().count() <= 255)
                     .filter(|_| LIBRARY_TYPES.contains(&library_type.as_str()))
                 else {
-                    return fail("target_library_id", lang::get("Choose an available Emby library."));
+                    return fail("target_library_id", lang::get!("Choose an available Emby library."));
                 };
                 let collection_type = if library_type == "mixed" {
                     input.collection_type.present().cloned().flatten()
@@ -1515,15 +1515,15 @@ pub async fn update(
                 else {
                     return fail(
                         "collection_type",
-                        lang::get("Choose which content type this mapping publishes."),
+                        lang::get!("Choose which content type this mapping publishes."),
                     );
                 };
                 let compatible = compatible_paths(&managed, library_id.as_deref());
                 if compatible.is_empty() {
                     return fail(
                         "output_path",
-                        lang::get(
-                            "Register a compatible writable root in the Emby companion, then refresh this integration.",
+                        lang::get!(
+                            "Register a compatible writable root in the Emby companion, then refresh this integration."
                         ),
                     );
                 }
@@ -1532,7 +1532,10 @@ pub async fn update(
                     None => {
                         let unchanged_stale_target = record.target_library_id == library_id;
                         if compatible.len() != 1 || unchanged_stale_target {
-                            return fail("output_path", lang::get("Choose an available compatible library path."));
+                            return fail(
+                                "output_path",
+                                lang::get!("Choose an available compatible library path."),
+                            );
                         }
                         compatible[0].clone()
                     }
@@ -1544,7 +1547,7 @@ pub async fn update(
                 let Some(output_path) = input.output_path.clone().filter(|path| writable.contains(path)) else {
                     return fail(
                         "output_path",
-                        lang::get("Choose a destination confirmed writable by the Emby companion."),
+                        lang::get!("Choose a destination confirmed writable by the Emby companion."),
                     );
                 };
                 let library_id = record.target_library_id.clone().filter(|_| record.is_managed);
@@ -1559,7 +1562,7 @@ pub async fn update(
                 let requested = record.library_create_requested_at.filter(|_| unchanged_pending);
                 (collection_type, name, output_path, library_id, true, requested)
             }
-            _ => return fail("destination_mode", lang::get("Choose an Emby library destination.")),
+            _ => return fail("destination_mode", lang::get!("Choose an Emby library destination.")),
         };
 
     // The model's `saving` checks
@@ -1573,13 +1576,13 @@ pub async fn update(
     ]
     .contains(&source_kind.as_str())
     {
-        invalid!("source_kind" => lang::trans("The selected :attribute is invalid.", &[("attribute", &"source kind")]));
+        invalid!("source_kind" => lang::get!("The selected :attribute is invalid.", attribute = "source kind"));
     }
     if !COLLECTION_TYPES.contains(&collection_type.as_str()) {
-        invalid!("collection_type" => lang::trans("The selected :attribute is invalid.", &[("attribute", &"collection type")]));
+        invalid!("collection_type" => lang::get!("The selected :attribute is invalid.", attribute = "collection type"));
     }
     if name.trim().is_empty() {
-        invalid!("target_library_name" => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Library name"))]));
+        invalid!("target_library_name" => lang::get!("The :attribute field is required.", attribute = lang::get!("Library name")));
     }
     let identifier = if source_kind == "all" {
         "*".to_owned()
@@ -1587,11 +1590,11 @@ pub async fn update(
         input.source_identifier.first().cloned().unwrap_or_default()
     };
     if identifier.is_empty() {
-        invalid!("source_identifier" => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Source"))]));
+        invalid!("source_identifier" => lang::get!("The :attribute field is required.", attribute = lang::get!("Source")));
     }
     // A group's, category's or Dynamic Group's label is its name (`afterStateUpdated()`)
     let label = match source_kind.as_str() {
-        "all" => lang::get("All eligible items"),
+        "all" => lang::get!("All eligible items"),
         "custom_playlist_group" => input.source_label.clone().unwrap_or_default(),
         kind => named_sources(server.user_id, kind, None, None, identifier.parse().ok(), Some(1))
             .await?
@@ -1601,7 +1604,7 @@ pub async fn update(
             .unwrap_or_default(),
     };
     if label.is_empty() {
-        invalid!("source_label" => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Mapped group"))]));
+        invalid!("source_label" => lang::get!("The :attribute field is required.", attribute = lang::get!("Mapped group")));
     }
     let naming = input
         .naming
@@ -1616,7 +1619,7 @@ pub async fn update(
         .flatten()
         .unwrap_or_else(|| "replace".to_owned());
     if naming.chars().count() > 64 || !["replace", "keep", "disabled"].contains(&cleanup.as_str()) {
-        invalid!("cleanup" => lang::trans("The selected :attribute is invalid.", &[("attribute", &"cleanup")]));
+        invalid!("cleanup" => lang::get!("The selected :attribute is invalid.", attribute = "cleanup"));
     }
 
     values = values
@@ -1751,13 +1754,13 @@ pub async fn reconcile(
             &mapping,
             Values::new()
                 .set("status", "failed")
-                .set("status_summary", lang::get("Reconcile failed."))
+                .set("status_summary", lang::get!("Reconcile failed."))
                 .set("error_summary", error.clone()),
         )
         .await?;
         toast(
             "danger",
-            &lang::get("Managed library reconcile failed"),
+            &lang::get!("Managed library reconcile failed"),
             error.as_deref(),
         )?;
         return Ok(Redirect::back());
@@ -1789,11 +1792,11 @@ pub async fn reconcile(
                 .set("library_create_requested_at", requested)
                 .set("last_planned_revision", None::<String>)
                 .set("status", "pending")
-                .set("status_summary", lang::get("Pending"))
+                .set("status_summary", lang::get!("Pending"))
                 .set("error_summary", None::<String>),
         )
         .await?;
-        toast("warning", &lang::get("Pending"), None)?;
+        toast("warning", &lang::get!("Pending"), None)?;
         return Ok(Redirect::back());
     }
 
@@ -1805,16 +1808,16 @@ pub async fn reconcile(
                 .set("status", "drifted")
                 .set(
                     "status_summary",
-                    lang::get("Emby library configuration differs from this mapping."),
+                    lang::get!("Emby library configuration differs from this mapping."),
                 )
                 .set("error_summary", None::<String>),
         )
         .await?;
         toast(
             "warning",
-            &lang::get("Managed library configuration drifted"),
-            Some(&lang::get(
-                "The existing Emby library's name, type, selected path, or ID no longer matches this mapping. Choose an available destination in the mapping or update the library in Emby.",
+            &lang::get!("Managed library configuration drifted"),
+            Some(&lang::get!(
+                "The existing Emby library's name, type, selected path, or ID no longer matches this mapping. Choose an available destination in the mapping or update the library in Emby."
             )),
         )?;
         return Ok(Redirect::back());
@@ -1831,11 +1834,11 @@ pub async fn reconcile(
                     Values::new()
                         .set("last_planned_revision", None::<String>)
                         .set("status", "pending")
-                        .set("status_summary", lang::get("Pending"))
+                        .set("status_summary", lang::get!("Pending"))
                         .set("error_summary", redact_summary(Some(&committed.message))),
                 )
                 .await?;
-                toast("warning", &lang::get("Pending"), Some(&lang::get(&committed.message)))?;
+                toast("warning", &lang::get!("Pending"), Some(&lang::get!(&committed.message)))?;
                 return Ok(Redirect::back());
             }
         }
@@ -1854,13 +1857,13 @@ pub async fn reconcile(
         Values::new()
             .set("last_planned_revision", revision.clone())
             .set("status", "planned")
-            .set("status_summary", lang::get("Revision planned for companion sync."))
+            .set("status_summary", lang::get!("Revision planned for companion sync."))
             .set("error_summary", None::<String>),
     )
     .await?;
     toast(
         "success",
-        &lang::get("Managed library plan updated"),
+        &lang::get!("Managed library plan updated"),
         Some(&revision.chars().take(12).collect::<String>()),
     )?;
     Ok(Redirect::back())
@@ -1877,7 +1880,7 @@ async fn retry_cleanup(
     else {
         toast(
             "danger",
-            &lang::get("Managed library reconcile failed"),
+            &lang::get!("Managed library reconcile failed"),
             mapping.error_summary.as_deref(),
         )?;
         return Ok(());
@@ -1890,10 +1893,10 @@ async fn retry_cleanup(
             mapping,
             Values::new()
                 .set("status", "cleanup_pending")
-                .set("status_summary", lang::get("Pending")),
+                .set("status_summary", lang::get!("Pending")),
         )
         .await?;
-        toast("warning", &lang::get("Pending"), mapping.error_summary.as_deref())?;
+        toast("warning", &lang::get!("Pending"), mapping.error_summary.as_deref())?;
         return Ok(());
     }
     let waiting = mappings(server.id)
@@ -1916,7 +1919,7 @@ async fn retry_cleanup(
         .filter(EmbyLibraryMapping::id.is_in(ids))
         .delete()
         .await?;
-    toast("success", &lang::get("Managed library cleanup completed"), None)?;
+    toast("success", &lang::get!("Managed library cleanup completed"), None)?;
     Ok(())
 }
 

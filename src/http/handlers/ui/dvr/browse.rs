@@ -13,8 +13,8 @@ use serde::Serialize;
 use crate::dvr::browse::{Browse, Filters, PER_PAGE, Recorded, SeriesOptions, ShowCard, ShowDetail};
 use crate::http::handlers::ui::resource::{Choice, toast};
 use crate::models::{DvrSetting, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 use super::recordings::access;
 use super::rules::form::{MAX_PADDING, padding_seconds, settings_options};
@@ -276,7 +276,7 @@ fn recorded(result: Recorded, kind: &str) -> laravel::Result<Redirect> {
                 "once" => "Once rule created for \":title\"",
                 _ => "Series rule created for \":title\"",
             };
-            toast("success", &lang::trans(message, &[("title", &title)]), None)?;
+            toast("success", &lang::get!(message, title = title), None)?;
         }
         Recorded::NoSetting => toast("warning", "Select a DVR Setting first.", None)?,
         Recorded::NotFound => toast("error", "Programme not found.", None)?,
@@ -284,7 +284,7 @@ fn recorded(result: Recorded, kind: &str) -> laravel::Result<Redirect> {
             "once" => toast("warning", "A Once rule for this programme already exists.", None)?,
             _ => toast(
                 "warning",
-                &lang::trans("A Series rule for \":title\" already exists.", &[("title", &title)]),
+                &lang::get!("A Series rule for \":title\" already exists.", title = title),
                 None,
             )?,
         },
@@ -348,7 +348,7 @@ pub(in crate::http::handlers::ui) async fn record_next_with(
         None => {
             toast(
                 "warning",
-                &lang::trans("No upcoming airings found for \":title\"", &[("title", &input.title)]),
+                &lang::get!("No upcoming airings found for \":title\"", title = input.title),
                 None,
             )?;
             Ok(Redirect::back())

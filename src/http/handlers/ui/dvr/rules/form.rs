@@ -21,8 +21,9 @@ use crate::http::handlers::ui::resource::{
     Action, Choice, Field, Form, FormSection, FormTab, Method, PreviewList, PreviewPanel, toast,
 };
 use crate::models::{DVR_SERIES_MODES, DvrRecordingRule, DvrSetting, User};
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// A rule's form page.
 #[derive(Page)]
@@ -138,7 +139,7 @@ async fn form(user: &User, rule: Option<&DvrRecordingRule>) -> laravel::Result<F
                 );
             }
         } else if rule.source_channel_id.is_some() {
-            labels.insert(ORIGINAL_SOURCE.to_owned(), lang::get("From Original Source"));
+            labels.insert(ORIGINAL_SOURCE.to_owned(), lang::get!("From Original Source"));
         }
     }
     let fields = vec![
@@ -289,7 +290,7 @@ fn values(rule: Option<&DvrRecordingRule>, timezone: &TimeZone) -> BTreeMap<Stri
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Edit {
-        title: lang::get("New recording rule"),
+        title: lang::get!("New recording rule"),
         actions: Vec::new(),
         form: form(&user, None).await?,
     }
@@ -302,7 +303,10 @@ pub async fn edit(
     Params(id): Params<i64>,
 ) -> laravel::Result<laravel::inertia::Page> {
     let rule = find(&user, id).await?;
-    let title = rule.series_title.clone().unwrap_or_else(|| lang::get("Recording Rule"));
+    let title = rule
+        .series_title
+        .clone()
+        .unwrap_or_else(|| lang::get!("Recording Rule"));
     Ok(Edit {
         title,
         actions: vec![
@@ -352,7 +356,7 @@ pub struct RuleForm {
 }
 
 pub(in crate::http::handlers::ui) fn message(rule: &str, attribute: &str) -> String {
-    lang::trans(rule, &[("attribute", &lang::get(attribute))])
+    lang::get!(rule, attribute = lang::get!(attribute))
 }
 
 /// A picked time in the app timezone as an instant.
@@ -427,12 +431,10 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
     {
         errors.add(
             "manual_end",
-            lang::trans(
+            lang::get!(
                 "The :attribute field must be a date after :date.",
-                &[
-                    ("attribute", &lang::get("Manual End")),
-                    ("date", &lang::get("Manual Start")),
-                ],
+                attribute = lang::get!("Manual End"),
+                date = lang::get!("Manual Start")
             ),
         );
     }
@@ -481,9 +483,10 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
         if amount.is_some_and(|amount| amount < 0) {
             errors.add(
                 format!("{field}_amount"),
-                lang::trans(
+                lang::get!(
                     "The :attribute field must be at least :min.",
-                    &[("attribute", &lang::get("Amount")), ("min", &"0")],
+                    attribute = lang::get!("Amount"),
+                    min = "0"
                 ),
             );
         }
@@ -491,9 +494,9 @@ async fn saved(user: &User, input: RuleForm, source: Option<i64>) -> laravel::Re
         if seconds.is_some_and(|seconds| seconds.abs() > MAX_PADDING) {
             errors.add(
                 format!("{field}_amount"),
-                lang::trans(
+                lang::get!(
                     "The padding may not be greater than :max seconds.",
-                    &[("max", &MAX_PADDING.to_string())],
+                    max = MAX_PADDING.to_string()
                 ),
             );
         }
@@ -683,7 +686,7 @@ pub(in crate::http::handlers::ui) async fn channel_choices(
         .get()
         .await?;
     let mut choices = Vec::new();
-    let original_label = lang::get("From Original Source");
+    let original_label = lang::get!("From Original Source");
     if original && (search.is_empty() || original_label.to_lowercase().contains(&search.to_lowercase())) {
         choices.push(Choice::new(ORIGINAL_SOURCE, &original_label));
     }
@@ -746,10 +749,10 @@ pub(in crate::http::handlers::ui) async fn airings_preview(
     setting: Option<DvrSetting>,
     user_id: Option<i64>,
 ) -> laravel::Result<PreviewPanel> {
-    let heading = lang::get("Upcoming Airings");
+    let heading = lang::get!("Upcoming Airings");
     let empty = |notice: &str| PreviewPanel {
         heading: heading.clone(),
-        notice: Some(lang::get(notice)),
+        notice: Some(lang::get!(notice)),
         ..PreviewPanel::default()
     };
     let title = query
@@ -854,10 +857,10 @@ pub(in crate::http::handlers::ui) async fn airings_preview(
                 .unwrap_or_default();
             let mut flags = Vec::new();
             if airing.is_new {
-                flags.push(lang::get("New"));
+                flags.push(lang::get!("New"));
             }
             if airing.premiere {
-                flags.push(lang::get("Premiere"));
+                flags.push(lang::get!("Premiere"));
             }
             let flags = if flags.is_empty() {
                 String::new()
@@ -865,9 +868,9 @@ pub(in crate::http::handlers::ui) async fn airings_preview(
                 format!(" ({})", flags.join(", "))
             };
             let status = if result.scheduled.contains(&airing.id) {
-                lang::get("Will Record")
+                lang::get!("Will Record")
             } else {
-                lang::get("Skipped")
+                lang::get!("Skipped")
             };
             format!(
                 "[{status}] {start} · {}{episode}{subtitle}{flags} · {}",
@@ -880,9 +883,9 @@ pub(in crate::http::handlers::ui) async fn airings_preview(
         heading,
         notice: None,
         badge: None,
-        summary: Some(format!("{recording} / {total} {}", lang::get("in next 14 days"))),
+        summary: Some(format!("{recording} / {total} {}", lang::get!("in next 14 days"))),
         lists: vec![PreviewList {
-            title: lang::get("Upcoming Airings"),
+            title: lang::get!("Upcoming Airings"),
             count: Some(total),
             items,
             checked: false,

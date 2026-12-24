@@ -22,8 +22,9 @@ use crate::http::handlers::ui::resource::{
     TableSelectQuery, TableSelectRow,
 };
 use crate::models::{Category, Channel, Group, OutputCustomPlaylist, Playlist, SourceCategory, SourceGroup};
+use crate::support::json as php_json;
 use crate::support::pcre::Pattern;
-use crate::support::{json as php_json, lang};
+use laravel::lang;
 
 /// `MEDIA_SERVER_SOURCES`: a media server's own source (`isMediaServerPlaylist()`).
 const MEDIA_SERVER_SOURCES: [&str; 5] = ["emby", "jellyfin", "plex", "local_media", "aiostreams"];
@@ -236,8 +237,8 @@ fn probing_section() -> FormSection {
                 .column_span_full()
                 .info(&format!(
                     "{} {}",
-                    lang::trans("When enabled, live channels will be probed with ffprobe after sync to collect stream metadata (codec, resolution, bitrate) and store it to the database for fast retrieval.", &[]),
-                    lang::trans("Required for fast channel switching when using the emby-xtream plugin.", &[]),
+                    lang::get!("When enabled, live channels will be probed with ffprobe after sync to collect stream metadata (codec, resolution, bitrate) and store it to the database for fast retrieval."),
+                    lang::get!("Required for fast channel switching when using the emby-xtream plugin."),
                 )),
             Field::toggle("auto_probe_streams_only_unprobed", "Only probe Live streams that have not been probed before")
                 .on()
@@ -278,10 +279,7 @@ fn probing_section() -> FormSection {
             )
             .default("80")
             .visible_when("auto_probe_vod_streams")
-            .info(&lang::trans(
-                "Stops an automatic VOD and series probe run once at least :count streams have been probed and more than this share of them failed, which usually means the provider is unreachable.",
-                &[("count", &PROBE_MIN_SAMPLE)],
-            ))
+            .info(&lang::get!("Stops an automatic VOD and series probe run once at least :count streams have been probed and more than this share of them failed, which usually means the provider is unreachable.", count = PROBE_MIN_SAMPLE))
             .help("Set to 0 to never pause."),
             Field::select(
                 "auto_probe_series_scope",
@@ -516,7 +514,7 @@ pub(in crate::http::handlers::ui::playlists) fn label_for(name: &str, custom: &B
     match custom.get(name) {
         Some(custom) if !custom.is_empty() && custom != name => {
             let custom: &str = custom;
-            lang::trans(":name (provider: :provider)", &[("name", &custom), ("provider", &name)])
+            lang::get!(":name (provider: :provider)", name = custom, provider = name)
         }
         _ => name.to_owned(),
     }

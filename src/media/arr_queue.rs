@@ -14,7 +14,8 @@ use serde_json::Value;
 use crate::http::handlers::ui::resource::list::since;
 use crate::media::arr::Arr;
 use crate::models::{ArrIntegration, ArrQueueEvent, MediaRequest, PlaylistAuth};
-use crate::support::{app_time, json as php, lang, numbers};
+use crate::support::{app_time, json as php, numbers};
+use laravel::lang;
 
 /// An integration's card.
 #[typescript]
@@ -313,7 +314,7 @@ pub async fn load(
             let requested_by = request
                 .playlist_auth_id
                 .and_then(|id| auth_names.get(&id).cloned().flatten())
-                .unwrap_or_else(|| lang::get("Guest"));
+                .unwrap_or_else(|| lang::get!("Guest"));
             items.push(QueueItem {
                 title: request.title.clone(),
                 status: "pending_approval".to_owned(),
@@ -437,7 +438,7 @@ pub async fn approve(user_id: i64, request_id: i64, timezone: &TimeZone) -> lara
         arr.add(&payload)
             .await
             .map(|_| ())
-            .ok_or_else(|| lang::get("Unknown error"))
+            .ok_or_else(|| lang::get!("Unknown error"))
     };
     if let Err(error) = sent {
         return Ok(Reviewed::Failed(error));

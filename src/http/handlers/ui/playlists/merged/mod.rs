@@ -19,8 +19,9 @@ use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table
 use crate::models::{OutputMergedPlaylist, User};
 use crate::playlist::output::channels::merged_channel_rules;
 use crate::playlist::output::series::merged_series_condition;
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 const KIND: Kind = Kind::Merged;
 
@@ -115,7 +116,7 @@ async fn counts(id: i64) -> laravel::Result<Counts> {
 }
 
 fn enabled(count: u64) -> String {
-    lang::trans("Enabled: :count", &[("count", &count)])
+    lang::get!("Enabled: :count", count = count)
 }
 
 pub async fn index(
@@ -229,7 +230,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::trans("No merged playlists", &[]),
+        empty: lang::get!("No merged playlists"),
     }
     .offer_every_row_action();
     Ok(Index { table }.render())

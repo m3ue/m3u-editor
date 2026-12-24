@@ -25,7 +25,8 @@ use crate::http::handlers::ui::resource::{
 use crate::models::{Epg, Playlist, User};
 use crate::support::cron::{self, NextRun};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 /// The XMLTV fetch's default user agent (`TextInput::make('user_agent')->default()`).
 const DEFAULT_USER_AGENT: &str =
@@ -149,7 +150,7 @@ pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
     let epg = new_epg(&user);
     let settings = GeneralSettings::load().await?;
     Ok(Edit {
-        title: lang::trans("New EPG", &[]),
+        title: lang::get!("New EPG"),
         actions: Vec::new(),
         form: form(&epg, &user, &settings).await?,
     }
@@ -354,10 +355,7 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
             Field::callout(
                 "provider_mismatch",
                 None,
-                lang::trans(
-                    "This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs.",
-                    &[],
-                ),
+                lang::get!("This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs."),
                 Tone::Warning,
             )
             .column_span_full(),
@@ -366,19 +364,16 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
 
     // `helperText(fn (Get $get))`: the saved schedule's next run, and SchedulesDirect's limit
     let next_sync = match cron::next_run(epg.sync_interval.as_deref().unwrap_or_default(), &timezone) {
-        NextRun::At(at) => lang::trans(
+        NextRun::At(at) => lang::get!(
             "Next scheduled sync: :date",
-            &[("date", &php_date_format::format(&at, &date_format))],
+            date = php_date_format::format(&at, &date_format)
         ),
         _ => r#"Specify the CRON schedule for automatic sync, e.g. "0 */6 * * *"."#.to_owned(),
     };
-    let sd_limit = lang::trans(
-        "Schedules Direct will sync, at most, once per hour, regardless of configured schedule.",
-        &[],
-    );
+    let sd_limit = lang::get!("Schedules Direct will sync, at most, once per hour, regardless of configured schedule.");
     // `DateFormatService::format()`: the column holds the editor's wall clock, read as UTC
     let last_synced = epg.synced.map_or_else(
-        || lang::trans("Never", &[]),
+        || lang::get!("Never"),
         |at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format),
     );
     let sd_help = format!("{next_sync} {sd_limit}");
@@ -716,7 +711,7 @@ async fn prepare(user: &User, epg: &Epg, request: &Request) -> laravel::Result<E
                     .exists()
                     .await?;
                 if !owned {
-                    invalid!(playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Provider Playlist", &[]))]));
+                    invalid!(playlist_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Provider Playlist")));
                 }
                 Some(id)
             }
@@ -756,7 +751,7 @@ pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Resu
     let blank = new_epg(&user);
     let after = prepare(&user, &blank, &request).await?;
     if after.name.trim().is_empty() {
-        invalid!(name => lang::trans("The :attribute field is required.", &[("attribute", &lang::trans("Name", &[]))]));
+        invalid!(name => lang::get!("The :attribute field is required.", attribute = lang::get!("Name")));
     }
     let id = actions::create(&after, fresh_timestamp().await?).await?;
     actions::created(id).await?;
@@ -806,7 +801,7 @@ pub async fn test_sd(
         toast(
             "error",
             "Missing credentials",
-            Some(&lang::trans("Please enter username and password first", &[])),
+            Some(&lang::get!("Please enter username and password first")),
         )?;
         return Ok(Redirect::back());
     }
@@ -880,7 +875,7 @@ fn missing_information() -> laravel::Result<()> {
     toast(
         "warning",
         "Missing information",
-        Some(&lang::trans("Please fill in all required fields first", &[])),
+        Some(&lang::get!("Please fill in all required fields first")),
     )
 }
 

@@ -18,7 +18,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{OutputUser, User};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 /// The permissions a token may hold.
 const ABILITIES: [(&str, &str); 4] = [
@@ -188,24 +189,18 @@ fn expiry(input: &TokenForm, timezone: &TimeZone) -> laravel::Result<Option<Time
     let Some(date) = input.expires_at.as_deref().filter(|date| !date.is_empty()) else {
         return Ok(None);
     };
-    let attribute = lang::get("Expiration Date");
+    let attribute = lang::get!("Expiration Date");
     let Ok(picked) = date.get(..10).unwrap_or(date).parse::<Date>() else {
-        laravel::validation::invalid!(expires_at => lang::trans("The :attribute field must be a valid date.", &[("attribute", &attribute)]));
+        laravel::validation::invalid!(expires_at => lang::get!("The :attribute field must be a valid date.", attribute = attribute));
     };
     let today = app_time::instant().to_zoned_datetime(timezone.clone()).date();
     let earliest = today.tomorrow().unwrap_or(today);
     let latest = today.checked_add(10.years()).unwrap_or(today);
     if picked < earliest {
-        laravel::validation::invalid!(expires_at => lang::trans(
-            "The :attribute field must be a date after or equal to :date.",
-            &[("attribute", &attribute), ("date", &earliest.to_string())],
-        ));
+        laravel::validation::invalid!(expires_at => lang::get!("The :attribute field must be a date after or equal to :date.", attribute = attribute, date = earliest.to_string()));
     }
     if picked > latest {
-        laravel::validation::invalid!(expires_at => lang::trans(
-            "The :attribute field must be a date before or equal to :date.",
-            &[("attribute", &attribute), ("date", &latest.to_string())],
-        ));
+        laravel::validation::invalid!(expires_at => lang::get!("The :attribute field must be a date before or equal to :date.", attribute = attribute, date = latest.to_string()));
     }
     Ok(picked
         .to_datetime(laravel::time::civil::Time::midnight())
@@ -244,9 +239,9 @@ pub async fn store(
     persistent_toast(
         "success",
         "API Token Created",
-        Some(&lang::trans(
+        Some(&lang::get!(
             "Copy this token and store it in a safe place, it won't be shown again: :token",
-            &[("token", &token.plain_text_token)],
+            token = token.plain_text_token
         )),
     )?;
     Ok(Redirect::back())

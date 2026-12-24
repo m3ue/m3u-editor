@@ -25,8 +25,9 @@ use crate::playlist::output::epg::clear_cache_for_channel_ids;
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::output::proxy_integration_enabled;
 use crate::proxy::stream_profile::StreamProfile;
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// `ChannelObserver::saving()`'s refusal.
 const MERGED_GROUP: &str =
@@ -118,7 +119,7 @@ async fn effective_playlist_name(channel: &Channel) -> laravel::Result<String> {
     {
         return Ok(playlist.name);
     }
-    Ok(lang::get("Unknown"))
+    Ok(lang::get!("Unknown"))
 }
 
 /// The create page (`CreateAction` "Create Custom Channel").
@@ -149,7 +150,7 @@ pub(in crate::http::handlers::ui::content) async fn create_page(
             .insert("custom_playlist_id".to_owned(), json!(id.to_string()));
     }
     Ok(Edit {
-        title: lang::get(match kind {
+        title: lang::get!(match kind {
             Kind::Live => "New Custom Channel",
             Kind::Vod => "New Custom VOD",
         }),
@@ -246,7 +247,7 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
     let path = record_path(kind, channel);
     let is_custom = channel.is_none_or(|channel| channel.is_custom.unwrap_or(false));
     let aio = channel.is_some_and(|channel| channel.aio_integration_id.is_some());
-    let default_value = lang::get("Leave empty to use default value.");
+    let default_value = lang::get!("Leave empty to use default value.");
     let provider_default = |field: Field| if is_custom { field } else { field.help(&default_value) };
 
     let mut sections = if vod {
@@ -962,7 +963,7 @@ async fn prepare(
             Sometimes::Missing => None,
         };
         match (playlist_id, custom_playlist_id) {
-            (None, None) => invalid!(playlist_id => lang::get("Playlist is required if not using a custom playlist.")),
+            (None, None) => invalid!(playlist_id => lang::get!("Playlist is required if not using a custom playlist.")),
             (Some(id), _) => {
                 // `exists:playlists,id`, the user's own
                 let owned = Playlist::query()
@@ -971,7 +972,7 @@ async fn prepare(
                     .await?
                     > 0;
                 if !owned {
-                    invalid!(playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Playlist"))]));
+                    invalid!(playlist_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Playlist")));
                 }
                 changes.set("playlist_id", Some(id), None);
             }
@@ -982,7 +983,7 @@ async fn prepare(
                     .await?
                     > 0;
                 if !owned {
-                    invalid!(custom_playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Custom Playlist"))]));
+                    invalid!(custom_playlist_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Custom Playlist")));
                 }
                 changes.set("custom_playlist_id", Some(id), None);
                 changes.custom_playlist_id = Some(id);
@@ -1061,10 +1062,10 @@ async fn prepare(
             Some(number) => match number.trim().parse::<i64>() {
                 Ok(number) if number >= 0 => Some(number),
                 Ok(_) => {
-                    invalid!(channel => lang::trans("The :attribute field must be at least :min.", &[("attribute", &lang::get("Channel No.")), ("min", &"0")]))
+                    invalid!(channel => lang::get!("The :attribute field must be at least :min.", attribute = lang::get!("Channel No."), min = "0"))
                 }
                 Err(_) => {
-                    invalid!(channel => lang::trans("The :attribute field must be an integer.", &[("attribute", &lang::get("Channel No."))]))
+                    invalid!(channel => lang::get!("The :attribute field must be an integer.", attribute = lang::get!("Channel No.")))
                 }
             },
         };
@@ -1080,7 +1081,7 @@ async fn prepare(
         if let Some(number) = number.as_deref()
             && !valid_channel_number(number)
         {
-            invalid!(channel => lang::get("Use a whole number, or a sub-channel like 5.1."));
+            invalid!(channel => lang::get!("Use a whole number, or a sub-channel like 5.1."));
         }
         let (major, minor) = channel_number(number.map(Value::String).as_ref());
         changes.set(
@@ -1135,7 +1136,7 @@ async fn prepare(
             None => None,
         };
         if group_id.is_some() && group.is_none() {
-            invalid!(group_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Group"))]));
+            invalid!(group_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Group")));
         }
         // ChannelObserver::saving(): never a merged group
         if group.as_ref().is_some_and(|group| group.is_merged) {
@@ -1167,7 +1168,7 @@ async fn prepare(
                 .await
                 .map(|count| count > 0)?
         {
-            invalid!(catchup_channel_id => lang::get("Choose one of your live channels that supports catchup."));
+            invalid!(catchup_channel_id => lang::get!("Choose one of your live channels that supports catchup."));
         }
         changes.set("catchup_channel_id", linked, current_link);
     }
@@ -1202,7 +1203,7 @@ async fn prepare(
                 .await?
                 == 0
         {
-            invalid!(stream_profile_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Stream Profile"))]));
+            invalid!(stream_profile_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Stream Profile")));
         }
         changes.set(
             "stream_profile_id",
@@ -1219,7 +1220,7 @@ async fn prepare(
                 .await?
                 == 0
         {
-            invalid!(epg_channel_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("EPG Channel"))]));
+            invalid!(epg_channel_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("EPG Channel")));
         }
         changes.set(
             "epg_channel_id",
@@ -1241,7 +1242,7 @@ async fn prepare(
         if let Some(id) = profile
             && !AedProfile::owned_by(id, user.id).await?
         {
-            invalid!(aed_profile_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("AED Profile (Advanced EPG Dummy)"))]));
+            invalid!(aed_profile_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("AED Profile (Advanced EPG Dummy)")));
         }
         changes.set(
             "aed_profile_id",
@@ -1254,7 +1255,7 @@ async fn prepare(
         let ids: Vec<i64> = failovers.into_iter().filter_map(|id| id.parse().ok()).collect();
         let mut seen = std::collections::HashSet::new();
         if ids.iter().any(|id| !seen.insert(*id)) {
-            invalid!(failovers => lang::trans("The :attribute field has a duplicate value.", &[("attribute", &lang::get("Failover Channel"))]));
+            invalid!(failovers => lang::get!("The :attribute field has a duplicate value.", attribute = lang::get!("Failover Channel")));
         }
         let owned = Channel::query()
             .filter(Channel::user_id.eq(user.id))
@@ -1262,7 +1263,7 @@ async fn prepare(
             .count()
             .await?;
         if owned != ids.len() as u64 {
-            invalid!(failovers => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Failover Channel"))]));
+            invalid!(failovers => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Failover Channel")));
         }
         changes.failovers = Some(ids);
     }

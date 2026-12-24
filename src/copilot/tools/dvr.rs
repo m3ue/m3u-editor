@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use crate::copilot::{Context, Tool, integer, schema, string};
 use crate::dvr::browse::{Browse, Recorded, SeriesOptions};
 use crate::models::{DvrRecordingRule, DvrSetting};
-use crate::support::{app_time, lang};
+use crate::support::app_time;
+use laravel::lang;
 
 /// `S01E02` for a programme or recording with both numbers.
 fn episode_code(season: Option<i16>, episode: Option<i16>) -> String {
@@ -280,7 +281,7 @@ async fn rules_overview(user_id: i64, limit: u64) -> laravel::Result<String> {
         .await?;
     let counts: HashMap<i64, i64> = counts.into_iter().collect();
     for rule in &rules {
-        let kind = lang::get(&match rule.r#type.as_str() {
+        let kind = lang::get!(&match rule.r#type.as_str() {
             "once" => "Once".to_owned(),
             "series" => "Series".to_owned(),
             other => {
@@ -295,7 +296,7 @@ async fn rules_overview(user_id: i64, limit: u64) -> laravel::Result<String> {
                 let mode = crate::models::DVR_SERIES_MODES
                     .iter()
                     .find(|(value, _)| *value == rule.series_mode)
-                    .map_or(rule.series_mode.clone(), |(_, label)| lang::get(label));
+                    .map_or(rule.series_mode.clone(), |(_, label)| lang::get!(label));
                 line += &format!(
                     "{} - mode: {mode}",
                     rule.series_title.clone().unwrap_or_else(|| "(no title)".into())
@@ -987,7 +988,7 @@ async fn schedule_series(arguments: &Value, user_id: i64, timezone: &TimeZone) -
     let label = crate::models::DVR_SERIES_MODES
         .iter()
         .find(|(value, _)| *value == mode)
-        .map_or(mode.to_owned(), |(_, label)| lang::get(label));
+        .map_or(mode.to_owned(), |(_, label)| lang::get!(label));
     let pinned = match channel_id {
         Some(id) => format!(" pinned to channel #{id}"),
         None => " (any channel)".to_owned(),

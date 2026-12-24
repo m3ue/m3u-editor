@@ -22,7 +22,7 @@ use crate::playlist::bouquets::Named;
 use crate::playlist::categories as category_actions;
 use crate::playlist::follow_ups::{FollowUp, StrmScope};
 use crate::playlist::rules;
-use crate::support::lang;
+use laravel::lang;
 
 const RECLASSIFY_ONE: &str = "Reclassify this playlist's Series categories to TMDB genres now? Series in non-genre-matching categories will be moved to Uncategorized. Categories protected by an Auto-Add to Custom Playlist rule are skipped.";
 const RECLASSIFY_SELECTED: &str = "Reclassify the selected playlists' Series categories to TMDB genres now? Series in non-genre-matching categories will be moved to Uncategorized. Categories protected by an Auto-Add to Custom Playlist rule are skipped.";
@@ -375,7 +375,7 @@ pub async fn children_table(
                 .parent
                 .as_ref()
                 .and_then(|parent| parent.name.clone())
-                .unwrap_or_else(|| lang::get("Not merged"));
+                .unwrap_or_else(|| lang::get!("Not merged"));
             TableSelectRow {
                 value: category.id.to_string(),
                 label: name.clone(),
@@ -411,10 +411,11 @@ pub async fn manage_children(
     toast(
         "success",
         "Merged category updated",
-        Some(&lang::choice(
-            ":count category merged into :name|:count categories merged into :name",
+        Some(&lang::choice!(
             count,
-            &[("count", &count), ("name", &name)],
+            ":count category merged into :name",
+            ":count categories merged into :name",
+            name = name
         )),
     )?;
     Ok(Redirect::back())
@@ -442,10 +443,11 @@ pub async fn add_to_merged_category(
     toast(
         "success",
         "Added to merged category",
-        Some(&lang::choice(
-            ":name now merges :count category|:name now merges :count categories",
+        Some(&lang::choice!(
             count,
-            &[("name", &name), ("count", &count)],
+            ":name now merges :count category",
+            ":name now merges :count categories",
+            name = name
         )),
     )?;
     Ok(Redirect::back())
@@ -574,7 +576,7 @@ async fn move_series(user: &User, id: Option<i64>, input: &MoveForm) -> laravel:
     } else {
         "The category series have been moved to the chosen category."
     };
-    toast("success", "Series moved to category", Some(&lang::get(body)))?;
+    toast("success", "Series moved to category", Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -620,7 +622,7 @@ async fn sort_date(user: &User, id: Option<i64>, input: &SortDateForm) -> larave
         (false, true) => "The series in the selected categories have been sorted by most recent activity.",
         (false, false) => "The series in the selected categories have been sorted by release date.",
     };
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 
@@ -695,7 +697,7 @@ async fn process(user: &User, id: Option<i64>, input: &SeriesForm) -> laravel::R
     toast(
         "success",
         "Series are being processed",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -752,7 +754,7 @@ async fn sync_strm(user: &User, id: Option<i64>, input: &SeriesForm) -> laravel:
     toast(
         "success",
         ".strm files are being synced for selected category series. Only enabled series will be synced.",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -788,7 +790,7 @@ async fn series_enabled(user: &User, id: Option<i64>, keys: &[String], enabled: 
             "The selected category series have been disabled.",
         )
     };
-    toast("success", title, Some(&lang::get(body)))?;
+    toast("success", title, Some(&lang::get!(body)))?;
     Ok(Redirect::back())
 }
 

@@ -12,8 +12,8 @@ use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, toast};
 use crate::jobs::{MergePlaylistChannels, MergePlaylistSeries, Unmerge};
 use crate::models::{Group, Playlist, User};
 use crate::playlist::channel_merge::Options;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// `PRIORITY_ATTRIBUTES`: what the merge may rank a master by.
 pub(crate) const PRIORITY_ATTRIBUTES: [(&str, &str); 6] = [
@@ -460,10 +460,7 @@ pub async fn merge(user: &User, form: &MergeForm, content: Content, group: Optio
         if let Some(id) = item.playlist_failover_id.as_deref()
             && !seen.insert(id.to_owned())
         {
-            laravel::validation::invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::trans(
-                "The :attribute field has a duplicate value.",
-                &[("attribute", &lang::get("Failover Sources"))],
-            ));
+            laravel::validation::invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::get!("The :attribute field has a duplicate value.", attribute = lang::get!("Failover Sources")));
         }
     }
     if content == Content::Series {
@@ -598,8 +595,8 @@ pub async fn unmerge_action(user: &User, url: impl Into<String>, content: Conten
             .icon(Icon::Undo2)
             .confirm(
                 "Unmerge Series",
-                Some(&lang::get(
-                    "Unmerge all series and episodes, removing all failover relationships.",
+                Some(&lang::get!(
+                    "Unmerge all series and episodes, removing all failover relationships."
                 )),
                 "Unmerge now",
             )
@@ -682,16 +679,16 @@ pub fn group_started(unmerge: bool) -> laravel::Result<()> {
         toast(
             "success",
             "Channel unmerge started",
-            Some(&lang::get(
-                "Unmerging channels for this group in the background. You will be notified once the process is complete.",
+            Some(&lang::get!(
+                "Unmerging channels for this group in the background. You will be notified once the process is complete."
             )),
         )
     } else {
         toast(
             "success",
             "Channel merge started",
-            Some(&lang::get(
-                "Merging channels in the background for this group only. You will be notified once the process is complete.",
+            Some(&lang::get!(
+                "Merging channels in the background for this group only. You will be notified once the process is complete."
             )),
         )
     }

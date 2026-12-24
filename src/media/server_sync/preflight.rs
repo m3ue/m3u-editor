@@ -15,7 +15,8 @@ use super::webdav::PROPFIND_BODY;
 use super::{Sync, list, request_exception};
 use crate::models::{MediaServerConnection, Playlist};
 use crate::notifications::{self, Notification};
-use crate::support::{hash, json, lang, php_cache, strings};
+use crate::support::{hash, json, php_cache, strings};
+use laravel::lang;
 
 /// An AIOStreams integration's manifest settings.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -360,7 +361,7 @@ impl Sync<'_> {
 
         if let Some(user_id) = notifications::existing_user(self.options.user_id).await? {
             Notification::success()
-                .title(lang::trans("AIOStreams Connected", &[]))
+                .title(lang::get!("AIOStreams Connected"))
                 .body(message)
                 .send_to(user_id)
                 .await?;

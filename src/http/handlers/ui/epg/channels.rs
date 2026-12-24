@@ -17,8 +17,9 @@ use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, toast};
 use crate::models::{Epg, EpgChannelCustom, User};
 use crate::playlist::find_replace::{Options, Scope};
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 /// The columns the search box reads: the overrides (Filament's searchable text input columns)
 /// and the provider names beside them (`getGloballySearchableAttributes()`).
@@ -312,10 +313,7 @@ impl FindReplaceForm {
             );
         } else if self.all_epgs == Some(false) {
             let Some(epg_id) = self.epg.as_deref().and_then(|id| id.parse::<i64>().ok()) else {
-                laravel::validation::invalid!(epg => lang::trans(
-                    "The :attribute field is required.",
-                    &[("attribute", &lang::trans("EPG", &[]))],
-                ));
+                laravel::validation::invalid!(epg => lang::get!("The :attribute field is required.", attribute = lang::get!("EPG")));
             };
             let epg = Epg::query()
                 .filter(Epg::id.eq(epg_id) & Epg::user_id.eq(user.id))
@@ -351,8 +349,8 @@ pub async fn find_replace(
     toast(
         "success",
         "Find & Replace started",
-        Some(&lang::get(
-            "Find & Replace working in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Find & Replace working in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -381,8 +379,8 @@ pub async fn find_replace_reset(
     toast(
         "success",
         "Find & Replace reset started",
-        Some(&lang::get(
-            "Find & Replace reset working in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Find & Replace reset working in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())

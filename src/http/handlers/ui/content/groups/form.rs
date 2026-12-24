@@ -24,7 +24,7 @@ use crate::http::handlers::ui::resource::{
 use crate::models::{AedProfile, Group, StreamFileSetting, User};
 use crate::playlist::groups::{self as group_actions, groups};
 use crate::proxy::stream_profile::StreamProfile;
-use crate::support::lang;
+use laravel::lang;
 
 /// A group's edit page, which a category's draws too.
 #[derive(Page)]
@@ -177,7 +177,7 @@ async fn page(kind: Kind, user: &User, group: Group, table: Table) -> laravel::R
         actions: header_actions(kind, user, &group).await?,
         values,
         form: form(kind, user, &group).await?,
-        table_title: lang::get(table_title),
+        table_title: lang::get!(table_title),
         reorder: format!("{}/{}/reorder", kind.path(), group.id),
         table,
     }
@@ -325,7 +325,7 @@ async fn children_table(kind: Kind, group: &Group, query: &TableQuery) -> larave
                         .icon(Icon::Unlink)
                         .icon_only()
                         .confirm(
-                            &lang::trans("Detach :name", &[("name", &name)]),
+                            &lang::get!("Detach :name", name = name),
                             Some("Are you sure you would like to do this?"),
                             "Detach",
                         ),
@@ -422,7 +422,7 @@ async fn update_kind(kind: Kind, user: &User, id: i64, input: GroupForm) -> lara
                     .exists()
                     .await?
             {
-                invalid!(aed_profile_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("AED Profile (Advanced EPG Dummy)"))]));
+                invalid!(aed_profile_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("AED Profile (Advanced EPG Dummy)")));
             }
             if profile != group.aed_profile_id {
                 values = values.set("aed_profile_id", profile);
@@ -437,7 +437,7 @@ async fn update_kind(kind: Kind, user: &User, id: i64, input: GroupForm) -> lara
             if let Some(id) = setting
                 && !StreamFileSetting::owned_by(id, user.id, "vod").await?
             {
-                invalid!(stream_file_setting_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Stream File Setting"))]));
+                invalid!(stream_file_setting_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Stream File Setting")));
             }
             if setting != group.stream_file_setting_id {
                 values = values.set("stream_file_setting_id", setting);

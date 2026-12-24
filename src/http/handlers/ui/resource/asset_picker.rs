@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use crate::media::assets;
 use crate::models::{Asset, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// `assetOptions()`'s limit.
 const LIMIT: u64 = 100;
@@ -80,7 +80,7 @@ pub struct Uploaded {
 /// Upload: the image stored in the library under a name of its own, and indexed.
 pub async fn upload(_user: Authenticated<User>, Valid(input): Valid<Upload>) -> laravel::Result<Json<Uploaded>> {
     let Some(file) = input.logo_file else {
-        laravel::validation::invalid!(logo_file => lang::trans("The :attribute field is required.", &[("attribute", &lang::get("Logo image"))]));
+        laravel::validation::invalid!(logo_file => lang::get!("The :attribute field is required.", attribute = lang::get!("Logo image")));
     };
     let path = file.store(assets::UPLOAD_DIRECTORY).disk("public").await?;
     let settings = GeneralSettings::load().await?;

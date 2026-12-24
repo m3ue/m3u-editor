@@ -19,8 +19,8 @@ use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, Tone, Variant, toast,
 };
 use crate::models::User;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/devices/profiles", index);
@@ -411,16 +411,16 @@ const GROUPS: &[(&str, &str)] = &[
 /// An option's label, translated (the preview delay's are `:count seconds`).
 fn option_label(definition: &Definition, value: &str, label: &str) -> String {
     if definition.key == "epg_preview_delay_seconds" {
-        lang::trans(":count seconds", &[("count", &value)])
+        lang::get!(":count seconds", count = value)
     } else {
-        lang::get(label)
+        lang::get!(label)
     }
 }
 
 /// `describeValue()`.
 fn describe(definition: &Definition, value: &str) -> String {
     match &definition.kind {
-        Kind::Bool => lang::get(if value == "1" { "On" } else { "Off" }),
+        Kind::Bool => lang::get!(if value == "1" { "On" } else { "Off" }),
         Kind::Options(options) => options.iter().find(|(option, _)| *option == value).map_or_else(
             || value.to_owned(),
             |(option, label)| option_label(definition, option, label),
@@ -432,8 +432,8 @@ fn describe(definition: &Definition, value: &str) -> String {
 /// tooltip.
 fn modes() -> Vec<Choice> {
     vec![
-        Choice::new("default", &lang::get("Default")).description(&lang::get("Default (user can change)")),
-        Choice::new("enforced", &lang::get("Enforced")).description(&lang::get("Enforced (locked)")),
+        Choice::new("default", &lang::get!("Default")).description(&lang::get!("Default (user can change)")),
+        Choice::new("enforced", &lang::get!("Enforced")).description(&lang::get!("Enforced (locked)")),
     ]
 }
 
@@ -454,7 +454,8 @@ fn settings_sections() -> Vec<FormSection> {
         .map(|(group, label)| {
             let mut fields = Vec::new();
             for definition in DEFINITIONS.iter().filter(|definition| definition.group == *group) {
-                let help = [definition.helper.map(lang::get), definition.platforms.map(lang::get)]
+                let help = [definition.helper, definition.platforms]
+                    .map(|text| text.map(|text| lang::get!(text)))
                     .into_iter()
                     .flatten()
                     .collect::<Vec<_>>()
@@ -478,9 +479,9 @@ fn settings_sections() -> Vec<FormSection> {
                     options,
                     default_value,
                 )
-                .note(&lang::trans(
+                .note(&lang::get!(
                     "App default: :value",
-                    &[("value", &describe(definition, definition.app_default))],
+                    value = describe(definition, definition.app_default)
                 ));
                 if !help.is_empty() {
                     row = row.help(&help);
@@ -639,8 +640,8 @@ fn form(url: String, method: Method, values: BTreeMap<String, Value>, submit: &s
         vec![
             Field::callout(
                 "requires",
-                Some(&lang::trans("Requires M3U TV :version or later", &[("version", &MIN_APP_VERSION)])),
-                lang::get("Older versions ignore profiles. Settings left as \"Not managed\" keep the app's own behavior."),
+                Some(&lang::get!("Requires M3U TV :version or later", version = MIN_APP_VERSION)),
+                lang::get!("Older versions ignore profiles. Settings left as \"Not managed\" keep the app's own behavior."),
                 Tone::Info,
             )
             .column_span_full(),
@@ -710,7 +711,7 @@ fn values(profile: Option<&Profile>) -> BTreeMap<String, Value> {
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user).await?;
     Ok(ProfileForm {
-        title: lang::get("New Profile"),
+        title: lang::get!("New Profile"),
         actions: Vec::new(),
         form: form("/devices/profiles".to_owned(), Method::Post, values(None), "Create"),
     }

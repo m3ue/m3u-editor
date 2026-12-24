@@ -23,7 +23,8 @@ use crate::models::{OutputPlaylistAlias, User};
 use crate::playlist::output::{self as output, Kind as OutputKind};
 use crate::playlist::short_urls;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format};
+use crate::support::{app_time, php_date_format};
+use laravel::lang;
 
 const PATH: &str = "/aliases";
 const TABLE: &str = "playlist_aliases";
@@ -244,7 +245,7 @@ pub async fn index(
         .into_iter()
         .map(|alias| (alias.id, alias))
         .collect();
-    let enabled = |count: u64| lang::trans("Enabled: :count", &[("count", &count)]);
+    let enabled = |count: u64| lang::get!("Enabled: :count", count = count);
     let mut rows = Vec::with_capacity(aliases.len());
     for alias in aliases {
         let Some(alias) = rows_by_id.get(&alias.id) else {
@@ -402,7 +403,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::trans("No playlist aliases", &[]),
+        empty: lang::get!("No playlist aliases"),
     }
     .offer_every_row_action();
     Ok(Index { table }.render())

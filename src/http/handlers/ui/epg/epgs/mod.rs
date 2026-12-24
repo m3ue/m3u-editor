@@ -17,9 +17,10 @@ use crate::http::handlers::ui::resource::list::{
 };
 use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
 use crate::models::{Epg, User};
+use crate::support::php_date_format;
 use crate::support::settings::GeneralSettings;
 use crate::support::url::urlencode;
-use crate::support::{lang, php_date_format};
+use laravel::lang;
 
 /// The columns the search box reads.
 const SEARCHABLE: &[&str] = &["id", "name", "url"];
@@ -335,8 +336,8 @@ pub async fn process(
         toast(
             "success",
             "EPG is processing",
-            Some(&lang::get(
-                "EPG is being processed in the background. The view will update when complete.",
+            Some(&lang::get!(
+                "EPG is being processed in the background. The view will update when complete."
             )),
         )?;
     } else {
@@ -349,8 +350,8 @@ fn processing_toast() -> laravel::Result<()> {
     toast(
         "success",
         "EPG is processing",
-        Some(&lang::get(
-            "EPG is being processed in the background. Depending on the size of the guide data, this may take a while. You will be notified on completion.",
+        Some(&lang::get!(
+            "EPG is being processed in the background. Depending on the size of the guide data, this may take a while. You will be notified on completion."
         )),
     )
 }
@@ -366,8 +367,8 @@ pub async fn process_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     toast(
         "success",
         "Selected EPGs are processing",
-        Some(&lang::get(
-            "The selected EPGs are being processed in the background. Depending on the size of the guide data, this may take a while.",
+        Some(&lang::get!(
+            "The selected EPGs are being processed in the background. Depending on the size of the guide data, this may take a while."
         )),
     )?;
     Ok(Redirect::back())
@@ -381,8 +382,8 @@ pub async fn cache(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     toast(
         "success",
         "EPG Cache is being generated",
-        Some(&lang::get(
-            "EPG Cache is being generated in the background. You will be notified when complete.",
+        Some(&lang::get!(
+            "EPG Cache is being generated in the background. You will be notified when complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -399,8 +400,8 @@ pub async fn cache_selected(user: Authenticated<User>, Valid(input): Valid<Selec
     toast(
         "success",
         "EPG Cache is being generated for selected EPGs",
-        Some(&lang::get(
-            "EPG Cache is being generated in the background for the selected EPGs. You will be notified when complete.",
+        Some(&lang::get!(
+            "EPG Cache is being generated in the background for the selected EPGs. You will be notified when complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -413,7 +414,7 @@ pub async fn reset(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     toast(
         "success",
         "EPG status reset",
-        Some(&lang::get("EPG status has been reset.")),
+        Some(&lang::get!("EPG status has been reset.")),
     )?;
     Ok(Redirect::back())
 }

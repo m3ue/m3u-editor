@@ -20,8 +20,8 @@ use crate::http::handlers::ui::resource::{
     Tone, toast,
 };
 use crate::models::User;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// A post process's form page.
 #[derive(Page)]
@@ -342,7 +342,7 @@ pub async fn create(
 ) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Edit {
-        title: lang::get("New post process"),
+        title: lang::get!("New post process"),
         actions: Vec::new(),
         form: form(&user, None, &crate::http::base_url::root_url(&request)).await?,
         table: None,
@@ -518,7 +518,7 @@ async fn table(user: &User, process: &Process, query: &EditQuery) -> laravel::Re
             // `PivotNameColumn`: the item's name and what it is
             Row::new(item.id.to_string())
                 .cell("name", name.cloned().unwrap_or_else(|| "-".to_owned()))
-                .description("name", lang::get(kind))
+                .description("name", lang::get!(kind))
                 .cell("created_at", date(item.created_at, &date_format))
                 .actions(&["remove"])
         })
@@ -699,7 +699,7 @@ pub struct Condition {
 }
 
 fn message(rule: &str, attribute: &str) -> String {
-    lang::trans(rule, &[("attribute", &lang::get(attribute))])
+    lang::get!(rule, attribute = lang::get!(attribute))
 }
 
 /// The columns the form saves, merged into the stored metadata (its other keys kept), once its
@@ -898,7 +898,7 @@ pub async fn store(
     toast(
         "success",
         "Post Process created",
-        Some(&lang::get("You can now assign Playlists or EPGs.")),
+        Some(&lang::get!("You can now assign Playlists or EPGs.")),
     )?;
     Ok(Redirect::to(format!("/post-processes/{id}/edit")))
 }

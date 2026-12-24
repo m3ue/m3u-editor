@@ -12,8 +12,8 @@ use super::KIND;
 use crate::http::handlers::ui::resource::list::{Selected, since, status_label};
 use crate::http::handlers::ui::resource::{self, Action, Column, Field, Icon, Row, Table, TableQuery, Tone, toast};
 use crate::models::{Playlist, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// A source's pivot row.
 #[derive(db::FromRow)]
@@ -62,8 +62,8 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
         resource::paginate(records, query, &["name"], &["name", "status", "synced"], "id").await?;
     let timezone = GeneralSettings::load().await?.timezone();
     let now = Timestamp::now();
-    let excluded = lang::trans("Excluded from merge", &[]);
-    let enabled = |count: u64| lang::trans("Enabled: :count", &[("count", &count)]);
+    let excluded = lang::get!("Excluded from merge");
+    let enabled = |count: u64| lang::get!("Enabled: :count", count = count);
     let mut rows = Vec::with_capacity(playlists.len());
     for playlist in playlists {
         let Some(pivot) = pivots.iter().find(|pivot| pivot.playlist_id == playlist.id) else {
@@ -114,7 +114,7 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
                     .icon(Icon::Pencil)
                     .icon_only()
                     .confirm(
-                        &lang::trans("Edit content types for :name", &[("name", &playlist.name)]),
+                        &lang::get!("Edit content types for :name", name = playlist.name),
                         None,
                         "Save changes",
                     )
@@ -191,7 +191,7 @@ pub(super) async fn table(merged: &CombinedPlaylist, query: &TableQuery) -> lara
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::trans("No playlists", &[]),
+        empty: lang::get!("No playlists"),
     }
     .offer_every_row_action())
 }
@@ -258,7 +258,7 @@ pub async fn attach(
         None => false,
     };
     let Some(playlist_id) = playlist_id.filter(|_| attachable) else {
-        invalid!(playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Playlist", &[]))]));
+        invalid!(playlist_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Playlist")));
     };
     db::table("merged_playlist_playlist")
         .insert(

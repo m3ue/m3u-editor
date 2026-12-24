@@ -167,7 +167,7 @@ function Group({ group }: { group: QueueGroup }) {
                             {__('Unreachable')}
                         </Badge>
                     ) : (
-                        <Badge variant="secondary">{trans_choice(':count item|:count items', group.items.length)}</Badge>
+                        <Badge variant="secondary">{trans_choice(group.items.length, ':count item', ':count items')}</Badge>
                     )}
                 </div>
             </CardHeader>

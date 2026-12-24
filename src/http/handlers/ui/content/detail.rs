@@ -15,8 +15,8 @@ use crate::http::handlers::ui::resource::{Action, Icon, Variant, toast};
 use crate::media::logos::Logos;
 use crate::models::{Episode, Season, User};
 use crate::playlist::output::m3u::Environment;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/series/{record}", show_series);
@@ -183,7 +183,7 @@ fn external_links(
         } else {
             format!("https://www.youtube.com/watch?v={trailer}")
         };
-        links.push((lang::get("Trailer"), url));
+        links.push((lang::get!("Trailer"), url));
     }
     links
 }
@@ -271,10 +271,10 @@ pub(crate) async fn series_media(
         badges.push(format!("★ {rating}"));
     }
     if seasons > 0 {
-        badges.push(lang::choice(":count Season|:count Seasons", seasons as i64, &[]));
+        badges.push(lang::choice!(seasons as i64, ":count Season", ":count Seasons"));
     }
     if episodes > 0 {
-        badges.push(lang::choice(":count Episode|:count Episodes", episodes as i64, &[]));
+        badges.push(lang::choice!(episodes as i64, ":count Episode", ":count Episodes"));
     }
     let name = record.name.clone().unwrap_or_default();
     let enabled = record.enabled.unwrap_or(false);
@@ -475,10 +475,7 @@ async fn season_views(record: &crate::models::Series, environment: &Environment)
                     .clone()
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| {
-                        lang::trans(
-                            "Episode :episode",
-                            &[("episode", &episode.episode_num.unwrap_or_default())],
-                        )
+                        lang::get!("Episode :episode", episode = episode.episode_num.unwrap_or_default())
                     }),
                 plot: episode
                     .plot
@@ -495,7 +492,7 @@ async fn season_views(record: &crate::models::Series, environment: &Environment)
             number,
             name: Some(season.name.clone())
                 .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| lang::trans("Season :n", &[("n", &number)])),
+                .unwrap_or_else(|| lang::get!("Season :n", n = number)),
             episodes: list,
         });
     }

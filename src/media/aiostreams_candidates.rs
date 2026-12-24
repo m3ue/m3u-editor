@@ -382,7 +382,7 @@ fn candidate_row(explained: &quality::Explained) -> CandidateRow {
     let stream = &explained.candidate.stream;
     let name = match stream.get("name").filter(|name| !name.is_null()) {
         Some(name) => php::to_string(name),
-        None => crate::support::lang::get("Unknown source"),
+        None => laravel::lang::get!("Unknown source"),
     };
     let name = quality::normalize_text(&name)
         .split_whitespace()
@@ -496,12 +496,12 @@ impl Resolver {
             .iter()
             .map(|candidate| {
                 let outcome = match &candidate.excluded {
-                    Some(reason) => crate::support::lang::trans("Excluded: :reason", &[("reason", reason)]),
-                    None if allowed == 0 => crate::support::lang::get("Primary"),
+                    Some(reason) => laravel::lang::get!("Excluded: :reason", reason = reason),
+                    None if allowed == 0 => laravel::lang::get!("Primary"),
                     None if allowed < max => {
-                        crate::support::lang::trans("Failover :number", &[("number", &allowed.to_string())])
+                        laravel::lang::get!("Failover :number", number = allowed.to_string())
                     }
-                    None => crate::support::lang::get("Not selected"),
+                    None => laravel::lang::get!("Not selected"),
                 };
                 if candidate.excluded.is_none() {
                     allowed += 1;

@@ -28,7 +28,8 @@ use crate::models::{BroadcastNetwork, Network, User};
 use crate::network::broadcast::Broadcaster;
 use crate::network::channels;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, carbon, lang, php_date_format};
+use crate::support::{app_time, carbon, php_date_format};
+use laravel::lang;
 
 const PATH: &str = "/networks";
 const TABLE: &str = "networks";
@@ -489,14 +490,14 @@ pub async fn index(
                 "schedule_generated_at",
                 network
                     .schedule_generated_at
-                    .map_or_else(|| lang::get("Never"), |at| since(at, now_instant, &timezone)),
+                    .map_or_else(|| lang::get!("Never"), |at| since(at, now_instant, &timezone)),
             )
             .cell(
                 "media_server",
                 network
                     .media_server_integration_id
                     .and_then(|server| servers.get(&server).cloned())
-                    .unwrap_or_else(|| lang::get("None")),
+                    .unwrap_or_else(|| lang::get!("None")),
             )
             .cell("transcode_mode", transcode_label(&network.transcode_mode))
             .cell("broadcast", status)
@@ -635,7 +636,7 @@ pub async fn index(
         poll: None,
         select_all: None,
         filters,
-        empty: lang::trans("No networks", &[]),
+        empty: lang::get!("No networks"),
     };
     Ok(Index { table }.render())
 }
@@ -740,9 +741,9 @@ pub async fn generate(
     toast(
         "info",
         "Generating Schedule",
-        Some(&lang::trans(
+        Some(&lang::get!(
             "The schedule for :name is being generated. You will be notified when it is ready.",
-            &[("name", &network.name)],
+            name = network.name
         )),
     )?;
     Ok(Redirect::back())
@@ -761,9 +762,9 @@ pub async fn generate_selected(
     toast(
         "info",
         "Generating Schedules",
-        Some(&lang::trans(
+        Some(&lang::get!(
             "Schedules for :count networks are being generated. You will be notified as each is ready.",
-            &[("count", &networks.len())],
+            count = networks.len()
         )),
     )?;
     Ok(Redirect::back())
@@ -799,9 +800,9 @@ pub async fn start(Authenticated(user): Authenticated<User>, Params(id): Params<
             toast(
                 "info",
                 "Starting Broadcast",
-                Some(&lang::trans(
+                Some(&lang::get!(
                     "The broadcast for :name is starting. You will be notified when it is on air or if it fails to start.",
-                    &[("name", &network.name)],
+                    name = network.name
                 )),
             )?;
         }
@@ -904,7 +905,7 @@ pub async fn logo_selected(
     toast(
         "success",
         "Logo updated",
-        Some(&lang::get("The logo URL has been updated for the selected networks.")),
+        Some(&lang::get!("The logo URL has been updated for the selected networks.")),
     )?;
     Ok(Redirect::back())
 }

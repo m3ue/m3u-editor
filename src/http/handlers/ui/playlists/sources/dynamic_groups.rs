@@ -14,8 +14,9 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::media::tmdb::client::{MAX_PAGES, TV_NETWORKS};
 use crate::models::Playlist;
+use crate::support::json as php_json;
 use crate::support::settings::GeneralSettings;
-use crate::support::{json as php_json, lang};
+use laravel::lang;
 
 /// `config('feature.playlist_tmdb_dynamic_groups')`.
 pub(in crate::http::handlers::ui) fn enabled() -> bool {
@@ -110,7 +111,7 @@ pub(in crate::http::handlers::ui) async fn rule_fields(playlist: &Playlist) -> l
             let items = pages * 20;
             Choice::new(
                 &pages.to_string(),
-                &lang::trans(":pages (~:items items)", &[("pages", &pages), ("items", &items)]),
+                &lang::get!(":pages (~:items items)", pages = pages, items = items),
             )
         })
         .collect();
@@ -374,22 +375,14 @@ pub(in crate::http::handlers::ui) fn check_at(
     rules: &[DynamicGroupRule],
     path: impl Fn(usize, &str) -> String,
 ) -> laravel::Result<()> {
-    let required = |label: &str| {
-        lang::trans(
-            "The :attribute field is required.",
-            &[("attribute", &lang::trans(label, &[]))],
-        )
-    };
+    let required = |label: &str| lang::get!("The :attribute field is required.", attribute = lang::get!(label));
     let mut errors = InvalidInput::new();
     for (index, rule) in rules.iter().enumerate() {
         let path = |field: &str| path(index, field);
         if !sources(rule.kind()).iter().any(|(source, _)| *source == rule.source()) {
             errors.add(
                 path("source"),
-                lang::trans(
-                    "The selected :attribute is invalid.",
-                    &[("attribute", &lang::trans("Source", &[]))],
-                ),
+                lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Source")),
             );
         }
         let needs = match rule.source() {
@@ -415,10 +408,7 @@ pub(in crate::http::handlers::ui) fn check_at(
         if !rule.kind().is_empty() && !rule.source().is_empty() && same > 1 {
             errors.add(
                 path("name"),
-                lang::trans(
-                    "Another dynamic group rule already uses this content type, source and category name.",
-                    &[],
-                ),
+                lang::get!("Another dynamic group rule already uses this content type, source and category name."),
             );
         }
     }
@@ -576,14 +566,14 @@ pub async fn preview(
     let playlist = super::find_or_new(&user, &record).await?;
     let name = query.name.as_deref().map(str::trim).unwrap_or_default();
     let heading = if name.is_empty() {
-        lang::trans("Preview dynamic group", &[])
+        lang::get!("Preview dynamic group")
     } else {
-        lang::trans("Preview: :name", &[("name", &name)])
+        lang::get!("Preview: :name", name = name)
     };
     let notice = |message: &str| {
         Ok(Json(PreviewPanel {
             heading: heading.clone(),
-            notice: Some(lang::trans(message, &[])),
+            notice: Some(lang::get!(message)),
             ..PreviewPanel::default()
         }))
     };
@@ -658,23 +648,19 @@ pub async fn preview(
         .collect();
 
     let shown = 50;
-    let more = |total: usize| {
-        (total > shown).then(|| lang::trans("and :count more…", &[("count", &(total - shown).to_string())]))
-    };
+    let more =
+        |total: usize| (total > shown).then(|| lang::get!("and :count more…", count = (total - shown).to_string()));
     let mut lists = Vec::new();
     let mut notice = None;
     if matched.is_empty() {
-        notice = Some(lang::trans(
-            if kind == "series" {
-                "Entries match by TMDB ID. If your series are missing TMDB IDs, run a source sync with TMDB matching enabled first."
-            } else {
-                "Entries match by TMDB ID. If your VOD channels are missing TMDB IDs, run a source sync with TMDB matching enabled first."
-            },
-            &[],
-        ));
+        notice = Some(lang::get!(if kind == "series" {
+            "Entries match by TMDB ID. If your series are missing TMDB IDs, run a source sync with TMDB matching enabled first."
+        } else {
+            "Entries match by TMDB ID. If your VOD channels are missing TMDB IDs, run a source sync with TMDB matching enabled first."
+        }));
     } else {
         lists.push(PreviewList {
-            title: lang::trans("In this playlist", &[]),
+            title: lang::get!("In this playlist"),
             count: None,
             more: more(matched.len()),
             items: matched.iter().take(shown).cloned().collect(),
@@ -683,7 +669,7 @@ pub async fn preview(
     }
     if !unmatched.is_empty() {
         lists.push(PreviewList {
-            title: lang::trans("Not in this playlist", &[]),
+            title: lang::get!("Not in this playlist"),
             count: Some(unmatched.len()),
             more: more(unmatched.len()),
             items: unmatched.into_iter().take(shown).collect(),
@@ -695,20 +681,16 @@ pub async fn preview(
         heading,
         notice,
         badge: Some(PreviewBadge {
-            label: lang::choice(
-                ":count entry matched|:count entries matched",
-                matched.len() as i64,
-                &[("count", &matched.len().to_string())],
-            ),
+            label: lang::choice!(matched.len() as i64, ":count entry matched", ":count entries matched"),
             tone: if matched.is_empty() {
                 Tone::Warning
             } else {
                 Tone::Success
             },
         }),
-        summary: Some(lang::trans(
+        summary: Some(lang::get!(
             ":total titles returned by TMDB for this rule.",
-            &[("total", &results.len().to_string())],
+            total = results.len().to_string()
         )),
         lists,
     }))

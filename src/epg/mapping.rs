@@ -22,7 +22,8 @@ use crate::notifications::Notification;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
 use crate::playlist::sync_reset;
-use crate::support::{app_time, json, lang, numbers, pcre::Pattern, strings};
+use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
+use laravel::lang;
 
 /// Channels per chunk job (`MapPlaylistChannelsToEpg::CHUNK_SIZE`).
 const CHUNK_SIZE: usize = 50;
@@ -443,11 +444,11 @@ pub async fn candidates_built(map_id: i64, timezone: &TimeZone) -> laravel::Resu
         return Ok(());
     };
     Notification::success()
-        .title(lang::get("Candidate review ready"))
-        .body(lang::choice(
-            ":count candidate built.|:count candidates built.",
+        .title(lang::get!("Candidate review ready"))
+        .body(lang::choice!(
             count as i64,
-            &[],
+            ":count candidate built.",
+            ":count candidates built."
         ))
         .send_to(user_id)
         .await
@@ -1719,11 +1720,11 @@ impl Reasons {
     /// The reasons in the app's locale.
     pub fn translated() -> Self {
         Self {
-            exact: lang::get("Exact normalized :field"),
-            words: lang::get("Same normalized words via :field"),
-            containment: lang::get("Strong normalized containment via :field"),
-            similar: lang::get("Similar normalized :field"),
-            preferred_region: lang::get("; preferred region"),
+            exact: lang::get!("Exact normalized :field"),
+            words: lang::get!("Same normalized words via :field"),
+            containment: lang::get!("Strong normalized containment via :field"),
+            similar: lang::get!("Similar normalized :field"),
+            preferred_region: lang::get!("; preferred region"),
         }
     }
 

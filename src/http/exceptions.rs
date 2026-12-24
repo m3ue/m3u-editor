@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::response::{expects_json, pretty_json};
-use crate::support::lang;
+use laravel::lang;
 
 /// `abort($status, $message)`: the JSON's message is the exception's, and the page is the
 /// status's view.
@@ -72,13 +72,13 @@ fn page(request: &Request, status: u16, message: &str) -> Response {
         ),
         429 => {
             let text = if message.is_empty() {
-                lang::get("Maximum stream limits have been reached. Please try again later.")
+                lang::get!("Maximum stream limits have been reached. Please try again later.")
             } else {
                 message.to_owned()
             };
             // The view's `@section('message')` block: a blank comment line, then the text
             minimal(
-                &lang::get("Max Streams Reached"),
+                &lang::get!("Max Streams Reached"),
                 status,
                 &format!("    \n    {}\n", escape(&text)),
             )
@@ -92,10 +92,10 @@ fn page(request: &Request, status: u16, message: &str) -> Response {
                 _ => "Server Error",
             };
             let text = match status {
-                403 if !message.is_empty() => lang::get(message),
-                _ => lang::get(title),
+                403 if !message.is_empty() => lang::get!(message),
+                _ => lang::get!(title),
             };
-            minimal(&lang::get(title), status, &escape(&text))
+            minimal(&lang::get!(title), status, &escape(&text))
         }
         _ => {
             let text = status_text(status);

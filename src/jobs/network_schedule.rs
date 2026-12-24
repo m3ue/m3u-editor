@@ -7,7 +7,8 @@ use crate::jobs::ControlNetworkBroadcast;
 use crate::models::Network;
 use crate::network::schedule::{self, Options};
 use crate::notifications::{Notification, existing_user};
-use crate::support::{app_time, lang, lock::RedisLock};
+use crate::support::{app_time, lock::RedisLock};
+use laravel::lang;
 
 /// Queued by the editor's `RegenerateNetworkSchedule` in place of
 /// `NetworkScheduleService::generateSchedule()`, and by the panel's Generate Schedule
@@ -128,12 +129,12 @@ async fn generated(network: &Network, programmes: impl std::fmt::Display, contex
         return Ok(());
     };
     let body = if context.force_reset {
-        lang::trans("Fresh schedule generated for :name.", &[("name", &network.name)])
+        lang::get!("Fresh schedule generated for :name.", name = network.name)
     } else {
-        lang::trans("Schedule generated for :name.", &[("name", &network.name)])
+        lang::get!("Schedule generated for :name.", name = network.name)
     };
     Notification::success()
-        .title(lang::get("Schedule Generated"))
+        .title(lang::get!("Schedule Generated"))
         .body(body)
         .send_to(user_id)
         .await
@@ -155,12 +156,12 @@ async fn generation_failed(network: &Network, message: &str, notify: bool) -> la
         return Ok(());
     };
     Notification::danger()
-        .title(lang::get("Schedule generation failed"))
-        .body(lang::get("Please view your notifications for details."))
+        .title(lang::get!("Schedule generation failed"))
+        .body(lang::get!("Please view your notifications for details."))
         .broadcast(user_id)
         .await;
     Notification::danger()
-        .title(lang::get("Schedule generation failed"))
+        .title(lang::get!("Schedule generation failed"))
         .body(format!("{}: {message}", network.name))
         .send_to_database(user_id)
         .await?;

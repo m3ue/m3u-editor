@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 use laravel::db::{self, col};
 
 use crate::jobs::{NotifyAioStreamsResolutionComplete, ResolveAioStreamsChannel, ResolveAioStreamsEpisode};
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// `--limit`'s default.
 pub const LIMIT: usize = 20;
@@ -55,7 +56,7 @@ pub async fn resolve_pending(limit: usize) -> laravel::Result<(usize, usize)> {
             channel_ids,
             episode_ids,
             user_id: Some(user_id),
-            context: lang::get("Scheduled resync"),
+            context: lang::get!("Scheduled resync"),
             attempt: 1,
         }
         .dispatch()

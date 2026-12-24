@@ -19,8 +19,8 @@ use crate::http::handlers::ui::resource::{
     fill_form, toast,
 };
 use crate::models::{AedProfile, User};
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// A profile's form page.
 #[derive(Page)]
@@ -138,7 +138,7 @@ async fn form(user: &User, profile: Option<&AedProfile>) -> laravel::Result<Form
             Field::callout(
                 "sports_off",
                 Some("Sports API is turned off"),
-                lang::get("Enable it under Settings > Integrations > Sports API to use game matching."),
+                lang::get!("Enable it under Settings > Integrations > Sports API to use game matching."),
                 Tone::Warning,
             )
             .column_span_full(),
@@ -301,7 +301,7 @@ async fn form(user: &User, profile: Option<&AedProfile>) -> laravel::Result<Form
             .locale
             .clone()
             .filter(|locale| !locale.is_empty())
-            .unwrap_or_else(lang::locale);
+            .unwrap_or_else(|| laravel::config().app.locale.clone());
         values.insert("ai_language".to_owned(), json!(aed_ai::default_language(&locale)));
     }
     Ok(Form {
@@ -367,7 +367,7 @@ fn values(profile: Option<&AedProfile>, default_timezone: &str, leagues: Vec<Str
 /// The create page.
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     Ok(Edit {
-        title: lang::get("New AED profile"),
+        title: lang::get!("New AED profile"),
         actions: Vec::new(),
         form: form(&user, None).await?,
     }
@@ -460,18 +460,18 @@ fn saved(input: ProfileForm) -> laravel::Result<Values> {
     if !known(&input.source_timezone.present().cloned().flatten()) {
         errors.add(
             "source_timezone",
-            lang::trans(
+            lang::get!(
                 "The selected :attribute is invalid.",
-                &[("attribute", &lang::get("Timezone of Source"))],
+                attribute = lang::get!("Timezone of Source")
             ),
         );
     }
     if !known(&input.output_timezone.present().cloned().flatten()) {
         errors.add(
             "output_timezone",
-            lang::trans(
+            lang::get!(
                 "The selected :attribute is invalid.",
-                &[("attribute", &lang::get("Output Timezone"))],
+                attribute = lang::get!("Output Timezone")
             ),
         );
     }
@@ -541,8 +541,8 @@ pub async fn store(
     toast(
         "success",
         "AED Profile created",
-        Some(&lang::get(
-            "Assign this profile to channels or groups to enable smart EPG extraction.",
+        Some(&lang::get!(
+            "Assign this profile to channels or groups to enable smart EPG extraction."
         )),
     )?;
     Ok(Redirect::to(format!("/aed-profiles/{id}/edit")))
@@ -708,7 +708,7 @@ pub async fn suggest(
         .locale
         .clone()
         .filter(|locale| !locale.is_empty())
-        .unwrap_or_else(lang::locale);
+        .unwrap_or_else(|| laravel::config().app.locale.clone());
     let language = match input.ai_language.present().cloned().flatten().as_deref() {
         Some("Custom") => filled(input.ai_custom_language),
         language => filled(language.map(str::to_owned)),
@@ -828,7 +828,7 @@ pub async fn test(
     Query(query): Query<TestQuery>,
     request: Request,
 ) -> laravel::Result<Json<PreviewPanel>> {
-    let heading = lang::get("Test Extraction");
+    let heading = lang::get!("Test Extraction");
     let titles: Vec<String> = query
         .samples
         .as_deref()
@@ -841,8 +841,8 @@ pub async fn test(
     if titles.is_empty() {
         return Ok(Json(PreviewPanel {
             heading,
-            notice: Some(lang::get(
-                "Select a group or channel, or paste titles into the box above.",
+            notice: Some(lang::get!(
+                "Select a group or channel, or paste titles into the box above."
             )),
             ..PreviewPanel::default()
         }));
@@ -901,9 +901,9 @@ pub async fn test(
         let is_game = game.is_some();
         let result = game.or_else(|| extractor.extract(&profile, title));
         let status = match (&result, is_game) {
-            (Some(_), true) => lang::get("Game match"),
-            (Some(_), false) => lang::get("Match"),
-            (None, _) => lang::get("No match"),
+            (Some(_), true) => lang::get!("Game match"),
+            (Some(_), false) => lang::get!("Match"),
+            (None, _) => lang::get!("No match"),
         };
         if result.is_some() {
             matched += 1;
@@ -932,7 +932,7 @@ pub async fn test(
         badge: None,
         summary: Some(format!("{matched} of {total} titles matched")),
         lists: vec![PreviewList {
-            title: lang::get("Results"),
+            title: lang::get!("Results"),
             count: Some(total),
             items,
             checked: false,

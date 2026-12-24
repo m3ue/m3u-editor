@@ -117,7 +117,7 @@ The schema builder's `online` index does the same. Flag blocking DDL on these ta
 Small misses that tests often don't catch:
 
 - **Environment variables.** The app starts with an empty environment plus what `docker/app.sh` passes, so a new variable must be in `docker/app-env.list` or it's ignored in the container (`tests/suite/app_env_list.rs` catches most). It's read in `src/config/`, not in a handler or job, and a user-facing one belongs in `.env.example` and `docs/local-development.md`.
-- **Strings.** A new user-facing string is in every `lang/*.json`, sorted (`m3ue-worker lang:merge-conflicts`), and shown through `__()` in React or `lang::get` in Rust.
+- **Strings.** A new user-facing string is in every `lang/*.json`, sorted (`m3ue-worker lang:merge-conflicts`), and shown through `__()` (or `trans_choice()`) in React or `lang::get!` (or `lang::choice!`) in Rust. A plural's entry is keyed by its English plural, an object of its forms (`one`, `other`).
 - **Typed routes and props.** A changed route or page prop needs `m3ue-worker wayfinder:generate` (its output under `resources/js/actions`, `resources/js/routes` and `resources/js/wayfinder` is committed).
 - **Writing.** No em or en dashes anywhere (code, comments, strings, docs, commits, the PR description), American English, and the product is "M3U Editor".
 - **Docs.** A ported page, a new process or a routing change updates `docs/local-development.md` (`AGENTS.md` lists when).

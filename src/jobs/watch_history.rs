@@ -8,8 +8,8 @@ use crate::media::watch_history::{self, Client, Error, QUIET_SECONDS, SyncStats}
 use crate::models::{PlaylistAuth, ViewerWatchProgress, WatchHistoryIntegration};
 use crate::notifications::{Notification, existing_user};
 use crate::support::app_time;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// `WatchHistoryIntegration::pushing()`: enabled, pushing progress and signed in.
 fn pushing() -> laravel::db::Builder<WatchHistoryIntegration> {
@@ -207,9 +207,10 @@ impl SyncWatchHistoryIntegration {
                 let message = error.to_string();
                 self.save_error(&message, &timezone).await?;
                 return Notification::danger()
-                    .title(lang::trans(
+                    .title(lang::get!(
                         ":provider sync failed for :auth",
-                        &[("provider", &label), ("auth", &auth)],
+                        provider = label,
+                        auth = auth
                     ))
                     .body(message)
                     .send_to(user_id)
@@ -218,9 +219,10 @@ impl SyncWatchHistoryIntegration {
         };
 
         Notification::success()
-            .title(lang::trans(
+            .title(lang::get!(
                 ":provider sync finished for :auth",
-                &[("provider", &label), ("auth", &auth)],
+                provider = label,
+                auth = auth
             ))
             .body(summary(&stats, label))
             .send_to(user_id)
@@ -239,7 +241,7 @@ impl SyncWatchHistoryIntegration {
 
 /// The notification body: what changed, or "Nothing to change.".
 pub fn summary(stats: &SyncStats, provider: &str) -> String {
-    let count = |key: &str, count: i64| lang::trans(key, &[("count", &count), ("provider", &provider)]);
+    let count = |key: &str, count: i64| lang::get!(key, count = count, provider = provider);
     let parts: Vec<String> = [
         (stats.imported, ":count added"),
         (stats.updated, ":count updated"),
@@ -253,7 +255,7 @@ pub fn summary(stats: &SyncStats, provider: &str) -> String {
     .map(|(value, key)| count(key, value))
     .collect();
     if parts.is_empty() {
-        lang::get("Nothing to change.")
+        lang::get!("Nothing to change.")
     } else {
         format!("{}.", parts.join(", "))
     }

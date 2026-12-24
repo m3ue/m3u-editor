@@ -18,7 +18,7 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{MediaServerIntegration, StreamFileSetting, User};
 use crate::playlist::strm_sync::make_filesystem_safe;
-use crate::support::lang;
+use laravel::lang;
 
 /// A setting's form page.
 #[derive(Page)]
@@ -190,7 +190,7 @@ async fn form(user: &User, setting: Option<&StreamFileSetting>) -> laravel::Resu
             Field::callout(
                 "trash_guide_note",
                 None,
-                lang::get("Note: Quality, video codec, audio and HDR placeholders require stream probing. Channels/episodes that have not been probed will fall back to manual values from the playlist source - some placeholders may render empty."),
+                lang::get!("Note: Quality, video codec, audio and HDR placeholders require stream probing. Channels/episodes that have not been probed will fall back to manual values from the playlist source - some placeholders may render empty."),
                 Tone::Info,
             )
             .visible_when("trash_guide_naming_enabled")
@@ -454,7 +454,7 @@ fn values(setting: Option<&StreamFileSetting>) -> BTreeMap<String, Value> {
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Edit {
-        title: lang::get("New Setting"),
+        title: lang::get!("New Setting"),
         actions: Vec::new(),
         form: form(&user, None).await?,
     }
@@ -525,7 +525,7 @@ pub struct SettingForm {
 
 /// A required field's message.
 fn required(label: &str) -> String {
-    lang::trans("The :attribute field is required.", &[("attribute", &lang::get(label))])
+    lang::get!("The :attribute field is required.", attribute = lang::get!(label))
 }
 
 /// The columns the form saves: the fields it sent (a hidden one keeps its column).
@@ -824,7 +824,7 @@ pub async fn preview(
         episode_path(&query)
     };
     Ok(Json(PreviewPanel {
-        heading: lang::get("Path Preview"),
+        heading: lang::get!("Path Preview"),
         notice: Some(path),
         ..PreviewPanel::default()
     }))

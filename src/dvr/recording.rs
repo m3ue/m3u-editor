@@ -14,8 +14,9 @@ use crate::dvr::programmes::normalize;
 use crate::models::DvrRecordingRule;
 use crate::playlist::strm_sync::{is_scalar, key};
 use crate::support::pcre::Pattern;
-use crate::support::{app_time, json, lang, php_url, strings};
+use crate::support::{app_time, json, php_url, strings};
 use crate::tv_notifications::{Audience, Recipient, TvNotification};
+use laravel::lang;
 
 /// The `dvr_recordings` columns post-processing reads: the capture, comskip and the NFOs.
 #[model(table = "dvr_recordings")]
@@ -233,7 +234,7 @@ impl Recording {
             None => Audience::AdminOnly,
         };
         TvNotification {
-            title: lang::get(title),
+            title: lang::get!(title),
             body: Some(self.title.clone()),
             status: status.into(),
         }

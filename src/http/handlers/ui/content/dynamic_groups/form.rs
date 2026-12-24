@@ -17,7 +17,7 @@ use crate::http::handlers::ui::playlists::sources::{self, dynamic_groups as rule
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{Action, Field, Form, FormSection, FormTab, Method, toast};
 use crate::models::{DynamicGroup, Playlist, User};
-use crate::support::lang;
+use laravel::lang;
 
 /// A group's form page.
 #[derive(Page)]
@@ -36,7 +36,7 @@ pub struct CreateQuery {
 }
 
 fn title(kind: Kind, editing: bool) -> String {
-    lang::get(match (kind, editing) {
+    lang::get!(match (kind, editing) {
         (Kind::Vod, false) => "Create VOD Dynamic Group",
         (Kind::Series, false) => "Create Series Dynamic Group",
         (Kind::Vod, true) => "Edit VOD Dynamic Group",
@@ -198,8 +198,8 @@ async fn save(
         Some(group) => match rule_index(group, &config) {
             Some(index) => Some(index),
             None => {
-                return Ok(Err(fail(&lang::get(
-                    "This group's rule is no longer in the source's Dynamic Groups (TMDB) configuration.",
+                return Ok(Err(fail(&lang::get!(
+                    "This group's rule is no longer in the source's Dynamic Groups (TMDB) configuration."
                 ))?));
             }
         },
@@ -228,8 +228,8 @@ async fn save(
         None => false,
     };
     if duplicates_rule || duplicates_row {
-        return Ok(Err(fail(&lang::get(
-            "This source already has a dynamic group with this name and source.",
+        return Ok(Err(fail(&lang::get!(
+            "This source already has a dynamic group with this name and source."
         ))?));
     }
 
@@ -269,7 +269,7 @@ async fn save(
     crate::media::dynamic_groups::queue_refresh(playlist.id).await?;
     match id {
         Some(id) => Ok(Ok(id)),
-        None => Ok(Err(fail(&lang::get("Select a content type and source first."))?)),
+        None => Ok(Err(fail(&lang::get!("Select a content type and source first."))?)),
     }
 }
 
@@ -293,8 +293,8 @@ async fn store(kind: Kind, user: &User, rule: rules::DynamicGroupRule) -> larave
             toast(
                 "success",
                 "Dynamic Group created",
-                Some(&lang::get(
-                    "Its members are being fetched from TMDB and will appear shortly.",
+                Some(&lang::get!(
+                    "Its members are being fetched from TMDB and will appear shortly."
                 )),
             )?;
             Ok(Redirect::to(format!("/dynamic-groups/{id}")))

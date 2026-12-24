@@ -33,7 +33,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Switch } from '@/components/ui/switch';
 import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
-import { __ } from '@/lib/i18n';
+import { __, trans_choice } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type BrowseCatalog, type ContinueWatching, type PageProps, type PlayerItem } from '@/wayfinder/pages';
 
@@ -95,12 +95,6 @@ interface Picker {
 }
 
 type TypeFilter = 'all' | 'movie' | 'series';
-
-/** Laravel's `trans_choice()` for a two-form line. */
-function choice(key: string, count: number, replace: Record<string, string | number> = {}): string {
-    const forms = __(key, { count, ...replace }).split('|');
-    return count === 1 ? forms[0] : (forms[1] ?? forms[0]);
-}
 
 const DEFAULT_PROFILE = 'default';
 
@@ -1057,7 +1051,7 @@ export function CatalogBrowser({
             <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>
                 <DialogContent scrollBody className="max-h-[calc(100svh-2rem)] sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle>{choice('Add :count title to Library|Add :count titles to Library', count)}</DialogTitle>
+                        <DialogTitle>{trans_choice(count, 'Add :count title to Library', 'Add :count titles to Library')}</DialogTitle>
                         <DialogDescription>
                             {__('Titles already in the library are skipped. Streams are resolved in the background.')}
                         </DialogDescription>

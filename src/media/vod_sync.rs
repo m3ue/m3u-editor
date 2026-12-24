@@ -15,9 +15,9 @@ use crate::models::{Channel, Playlist, SyncRunPhase};
 use crate::notifications::{self, Notification};
 use crate::playlist::follow_ups::{self, FollowUp, StrmScope, TmdbLookup};
 use crate::playlist::xtream_connection;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php};
+use laravel::lang;
 
 /// `ProcessVodChannels::CHUNK_SIZE`.
 const CHUNK_SIZE: usize = 100;
@@ -254,20 +254,21 @@ async fn finish_items(context: &Value, outcome: &Outcome) -> laravel::Result<()>
             channel.name.unwrap_or_default()
         )),
         (true, None) => Notification::danger()
-            .title(lang::get("VOD Processing Error"))
-            .body(lang::trans(
+            .title(lang::get!("VOD Processing Error"))
+            .body(lang::get!(
                 "The Xtream account is rate limited: VOD data was processed for :done of :total channels.",
-                &[("done", &succeeded.len()), ("total", &channel_ids.len())],
+                done = succeeded.len(),
+                total = channel_ids.len()
             )),
         (false, Some(channel)) => Notification::success().title("VOD Channel Processed").body(format!(
             "Successfully processed VOD data for channel: {}",
             channel.name.unwrap_or_default()
         )),
         (false, None) => Notification::success()
-            .title(lang::get("VOD Channels Processed"))
-            .body(lang::trans(
+            .title(lang::get!("VOD Channels Processed"))
+            .body(lang::get!(
                 "Processed VOD data for :count channels.",
-                &[("count", &channel_ids.len())],
+                count = channel_ids.len()
             )),
     };
     notification.send_to(user_id).await?;
@@ -279,16 +280,18 @@ async fn warn_about_failed_chunks(playlist: &Playlist, failed: u64, total: usize
     if failed == 0 {
         return Ok(());
     }
-    let error = lang::trans(
+    let error = lang::get!(
         ":failed of :total VOD chunk(s) failed while processing \":playlist\". Successfully processed channels were kept; failed ones will be retried on the next sync.",
-        &[("failed", &failed), ("total", &total), ("playlist", &playlist.name)],
+        failed = failed,
+        total = total,
+        playlist = playlist.name
     );
     tracing::warn!("{error}");
     if let Some(user_id) = notifications::existing_user(playlist.user_id).await? {
         Notification::warning()
-            .title(lang::trans(
+            .title(lang::get!(
                 "VOD sync completed with errors on \":playlist\"",
-                &[("playlist", &playlist.name)],
+                playlist = playlist.name
             ))
             .body(error)
             .send_to(user_id)
@@ -316,27 +319,21 @@ async fn finish(playlist_id: i64, sync_run_id: Option<i64>, attempted: u64, fail
     tracing::info!("Completed processing VOD channels for playlist ID {}", playlist.id);
 
     let with_errors = || {
-        lang::trans(
+        lang::get!(
             "VOD sync completed with errors on \":playlist\"",
-            &[("playlist", &playlist.name)],
+            playlist = playlist.name
         )
     };
     let notification = if all_failed {
-        Notification::danger().title(with_errors()).body(lang::trans(
-            "All :count attempted VOD metadata fetch(es) failed. Previously fetched metadata was kept; nothing new was retrieved.",
-            &[("count", &attempted)],
-        ))
+        Notification::danger().title(with_errors()).body(lang::get!("All :count attempted VOD metadata fetch(es) failed. Previously fetched metadata was kept; nothing new was retrieved.", count = attempted))
     } else if partially_failed {
-        Notification::warning().title(with_errors()).body(lang::trans(
-            ":failed of :attempted VOD metadata fetch(es) failed. Successful channels were kept; failed ones will be retried on the next sync.",
-            &[("failed", &failed), ("attempted", &attempted)],
-        ))
+        Notification::warning().title(with_errors()).body(lang::get!(":failed of :attempted VOD metadata fetch(es) failed. Successful channels were kept; failed ones will be retried on the next sync.", failed = failed, attempted = attempted))
     } else {
         Notification::success()
-            .title(lang::get("VOD Sync Completed"))
-            .body(lang::trans(
+            .title(lang::get!("VOD Sync Completed"))
+            .body(lang::get!(
                 "VOD sync completed successfully for playlist \":playlist\".",
-                &[("playlist", &playlist.name)],
+                playlist = playlist.name
             ))
     };
     if let Some(user_id) = notifications::existing_user(playlist.user_id).await? {

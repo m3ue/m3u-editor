@@ -20,8 +20,9 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::media::tmdb::client::TV_NETWORKS;
 use crate::models::{Category, Channel, DynamicGroup, Playlist, Series, SyncRun, User};
+use crate::support::json as php_json;
 use crate::support::settings::GeneralSettings;
-use crate::support::{json as php_json, lang};
+use laravel::lang;
 
 /// How many of the added and removed items are listed.
 const SHOWN: usize = 50;
@@ -224,7 +225,7 @@ async fn items(group: &DynamicGroup, ids: &[i64]) -> laravel::Result<Vec<DiffIte
         .collect();
     if ids.len() > SHOWN {
         items.push(DiffItem {
-            title: lang::trans("and :count more…", &[("count", &(ids.len() - SHOWN).to_string())]),
+            title: lang::get!("and :count more…", count = (ids.len() - SHOWN).to_string()),
             url: None,
         });
     }
@@ -380,7 +381,7 @@ async fn table(group: &DynamicGroup, kind: Kind, query: &TableQuery) -> laravel:
         poll: None,
         select_all: None,
         filters: Vec::new(),
-        empty: lang::get("No items"),
+        empty: lang::get!("No items"),
     })
 }
 
@@ -407,7 +408,7 @@ pub async fn show(
         Vec::new()
     } else if !diff.has_previous {
         vec![DiffBadge {
-            label: lang::get("baseline"),
+            label: lang::get!("baseline"),
             tone: Tone::Gray,
         }]
     } else {
@@ -444,7 +445,7 @@ pub async fn show(
     let summary = GroupSummary {
         id: group.id,
         name: group.name.clone(),
-        kind: lang::get(match kind {
+        kind: lang::get!(match kind {
             Kind::Vod => "VOD",
             Kind::Series => "Series",
         }),
@@ -457,7 +458,7 @@ pub async fn show(
     Ok(Show {
         added: items(&group, &diff.added).await?,
         removed: items(&group, &diff.removed).await?,
-        members_label: lang::get(match kind {
+        members_label: lang::get!(match kind {
             Kind::Vod => "Movies",
             Kind::Series => "Series",
         }),

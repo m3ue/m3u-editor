@@ -19,7 +19,8 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::User;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, numbers, php_date_format};
+use crate::support::{app_time, numbers, php_date_format};
+use laravel::lang;
 
 /// The watch history's pages.
 pub(super) fn routes(route: &mut Router) {
@@ -131,18 +132,18 @@ impl Session {
     fn details(&self) -> Option<String> {
         let parts: Vec<Option<String>> = match self.content_type.as_str() {
             "live" => vec![
-                Some(lang::get("Live TV")),
+                Some(lang::get!("Live TV")),
                 self.programme_title
                     .as_ref()
-                    .map(|title| lang::trans("On air: :title", &[("title", title)])),
+                    .map(|title| lang::get!("On air: :title", title = title)),
             ],
             "vod" => vec![
-                Some(lang::get("Movie")),
+                Some(lang::get!("Movie")),
                 self.year.map(|year| year.to_string()),
                 self.imdb_id.clone(),
             ],
             "episode" => vec![
-                Some(lang::get("Series")),
+                Some(lang::get!("Series")),
                 match (self.season_number, self.episode_number) {
                     (Some(season), Some(episode)) => Some(format!("S{season:02}E{episode:02}")),
                     _ => None,
@@ -160,7 +161,7 @@ impl Session {
             (Some(name), Some(username)) if username != name => format!("{name} ({username})"),
             (Some(name), _) => name.clone(),
             (None, Some(username)) => username.clone(),
-            (None, None) => lang::get("Unknown"),
+            (None, None) => lang::get!("Unknown"),
         }
     }
 
@@ -185,10 +186,10 @@ impl Session {
             .and_then(|metadata| metadata.get("is_failover"))
             .is_some_and(|value| value.as_bool().unwrap_or(false) || value.as_i64().unwrap_or(0) != 0);
         [
-            self.is_open().then(|| lang::get("Watching now")),
-            self.is_transcoded.then(|| lang::get("Transcoded")),
-            self.is_timeshift.then(|| lang::get("Catch-up")),
-            failover.then(|| lang::get("Failover")),
+            self.is_open().then(|| lang::get!("Watching now")),
+            self.is_transcoded.then(|| lang::get!("Transcoded")),
+            self.is_timeshift.then(|| lang::get!("Catch-up")),
+            failover.then(|| lang::get!("Failover")),
             media("resolution"),
             media("video_codec").map(|codec| codec.to_uppercase()),
             media("audio_codec").map(|codec| codec.to_uppercase()),
@@ -202,17 +203,17 @@ impl Session {
     /// `watchedFor()`: "Watching for 5m 3s", "Watched for 1h 5m", or the length unknown.
     fn watched_for(&self, now: Timestamp) -> String {
         let Some(seconds) = self.watched_seconds(now) else {
-            return lang::get("Length unknown");
+            return lang::get!("Length unknown");
         };
         let length = if seconds < 60 {
-            lang::trans(":count s", &[("count", &seconds)])
+            lang::get!(":count s", count = seconds)
         } else {
             short_interval(seconds)
         };
         if self.is_open() {
-            lang::trans("Watching for :length", &[("length", &length)])
+            lang::get!("Watching for :length", length = length)
         } else {
-            lang::trans("Watched for :length", &[("length", &length)])
+            lang::get!("Watched for :length", length = length)
         }
     }
 }
@@ -260,9 +261,9 @@ fn short_interval(seconds: i64) -> String {
 /// `endReason()`.
 fn end_reason(reason: Option<&str>) -> Option<String> {
     reason.map(|reason| match reason {
-        "disconnected" => lang::get("The player disconnected"),
-        "stream_stopped" => lang::get("The stream stopped"),
-        "no_disconnect" => lang::get("The proxy never reported the end"),
+        "disconnected" => lang::get!("The player disconnected"),
+        "stream_stopped" => lang::get!("The stream stopped"),
+        "no_disconnect" => lang::get!("The proxy never reported the end"),
         other => other.to_owned(),
     })
 }
@@ -334,7 +335,12 @@ pub async fn index(
         .order_by(col("name").asc())
         .get()
         .await?;
-    let yes_no = || vec![Choice::new("1", &lang::get("Yes")), Choice::new("0", &lang::get("No"))];
+    let yes_no = || {
+        vec![
+            Choice::new("1", &lang::get!("Yes")),
+            Choice::new("0", &lang::get!("No")),
+        ]
+    };
     let filters = vec![
         TableFilter::new(
             "playlist_auth_id",
@@ -393,7 +399,7 @@ pub async fn index(
             );
             Row::new(session.id.to_string())
                 .cell("thumbnail_url", json!(session.thumbnail_url))
-                .cell("title", session.title.clone().unwrap_or_else(|| lang::get("Unknown")))
+                .cell("title", session.title.clone().unwrap_or_else(|| lang::get!("Unknown")))
                 .description("title", session.details().unwrap_or_default())
                 .cell(
                     "watched_by",
@@ -402,7 +408,7 @@ pub async fn index(
                 .cell("client", json!(session.client()))
                 .cell("flags", json!(session.flags()))
                 .cell("duration_seconds", session.watched_for(wall_now))
-                .cell("started_at", format!("{} {started}", lang::get("Started")))
+                .cell("started_at", format!("{} {started}", lang::get!("Started")))
                 .tooltip("started_at", started_at)
                 .actions(if session.channel_id.is_some() || session.episode_id.is_some() {
                     &["play", "view", "delete"][..]
@@ -421,8 +427,8 @@ pub async fn index(
             Column::text("client", "Player").toggleable(),
             Column::badge("flags", "Stream")
                 .colors(&[
-                    (&lang::get("Watching now"), Tone::Success),
-                    (&lang::get("Transcoded"), Tone::Warning),
+                    (&lang::get!("Watching now"), Tone::Success),
+                    (&lang::get!("Transcoded"), Tone::Warning),
                     ("*", Tone::Gray),
                 ])
                 .toggleable(),
@@ -563,7 +569,7 @@ pub async fn show(
         Detail::text("Started", date(session.started_at)),
         Detail::text(
             "Ended",
-            session.ended_at.map_or_else(|| lang::get("Watching now"), date),
+            session.ended_at.map_or_else(|| lang::get!("Watching now"), date),
         ),
         Detail::text("Watched For", session.watched_for(wall_now)),
         text(
@@ -578,7 +584,7 @@ pub async fn show(
     stream.extend(
         entries(session.media_info.as_ref())
             .into_iter()
-            .map(|(key, value)| Detail::text(&format!("{}: {key}", lang::get("Media")), value)),
+            .map(|(key, value)| Detail::text(&format!("{}: {key}", lang::get!("Media")), value)),
     );
     stream.extend([
         Detail::text("Proxy Stream ID", session.proxy_stream_id.clone()),
@@ -587,10 +593,10 @@ pub async fn show(
     stream.extend(
         entries(session.metadata.as_ref())
             .into_iter()
-            .map(|(key, value)| Detail::text(&format!("{}: {key}", lang::get("Proxy Metadata")), value)),
+            .map(|(key, value)| Detail::text(&format!("{}: {key}", lang::get!("Proxy Metadata")), value)),
     );
     Ok(Show {
-        title: session.title.clone().unwrap_or_else(|| lang::get("Unknown")),
+        title: session.title.clone().unwrap_or_else(|| lang::get!("Unknown")),
         actions: vec![
             Action::visit("back", "Back to Watch History", "/watch-history").icon(Icon::ArrowLeft),
             Action::delete("delete", "Delete", format!("/watch-history/{}?to=index", session.id)).confirm(

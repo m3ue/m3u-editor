@@ -1,26 +1,6 @@
-use std::sync::OnceLock;
-
 use crate::http::input::InputValue;
 use crate::lang;
 use crate::str::Str;
-
-/// The application's translator for validation messages, set once with [`translate_with`].
-static TRANSLATOR: OnceLock<fn(&str) -> String> = OnceLock::new();
-
-/// Translates every validation message's template and its field's label with `translator`
-/// (Laravel's `__()` over the application's `lang/{locale}.json`) in place of [`lang::translate`],
-/// before the placeholders are filled in. A key the translator doesn't know should come back as
-/// it is. The first call wins.
-pub fn translate_with(translator: fn(&str) -> String) {
-    let _ = TRANSLATOR.set(translator);
-}
-
-/// `text` in the application's language: through the translator, else [`lang::translate`].
-fn translated(text: &str) -> String {
-    TRANSLATOR
-        .get()
-        .map_or_else(|| lang::translate(text).into_owned(), |translator| translator(text))
-}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Presentation {
@@ -160,15 +140,15 @@ fn render(template: &str, path: &str, presentation: &Presentation, replacements:
             .cloned(),
     );
 
-    lang::replace(&translated(template), &parameters)
+    lang::replace(&lang::translate(template), &parameters)
 }
 
 /// The declared `label` of the field at `path`, or else its path in words, translated into the
 /// current language.
 pub(super) fn label(path: &str, label: Option<&str>) -> String {
     label.map_or_else(
-        || translated(&display_name(path)),
-        translated,
+        || lang::translate(&display_name(path)).into_owned(),
+        |label| lang::translate(label).into_owned(),
     )
 }
 

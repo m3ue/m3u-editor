@@ -19,7 +19,7 @@ use crate::http::handlers::ui::resource::{
 use crate::http::query;
 use crate::models::{Channel, Group, Playlist, User};
 use crate::playlist::groups::{self as group_actions, groups as all_groups};
-use crate::support::lang;
+use laravel::lang;
 
 pub(super) fn routes(route: &mut Router) {
     route.get("/easy-editor", index);
@@ -116,10 +116,8 @@ pub async fn index(
     }
 
     Ok(EasyEditor {
-        title: lang::get("Easy Editor"),
-        subheading: lang::get(
-            "Use the sort buttons on the tables to enable drag-and-drop sorting. Sort groups and channels as needed to define the output order of your playlist.",
-        ),
+        title: lang::get!("Easy Editor"),
+        subheading: lang::get!("Use the sort buttons on the tables to enable drag-and-drop sorting. Sort groups and channels as needed to define the output order of your playlist."),
         playlists: playlists
             .iter()
             .map(|playlist| Choice::new(&playlist.id.to_string(), &playlist.name))
@@ -168,7 +166,7 @@ async fn groups_table_for(
                 .cell("name", group.name.clone())
                 .placeholder("name", group.name_internal.clone().unwrap_or_default())
                 .cell("channels_count", total)
-                .description("channels_count", lang::trans(":count enabled", &[("count", &enabled)]))
+                .description("channels_count", lang::get!(":count enabled", count = enabled))
                 .cell("enabled", group.enabled.unwrap_or(false))
                 .cell("custom", if group.custom { "1" } else { "0" })
                 .url("select", page_url(playlist_id, content_type, Some(group.id)))
@@ -510,9 +508,10 @@ pub async fn move_channel(
     toast(
         "success",
         "Channel moved",
-        Some(&lang::trans(
+        Some(&lang::get!(
             ":channel moved to :group",
-            &[("channel", &title), ("group", &group.name.clone().unwrap_or_default())],
+            channel = title,
+            group = group.name.clone().unwrap_or_default()
         )),
     )?;
     Ok(Redirect::back())

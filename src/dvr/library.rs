@@ -24,7 +24,8 @@ use crate::models::{Category, Channel, Episode, Group, Season, Series};
 use crate::support::carbon;
 use crate::support::pcre::Pattern;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json, lang, php_url, strings, url};
+use crate::support::{app_time, json, php_url, strings, url};
+use laravel::lang;
 
 const DVR_CATEGORY_NAME: &str = "DVR Recordings";
 
@@ -583,14 +584,14 @@ impl<'a> Integration<'a> {
             .programme_start
             .or(recording.actual_start)
             .unwrap_or(recording.scheduled_start);
-        let date = carbon::iso_llll(&recorded_at.to_zoned_datetime(self.timezone.clone()), &lang::locale());
+        let date = carbon::iso_llll(
+            &recorded_at.to_zoned_datetime(self.timezone.clone()),
+            &laravel::config().app.locale,
+        );
         let channel_name = channel.and_then(|channel| channel.title.clone().or_else(|| channel.name.clone()));
         Some(match channel_name {
-            Some(channel_name) => lang::trans(
-                "Recorded :date on :channel.",
-                &[("date", &date), ("channel", &channel_name)],
-            ),
-            None => lang::trans("Recorded :date.", &[("date", &date)]),
+            Some(channel_name) => lang::get!("Recorded :date on :channel.", date = date, channel = channel_name),
+            None => lang::get!("Recorded :date.", date = date),
         })
     }
 

@@ -21,7 +21,8 @@ use crate::models::User;
 use crate::playlist::short_urls;
 use crate::proxy::stream_profile::StreamProfile;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json as php_json, lang};
+use crate::support::{app_time, json as php_json};
+use laravel::lang;
 
 /// The default user agent (`TextInput::make('user_agent')->default(...)`).
 const USER_AGENT: &str =
@@ -470,7 +471,7 @@ pub(super) async fn form(
             method: Method::Post,
             tabs: vec![FormTab::new("general", "General", sections)],
             values,
-            submit_label: lang::trans("Create", &[]),
+            submit_label: lang::get!("Create"),
         }
         .rules_from::<CombinedForm>()
         .rules_from::<playlist_tabs::PlaylistTabsForm>());
@@ -516,7 +517,7 @@ pub(super) async fn form(
         method: Method::Put,
         tabs,
         values,
-        submit_label: lang::trans("Save changes", &[]),
+        submit_label: lang::get!("Save changes"),
     }
     .rules_from::<CombinedForm>()
     .rules_from::<playlist_tabs::PlaylistTabsForm>())
@@ -690,9 +691,9 @@ pub(super) async fn prepare(
     {
         errors.add(
             "uuid".to_owned(),
-            lang::trans(
+            lang::get!(
                 "The :attribute has already been taken.",
-                &[("attribute", &lang::trans("Unique Identifier", &[]))],
+                attribute = lang::get!("Unique Identifier")
             ),
         );
     }
@@ -731,7 +732,7 @@ pub(super) async fn prepare(
     );
     if let Sometimes::Present(password) = input.default_auth_password {
         if default_auth::password_taken(user.id, &password, (kind.table(), playlist.id)).await? {
-            invalid!(default_auth_password => lang::trans("Another of your playlists already uses this password.", &[]));
+            invalid!(default_auth_password => lang::get!("Another of your playlists already uses this password."));
         }
         after.default_auth_password = Some(password);
     }

@@ -17,8 +17,9 @@ use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, Tone, Variant, toast,
 };
 use crate::models::{StreamFileSetting, User};
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// The settings' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -306,9 +307,9 @@ pub async fn copy_to_users(
         copied += 1;
     }
     let body = if copied == 1 {
-        lang::get("Copied to 1 user.")
+        lang::get!("Copied to 1 user.")
     } else {
-        lang::trans("Copied to :count users.", &[("count", &copied.to_string())])
+        lang::get!("Copied to :count users.", count = copied.to_string())
     };
     toast("success", "Copied successfully", Some(&body))?;
     Ok(Redirect::back())

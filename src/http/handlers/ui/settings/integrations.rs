@@ -480,10 +480,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<IntegrationsF
     if let Sometimes::Present(Some(key)) = &input.sports_tsdb_api_key
         && key == FREE_KEY
     {
-        laravel::validation::invalid!(sports_tsdb_api_key => crate::support::lang::trans(
-            "The free key is not accepted. A paid TheSportsDB API key is required.",
-            &[],
-        ));
+        laravel::validation::invalid!(sports_tsdb_api_key => laravel::lang::get!("The free key is not accepted. A paid TheSportsDB API key is required."));
     }
 
     let mut changes = Changes::default();
@@ -586,7 +583,7 @@ pub async fn test_tmdb(user: Authenticated<User>, Valid(input): Valid<Connection
         .send()
         .await;
     answer(match response {
-        Ok(_) => Ok(crate::support::lang::trans("Successfully connected to TMDB API!", &[])),
+        Ok(_) => Ok(laravel::lang::get!("Successfully connected to TMDB API!")),
         Err(client::Error::Status(response)) => {
             let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
             let error = body
@@ -636,7 +633,7 @@ pub async fn test_mediaflow(
             );
             Ok(format!(
                 "{}{ip}",
-                crate::support::lang::trans("MediaFlow Proxy is reachable. Public IP: ", &[])
+                laravel::lang::get!("MediaFlow Proxy is reachable. Public IP: ")
             ))
         }
         Err(client::Error::Status(response)) => {
@@ -663,9 +660,9 @@ pub async fn test_espn(user: Authenticated<User>, Valid(input): Valid<Connection
         espn.test_connection(input.sports_espn_api_url.as_deref())
             .await
             .map(|count| {
-                crate::support::lang::trans(
+                laravel::lang::get!(
                     "The sports API answered with :count NFL games for today.",
-                    &[("count", &count.to_string())],
+                    count = count.to_string()
                 )
             }),
     )
@@ -681,9 +678,9 @@ pub async fn test_tsdb(user: Authenticated<User>, Valid(input): Valid<Connection
             .test_connection(input.sports_tsdb_api_key.as_deref())
             .await
             .map(|count| {
-                crate::support::lang::trans(
+                laravel::lang::get!(
                     "The key works: TheSportsDB listed :count NHL teams.",
-                    &[("count", &count.to_string())],
+                    count = count.to_string()
                 )
             }),
     )

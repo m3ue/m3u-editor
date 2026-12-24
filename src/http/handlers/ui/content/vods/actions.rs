@@ -18,8 +18,8 @@ use crate::media::cached_content_dispatch;
 use crate::models::{Channel, Playlist, User};
 use crate::playlist::follow_ups::{FollowUp, StrmScope, TmdbLookup};
 use crate::proxy::stream_profile::StreamProfile;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// The bulk actions, a menu per section (`BulkModalActionGroup::section()`).
 pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
@@ -325,8 +325,8 @@ pub async fn process_selected(
     toast(
         "success",
         &format!("Fetching VOD metadata for {count} channel(s)"),
-        Some(&lang::get(
-            "The VOD metadata fetching and processing has been started. You will be notified when it is complete.",
+        Some(&lang::get!(
+            "The VOD metadata fetching and processing has been started. You will be notified when it is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -360,8 +360,8 @@ pub async fn fetch_tmdb_selected(
     toast(
         "success",
         &format!("Fetching TMDB IDs for {count} VOD channel(s)"),
-        Some(&lang::get(
-            "The TMDB metadata fetch has been started. You will be notified when it is complete.",
+        Some(&lang::get!(
+            "The TMDB metadata fetch has been started. You will be notified when it is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -383,7 +383,7 @@ pub async fn sync_selected(user: Authenticated<User>, Valid(input): Valid<Select
     toast(
         "success",
         ".strm files are being synced for selected VOD channels",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -464,10 +464,7 @@ pub(super) fn cache_now_action(title: &str) -> Action {
         .icon(Icon::Download)
         .confirm(
             "Cache this VOD?",
-            Some(&lang::trans(
-                "Dispatch a background job to download \":title\" to local storage for offline playback, or add it to Radarr if Radarr is set up for caching.",
-                &[("title", &title)],
-            )),
+            Some(&lang::get!("Dispatch a background job to download \":title\" to local storage for offline playback, or add it to Radarr if Radarr is set up for caching.", title = title)),
             "Cache now",
         )
 }
@@ -550,8 +547,8 @@ fn caching_started() -> laravel::Result<Redirect> {
     toast(
         "success",
         "Caching started",
-        Some(&lang::get(
-            "Cache downloads are being queued in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Cache downloads are being queued in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -590,8 +587,8 @@ pub async fn fetch_tmdb(
     toast(
         "success",
         "TMDB Search Started",
-        Some(&lang::get(
-            "Fetching metadata from TMDB. Check the logs or refresh the page in a few seconds.",
+        Some(&lang::get!(
+            "Fetching metadata from TMDB. Check the logs or refresh the page in a few seconds."
         )),
     )?;
     Ok(Redirect::back())
@@ -614,8 +611,8 @@ pub async fn process(
     toast(
         "success",
         "Fetching VOD metadata for channel",
-        Some(&lang::get(
-            "The VOD metadata fetching and processing has been started. You will be notified when it is complete.",
+        Some(&lang::get!(
+            "The VOD metadata fetching and processing has been started. You will be notified when it is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -635,7 +632,7 @@ pub async fn sync(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     toast(
         "success",
         "VOD .strm file is being synced now",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }
@@ -647,7 +644,7 @@ pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     toast(
         "success",
         "Stream probing started",
-        Some(&lang::get("You will be notified once complete.")),
+        Some(&lang::get!("You will be notified once complete.")),
     )?;
     Ok(Redirect::back())
 }

@@ -34,7 +34,8 @@ use crate::playlist::groups::decimal;
 use crate::playlist::import::rules::channel_number;
 use crate::playlist::output::m3u::Environment;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang, php_date_format, strings};
+use crate::support::{app_time, php_date_format, strings};
+use laravel::lang;
 
 const PATH: &str = "/channels";
 
@@ -141,9 +142,7 @@ pub async fn index(
     let root_url = crate::http::base_url::root_url(&request);
     let table = table(&user, &query, &root_url).await?;
     Ok(Index {
-        subheading: lang::get(
-            "NOTE: Playlist channel output order is based on: 1 Sort order, 2 Channel no. and 3 Channel title - in that order. You can edit your Playlist output to auto sort as well, which will define the sort order based on the playlist order.",
-        ),
+        subheading: lang::get!("NOTE: Playlist channel output order is based on: 1 Sort order, 2 Channel no. and 3 Channel title - in that order. You can edit your Playlist output to auto sort as well, which will define the sort order based on the playlist order."),
         table,
     }
     .render())
@@ -230,7 +229,7 @@ pub(super) async fn status_tabs(
     let mut tabs = Vec::with_capacity(names.len());
     for (name, label) in names {
         let count = status_filtered(base(), name).count().await? as i64;
-        tabs.push(TableTab::new(name, &lang::get(label), None, Some(count)));
+        tabs.push(TableTab::new(name, &lang::get!(label), None, Some(count)));
     }
     let active = active
         .filter(|tab| tabs.iter().any(|offered| offered.name == *tab))
@@ -378,7 +377,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
                     Some(count),
                 ));
             }
-            tabs.insert(0, TableTab::new("all", &lang::get("All Sources"), None, Some(total)));
+            tabs.insert(0, TableTab::new("all", &lang::get!("All Sources"), None, Some(total)));
             let active_tab = query
                 .active_tab
                 .clone()
@@ -484,7 +483,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .cell("logo", logos.channel_logo_url(channel).await?)
             .cell("info", title)
             .cell("sort", channel.sort.as_ref().map(|sort| decimal(sort).to_string()))
-            .placeholder("sort", lang::get("Sort Order"))
+            .placeholder("sort", lang::get!("Sort Order"))
             .tooltip(
                 "sort",
                 if auto_sorted {
@@ -499,8 +498,8 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .tooltip(
                 "last_scrubbed_at",
                 match channel.last_scrubbed_at {
-                    Some(at) => format!("{} {}", lang::get("Scrubbed"), since(at, now, &timezone)),
-                    None => lang::get("Never scrubbed"),
+                    Some(at) => format!("{} {}", lang::get!("Scrubbed"), since(at, now, &timezone)),
+                    None => lang::get!("Never scrubbed"),
                 },
             )
             .cell("failovers_count", channel.failovers.count() as i64)
@@ -511,11 +510,11 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .cell("name_custom", channel.name_custom.clone())
             .placeholder("name_custom", channel.name.clone().unwrap_or_default())
             .cell("channel", channel_number_label(channel))
-            .placeholder("channel", lang::get("Channel No."))
+            .placeholder("channel", lang::get!("Channel No."))
             .cell("url_custom", channel.url_custom.clone())
             .placeholder("url_custom", channel.url.clone().unwrap_or_default())
             .cell("shift", channel.shift)
-            .placeholder("shift", lang::get("Time Shift"))
+            .placeholder("shift", lang::get!("Time Shift"))
             .cell("group", channel.group.clone())
             .cell("probe_enabled", channel.probe_enabled)
             .cell("epg_map_enabled", channel.epg_map_enabled)
@@ -529,7 +528,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
                 limited(channel.aed_profile_id.and_then(|id| aed_profiles.get(&id))),
             )
             .cell("tvg_shift", channel.tvg_shift.clone())
-            .placeholder("tvg_shift", lang::get("EPG Shift"))
+            .placeholder("tvg_shift", lang::get!("EPG Shift"))
             .cell("logo_type", channel.logo_type.clone())
             .cell("lang", channel.lang.clone())
             .cell("country", channel.country.clone())
@@ -560,14 +559,14 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
         // The scrubber's last result (`resolveScrubberStatus()`)
         let ago = channel.last_scrubbed_at.map(|at| since(at, now, &timezone));
         let (scrubber, scrubber_tooltip) = match channel.last_scrubber_live {
-            Some(true) => ("live", Some(lang::get("Last scrubber result: live"))),
-            Some(false) => ("dead", Some(lang::get("Last scrubber result: dead"))),
+            Some(true) => ("live", Some(lang::get!("Last scrubber result: live"))),
+            Some(false) => ("dead", Some(lang::get!("Last scrubber result: dead"))),
             None => ("unknown", None),
         };
         let scrubber_tooltip = match (scrubber_tooltip, ago) {
             (Some(result), Some(ago)) => format!("{result} ({ago})"),
             (Some(result), None) => result,
-            (None, _) => lang::get("No scrubber result recorded yet"),
+            (None, _) => lang::get!("No scrubber result recorded yet"),
         };
         row = row
             .cell("last_scrubber_live", scrubber)
@@ -575,16 +574,16 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
 
         // `ProbeStatusColumn`
         let (probe, probe_tooltip) = match channel.stream_stats_probed_at {
-            None => ("never", lang::get("Not probed yet")),
+            None => ("never", lang::get!("Not probed yet")),
             Some(at) if stats_empty(&channel.stream_stats) => (
                 "failed",
                 format!(
                     "{} ({})",
-                    lang::get("Probe ran but returned no stream info"),
+                    lang::get!("Probe ran but returned no stream info"),
                     since(at, now, &timezone)
                 ),
             ),
-            Some(at) => ("ok", format!("{} {}", lang::get("Probed"), since(at, now, &timezone))),
+            Some(at) => ("ok", format!("{} {}", lang::get!("Probed"), since(at, now, &timezone))),
         };
         row = row
             .cell("stream_stats_probed_at", probe)
@@ -965,8 +964,8 @@ pub async fn merge(user: Authenticated<User>, Valid(input): Valid<MergeForm>) ->
     toast(
         "success",
         "Channel merge started",
-        Some(&lang::get(
-            "Merging channels in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Merging channels in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -978,8 +977,8 @@ pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlayl
     toast(
         "success",
         "Channel unmerge started",
-        Some(&lang::get(
-            "Unmerging channels in the background. You will be notified once the process is complete.",
+        Some(&lang::get!(
+            "Unmerging channels in the background. You will be notified once the process is complete."
         )),
     )?;
     Ok(Redirect::back())
@@ -1005,17 +1004,18 @@ pub struct Cells {
 
 /// `numeric` (and `min:0` when `at_least_zero`): the value as a number, else the message.
 pub(in crate::http::handlers::ui) fn numeric(value: &str, label: &str, at_least_zero: bool) -> Result<f64, String> {
-    let attribute = lang::get(label);
+    let attribute = lang::get!(label);
     let number = value
         .trim()
         .parse::<f64>()
         .ok()
         .filter(|number| number.is_finite())
-        .ok_or_else(|| lang::trans("The :attribute field must be a number.", &[("attribute", &attribute)]))?;
+        .ok_or_else(|| lang::get!("The :attribute field must be a number.", attribute = attribute))?;
     if at_least_zero && number < 0.0 {
-        return Err(lang::trans(
+        return Err(lang::get!(
             "The :attribute field must be at least :min.",
-            &[("attribute", &attribute), ("min", &0)],
+            attribute = attribute,
+            min = 0
         ));
     }
     Ok(number)
@@ -1067,14 +1067,12 @@ pub(super) async fn update_cells(channel: &Channel, input: Cells, vod: bool) -> 
             None => None,
             Some(number) => match number.trim().parse::<i64>() {
                 Ok(number) if number >= 0 => Some(number),
-                Ok(_) => laravel::validation::invalid!(channel => lang::trans(
-                    "The :attribute field must be at least :min.",
-                    &[("attribute", &"channel"), ("min", &0)],
-                )),
-                Err(_) => laravel::validation::invalid!(channel => lang::trans(
-                    "The :attribute field must be an integer.",
-                    &[("attribute", &"channel")],
-                )),
+                Ok(_) => {
+                    laravel::validation::invalid!(channel => lang::get!("The :attribute field must be at least :min.", attribute = "channel", min = 0))
+                }
+                Err(_) => {
+                    laravel::validation::invalid!(channel => lang::get!("The :attribute field must be an integer.", attribute = "channel"))
+                }
             },
         };
         if number != channel.channel.map(i64::from) {
@@ -1087,7 +1085,7 @@ pub(super) async fn update_cells(channel: &Channel, input: Cells, vod: bool) -> 
         if let Some(number) = number.as_deref()
             && !valid_channel_number(number)
         {
-            laravel::validation::invalid!(channel => lang::get("Use a whole number, or a sub-channel like 5.1."));
+            laravel::validation::invalid!(channel => lang::get!("Use a whole number, or a sub-channel like 5.1."));
         }
         let (major, minor) = channel_number(number.map(Value::String).as_ref());
         let current = (channel.channel.map(i64::from), channel.channel_minor.map(i64::from));

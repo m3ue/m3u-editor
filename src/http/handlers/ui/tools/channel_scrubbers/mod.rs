@@ -16,8 +16,9 @@ use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since
 use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
 use crate::models::{ChannelScrubber, User};
 use crate::playlist::channel_scrubber;
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// The scrubbers' pages.
 pub(super) fn routes(route: &mut Router) {
@@ -308,8 +309,8 @@ pub async fn run(Authenticated(user): Authenticated<User>, Params(id): Params<i6
     toast(
         "success",
         "Channel scrubber started",
-        Some(&lang::get(
-            "The scrubber has been initiated and will run in the background.",
+        Some(&lang::get!(
+            "The scrubber has been initiated and will run in the background."
         )),
     )?;
     Ok(Redirect::back())
@@ -322,7 +323,7 @@ pub async fn restart(Authenticated(user): Authenticated<User>, Params(id): Param
     toast(
         "success",
         "Channel scrubber restarted",
-        Some(&lang::get("The scrubber has been re-initiated.")),
+        Some(&lang::get!("The scrubber has been re-initiated.")),
     )?;
     Ok(Redirect::back())
 }
@@ -334,8 +335,8 @@ pub async fn cancel(Authenticated(user): Authenticated<User>, Params(id): Params
     toast(
         "warning",
         "Scrubber run cancelled",
-        Some(&lang::get(
-            "The run has been cancelled. In-progress checks will complete before stopping.",
+        Some(&lang::get!(
+            "The run has been cancelled. In-progress checks will complete before stopping."
         )),
     )?;
     Ok(Redirect::back())
@@ -353,7 +354,7 @@ pub async fn run_selected(
     toast(
         "success",
         "Channel scrubbers started",
-        Some(&lang::get("The selected scrubbers have been initiated.")),
+        Some(&lang::get!("The selected scrubbers have been initiated.")),
     )?;
     Ok(Redirect::back())
 }

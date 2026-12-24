@@ -16,8 +16,9 @@ use serde_json::json;
 use crate::http::handlers::ui::resource::{self, Action, Column, Field, Icon, Row, Table, TableQuery, Variant, toast};
 use crate::models::User;
 use crate::notifications::{Notification, Status};
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, lang};
+use laravel::lang;
 
 /// `UserResource::canAccess()`.
 pub struct UserPolicy;
@@ -397,7 +398,7 @@ pub async fn notify(
     toast(
         "success",
         "Notifications Sent",
-        Some(&lang::trans("Sent notification to :name.", &[("name", &user.name)])),
+        Some(&lang::get!("Sent notification to :name.", name = user.name)),
     )?;
     Ok(Redirect::back())
 }
@@ -412,10 +413,7 @@ pub async fn notify_selected(sender: Authenticated<User>, Valid(input): Valid<No
     toast(
         "success",
         "Notifications Sent",
-        Some(&lang::trans(
-            "Sent notification to :count users.",
-            &[("count", &users.len())],
-        )),
+        Some(&lang::get!("Sent notification to :count users.", count = users.len())),
     )?;
     Ok(Redirect::back())
 }
@@ -434,10 +432,7 @@ pub async fn notify_all(sender: Authenticated<User>, Valid(input): Valid<Notify>
     toast(
         "success",
         "Notifications Sent",
-        Some(&lang::trans(
-            "Sent notification to :count users.",
-            &[("count", &users.len())],
-        )),
+        Some(&lang::get!("Sent notification to :count users.", count = users.len())),
     )?;
     Ok(Redirect::back())
 }

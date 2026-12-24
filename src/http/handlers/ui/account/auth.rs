@@ -172,7 +172,7 @@ impl LoginStep<User> for PasswordSignInEnabled {
                 return Err(InvalidInput::new()
                     .with(
                         "login",
-                        crate::support::lang::get("Password sign-in is turned off. Sign in with SSO."),
+                        laravel::lang::get!("Password sign-in is turned off. Sign in with SSO."),
                     )
                     .into());
             }
@@ -197,7 +197,7 @@ impl LoginStep<User> for FailedLoginMessage {
                     InvalidInput::new()
                         .with(
                             "login",
-                            crate::support::lang::get("Invalid login or password. Please try again."),
+                            laravel::lang::get!("Invalid login or password. Please try again."),
                         )
                         .into()
                 } else {

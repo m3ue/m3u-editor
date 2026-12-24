@@ -190,7 +190,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             .as_ref()
             .and_then(|user| user.locale.clone())
             .filter(|locale| !locale.is_empty())
-            .unwrap_or_else(crate::support::lang::locale);
+            .unwrap_or_else(|| laravel::config().app.locale.clone());
         Ok(Shared {
             name: "M3U Editor".to_owned(),
             version: crate::support::version::version(),

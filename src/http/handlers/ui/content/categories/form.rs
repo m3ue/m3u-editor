@@ -21,7 +21,7 @@ use crate::http::handlers::ui::resource::{
 };
 use crate::models::{Category, Series, StreamFileSetting, User};
 use crate::playlist::groups::decimal;
-use crate::support::lang;
+use laravel::lang;
 
 /// The header (`getHeaderActions()`): the row menu's actions on this category; a merged
 /// category adds Manage Categories (the children manager's header action).
@@ -117,7 +117,7 @@ pub async fn edit(
         actions: header_actions(&user, &category).await?,
         values,
         form: form(&user, &category).await?,
-        table_title: lang::get(if category.is_merged {
+        table_title: lang::get!(if category.is_merged {
             "Merged Categories"
         } else {
             "Series"
@@ -207,7 +207,7 @@ async fn children_table(category: &Category, query: &TableQuery) -> laravel::Res
                         .icon(Icon::Unlink)
                         .icon_only()
                         .confirm(
-                            &lang::trans("Detach :name", &[("name", &name)]),
+                            &lang::get!("Detach :name", name = name),
                             Some("Are you sure you would like to do this?"),
                             "Detach",
                         ),
@@ -296,7 +296,7 @@ pub async fn update(
             if let Some(id) = setting
                 && !StreamFileSetting::owned_by(id, user.id, "series").await?
             {
-                invalid!(stream_file_setting_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::get("Stream File Setting Profile"))]));
+                invalid!(stream_file_setting_id => lang::get!("The selected :attribute is invalid.", attribute = lang::get!("Stream File Setting Profile")));
             }
             if setting != category.stream_file_setting_id {
                 values = values.set("stream_file_setting_id", setting);

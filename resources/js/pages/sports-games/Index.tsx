@@ -198,7 +198,7 @@ function GameCard({
                     {watchable(game) && channelsLoaded && (
                         <Badge variant={count > 0 ? 'default' : 'secondary'} className="gap-1">
                             {count > 0 ? <Monitor className="size-3" /> : <MonitorOff className="size-3" />}
-                            {count > 0 ? trans_choice('{1} :count channel|[2,*] :count channels', count, { count }) : __('No channel')}
+                            {count > 0 ? trans_choice(count, ':count channel', ':count channels') : __('No channel')}
                         </Badge>
                     )}
                     {league !== null && (
@@ -617,7 +617,7 @@ function GameSection({ title, logo, count, children }: { title: string; logo?: s
                     <LeagueLogo url={logo} className="size-6" />
                     {title}
                 </CardTitle>
-                <Badge variant="secondary">{trans_choice('{1} :count game|[2,*] :count games', count, { count })}</Badge>
+                <Badge variant="secondary">{trans_choice(count, ':count game', ':count games')}</Badge>
             </CardHeader>
             <CardContent>
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{children}</div>
@@ -831,7 +831,7 @@ export default function Index({
                             heading={__('Select leagues')}
                             value={league_ids}
                             onChange={pickLeagues}
-                            summary={(count) => trans_choice('{1} :count league selected|[2,*] :count leagues selected', count, { count })}
+                            summary={(count) => trans_choice(count, ':count league selected', ':count leagues selected')}
                         />
                     </div>
                 </div>

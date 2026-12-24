@@ -15,7 +15,8 @@ use crate::media::logos::Logos;
 use crate::models::{Channel, OutputCustomPlaylist, Playlist, User};
 use crate::playlist::output::m3u::Environment;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, json as json_value, lang, numbers, php_date_format};
+use crate::support::{app_time, json as json_value, numbers, php_date_format};
+use laravel::lang;
 
 /// The channel's page.
 #[derive(Page)]
@@ -84,7 +85,7 @@ async fn catchup_label(channel: &Channel) -> laravel::Result<String> {
     };
     Ok(format!(
         "{title} [{}]",
-        playlist.unwrap_or_else(|| lang::get("Unknown"))
+        playlist.unwrap_or_else(|| lang::get!("Unknown"))
     ))
 }
 
@@ -255,11 +256,11 @@ pub async fn show(
         chips.push(SummaryChip::new(format!("#{number}"), Icon::Hash));
     }
     if channel.catchup.as_deref().is_some_and(|catchup| !catchup.is_empty()) || linked.is_some() {
-        chips.push(SummaryChip::new(lang::get("Catchup"), Icon::History).tone(Tone::Info));
+        chips.push(SummaryChip::new(lang::get!("Catchup"), Icon::History).tone(Tone::Info));
     }
     match channel.last_scrubber_live {
-        Some(true) => chips.push(SummaryChip::new(lang::get("Live"), Icon::Signal).tone(Tone::Success)),
-        Some(false) => chips.push(SummaryChip::new(lang::get("Dead"), Icon::CircleX).tone(Tone::Danger)),
+        Some(true) => chips.push(SummaryChip::new(lang::get!("Live"), Icon::Signal).tone(Tone::Success)),
+        Some(false) => chips.push(SummaryChip::new(lang::get!("Dead"), Icon::CircleX).tone(Tone::Danger)),
         None => {}
     }
 
@@ -279,7 +280,7 @@ pub async fn show(
                 php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format),
                 since(at, now, &timezone)
             ),
-            None => lang::get("Never scrubbed"),
+            None => lang::get!("Never scrubbed"),
         },
     ));
 
@@ -291,19 +292,19 @@ pub async fn show(
     };
     let probed = channel.stream_stats_probed_at.map(|at| since(at, now, &timezone));
     let notice = match state {
-        "never" => Some(lang::get(
-            "This channel hasn't been probed yet. Run a probe to capture stream details.",
+        "never" => Some(lang::get!(
+            "This channel hasn't been probed yet. Run a probe to capture stream details."
         )),
         "failed" => Some(format!(
             "{}{}",
-            lang::get("Last probe returned no data. The stream may have been unreachable."),
+            lang::get!("Last probe returned no data. The stream may have been unreachable."),
             channel
                 .stream_stats_probed_at
                 .map(|at| format!(" ({})", since(at, now, &timezone)))
                 .unwrap_or_default()
         )),
-        "disabled" => Some(lang::get(
-            "Probing is disabled for this channel. Enable it in the channel's edit form to allow probe data collection.",
+        "disabled" => Some(lang::get!(
+            "Probing is disabled for this channel. Enable it in the channel's edit form to allow probe data collection."
         )),
         _ => None,
     };
@@ -355,7 +356,7 @@ pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     crate::http::handlers::ui::resource::toast(
         "success",
         "Probing started",
-        Some(&lang::get("You will be notified when complete.")),
+        Some(&lang::get!("You will be notified when complete.")),
     )?;
     Ok(Redirect::back())
 }

@@ -18,8 +18,8 @@ use super::{PLAYLIST_KINDS, assignments, find, now};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Form, FormSection, FormTab, Method, toast};
 use crate::models::{PlaylistAuth, User};
 use crate::playlist::actions::assign_auths_to;
-use crate::support::lang;
 use crate::support::settings::GeneralSettings;
+use laravel::lang;
 
 /// An auth's form page.
 #[derive(Page)]
@@ -370,7 +370,7 @@ fn values(auth: Option<&PlaylistAuth>, assigned: Option<String>) -> BTreeMap<Str
 /// The create page.
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     Ok(Edit {
-        title: lang::get("New playlist auth"),
+        title: lang::get!("New playlist auth"),
         actions: Vec::new(),
         form: form(&user, None).await?,
     }
@@ -432,7 +432,7 @@ pub struct AuthForm {
 
 /// A validation message with its attribute translated.
 fn message(key: &str, label: &str) -> String {
-    lang::trans(key, &[("attribute", &lang::get(label))])
+    lang::get!(key, attribute = lang::get!(label))
 }
 
 /// An id sent as a number or a string.

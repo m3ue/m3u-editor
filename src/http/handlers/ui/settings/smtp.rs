@@ -179,9 +179,9 @@ pub async fn test_email(user: Authenticated<User>, Valid(input): Valid<TestEmail
         return Ok(Redirect::back());
     }
     let Some(to) = text(input.to_email).filter(|to| to.parse::<lettre::Address>().is_ok()) else {
-        let message = crate::support::lang::trans(
+        let message = laravel::lang::get!(
             "The :attribute field must be a valid email address.",
-            &[("attribute", &crate::support::lang::get("To Email Address"))],
+            attribute = laravel::lang::get!("To Email Address")
         );
         toast("error", "Error Sending Test Email", Some(&message))?;
         return Ok(Redirect::back());

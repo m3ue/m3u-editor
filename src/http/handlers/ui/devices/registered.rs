@@ -21,7 +21,8 @@ use crate::http::handlers::ui::resource::{
 use crate::models::{TvDevice, User};
 use crate::playlist::output::Kind;
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, numbers, php_date_format};
+use crate::support::{numbers, php_date_format};
+use laravel::lang;
 
 /// The registry's pages.
 pub(super) fn routes(route: &mut Router) {
@@ -82,7 +83,7 @@ const PLATFORMS: [(&str, &str); 7] = [
 /// The platform column's `formatStateUsing()`.
 fn platform_label(platform: Option<&str>) -> String {
     match platform {
-        None | Some("") => lang::get("Unknown"),
+        None | Some("") => lang::get!("Unknown"),
         Some(platform) => PLATFORMS
             .iter()
             .find(|(value, _)| *value == platform && !matches!(*value, "android" | "windows" | "linux"))
@@ -217,13 +218,13 @@ pub async fn index(
         TableFilter::new(
             "revoked",
             "Revoked",
-            vec![Choice::new("1", &lang::get("Revoked"))],
+            vec![Choice::new("1", &lang::get!("Revoked"))],
             query.revoked.clone(),
         ),
         TableFilter::new(
             "stale",
             "Stale (past prune window)",
-            vec![Choice::new("1", &lang::get("Stale (past prune window)"))],
+            vec![Choice::new("1", &lang::get!("Stale (past prune window)"))],
             query.stale.clone(),
         ),
     ];
@@ -278,7 +279,7 @@ pub async fn index(
             .collect()
     };
     let owners = owners(&devices).await?;
-    let unknown_device = lang::get("Unknown device");
+    let unknown_device = lang::get!("Unknown device");
 
     let rows = devices
         .into_iter()
@@ -300,7 +301,7 @@ pub async fn index(
                 .cell("playlist", json!(owner.as_ref().map(|(name, _)| name.clone())))
                 .cell("platform", platform_label(device.platform.as_deref()))
                 .cell("app_version", json!(device.app_version))
-                .placeholder("app_version", lang::get("Unknown"))
+                .placeholder("app_version", lang::get!("Unknown"))
                 .cell(
                     "push",
                     if pushing.contains(&device.device_id) {
@@ -319,13 +320,13 @@ pub async fn index(
                 )
                 .actions(&actions);
             if revoked {
-                row = row.description("device_name", lang::get("Revoked"));
+                row = row.description("device_name", lang::get!("Revoked"));
             }
             if logs == 0 {
                 row = row.disable("logs").tooltip(
                     "device_name",
-                    lang::get(
-                        "No logs uploaded. Upload them from Settings > General > Logs & Diagnostics in the M3U TV app.",
+                    lang::get!(
+                        "No logs uploaded. Upload them from Settings > General > Logs & Diagnostics in the M3U TV app."
                     ),
                 );
             }
@@ -339,7 +340,7 @@ pub async fn index(
                 .last_seen_at
                 .is_some_and(|at| at.as_second() < stale_before.as_second())
             {
-                row = row.tooltip("last_seen_at", lang::get("Stale (past prune window)"));
+                row = row.tooltip("last_seen_at", lang::get!("Stale (past prune window)"));
             }
             row
         })
@@ -475,7 +476,7 @@ pub async fn restore(Authenticated(user): Authenticated<User>, Params(id): Param
 }
 
 fn skipped_body(skipped: usize, key: &str) -> Option<String> {
-    (skipped > 0).then(|| lang::trans(key, &[("count", &skipped)]))
+    (skipped > 0).then(|| lang::get!(key, count = skipped))
 }
 
 pub async fn logout_selected(
@@ -484,7 +485,7 @@ pub async fn logout_selected(
 ) -> laravel::Result<Redirect> {
     access(&user).await?;
     let (done, skipped) = crate::tv_devices::log_out_all(&selected(&input.keys).await?).await?;
-    let title = lang::trans(":count devices signed out", &[("count", &done.len())]);
+    let title = lang::get!(":count devices signed out", count = done.len());
     let body = skipped_body(skipped.len(), ":count skipped (older app or revoked)");
     toast("success", &title, body.as_deref())?;
     Ok(Redirect::back())
@@ -497,7 +498,7 @@ pub async fn revoke_selected(
     access(&user).await?;
     let (done, skipped) =
         crate::tv_devices::revoke_all(&selected(&input.keys).await?, fresh_timestamp().await?).await?;
-    let title = lang::trans(":count devices revoked", &[("count", &done.len())]);
+    let title = lang::get!(":count devices revoked", count = done.len());
     let body = skipped_body(skipped.len(), ":count skipped (older app or already revoked)");
     toast("success", &title, body.as_deref())?;
     Ok(Redirect::back())
@@ -509,7 +510,7 @@ pub async fn restore_selected(
 ) -> laravel::Result<Redirect> {
     access(&user).await?;
     let (done, _) = crate::tv_devices::restore_all(&selected(&input.keys).await?, fresh_timestamp().await?).await?;
-    let title = lang::trans(":count devices restored", &[("count", &done.len())]);
+    let title = lang::get!(":count devices restored", count = done.len());
     toast("success", &title, None)?;
     Ok(Redirect::back())
 }
@@ -584,24 +585,18 @@ pub async fn logs(
         .iter()
         .map(|log| Upload {
             id: log.id,
-            label: lang::trans(
+            label: lang::get!(
                 ":date (v:version, :size)",
-                &[
-                    (
-                        "date",
-                        &log.created_at
-                            .map(|at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), "D, M j, Y g:i A"))
-                            .unwrap_or_default(),
-                    ),
-                    (
-                        "version",
-                        &log.app_version
-                            .clone()
-                            .filter(|version| !version.is_empty())
-                            .unwrap_or_else(|| "?".to_owned()),
-                    ),
-                    ("size", &numbers::file_size(log.size_bytes as i64, 0)),
-                ],
+                date = log
+                    .created_at
+                    .map(|at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), "D, M j, Y g:i A"))
+                    .unwrap_or_default(),
+                version = log
+                    .app_version
+                    .clone()
+                    .filter(|version| !version.is_empty())
+                    .unwrap_or_else(|| "?".to_owned()),
+                size = numbers::file_size(log.size_bytes as i64, 0)
             ),
         })
         .collect();
@@ -622,9 +617,9 @@ pub async fn logs(
         .device_name
         .clone()
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| lang::get("Unknown device"));
+        .unwrap_or_else(|| lang::get!("Unknown device"));
     Ok(Logs {
-        title: lang::trans("Logs for :device", &[("device", &name)]),
+        title: lang::get!("Logs for :device", device = name),
         uploads,
         selected,
         content,
