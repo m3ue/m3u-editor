@@ -3621,6 +3621,16 @@ class M3uProxyService
                     'channels.custom_playlist_id',
                 ])->get();
 
+            // The proxy's index counts switches, not positions in the list, so it falls behind
+            // whenever a candidate is skipped. Advance to the candidate that is actually playing.
+            if (! $channel->is_vod && $currentUrl !== '') {
+                $failoverChannels->loadMissing(['playlist', 'customPlaylist']);
+                $currentIdx = $this->findCurrentFailoverCandidate($failoverChannels, $currentUrl, $index, $contextPlaylist);
+                if ($currentIdx !== null) {
+                    $index = $currentIdx + 1;
+                }
+            }
+
             // If a fail condition status code was received, mark the appropriate playlist as invalid
             if ($failConditionsEnabled && $statusCode && in_array((string) $statusCode, $failConditions, true)) {
                 $this->markPlaylistInvalidForFailover($failoverChannels, $playlistUuid, $index, $statusCode, $failTimeout);
@@ -3860,6 +3870,31 @@ class M3uProxyService
                 'error' => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Find the failover candidate whose URL the proxy is currently playing.
+     *
+     * The candidate playing now can't come before the proxy's index (skipped candidates
+     * only push it further along), so the search starts there. That also settles
+     * duplicate URLs, since the earliest match at or after the index wins.
+     *
+     * @return int|null The candidate's key, or null when the current URL isn't a failover candidate (e.g. the primary is playing)
+     */
+    protected function findCurrentFailoverCandidate(Collection $failoverChannels, string $currentUrl, int $index, mixed $contextPlaylist): ?int
+    {
+        foreach ($failoverChannels as $idx => $failoverChannel) {
+            $failoverPlaylist = $failoverChannel->getEffectivePlaylist();
+            if ($idx < $index || ! $failoverPlaylist) {
+                continue;
+            }
+
+            if (PlaylistUrlService::getChannelUrl($failoverChannel, $contextPlaylist ?? $failoverPlaylist) === $currentUrl) {
+                return $idx;
+            }
+        }
+
+        return null;
     }
 
     /**
