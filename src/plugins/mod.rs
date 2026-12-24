@@ -10,6 +10,7 @@
 //! - `youtube`: yt-dlp lookups of YouTube URLs, through the proxy or the local binary.
 
 mod host;
+mod inventory;
 mod managed;
 pub mod manager;
 pub mod manifest;

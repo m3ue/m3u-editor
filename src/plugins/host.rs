@@ -133,6 +133,10 @@ impl Host {
                 self.require("network_egress")?;
                 http(&args).await
             }
+            "playlists.liveChannels" => {
+                self.require("db_read")?;
+                self.live_channels(&args).await
+            }
             "playlists.list" => {
                 self.require("db_read")?;
                 let user = self.user()?;
