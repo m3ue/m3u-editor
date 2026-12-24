@@ -200,6 +200,22 @@ impl Host {
                 self.require("db_write")?;
                 self.delete_epg().await
             }
+            "jobs.epgMaps" => {
+                self.require("db_read")?;
+                self.playlist_maps(&args).await
+            }
+            "jobs.runEpgMap" | "jobs.probeLive" => {
+                self.require("db_read")?;
+                self.require("db_write")?;
+                self.require("queue_jobs")?;
+                self.require("playlist_jobs")?;
+                if op == "jobs.probeLive" {
+                    self.require("network_egress")?;
+                    self.probe_live(&args).await
+                } else {
+                    self.run_map(&args).await
+                }
+            }
             "youtube.metadata" => {
                 self.require("yt_dlp")?;
                 self.youtube_metadata(&args).await
@@ -301,7 +317,7 @@ impl Host {
     }
 
     /// The user's playlist, or an error naming it.
-    async fn owned_playlist(&self, id: i64) -> Result<(), String> {
+    pub(super) async fn owned_playlist(&self, id: i64) -> Result<(), String> {
         let user = self.user()?;
         let owned = Playlist::query()
             .filter(Playlist::id.eq(id))
