@@ -17,7 +17,7 @@ class EpgFileController extends Controller
         } elseif ($epg->uploads && Storage::disk('local')->exists($epg->uploads)) {
             $filePath = Storage::disk('local')->path($epg->uploads);
         } elseif ($epg->url) {
-            $filePath = $epg->url;
+            $filePath = $epg->readableLocalPath();
         } else {
             // Finally, fallback to the generated file path
             // This will be for EPGs generated via SchedulesDirect

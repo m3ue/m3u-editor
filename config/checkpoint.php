@@ -136,6 +136,10 @@ return [
             // v2.1.1 was the security patch for GHSA-7x3j-cp2v-qfch (PsqlMetaCommandScanner
             // bypass letting a crafted PostgreSQL dump run OS commands); diff reviewed in Vet
             'wnx/laravel-backup-restore',
+            // 4.4.1 was the security patch for GHSA-x2qr-f49m-x39g (SQL injection through the
+            // operator, aggregation and sort column arguments); required by filament/support,
+            // diff reviewed in Vet
+            'kirschbaum-development/eloquent-power-joins',
             'dedoc/scramble',
             'stechstudio/filament-impersonate',
             // dev-master dep — always "fresh", false-positive by design

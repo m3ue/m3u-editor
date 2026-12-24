@@ -786,7 +786,7 @@ class EpgResource extends Resource implements CopilotResource
                         ->helperText(__('Enter the URL of the XMLTV guide data. If this is a local file, you can enter a full or relative path. If changing URL, the guide data will be re-imported. Use with caution as this could lead to data loss if the new guide differs from the old one.'))
                         ->requiredWithout('uploads')
                         ->required(fn (Get $get): bool => $get('source_type') === EpgSourceType::URL->value && ! $get('uploads'))
-                        ->rules([new CheckIfUrlOrLocalPath])
+                        ->rules(fn (): array => [new CheckIfUrlOrLocalPath(urlOnly: ! auth()->user()?->isAdmin())])
                         ->maxLength(255),
                     FileUpload::make('uploads')
                         ->label(__('File'))
