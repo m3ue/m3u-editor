@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.99"
 name = "laravel-rust-http"
-version = "0.4.0"
+version = "0.5.0"
 build = false
 autolib = false
 autobins = false
@@ -187,31 +187,31 @@ features = [
 ]
 
 [dependencies.laravel-rust-http-macros]
-version = "=0.4.0"
+version = "=0.5.0"
 
 [dependencies.laravel-rust-macros]
-version = "=0.4.0"
+version = "=0.5.0"
 
 [dependencies.laravel-vite-rust]
 version = "0.1.1"
 
 [dependencies.laravel_cache]
-version = "=0.4.0"
+version = "=0.5.0"
 default-features = false
 package = "laravel-rust-cache"
 
 [dependencies.laravel_client]
-version = "=0.4.0"
+version = "=0.5.0"
 default-features = false
 package = "laravel-rust-client"
 
 [dependencies.laravel_core]
-version = "=0.4.0"
+version = "=0.5.0"
 default-features = false
 package = "laravel-rust-core"
 
 [dependencies.laravel_redis]
-version = "=0.4.0"
+version = "=0.5.0"
 default-features = false
 package = "laravel-rust-redis"
 

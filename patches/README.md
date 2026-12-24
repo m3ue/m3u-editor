@@ -11,7 +11,7 @@ fails to build until the patch is redone: copy the new version's source over the
 `.cargo-ok`, `.cargo_vcs_info.json` and `Cargo.lock`), re-apply the changes below, or drop the
 patch once the framework has them.
 
-## laravel-rust-http 0.4.0
+## laravel-rust-http 0.5.0
 
 ### The local disk follows symlinked folders
 
@@ -86,7 +86,9 @@ errors stayed English for a user who picked another language, while the editor's
 - `src/validation/messages.rs`: `messages::translate_with(fn(&str) -> String)`, set once at boot
   (`app::configure` passes `support::lang::get`). A rule's message template and the field's
   label are looked up through it before the `:attribute` and other replacements, so they are
-  `lang/*.json` keys like the rest of the editor's text. Without a translator they render as
-  before.
+  `lang/*.json` keys like the rest of the editor's text. It stands in for the framework's own
+  `lang::translate` there, which reads `APP_BASE_PATH`'s `lang` (the worker's directory in the
+  container, not the editor's) in the request's framework locale, which the editor doesn't set.
+  Without a translator they render as the framework does.
 
 `translate_with` is reached through `laravel_http::validation::messages`, as `ValidAll` is.

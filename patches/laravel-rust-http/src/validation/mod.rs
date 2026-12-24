@@ -664,29 +664,26 @@ impl std::fmt::Debug for Field<'_> {
 impl<'a> Field<'a> {
     /// Returns the field's label. A field without a label returns its path in words, so
     /// `lastName` and `last_name` both return `last name`. A path with a list index keeps its
-    /// spelling, such as `members.0.firstName`.
+    /// spelling, such as `members.0.firstName`. The label is [translated](crate::lang) into the
+    /// current language.
     #[must_use]
     pub fn label(&self) -> String {
-        self.presentation
-            .label
-            .clone()
-            .unwrap_or_else(|| messages::display_name(self.name))
+        messages::label(self.name, self.presentation.label.as_deref())
     }
 
     /// Returns another field's label. `name` resolves relative to the object that declares this
     /// rule, and a serde alias returns the label of the field it belongs to. Like
     /// [`label`](Self::label), a field without a label returns its full path in words.
     pub fn other_label(&self, name: &str) -> String {
-        self.rules
-            .label_for(name)
-            .unwrap_or_else(|| messages::display_name(&self.qualify(name)))
+        messages::label(&self.qualify(name), self.rules.label_for(name).as_deref())
     }
 
     /// Returns an error that rejects this field with a message template.
     ///
-    /// The message fills in `:attribute`, `:index`, and `:position`. To fill in other
-    /// placeholders, pass a [`Message`]. Unknown placeholders stay as written. When the rule has a
-    /// custom message attached with [`Rule::message`], that template replaces this one.
+    /// The message is [translated](crate::lang) into the current language, then fills in
+    /// `:attribute`, `:index`, and `:position`. To fill in other placeholders, pass a [`Message`].
+    /// Unknown placeholders stay as written. When the rule has a custom message attached with
+    /// [`Rule::message`], that template replaces this one.
     ///
     /// ```
     /// use laravel::validation::{Field, RuleError, ValidationRule};

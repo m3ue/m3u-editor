@@ -163,7 +163,9 @@ pub struct OutputUser {
 impl laravel::auth::Authorizable for OutputUser {}
 
 /// Sanctum's `HasApiTokens`: the API Tokens page creates a user's tokens through it.
-impl laravel_sanctum::HasApiTokens for OutputUser {}
+impl laravel_sanctum::HasApiTokens for OutputUser {
+    type Token = laravel_sanctum::PersonalAccessToken;
+}
 
 impl OutputUser {
     /// `$user->isAdmin() || $user->id === $owner`, most policies' rule.

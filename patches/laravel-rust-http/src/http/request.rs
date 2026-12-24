@@ -9,6 +9,7 @@ use bytes::Bytes;
 use http::request::Parts;
 use http::{HeaderMap, Method, StatusCode, Uri, header};
 use http_body_util::LengthLimitError;
+use ipnet::Ipv6Net;
 use serde_json::{Map, Value};
 use sync_wrapper::SyncWrapper;
 
@@ -184,6 +185,13 @@ pub(crate) fn client_ip(extensions: &http::Extensions) -> IpAddr {
                 .map(|info| info.0.ip().to_canonical())
         })
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+}
+
+pub(crate) fn ip_network(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => Ipv6Net::new_assert(address, 64).trunc().to_string(),
+    }
 }
 
 pub(crate) enum JsonBody<'a> {
@@ -648,6 +656,19 @@ impl Request {
         client_ip(&self.parts.extensions)
     }
 
+    /// The client's IPv4 address or IPv6 `/64` network for rate limiting.
+    /// Use [`ip`](Self::ip) for the exact address.
+    ///
+    /// ```
+    /// # use laravel::http::Request;
+    /// # fn example(request: &Request) {
+    /// let key = format!("uploads:{}", request.ip_network());
+    /// # }
+    /// ```
+    pub fn ip_network(&self) -> String {
+        ip_network(self.ip())
+    }
+
     /// A cookie's value as the browser sent it. On routes in the `web` group, the value is already
     /// decrypted, and a value that fails to decrypt is `None`. Cookies you attach to a response
     /// don't change the values the request returns.
@@ -697,27 +718,33 @@ impl Request {
     /// The content types that the `Accept` header lists, lowercased and sorted by quality value
     /// with the most preferred first. Types that the header rules out with `q=0` are left out.
     pub fn acceptable_types(&self) -> Vec<String> {
-        let mut types: Vec<(String, f32)> = self
+        self.weighted(&header::ACCEPT)
+    }
+
+    /// The values of a header like `Accept`, lowercased and sorted by quality value, without the
+    /// values that `q=0` rules out.
+    fn weighted(&self, name: &header::HeaderName) -> Vec<String> {
+        let mut values: Vec<(String, f32)> = self
             .parts
             .headers
-            .get_all(header::ACCEPT)
+            .get_all(name)
             .iter()
             .filter_map(|value| value.to_str().ok())
             .flat_map(|value| value.split(','))
             .filter_map(|item| {
                 let mut parts = item.split(';');
-                let kind = parts.next()?.trim().to_ascii_lowercase();
+                let value = parts.next()?.trim().to_ascii_lowercase();
                 let quality = parts
                     .filter_map(|parameter| parameter.trim().split_once('='))
                     .filter(|(name, _)| name.eq_ignore_ascii_case("q"))
                     .find_map(|(_, quality)| quality.trim().parse::<f32>().ok())
                     .unwrap_or(1.0);
-                (!kind.is_empty() && quality > 0.0).then_some((kind, quality))
+                (!value.is_empty() && quality > 0.0).then_some((value, quality))
             })
             .collect();
 
-        types.sort_by(|a, b| b.1.total_cmp(&a.1));
-        types.into_iter().map(|(kind, _)| kind).collect()
+        values.sort_by(|a, b| b.1.total_cmp(&a.1));
+        values.into_iter().map(|(value, _)| value).collect()
     }
 
     /// Whether the client accepts any of the given content types. Each type may be a full type,
@@ -765,6 +792,36 @@ impl Request {
                 })
                 .copied()
         })
+    }
+
+    /// The language that the `Accept-Language` header prefers among the application's languages:
+    /// `APP_LOCALE` and the languages with a translation file in `lang`. Pass it to
+    /// [`lang::set_locale`](crate::lang::set_locale) to answer each visitor in their language:
+    ///
+    /// ```no_run
+    /// use laravel::http::{Next, Request, Response, middleware};
+    /// use laravel::lang;
+    ///
+    /// #[middleware]
+    /// pub async fn localize(request: Request, next: Next) -> Response {
+    ///     lang::set_locale(request.preferred_locale());
+    ///
+    ///     next.run(request).await
+    /// }
+    /// ```
+    ///
+    /// A header language with a region, such as `es-MX`, matches the application's `es`, and
+    /// `pt` matches the application's `pt_BR`. Returns `APP_LOCALE` when the header prefers none
+    /// of the application's languages, or when the request has no `Accept-Language` header.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside the application.
+    #[must_use]
+    pub fn preferred_locale(&self) -> String {
+        let context = crate::context::Context::expect("Request::preferred_locale");
+
+        crate::lang::negotiate(&context, &self.weighted(&header::ACCEPT_LANGUAGE))
     }
 
     pub(crate) fn shared_config(&self) -> Arc<Config> {

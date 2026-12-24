@@ -14,7 +14,7 @@ use crate::rate_limit::{Bucket, Limit, Quota};
 /// Limits how many requests each client may make, such as 60 a minute.
 ///
 /// `Throttle` counts each logged-in user's requests by the user's type and ID, and each guest's
-/// requests by IP address. A request over the limit doesn't reach the handler. Instead, it gets a
+/// requests by IPv4 address or IPv6 `/64` network. A request over the limit gets a
 /// `429 Too Many Requests` response with a `Retry-After` header. The counts live in the default
 /// cache store.
 ///
@@ -35,7 +35,7 @@ use crate::rate_limit::{Bucket, Limit, Quota};
 ///
 /// Routes with equal throttles share each client's count, unless a [`bucket`](Self::bucket) gives
 /// them separate counts. A throttle in the global middleware runs before the session starts, so it
-/// counts every client by IP address.
+/// counts every client as a guest.
 ///
 /// Each response has `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers. When several
 /// throttles count a request, the headers report the throttle with the fewest requests left.
@@ -155,7 +155,7 @@ impl Throttle {
         self
     }
 
-    /// Count requests by `key` instead of by the authenticated user or IP address.
+    /// Count requests by `key` instead of by the authenticated user or client network.
     ///
     /// Use `by` inside a custom middleware when a group of clients shares a limit, such as all
     /// members of a team:
@@ -204,7 +204,7 @@ impl Throttle {
                     let _ = write!(key, "|user:{id}");
                 }
                 None => {
-                    let _ = write!(key, "|ip:{}", request.ip());
+                    let _ = write!(key, "|ip:{}", request.ip_network());
                 }
             },
         }

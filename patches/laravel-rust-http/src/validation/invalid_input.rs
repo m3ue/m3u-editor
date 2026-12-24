@@ -12,6 +12,7 @@ use crate::error::Error;
 use crate::errors::Status;
 use crate::http::input::{InputObject, InputValue};
 use crate::http::{Redirect, Request};
+use crate::lang;
 
 // Validation and typed decoding stop at this many failed fields or bytes of keys and messages...
 // Otherwise a huge list of bad items, or a long key over many bad items, makes the errors and...
@@ -166,19 +167,22 @@ impl InvalidInput {
 
 /// Writes the first message and the number of remaining messages, such as
 /// "The name field is required. (and 1 more error)", or "The given data was invalid." when there
-/// are no messages.
+/// are no messages, in the current language.
 impl fmt::Display for InvalidInput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut messages = self.errors.values().flatten();
         let Some(first) = messages.next() else {
-            return f.write_str("The given data was invalid.");
+            return f.write_str(&lang::translate("The given data was invalid."));
         };
 
         f.write_str(first)?;
         match messages.count() {
             0 => Ok(()),
-            1 => f.write_str(" (and 1 more error)"),
-            more => write!(f, " (and {more} more errors)"),
+            more => write!(
+                f,
+                " {}",
+                lang::choose(more, "(and :count more error)", "(and :count more errors)", &[])
+            ),
         }
     }
 }

@@ -161,6 +161,9 @@ impl MiniJinja {
                 .map(|head| Value::from_safe_string(head.into_string()))
                 .map_err(|error| helper_error(&error))
         });
+        environment.add_function("__", translate);
+        environment.add_function("trans_choice", translate_choice);
+        environment.add_function("mail_locale", || crate::lang::locale().replace('_', "-"));
         environment.add_function("url", |path: &str| crate::url::to(path));
         environment.add_function("route", routes::route);
         environment.add_function("attributes", attributes::attributes);
@@ -199,6 +202,43 @@ impl MiniJinja {
 
         environment
     }
+}
+
+/// `__("Welcome back, :name!", name=user.name)`: the text in the current language, with its
+/// placeholders filled in from the keyword arguments.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "MiniJinja passes keyword arguments by value"
+)]
+fn translate(text: &str, values: Kwargs) -> Result<String, minijinja::Error> {
+    Ok(crate::lang::replace(
+        &crate::lang::translate(text),
+        &replacements(&values)?,
+    ))
+}
+
+/// `trans_choice(count, ":count comment", ":count comments")`: the form for `count` in the current
+/// language, with its placeholders filled in from the count and the keyword arguments.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "MiniJinja passes keyword arguments by value"
+)]
+fn translate_choice(count: Value, singular: &str, plural: &str, values: Kwargs) -> Result<String, minijinja::Error> {
+    if !count.is_number() {
+        return Err(minijinja::Error::new(
+            ErrorKind::InvalidOperation,
+            format!("`trans_choice` needs a number to count by, not {}", count.kind()),
+        ));
+    }
+
+    Ok(crate::lang::choose(count, singular, plural, &replacements(&values)?))
+}
+
+fn replacements(values: &Kwargs) -> Result<Vec<(&str, String)>, minijinja::Error> {
+    values
+        .args()
+        .map(|name| Ok((name, values.get::<Value>(name)?.to_string())))
+        .collect()
 }
 
 impl Default for MiniJinja {

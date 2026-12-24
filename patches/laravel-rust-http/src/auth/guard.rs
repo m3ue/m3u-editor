@@ -15,6 +15,7 @@ use super::events::{
     OtherDevicesLoggedOut, UserAuthenticated,
 };
 use super::{Ability, Authenticatable, ErasedGuard, Provider, Registry, ResolveProvider, SESSION_KEY};
+use crate::container::Services;
 use crate::context::Internals;
 use crate::cookie::{Cookie, EncryptCookies, QueuedCookies, Removal};
 use crate::crypt::{Encrypter, hmac};
@@ -22,7 +23,8 @@ use crate::error::{Error, Result};
 use crate::event::emit;
 use crate::hash::{self, MAX_PASSWORD_BYTES, Password, PasswordHash};
 use crate::http::Request;
-use crate::http::request::client_ip;
+use crate::http::request::{client_ip, ip_network};
+use crate::lang;
 use crate::rate_limit::{self, Limit, TooManyAttemptsInternals as _};
 use crate::session::{Session, SessionInternals as _};
 use crate::str::{Str as _, try_random};
@@ -260,8 +262,33 @@ impl AuthCache {
 pub struct Auth<U: Authenticatable>(Arc<State<U>>);
 
 struct State<U: Authenticatable> {
-    session: Option<Stateful<U>>,
+    guard: Guard<U>,
     current: Mutex<Current<U>>,
+}
+
+/// How an `Auth` resolves its user and session operations.
+enum Guard<U: Authenticatable> {
+    /// A route with a session and a session guard for `U`.
+    Session(Stateful<U>),
+    /// A route with a request guard or `acting_as`, plus the session guard's provider when `U` is
+    /// the session guard's user type.
+    Request(Option<LazyProvider<U>>),
+    /// A route with neither a session nor a request guard, carrying the session guard's provider so
+    /// [`Auth::validate`] works while reading the user and session methods fail.
+    Stateless(LazyProvider<U>),
+}
+
+/// Resolves the session guard's user provider on demand so stateless routes don't look it up
+/// unless [`Auth::validate`] runs.
+struct LazyProvider<U: Authenticatable> {
+    services: Services,
+    resolve: ResolveProvider<U>,
+}
+
+impl<U: Authenticatable> LazyProvider<U> {
+    async fn resolve(&self) -> Result<Arc<dyn Provider<U>>> {
+        (self.resolve)(self.services.clone()).await
+    }
 }
 
 /// The session guard's parts. Only an `Auth` for the session guard's user type, on a route with a
@@ -429,11 +456,17 @@ impl<U: Authenticatable> Auth<U> {
         let preset = extensions.get::<RequestUser<U>>().map(|user| user.user.clone());
         let guest = preset.is_none() && extensions.get::<GuestUser<U>>().is_some();
 
+        let definition = registry.find::<U>();
+        let lazy_provider = |definition: Arc<Definition<U>>| LazyProvider {
+            services: services.clone(),
+            resolve: definition.provider,
+        };
+
         // A request guard's user needs neither the session guard nor a session...
         // An optional request guard without `.or_session()` stays a guest instead of reading the session...
-        let session = match (registry.find::<U>(), extensions.get::<Session>()) {
-            _ if guest => None,
-            (Some(definition), Some(session)) => Some(Stateful {
+        let guard = match (definition, extensions.get::<Session>()) {
+            (definition, _) if guest => Guard::Request(definition.map(lazy_provider)),
+            (Some(definition), Some(session)) => Guard::Session(Stateful {
                 encrypter: crate::crypt::of_request(extensions)?,
                 provider: (definition.provider)(services).await?,
                 session: session.clone(),
@@ -442,14 +475,9 @@ impl<U: Authenticatable> Auth<U> {
                 remembered: Self::read_remember_cookie(parts),
                 remember_for: registry.remember_for,
             }),
-            _ if preset.is_some() => None,
+            (definition, _) if preset.is_some() => Guard::Request(definition.map(lazy_provider)),
             (None, _) => return Err(super::no_session_guard::<U>()),
-            (Some(_), None) => {
-                return Err(crate::error::fail(
-                    "can't authenticate the user: this route has no request guard and no session; add \
-                     `Authenticate::via::<G>()` to the route, or move it to the `web` group",
-                ));
-            }
+            (Some(definition), None) => Guard::Stateless(lazy_provider(definition)),
         };
 
         let user = match preset {
@@ -459,7 +487,7 @@ impl<U: Authenticatable> Auth<U> {
         };
 
         Ok(Self(Arc::new(State {
-            session,
+            guard,
             current: Mutex::new(Current {
                 user,
                 remember_token: None,
@@ -472,9 +500,10 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// # Errors
     ///
-    /// Fails when the [`UserProvider`](super::UserProvider) fails. Also fails when the session
-    /// can't be regenerated after a remember cookie logs the user in, or can't be invalidated after
-    /// a password change logs the user out.
+    /// Fails when the [`UserProvider`](super::UserProvider) fails. Also fails when the route has
+    /// neither a session nor a [`RequestGuard`](super::RequestGuard), when the session can't be
+    /// regenerated after a remember cookie logs the user in, or when the session can't be
+    /// invalidated after a password change logs the user out.
     pub async fn user(&self) -> Result<Option<U>> {
         // Clone the user after the lock, since the user type's `Clone` is application code...
         let loaded = self.current().user.clone();
@@ -564,12 +593,11 @@ impl<U: Authenticatable> Auth<U> {
     /// # Errors
     ///
     /// Fails when the provider fails, or when the new hash can't be created or stored. Fails with
-    /// a `500` when the request has no session guard for `U`, such as on a route without a session
-    /// or a route whose user came from a [`RequestGuard`](super::RequestGuard).
+    /// a `500` when no session guard is registered for `U`.
     pub async fn validate(&self, login: &str, password: &Password) -> Result<Option<U>> {
-        let state = self.stateful("validate")?;
+        let provider = self.provider().await?;
 
-        Ok(match Self::check_credentials(state, login, password).await? {
+        Ok(match Self::check_credentials(&*provider, login, password).await? {
             Checked::Valid(user) => Some(user),
             Checked::Invalid(_) => None,
         })
@@ -590,8 +618,9 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// Fails when the session can't be regenerated or a remember token can't be stored. A
     /// remember cookie needs the `EncryptCookies` middleware, which the `web` group includes.
-    /// Fails with a `500` when the request has no session guard for `U`, as
-    /// [`validate`](Self::validate) does.
+    /// Fails with a `500` when the request has no session guard for `U` or no session, such as on
+    /// a route in the `api` group or one whose user came from a
+    /// [`RequestGuard`](super::RequestGuard).
     pub fn login<'a>(&'a self, user: &'a U) -> PendingLogin<'a, U> {
         PendingLogin {
             auth: self,
@@ -638,8 +667,8 @@ impl<U: Authenticatable> Auth<U> {
     /// # Errors
     ///
     /// Fails when the provider can't store the new remember token, or the session can't be
-    /// invalidated. Fails with a `500` when the request has no session guard for `U`, as
-    /// [`validate`](Self::validate) does.
+    /// invalidated. Fails with a `500` when the request has no session guard for `U` or no
+    /// session, as [`login`](Self::login) does.
     pub async fn logout(&self) -> Result<()> {
         let state = self.stateful("logout")?;
         let user = self.user().await?;
@@ -666,7 +695,8 @@ impl<U: Authenticatable> Auth<U> {
     /// # Errors
     ///
     /// Fails when [`user`](Self::user) fails or the session can't be invalidated. Fails with a
-    /// `500` when the request has no session guard for `U`, as [`validate`](Self::validate) does.
+    /// `500` when the request has no session guard for `U` or no session, as
+    /// [`login`](Self::login) does.
     pub async fn logout_current_device(&self) -> Result<()> {
         let state = self.stateful("logout_current_device")?;
         let user = self.user().await?;
@@ -714,8 +744,8 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// A guest gets the response that [`Authenticate`](super::Authenticate) gives one. Fails when
     /// the password can't be hashed, such as a password over [`MAX_PASSWORD_BYTES`], or when the
-    /// provider fails. Fails with a `500` when the request has no session guard for `U`, as
-    /// [`validate`](Self::validate) does.
+    /// provider fails. Fails with a `500` when the request has no session guard for `U` or no
+    /// session, as [`login`](Self::login) does.
     pub async fn update_password(&self, password: &Password) -> Result<()> {
         let state = self.stateful("update_password")?;
         let Some(user) = self.user().await? else {
@@ -772,8 +802,7 @@ impl<U: Authenticatable> Auth<U> {
 
     /// Checks a login and password for [`validate`](Self::validate) and [`attempt`](Self::attempt),
     /// rehashing the password of a valid user when it needs it.
-    async fn check_credentials(state: &Stateful<U>, login: &str, password: &Password) -> Result<Checked<U>> {
-        let provider = &state.provider;
+    async fn check_credentials(provider: &dyn Provider<U>, login: &str, password: &Password) -> Result<Checked<U>> {
         let user = provider.find_for_login(login).await?;
         let matches = hash::check_login(password.as_str(), user.as_ref().and_then(U::auth_password)).await;
         let mut user = match user {
@@ -817,8 +846,15 @@ impl<U: Authenticatable> Auth<U> {
     /// user it finds. A session or cookie with a stale password fingerprint logs nobody in, and
     /// `load` removes it.
     async fn load(&self) -> Result<Option<U>> {
-        let Some(state) = &self.0.session else {
-            return Ok(None);
+        let state = match &self.0.guard {
+            Guard::Session(state) => state,
+            Guard::Request(_) => return Ok(None),
+            Guard::Stateless(_) => {
+                return Err(crate::error::fail(
+                    "can't authenticate the user: this route has no request guard and no session; add \
+                     `Authenticate::via::<G>()` to the route, or move it to the `web` group",
+                ));
+            }
         };
 
         if let Some(stored) = state.session.get::<Stored<U::Id>>(SESSION_KEY) {
@@ -955,15 +991,28 @@ impl<U: Authenticatable> Auth<U> {
         }
     }
 
+    /// The session guard's provider, resolved on demand for stateless routes.
+    async fn provider(&self) -> Result<Arc<dyn Provider<U>>> {
+        match &self.0.guard {
+            Guard::Session(state) => Ok(Arc::clone(&state.provider)),
+            Guard::Request(Some(provider)) | Guard::Stateless(provider) => provider.resolve().await,
+            Guard::Request(None) => Err(super::no_session_guard::<U>()),
+        }
+    }
+
     /// The session guard's parts, for a method that needs them.
     fn stateful(&self, method: &str) -> Result<&Stateful<U>> {
-        self.0.session.as_ref().ok_or_else(|| {
-            crate::error::fail(format!(
+        match &self.0.guard {
+            Guard::Session(state) => Ok(state),
+            Guard::Request(_) => Err(crate::error::fail(format!(
                 "`Auth::{method}` needs a session guard for `{}` and a session, but this request uses a request guard \
                  instead of the session guard",
                 std::any::type_name::<U>()
-            ))
-        })
+            ))),
+            Guard::Stateless(_) => Err(crate::error::fail(format!(
+                "`Auth::{method}` needs a session, but this route has none; move it to the `web` group",
+            ))),
+        }
     }
 
     fn current(&self) -> MutexGuard<'_, Current<U>> {
@@ -1044,7 +1093,7 @@ impl<U: Authenticatable> PendingAttempt<'_, U> {
         self
     }
 
-    /// Limits attempts for this login and client [IP address](Request::ip).
+    /// Limits attempts for this login and [client network](Request::ip_network).
     ///
     /// The limit ignores case, accents, and surrounding whitespace. The user provider still
     /// receives the original login. Laravel counts each attempt before checking the password and
@@ -1073,7 +1122,7 @@ impl<U: Authenticatable> PendingAttempt<'_, U> {
         let state = self.auth.stateful("attempt")?;
         let key = if let Some(limit) = self.limit {
             let ip = state.ip;
-            let key = format!("login:{}|{ip}", self.login.trim().ascii().to_lowercase());
+            let key = format!("login:{}|{}", self.login.trim().ascii().to_lowercase(), ip_network(ip));
 
             if let Err(error) = rate_limit::attempt(&key, limit).await? {
                 emit(LoginThrottled {
@@ -1084,8 +1133,12 @@ impl<U: Authenticatable> PendingAttempt<'_, U> {
                 .await;
 
                 let seconds = error.retry_after_seconds();
-                let unit = if seconds == 1 { "second" } else { "seconds" };
-                let message = format!("Too many login attempts. Please try again in {seconds} {unit}.");
+                let message = lang::choice!(
+                    seconds,
+                    "Too many login attempts. Please try again in :seconds second.",
+                    "Too many login attempts. Please try again in :seconds seconds.",
+                    seconds = seconds,
+                );
 
                 return Err(InvalidInput::new().with(U::LOGIN_FIELD, message).into());
             }
@@ -1101,7 +1154,7 @@ impl<U: Authenticatable> PendingAttempt<'_, U> {
         })
         .await;
 
-        let user = match Auth::check_credentials(state, self.login, self.password).await? {
+        let user = match Auth::check_credentials(&*state.provider, self.login, self.password).await? {
             Checked::Valid(user) => user,
             Checked::Invalid(user) => {
                 emit(LoginFailed {
@@ -1110,7 +1163,7 @@ impl<U: Authenticatable> PendingAttempt<'_, U> {
                 })
                 .await;
 
-                return Err(InvalidInput::new().with(U::LOGIN_FIELD, FAILED).into());
+                return Err(InvalidInput::new().with(U::LOGIN_FIELD, lang::get!(FAILED)).into());
             }
         };
 

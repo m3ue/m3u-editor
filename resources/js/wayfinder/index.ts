@@ -230,6 +230,11 @@ function build<M extends readonly [Method, ...Method[]]>(
     if (path === '') {
         path = '/';
     }
+    // A wildcard first in the URI with a value such as `/evil.example` would start the path with `//`, which a browser
+    // reads as another host. Its leading slash is encoded instead: the route gets the same value.
+    if (root === '' && path.startsWith('//')) {
+        path = `/%2F${path.slice(2)}`;
+    }
 
     const unused = params.unused();
     if (unused !== undefined) {
