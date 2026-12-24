@@ -44,7 +44,7 @@ class MediaSourceMatchService
      */
     public function rebuildForPlaylist(Playlist $playlist): array
     {
-        $integrationIdByPlaylistId = $playlist->prefer_media_server_sources
+        $integrationIdByPlaylistId = self::matchingPlaylists()->whereKey($playlist->id)->exists()
             ? $this->eligibleIntegrationPlaylists($playlist)
             : [];
 
@@ -70,6 +70,35 @@ class MediaSourceMatchService
         ]);
 
         return ['movies' => count($movieMatches), 'episodes' => count($episodeMatches), 'changed' => $changed];
+    }
+
+    /**
+     * Both prefer-local playback and merged catalogue filtering consume the match index.
+     * Catalogue filtering only needs it for content contributed by both sources.
+     */
+    public static function matchingPlaylists(): Builder
+    {
+        return Playlist::query()->where(fn (Builder $query) => $query
+            ->where('prefer_media_server_sources', true)
+            ->orWhereExists(fn (QueryBuilder $sources) => $sources->selectRaw('1')
+                ->from('merged_playlist_playlist as provider_sources')
+                ->join('merged_playlists', 'merged_playlists.id', '=', 'provider_sources.merged_playlist_id')
+                ->join('merged_playlist_playlist as media_sources', 'media_sources.merged_playlist_id', '=', 'provider_sources.merged_playlist_id')
+                ->join('media_server_integrations as integrations', 'integrations.playlist_id', '=', 'media_sources.playlist_id')
+                ->whereColumn('provider_sources.playlist_id', 'playlists.id')
+                ->whereColumn('merged_playlists.user_id', 'playlists.user_id')
+                ->whereColumn('integrations.user_id', 'playlists.user_id')
+                ->whereColumn('media_sources.playlist_id', '!=', 'playlists.id')
+                ->where('media_sources.only_unmatched', true)
+                ->where('integrations.enabled', true)
+                ->whereIn('integrations.type', self::SUPPORTED_INTEGRATION_TYPES)
+                ->where(fn (QueryBuilder $content) => $content
+                    ->where(fn (QueryBuilder $vod) => $vod
+                        ->where('provider_sources.include_vod', true)
+                        ->where('media_sources.include_vod', true))
+                    ->orWhere(fn (QueryBuilder $series) => $series
+                        ->where('provider_sources.include_series', true)
+                        ->where('media_sources.include_series', true)))));
     }
 
     /**
@@ -101,7 +130,7 @@ class MediaSourceMatchService
     /**
      * Create a merged playlist of the provider plus its eligible media-server playlists,
      * with each media-server source set to only_unmatched so titles the provider already
-     * carries (and streams from local media via prefer-local) are not listed twice.
+     * carries are not listed twice. Playback follows the provider's preference setting.
      * Returns null when the owner has no eligible integration.
      */
     public function createMergedWithLocalMedia(Playlist $provider): ?MergedPlaylist

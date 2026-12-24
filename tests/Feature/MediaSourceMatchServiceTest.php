@@ -4,10 +4,12 @@ use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\MediaSourceMatch;
+use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\MediaSourceMatchService;
+use App\Services\MediaSourcePreferenceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -257,6 +259,47 @@ it('deletes match rows when the toggle is off', function () {
 
     expect($counts)->toBe(['movies' => 0, 'episodes' => 0, 'changed' => true])
         ->and(MediaSourceMatch::count())->toBe(0);
+});
+
+it('retains catalogue matches for provider-first merges without changing playback preference', function () {
+    $media = Playlist::factory()->for($this->user)->create();
+    makeMediaIntegration($this->user, 'plex', $media);
+    $localMovie = Channel::factory()->for($media)->for($this->user)->create([
+        'enabled' => true, 'is_vod' => true, 'tmdb_id' => 603,
+    ]);
+    $providerMovie = Channel::factory()->for($this->provider)->for($this->user)->create([
+        'enabled' => true, 'is_vod' => true, 'tmdb_id' => 603,
+    ]);
+    $merged = $this->service->createMergedWithLocalMedia($this->provider);
+    $this->provider->update(['prefer_media_server_sources' => false]);
+
+    expect($this->service->rebuildForPlaylist($this->provider)['movies'])->toBe(1)
+        ->and($merged->channels()->pluck('channels.id')->all())->toBe([$providerMovie->id])
+        ->and(app(MediaSourcePreferenceService::class)->resolveChannel($providerMovie))->toBeNull()
+        ->and($this->provider->fresh()->prefer_media_server_sources)->toBeFalse();
+
+    $merged->playlists()->updateExistingPivot($media->id, ['only_unmatched' => false]);
+
+    expect($this->service->rebuildForPlaylist($this->provider)['movies'])->toBe(0)
+        ->and(MediaSourceMatch::where('playlist_id', $this->provider->id)->exists())->toBeFalse()
+        ->and($merged->channels()->pluck('channels.id')->all())->toContain($localMovie->id);
+});
+
+it('does not build catalogue matches for excluded content or another owners merge', function () {
+    $media = Playlist::factory()->for($this->user)->create();
+    makeMediaIntegration($this->user, 'plex', $media);
+    $this->provider->update(['prefer_media_server_sources' => false]);
+    $merged = MergedPlaylist::factory()->for($this->user)->create();
+    $merged->playlists()->attach($this->provider->id, ['include_vod' => false, 'include_series' => false]);
+    $merged->playlists()->attach($media->id, ['only_unmatched' => true]);
+
+    expect(MediaSourceMatchService::matchingPlaylists()->whereKey($this->provider->id)->exists())->toBeFalse();
+
+    $merged->playlists()->updateExistingPivot($this->provider->id, ['include_vod' => true]);
+    expect(MediaSourceMatchService::matchingPlaylists()->whereKey($this->provider->id)->exists())->toBeTrue();
+
+    $merged->update(['user_id' => User::factory()->create()->id]);
+    expect(MediaSourceMatchService::matchingPlaylists()->whereKey($this->provider->id)->exists())->toBeFalse();
 });
 
 it('replaces stale rows on rebuild', function () {

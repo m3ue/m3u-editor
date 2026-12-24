@@ -783,8 +783,8 @@ class SyncPipelineService
         // Media-server source matching: needs the provider TMDB ids from
         // Group 3, and must run before STRM so "original"-url STRM files can
         // use the matched media source. The job completes the phase itself
-        // when the toggle is off or no eligible integrations exist.
-        if (($hasVod || $hasSeries) && $playlist->prefer_media_server_sources) {
+        // when no playback or catalogue consumer, or no eligible integration, remains.
+        if (($hasVod || $hasSeries) && MediaSourceMatchService::matchingPlaylists()->whereKey($playlist->id)->exists()) {
             $phases[] = SyncRunPhase::MediaSourceMatch;
         }
 

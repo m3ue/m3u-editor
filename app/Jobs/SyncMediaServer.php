@@ -14,6 +14,7 @@ use App\Models\Season;
 use App\Models\Series;
 use App\Services\LocalMediaService;
 use App\Services\MediaServerService;
+use App\Services\MediaSourceMatchService;
 use App\Services\TmdbService;
 use App\Support\ReleaseDate;
 use App\Support\TmdbEnrichment;
@@ -1297,7 +1298,7 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
 
     /**
      * Dispatch MatchMediaServerSources for every playlist of the integration
-     * owner that prefers media server sources. Used when a sync just changed
+     * owner that uses media matches for playback or catalogue filtering. Used when a sync changed
      * the media-server side of the index (ids written directly, or ids that
      * already exist because a previous lookup filled them). The integration's
      * own media playlist is excluded: it is a match target, not a provider.
@@ -1309,8 +1310,8 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
     }
 
     /**
-     * Ids of the integration owner's playlists that prefer media server
-     * sources, i.e. the provider playlists that consume this integration's
+     * Ids of the integration owner's playlists that consume media matches
+     * for playback or catalogue filtering, and therefore consume this integration's
      * content. The integration's own media playlist is never included: it is
      * a match target, not a provider.
      *
@@ -1318,9 +1319,8 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
      */
     protected function sourceMatchingPlaylistIds(MediaServerIntegration $integration): Collection
     {
-        return Playlist::query()
+        return MediaSourceMatchService::matchingPlaylists()
             ->where('user_id', $integration->user_id)
-            ->where('prefer_media_server_sources', true)
             ->where('id', '!=', $integration->playlist_id)
             ->orderBy('id')
             ->pluck('id');

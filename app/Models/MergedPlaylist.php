@@ -206,29 +206,48 @@ class MergedPlaylist extends Model
     }
 
     /**
-     * Series rule for only_unmatched sources, shared with merged-playlist aliases: a local
-     * series (with its seasons and episodes) is hidden once any of its episodes, or an episode
-     * of another local copy with the same tmdb_id, is matched to an enabled provider episode of
-     * an enabled provider series in the same merge.
+     * Hide covered episodes, retaining each series and season that still has an enabled
+     * unmatched episode. Shared with merged-playlist aliases.
      */
     public static function onlyUnmatchedSeries(string $table): Closure
     {
-        $seriesIdColumn = $table === 'series' ? 'series.id' : "{$table}.series_id";
-
         return fn ($query) => $query
             ->where('merged_playlist_playlist.only_unmatched', false)
-            ->orWhere(fn ($unmatched) => $unmatched
-                ->whereNotExists(fn ($matches) => self::enabledEpisodeMatches($matches)
-                    ->whereColumn('matched_episodes.series_id', $seriesIdColumn))
-                ->whereNotExists(fn ($copies) => $copies->selectRaw('1')
-                    ->from('series as copies')
-                    ->join('series as own_series', 'own_series.tmdb_id', '=', 'copies.tmdb_id')
-                    ->whereColumn('own_series.id', $seriesIdColumn)
-                    ->whereIn('copies.playlist_id', self::mergeSourceIds())
-                    ->whereColumn('copies.id', '!=', $seriesIdColumn)
-                    ->whereExists(fn ($matches) => self::enabledEpisodeMatches($matches)
-                        ->whereColumn('matched_episodes.series_id', 'copies.id')
-                        ->whereColumn('media_source_matches.playlist_id', '!=', "{$table}.playlist_id"))));
+            ->orWhere(function ($unmatched) use ($table): void {
+                if ($table === 'episodes') {
+                    $unmatched->where(self::unmatchedEpisodes('episodes'));
+
+                    return;
+                }
+
+                $unmatched->whereExists(fn ($episodes) => $episodes->selectRaw('1')
+                    ->from('episodes as unmatched_episodes')
+                    ->where('unmatched_episodes.enabled', true)
+                    ->where('unmatched_episodes.is_aio_failover_clone', false)
+                    ->whereColumn('unmatched_episodes.series_id', $table === 'series' ? 'series.id' : 'seasons.series_id')
+                    ->when($table === 'seasons', fn ($episodes) => $episodes
+                        ->whereColumn('unmatched_episodes.season_id', 'seasons.id'))
+                    ->where(self::unmatchedEpisodes('unmatched_episodes')));
+            });
+    }
+
+    private static function unmatchedEpisodes(string $table): Closure
+    {
+        return fn ($unmatched) => $unmatched
+            ->whereNotExists(fn ($matches) => self::enabledEpisodeMatches($matches)
+                ->whereColumn('media_source_matches.media_episode_id', "{$table}.id"))
+            ->whereNotExists(fn ($copies) => $copies->selectRaw('1')
+                ->from('episodes as copies')
+                ->join('series as copy_series', 'copy_series.id', '=', 'copies.series_id')
+                ->join('series as own_series', 'own_series.tmdb_id', '=', 'copy_series.tmdb_id')
+                ->whereColumn('own_series.id', "{$table}.series_id")
+                ->whereIn('copies.playlist_id', self::mergeSourceIds())
+                ->whereColumn('copies.id', '!=', "{$table}.id")
+                ->whereColumn('copies.season', "{$table}.season")
+                ->whereColumn('copies.episode_num', "{$table}.episode_num")
+                ->whereExists(fn ($matches) => self::enabledEpisodeMatches($matches)
+                    ->whereColumn('media_source_matches.media_episode_id', 'copies.id')
+                    ->whereColumn('media_source_matches.playlist_id', '!=', "{$table}.playlist_id")));
     }
 
     /**

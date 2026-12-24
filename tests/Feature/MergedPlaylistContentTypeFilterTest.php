@@ -9,10 +9,14 @@ use App\Models\Season;
 use App\Models\Series;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    Bus::fake();
+    Http::preventStrayRequests();
     $this->user = User::factory()->create();
     $this->merged = MergedPlaylist::factory()->for($this->user)->create();
 });

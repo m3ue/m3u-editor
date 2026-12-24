@@ -9,6 +9,7 @@ use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
 use App\Models\MediaServerIntegration;
+use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
@@ -16,6 +17,7 @@ use App\Services\MediaSourceMatchService;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Bus;
@@ -92,6 +94,53 @@ it('places MediaSourceMatch after the TMDB phases and before the STRM phases', f
         ->and(array_search(SyncRunPhase::MediaSourceMatch->value, $phases))
         ->toBeGreaterThan(array_search(SyncRunPhase::VodTmdb->value, $phases))
         ->toBeLessThan(array_search(SyncRunPhase::VodStrm->value, $phases));
+});
+
+it('refreshes provider-first catalogue matches after imports and media server syncs', function () {
+    mediaSourceMockPipelineSettings();
+    $provider = mediaSourcePlaylistWithVod($this->user, ['prefer_media_server_sources' => false]);
+    $media = Playlist::factory()->for($this->user)->create();
+    $integration = MediaServerIntegration::factory()->for($this->user)->create([
+        'type' => 'plex', 'enabled' => true, 'playlist_id' => $media->id,
+    ]);
+    $merged = MergedPlaylist::factory()->for($this->user)->create();
+    $merged->playlists()->attach($provider->id);
+    $merged->playlists()->attach($media->id, ['only_unmatched' => true]);
+
+    expect($this->service->buildPipeline($provider, app(GeneralSettings::class))->phases)
+        ->toContain(SyncRunPhase::MediaSourceMatch->value);
+
+    Bus::fake();
+    app(UniqueLock::class)->release(new MatchMediaServerSources($provider->id));
+    (new ReflectionMethod(SyncMediaServer::class, 'dispatchSourceMatching'))
+        ->invoke(new SyncMediaServer($integration->id), $integration);
+    Bus::assertDispatched(MatchMediaServerSources::class, fn ($job) => $job->playlistId === $provider->id);
+});
+
+it('rebuilds catalogue matches when merged sources change', function () {
+    $provider = Playlist::factory()->for($this->user)->create();
+    $media = Playlist::factory()->for($this->user)->create();
+    MediaServerIntegration::factory()->for($this->user)->create(['type' => 'plex', 'enabled' => true, 'playlist_id' => $media->id]);
+    Channel::factory()->for($provider)->for($this->user)->create(['enabled' => true, 'is_vod' => true, 'tmdb_id' => 603]);
+    Channel::factory()->for($media)->for($this->user)->create(['enabled' => true, 'is_vod' => true, 'tmdb_id' => 603]);
+    $merged = MergedPlaylist::factory()->for($this->user)->create();
+    $merged->playlists()->attach($provider->id);
+
+    Bus::fake();
+    app(UniqueLock::class)->release(new MatchMediaServerSources($provider->id));
+    $merged->playlists()->attach($media->id, ['only_unmatched' => true]);
+    Bus::assertDispatched(MatchMediaServerSources::class, fn ($job) => $job->playlistId === $provider->id);
+
+    Bus::fake();
+    app(UniqueLock::class)->release(new MatchMediaServerSources($provider->id));
+    app(MediaSourceMatchService::class)->rebuildForPlaylist($provider);
+    $merged->playlists()->updateExistingPivot($media->id, ['only_unmatched' => false]);
+    Bus::assertDispatched(MatchMediaServerSources::class, fn ($job) => $job->playlistId === $provider->id);
+
+    Bus::fake();
+    app(UniqueLock::class)->release(new MatchMediaServerSources($provider->id));
+    $merged->playlists()->detach($provider->id);
+    Bus::assertDispatched(MatchMediaServerSources::class, fn ($job) => $job->playlistId === $provider->id);
 });
 
 it('completes the MediaSourceMatch phase even when the rebuild throws', function () {

@@ -129,7 +129,7 @@ class Playlist extends Model
     protected static function booted(): void
     {
         // Rebuild (or clear) media source matches whenever the toggle flips.
-        // On → match the current content; off → the rebuild deletes the rows.
+        // Turning playback preference off retains matches needed by merged catalogues.
         // Uses the job's own ::dispatch (not the global dispatch() helper):
         // the helper's PendingDispatch path acquires ShouldBeUnique locks
         // before the bus fake sees the job, which silently drops it in tests.

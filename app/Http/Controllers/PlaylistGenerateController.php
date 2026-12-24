@@ -314,8 +314,13 @@ class PlaylistGenerateController extends Controller
                         ->with(array_filter([
                             'category.parent',
                             $seriesCategoryTagType !== null ? 'tags' : null,
-                            'episodes' => function ($q) {
+                            'episodes' => function ($q) use ($playlist) {
                                 $q->where('episodes.enabled', true);
+                                $merged = $playlist instanceof MergedPlaylist ? $playlist
+                                    : ($playlist instanceof PlaylistAlias ? $playlist->mergedPlaylist : null);
+                                if ($merged) {
+                                    $q->whereIn('episodes.id', $merged->episodes()->select('episodes.id'));
+                                }
                             },
                         ]));
                     foreach (self::seriesKeysetLazy($seriesQuery, 50) as $s) {
