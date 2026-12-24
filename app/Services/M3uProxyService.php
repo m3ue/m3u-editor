@@ -3621,13 +3621,67 @@ class M3uProxyService
                     'channels.custom_playlist_id',
                 ])->get();
 
-            // If a fail condition status code was received, mark the appropriate playlist as invalid
-            if ($failConditionsEnabled && $statusCode && in_array((string) $statusCode, $failConditions, true)) {
-                $this->markPlaylistInvalidForFailover($failoverChannels, $playlistUuid, $index, $statusCode, $failTimeout);
+            $markInvalid = $failConditionsEnabled && $statusCode && in_array((string) $statusCode, $failConditions, true);
+            $failed = $playlistUuid;
+            $matched = $index;
+            $duplicates = [];
+            // A provider profile can rewrite the initial URL without changing the source playlist.
+            $knownPrimary = $markInvalid && $index === -1 && ! $channel->is_vod && ! $channel->is_custom
+                && $playlistUuid !== '' && $channel->playlist instanceof Playlist && $channel->playlist->uuid === $playlistUuid;
+            if (! $channel->is_vod && ! $knownPrimary && ($markInvalid || ($index >= 0 && $currentUrl !== ''))) {
+                // The proxy counts switches, not skipped candidates. Locate the failed source before marking it.
+                $failoverChannels->loadMissing(['playlist', 'customPlaylist']);
+                // A custom master without a URL borrows its first backup, not its playlist identity.
+                $primary = $channel->is_custom && empty($channel->url) ? null : $channel->getEffectivePlaylist();
+                $primaryUrl = $primary ? PlaylistUrlService::getChannelUrl($channel, $contextPlaylist ?? $primary) : null;
+                $failed = null;
+                $matched = null;
+                $seen = [];
+                /** @var Channel $candidate */
+                foreach ($failoverChannels->values()->prepend($channel) as $position => $candidate) {
+                    $source = $position === 0 ? $primary : $candidate->getEffectivePlaylist();
+                    if (! $source) {
+                        continue;
+                    }
+                    $url = $position === 0 ? $primaryUrl : PlaylistUrlService::getChannelUrl($candidate, $contextPlaylist ?? $source);
+                    if ($matched === null) {
+                        $seen[$source->uuid][$url] = true;
+                    } elseif ($url === $primaryUrl || isset($seen[$source->uuid][$url])) {
+                        $duplicates[] = $position - 1;
+                    }
+                    if ($currentUrl === '' || $url !== $currentUrl) {
+                        continue;
+                    }
+                    if ($matched !== null && $failed !== $source->uuid) {
+                        $matched = null;
+                        break;
+                    }
+                    $matched ??= $position;
+                    $failed = $source->uuid;
+                }
+                // Unknown or shared URLs cannot identify a playlist to penalize. Keep the proxy's cursor.
+                if ($matched === null && $markInvalid && $statusCode === 429) {
+                    // Do not retry an unidentified rate-limited provider. Keep the normal exhaustion path.
+                    $failoverChannels = $failoverChannels->take(0);
+                }
+                if ($matched !== null && $matched > 0) {
+                    $index = max($index, $matched);
+                } else {
+                    $duplicates = [];
+                }
+            }
+            if ($markInvalid && $matched !== null && ($failed || $channel->is_vod)) {
+                $this->markPlaylistInvalidForFailover($failoverChannels, $failed, $matched, $statusCode, $failTimeout);
+            }
+            if ($duplicates) {
+                $failoverChannels->forget($duplicates);
             }
 
             // Find the first valid failover URL that has capacity
             foreach ($failoverChannels as $idx => $failoverChannel) {
+                if ($idx === 1 && ! $channel->is_vod && ! $failoverChannel->relationLoaded('playlist')) {
+                    $failoverChannels->loadMissing(['playlist', 'customPlaylist']);
+                }
                 $failoverPlaylist = $failoverChannel->getEffectivePlaylist();
                 if (! $failoverPlaylist) {
                     continue;
