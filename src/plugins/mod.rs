@@ -15,6 +15,7 @@ mod inventory;
 mod managed;
 pub mod manager;
 pub mod manifest;
+pub(crate) mod native_jobs;
 pub mod official;
 mod runtime;
 mod state;

@@ -60,6 +60,10 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("hook_subscriptions", "Receive host lifecycle hook invocations"),
     ("scheduled_runs", "Run scheduled plugin actions"),
     ("api_endpoints", "Expose HTTP endpoints that any Xtream login can call"),
+    (
+        "playlist_jobs",
+        "Run saved playlist EPG maps and probe selected live channels",
+    ),
     ("yt_dlp", "Look up YouTube videos and channels with yt-dlp"),
 ];
 

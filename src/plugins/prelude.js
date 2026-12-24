@@ -130,6 +130,13 @@
                 delete: () => call('epg.delete', {}),
             }),
 
+            jobs: Object.freeze({
+                epgMaps: (playlistId) => call('jobs.epgMaps', { playlist_id: playlistId }),
+                runEpgMap: (mapId) => call('jobs.runEpgMap', { map_id: mapId }),
+                /** Up to 30 explicitly selected live channels, serialized per playlist. */
+                probeLive: (playlistId, ids) => call('jobs.probeLive', { playlist_id: playlistId, ids }),
+            }),
+
             /** yt-dlp's metadata for a YouTube URL, or null when it couldn't say. */
             youtube: Object.freeze({
                 metadata: (url, options = {}) => call('youtube.metadata', { ...options, url }),

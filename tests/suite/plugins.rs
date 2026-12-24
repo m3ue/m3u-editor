@@ -975,6 +975,101 @@ async fn a_plugin_manages_its_own_channels_guide_and_schedule(_app: Application)
 }
 
 #[laravel::test]
+async fn plugins_request_only_selected_live_probes_and_saved_maps(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let live = channel(&admin, playlist, "Live", None, false).await?;
+    let vod = channel(&admin, playlist, "Movie", None, true).await?;
+    let guide = insert(
+        "epgs",
+        Values::new()
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", admin.id)
+            .set("name", "Guide"),
+    )
+    .await?;
+    let map = insert(
+        "epg_maps",
+        Values::new()
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", admin.id)
+            .set("playlist_id", playlist)
+            .set("epg_id", guide)
+            .set("status", "completed")
+            .set("name", "Map"),
+    )
+    .await?;
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("test-jobs");
+    write_plugin(
+        &dir,
+        &manifest(
+            "test-jobs",
+            &[
+                "db_read",
+                "db_write",
+                "network_egress",
+                "playlist_jobs",
+                "hook_subscriptions",
+                "queue_jobs",
+            ],
+        ),
+    );
+    std::fs::write(
+        dir.join("plugin.js"),
+        r#"
+export function runAction(action, payload, ctx) {
+    const maps = ctx.jobs.epgMaps(payload.playlist);
+    if (maps.length !== 1 || maps[0].id !== payload.map) throw new Error('Unexpected maps');
+    for (const ids of [[], [payload.live, payload.live], [payload.vod], [payload.live, payload.vod]]) {
+        try { ctx.jobs.probeLive(payload.playlist, ids); } catch (e) { continue; }
+        throw new Error('Invalid channel selection');
+    }
+    const probe = ctx.jobs.probeLive(payload.playlist, [payload.live]);
+    const run = ctx.jobs.runEpgMap(payload.map);
+    if (run.queued === ctx.dryRun || probe.requested === ctx.dryRun) throw new Error('Incorrect mode');
+    if (!ctx.dryRun && !ctx.jobs.runEpgMap(payload.map).busy) throw new Error('Duplicate map run');
+}
+"#,
+    )
+    .unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    for preview in [true, false] {
+        let id = manager::queue_run(
+            &plugin,
+            manager::Kind::Action("files".to_owned()),
+            json!({"playlist":playlist, "live":live,"vod":vod,"map":map}),
+            "manual",
+            preview,
+            Some(admin.id),
+        )
+        .await?;
+        manager::execute(id).await?;
+        let (status, summary, _) = run(id).await?;
+        assert_eq!(status, "completed", "{summary:?}");
+        if preview {
+            queue.assert_not_pushed::<app::jobs::ProbePluginChannels>();
+            queue.assert_not_pushed::<app::jobs::StartEpgMap>();
+        }
+    }
+    queue.assert_pushed_where::<app::jobs::ProbePluginChannels>(|job| job.ids == vec![live] && job.user_id == admin.id);
+    queue.assert_pushed_where::<app::jobs::StartEpgMap>(|job| job.epg_map_id == map);
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_schedule_must_name_a_declared_action(_app: Application) -> laravel::Result<()> {
     let folder = tempfile::tempdir().unwrap();
     let dir = folder.path().join("badschedule");
