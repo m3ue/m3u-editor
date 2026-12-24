@@ -180,6 +180,10 @@ impl Host {
                 self.require("db_write")?;
                 self.delete_owned_channels(&args).await
             }
+            "epg.channels" => {
+                self.require("db_read")?;
+                self.guide_channels(&args).await
+            }
             "epg.ensure" => {
                 self.require("db_write")?;
                 self.ensure_epg(&args).await

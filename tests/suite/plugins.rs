@@ -530,6 +530,86 @@ async fn a_plugin_keeps_files_in_its_own_folder(_app: Application) -> laravel::R
     Ok(())
 }
 
+#[laravel::test]
+async fn plugins_page_through_only_their_users_imported_guide(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let other = user("other@example.com", false).await?;
+    let uuid = laravel::str::uuid();
+    let guide = insert(
+        "epgs",
+        Values::new()
+            .set("name", "Guide")
+            .set("uuid", uuid)
+            .set("url", "https://provider.test/secret")
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let foreign = insert(
+        "epgs",
+        Values::new()
+            .set("name", "Private")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", other.id),
+    )
+    .await?;
+    for name in ["First", "Second"] {
+        insert(
+            "epg_channels",
+            Values::new()
+                .set("user_id", admin.id)
+                .set("epg_id", guide)
+                .set("name", name)
+                .set("channel_id", name)
+                .set("additional_display_names", json!(["Alias"])),
+        )
+        .await?;
+    }
+    let disk = laravel::storage::disk("local")?;
+    disk.put(
+        &format!("epg/{uuid}/epg.xml"),
+        b"<tv date=\"20261224000000 +0000\"></tv>".to_vec(),
+    )
+    .await?;
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("test-guides");
+    write_plugin(
+        &dir,
+        &manifest("test-guides", &["db_read", "hook_subscriptions", "queue_jobs"]),
+    );
+    std::fs::write(dir.join("plugin.js"), r#"
+export function runAction(action, payload, ctx) {
+    const first = ctx.epg.channels(payload.guide, { limit: 1 });
+    if (first.xmltv_date !== '20261224000000 +0000' || first.channels.length !== 1 || first.url !== undefined)
+        throw new Error('Unexpected guide metadata');
+    const second = ctx.epg.channels(payload.guide, { after_id: first.channels[0].id });
+    if (second.channels.length !== 1 || second.channels[0].name !== 'Second' || second.channels[0].additional_display_names[0] !== 'Alias')
+        throw new Error('Page or alias missing');
+    try { ctx.epg.channels(payload.foreign); } catch (e) { return ctx.success(e.message); }
+    throw new Error('Another user\'s guide was accessible');
+}
+"#).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("files".to_owned()),
+        json!({"guide":guide, "foreign":foreign}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("Guide not found."));
+    Ok(())
+}
+
 /// A YouTubearr-like plugin: a guide of its own, the channels it made, and a scheduled refresh.
 const MANAGED_SCRIPT: &str = r#"
 export function runAction(action, payload, ctx) {
