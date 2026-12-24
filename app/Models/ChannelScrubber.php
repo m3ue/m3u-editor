@@ -22,6 +22,7 @@ class ChannelScrubber extends Model
             'scan_all' => 'boolean',
             'recurring' => 'boolean',
             'use_batching' => 'boolean',
+            'save_stream_stats' => 'boolean',
             'probe_timeout' => 'integer',
             'disable_dead' => 'boolean',
             'enable_live' => 'boolean',

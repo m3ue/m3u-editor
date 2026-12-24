@@ -17,6 +17,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Pool;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -34,6 +35,9 @@ class ProcessChannelScrubberChunk implements ShouldQueue
     public $deleteWhenMissingModels = true;
 
     public $timeout = 60 * 60;
+
+    /** Default to the original availability-only check for already queued chunks. */
+    public bool $saveStreamStats = false;
 
     private const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
@@ -57,7 +61,10 @@ class ProcessChannelScrubberChunk implements ShouldQueue
         public bool $disableDead = true,
         public bool $enableLive = false,
         public bool $protectFailoverChannels = true,
-    ) {}
+        bool $saveStreamStats = false,
+    ) {
+        $this->saveStreamStats = $saveStreamStats;
+    }
 
     /**
      * Backfill properties that did not exist when older jobs were serialized into the queue.
@@ -240,8 +247,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
      * When throttling is disabled, ffprobe processes are started concurrently at a
      * default concurrency of 3 (or provider_max_concurrent_requests if set).
      *
-     * Uses lightweight probe args (no -show_streams) so ffprobe exits as soon as it
-     * identifies the stream format rather than performing a full codec analysis.
+     * Request stream details only when opted in, keeping the same analysis limits.
      *
      * @param  Collection<int, Channel>  $channels
      * @return array<int> Dead channel IDs
@@ -361,6 +367,69 @@ class ProcessChannelScrubberChunk implements ShouldQueue
         return $deadIds;
     }
 
+    private function shouldSaveStreamStats(Channel $channel): bool
+    {
+        return $this->saveStreamStats
+            && ! $channel->is_vod
+            && $channel->probe_enabled
+            && $channel->aio_integration_id === null;
+    }
+
+    private function makeFfprobeProcess(Channel $channel, string $url): SymfonyProcess
+    {
+        $process = new SymfonyProcess([
+            'ffprobe', '-v', 'quiet',
+            '-analyzeduration', '1000000',
+            '-probesize', '1000000',
+            ...($this->shouldSaveStreamStats($channel) ? ['-print_format', 'json', '-show_streams', '-show_format'] : []),
+            '-i', $url,
+        ]);
+        $process->setTimeout($this->probeTimeout);
+
+        return $process;
+    }
+
+    /**
+     * A successful availability check can still return incomplete stream info.
+     * Keep this best-effort write independent of the live/dead decision and
+     * don't clobber a full probe that completed while the scrubber was running.
+     */
+    private function saveStreamStats(Channel $channel, SymfonyProcess $process): void
+    {
+        if (! $this->shouldSaveStreamStats($channel)) {
+            return;
+        }
+
+        try {
+            $stats = Channel::parseStreamStats($process->getOutput());
+            // Group by track type so extra audio tracks don't move the format entry.
+            $tracks = collect($stats)->groupBy('stream.codec_type')->toArray();
+            $video = $tracks['video'][0]['stream'] ?? [];
+            if (empty($video['codec_name']) || (int) ($video['width'] ?? 0) <= 0 || (int) ($video['height'] ?? 0) <= 0) {
+                return;
+            }
+
+            $previous = collect($channel->stream_stats)->groupBy('stream.codec_type')->toArray();
+            $fields = Arr::dot($tracks);
+            foreach (Arr::dot($previous) as $key => $value) {
+                if (filled($value) && blank($fields[$key] ?? null)) {
+                    return;
+                }
+            }
+
+            Channel::whereKey($channel->id)
+                ->where('is_vod', false)
+                ->eligibleForProbe()
+                ->where('stream_stats_probed_at', $channel->stream_stats_probed_at)
+                ->update([
+                    'stream_stats' => json_encode($stats, JSON_THROW_ON_ERROR),
+                    'stream_stats_probed_at' => now(),
+                ]);
+        } catch (Throwable $e) {
+            Log::warning("Channel scrubber: error saving stream stats for channel #{$channel->id}: {$e->getMessage()}");
+        }
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // ffprobe — throttled (serial, withProviderThrottling per probe)
     // ──────────────────────────────────────────────────────────────────────────
@@ -381,15 +450,8 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                 continue;
             }
 
-            [$isDead, $status] = $this->withProviderThrottling(function () use ($url) {
-                $process = new SymfonyProcess([
-                    'ffprobe', '-v', 'quiet',
-                    '-analyzeduration', '1000000',
-                    '-probesize', '1000000',
-                    '-i', $url,
-                ]);
-                $process->setTimeout($this->probeTimeout);
-
+            $process = $this->makeFfprobeProcess($channel, $url);
+            [$isDead, $status] = $this->withProviderThrottling(function () use ($process) {
                 try {
                     $process->run();
 
@@ -406,6 +468,8 @@ class ProcessChannelScrubberChunk implements ShouldQueue
             $this->logResult($status, $name);
             if ($isDead) {
                 $deadIds[] = $channel->id;
+            } else {
+                $this->saveStreamStats($channel, $process);
             }
         }
 
@@ -433,13 +497,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                     continue;
                 }
 
-                $process = new SymfonyProcess([
-                    'ffprobe', '-v', 'quiet',
-                    '-analyzeduration', '1000000',
-                    '-probesize', '1000000',
-                    '-i', $url,
-                ]);
-                $process->setTimeout($this->probeTimeout);
+                $process = $this->makeFfprobeProcess($channel, $url);
 
                 try {
                     $process->start(); // non-blocking — all in this batch run in parallel
@@ -450,6 +508,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                 $processes[$channel->id] = $process;
             }
 
+            $successful = [];
             foreach ($processes as $channelId => $process) {
                 $channel = $channels->firstWhere('id', $channelId);
                 $name = $channel ? $this->resolveChannelName($channel) : "#{$channelId}";
@@ -468,6 +527,9 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                         $deadIds[] = $channelId;
                     } else {
                         $this->logResult('ON', $name);
+                        if ($this->saveStreamStats) {
+                            $successful[] = [$channel, $process];
+                        }
                     }
                 } catch (ProcessTimedOutException) {
                     $this->logResult('OFF (Timeout)', $name);
@@ -476,6 +538,11 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                     $this->logResult('OFF (Error)', $name);
                     $deadIds[] = $channelId;
                 }
+            }
+
+            // Finish waiting on every process before doing any database work.
+            foreach ($successful as [$channel, $process]) {
+                $this->saveStreamStats($channel, $process);
             }
         }
 

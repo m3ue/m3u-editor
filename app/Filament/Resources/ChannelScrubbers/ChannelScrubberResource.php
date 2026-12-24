@@ -312,7 +312,13 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                             'ffprobe' => 'Uses ffprobe to attempt to open each stream and verify it returns valid media data. Much more reliable and accurate, but significantly slower — expect long run times for large playlists.',
                         ])
                         ->default('http')
+                        ->live()
                         ->required(),
+                    Toggle::make('save_stream_stats')
+                        ->label(__('Save stream stats'))
+                        ->helperText(__('Save resolution, codecs and available bitrate for live TV channels with probing enabled. Uses the same FFprobe check.'))
+                        ->visible(fn (Get $get): bool => $get('check_method') === 'ffprobe')
+                        ->default(false),
                 ]),
             Section::make(__('Performance'))
                 ->icon('heroicon-s-bolt')

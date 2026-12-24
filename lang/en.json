@@ -6118,6 +6118,8 @@
     "Saturday": "Saturday",
     "Save Series Rule": "Save Series Rule",
     "Save and refresh the page to apply changes. Once enabled, look for the ✨ icon in the top bar.": "Save and refresh the page to apply changes. Once enabled, look for the ✨ icon in the top bar.",
+    "Save resolution, codecs and available bitrate for live TV channels with probing enabled. Uses the same FFprobe check.": "Save resolution, codecs and available bitrate for live TV channels with probing enabled. Uses the same FFprobe check.",
+    "Save stream stats": "Save stream stats",
     "Save the playlist before previewing dynamic groups.": "Save the playlist before previewing dynamic groups.",
     "Save the playlist with Xtream credentials before testing a fallback URL.": "Save the playlist with Xtream credentials before testing a fallback URL.",
     "Save this profile on the group so future channels added to it inherit the assignment automatically. Disable to leave the saved group default unchanged.": "Save this profile on the group so future channels added to it inherit the assignment automatically. Disable to leave the saved group default unchanged.",

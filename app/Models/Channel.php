@@ -700,15 +700,6 @@ class Channel extends Model
     /**
      * Run ffprobe against this channel's stream URL and return parsed stats.
      *
-     * Returns a flat list of entries, each with one of two shapes:
-     *   - Stream entry:  ['stream' => ['codec_type' => string, 'codec_name' => string, ...]]
-     *   - Format entry:  ['format' => ['format_name' => ?string, 'bit_rate' => ?string]]  (appended once when available)
-     *
-     * The format entry carries the container-level format_name and bit_rate from `-show_format`.
-     * The bit_rate is used as a fallback video bitrate for live MPEG-TS streams where ffprobe
-     * cannot determine a per-stream bit_rate (see getEmbyStreamStats()); format_name is used by
-     * adaptive stream profile rules (see StreamProfileRuleEvaluator).
-     *
      * @return list<array{stream: array{codec_type: string, codec_name: string, codec_long_name: ?string, profile: ?string, width: ?int, height: ?int, bit_rate: ?string, avg_frame_rate: ?string, display_aspect_ratio: ?string, sample_rate: ?string, channels: ?int, channel_layout: ?string, level: ?int, bits_per_raw_sample: ?string, refs: ?int, tags: array<string, string>}}|array{format: array{format_name: ?string, bit_rate: ?string}}>
      */
     public function probeStreamStats(int $timeout = 15): array
@@ -736,57 +727,75 @@ class Channel extends Model
                 return [];
             }
 
-            $output = $process->getOutput();
-            $json = json_decode($output, true);
-            if (isset($json['streams']) && is_array($json['streams'])) {
-                $streamStats = [];
-                foreach ($json['streams'] as $stream) {
-                    if (isset($stream['codec_name'])) {
-                        $streamStats[]['stream'] = [
-                            'codec_type' => $stream['codec_type'],
-                            'codec_name' => $stream['codec_name'],
-                            'codec_long_name' => $stream['codec_long_name'] ?? null,
-                            'profile' => $stream['profile'] ?? null,
-                            'level' => $stream['level'] ?? null,
-                            'width' => $stream['width'] ?? null,
-                            'height' => $stream['height'] ?? null,
-                            'bit_rate' => $stream['bit_rate'] ?? null,
-                            'avg_frame_rate' => $stream['avg_frame_rate'] ?? null,
-                            'display_aspect_ratio' => $stream['display_aspect_ratio'] ?? null,
-                            'sample_rate' => $stream['sample_rate'] ?? null,
-                            'channels' => $stream['channels'] ?? null,
-                            'channel_layout' => $stream['channel_layout'] ?? null,
-                            'bits_per_raw_sample' => $stream['bits_per_raw_sample'] ?? null,
-                            'refs' => $stream['refs'] ?? null,
-                            'pix_fmt' => $stream['pix_fmt'] ?? null,
-                            'color_transfer' => $stream['color_transfer'] ?? null,
-                            'color_space' => $stream['color_space'] ?? null,
-                            'color_primaries' => $stream['color_primaries'] ?? null,
-                            'color_range' => $stream['color_range'] ?? null,
-                            'codec_tag_string' => $stream['codec_tag_string'] ?? null,
-                            'side_data_list' => $stream['side_data_list'] ?? null,
-                            'tags' => $stream['tags'] ?? [],
-                        ];
-                    }
-                }
-
-                // MPEG-TS live streams typically don't expose a per-stream video
-                // bit_rate (no CBR container, unknown duration). Capture the
-                // container-level bit_rate from -show_format so we can derive a
-                // sensible video bitrate fallback in getEmbyStreamStats().
-                $formatName = $json['format']['format_name'] ?? null;
-                $formatBitRate = $json['format']['bit_rate'] ?? null;
-                if ($formatName !== null || $formatBitRate !== null) {
-                    $streamStats[] = ['format' => [
-                        'format_name' => $formatName,
-                        'bit_rate' => $formatBitRate,
-                    ]];
-                }
-
-                return $streamStats;
-            }
+            return self::parseStreamStats($process->getOutput());
         } catch (Exception $e) {
             Log::warning("Error running ffprobe for channel \"{$this->title}\": {$e->getMessage()}");
+        }
+
+        return [];
+    }
+
+    /**
+     * Returns a flat list of entries, each with one of two shapes:
+     *   - Stream entry:  ['stream' => ['codec_type' => string, 'codec_name' => string, ...]]
+     *   - Format entry:  ['format' => ['format_name' => ?string, 'bit_rate' => ?string]]  (appended once when available)
+     *
+     * The format entry carries the container-level format_name and bit_rate from `-show_format`.
+     * The bit_rate is used as a fallback video bitrate for live MPEG-TS streams where ffprobe
+     * cannot determine a per-stream bit_rate (see getEmbyStreamStats()); format_name is used by
+     * adaptive stream profile rules (see StreamProfileRuleEvaluator).
+     *
+     * @return list<array{stream: array{codec_type: string, codec_name: string, codec_long_name: ?string, profile: ?string, width: ?int, height: ?int, bit_rate: ?string, avg_frame_rate: ?string, display_aspect_ratio: ?string, sample_rate: ?string, channels: ?int, channel_layout: ?string, level: ?int, bits_per_raw_sample: ?string, refs: ?int, tags: array<string, string>}}|array{format: array{format_name: ?string, bit_rate: ?string}}>
+     */
+    public static function parseStreamStats(string $output): array
+    {
+        $json = json_decode($output, true);
+        if (isset($json['streams']) && is_array($json['streams'])) {
+            $streamStats = [];
+            foreach ($json['streams'] as $stream) {
+                if (isset($stream['codec_type'], $stream['codec_name'])) {
+                    $streamStats[]['stream'] = [
+                        'codec_type' => $stream['codec_type'],
+                        'codec_name' => $stream['codec_name'],
+                        'codec_long_name' => $stream['codec_long_name'] ?? null,
+                        'profile' => $stream['profile'] ?? null,
+                        'level' => $stream['level'] ?? null,
+                        'width' => $stream['width'] ?? null,
+                        'height' => $stream['height'] ?? null,
+                        'bit_rate' => $stream['bit_rate'] ?? null,
+                        'avg_frame_rate' => $stream['avg_frame_rate'] ?? null,
+                        'display_aspect_ratio' => $stream['display_aspect_ratio'] ?? null,
+                        'sample_rate' => $stream['sample_rate'] ?? null,
+                        'channels' => $stream['channels'] ?? null,
+                        'channel_layout' => $stream['channel_layout'] ?? null,
+                        'bits_per_raw_sample' => $stream['bits_per_raw_sample'] ?? null,
+                        'refs' => $stream['refs'] ?? null,
+                        'pix_fmt' => $stream['pix_fmt'] ?? null,
+                        'color_transfer' => $stream['color_transfer'] ?? null,
+                        'color_space' => $stream['color_space'] ?? null,
+                        'color_primaries' => $stream['color_primaries'] ?? null,
+                        'color_range' => $stream['color_range'] ?? null,
+                        'codec_tag_string' => $stream['codec_tag_string'] ?? null,
+                        'side_data_list' => $stream['side_data_list'] ?? null,
+                        'tags' => $stream['tags'] ?? [],
+                    ];
+                }
+            }
+
+            // MPEG-TS live streams typically don't expose a per-stream video
+            // bit_rate (no CBR container, unknown duration). Capture the
+            // container-level bit_rate from -show_format so we can derive a
+            // sensible video bitrate fallback in getEmbyStreamStats().
+            $formatName = $json['format']['format_name'] ?? null;
+            $formatBitRate = $json['format']['bit_rate'] ?? null;
+            if ($formatName !== null || $formatBitRate !== null) {
+                $streamStats[] = ['format' => [
+                    'format_name' => $formatName,
+                    'bit_rate' => $formatBitRate,
+                ]];
+            }
+
+            return $streamStats;
         }
 
         return [];

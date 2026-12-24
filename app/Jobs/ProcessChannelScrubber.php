@@ -111,6 +111,7 @@ class ProcessChannelScrubber implements ShouldQueue
                     disableDead: $scrubber->disable_dead ?? true,
                     enableLive: $scrubber->enable_live ?? false,
                     protectFailoverChannels: $scrubber->protect_failover_channels ?? true,
+                    saveStreamStats: $scrubber->save_stream_stats ?? false,
                 ))
                 ->all();
 

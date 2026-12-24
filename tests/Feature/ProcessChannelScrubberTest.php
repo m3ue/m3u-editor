@@ -1,5 +1,6 @@
 <?php
 
+use App\Filament\Resources\ChannelScrubbers\Pages\ListChannelScrubbers;
 use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\ProcessChannelScrubberComplete;
 use App\Models\Channel;
@@ -7,8 +8,10 @@ use App\Models\ChannelScrubber;
 use App\Models\ChannelScrubberLog;
 use App\Models\Playlist;
 use App\Models\User;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
+use Livewire\Livewire;
 
 beforeEach(function () {
     Bus::fake();
@@ -60,4 +63,22 @@ it('still dispatches a batch for a nonempty parallel scan', function () {
 
     Bus::assertBatched(fn ($batch) => $batch->name === "Channel Scrubber: {$scrubber->name}");
     Bus::assertNotDispatched(ProcessChannelScrubberComplete::class);
+});
+
+it('only requests stream stats after opting in on the FFprobe scrubber form', function () {
+    $this->user->update(['is_admin' => true]);
+    $this->actingAs($this->user);
+    $scrubber = ($this->scrubber)(['check_method' => 'ffprobe'])->refresh();
+    expect($scrubber->save_stream_stats)->toBeFalse();
+
+    Livewire::test(ListChannelScrubbers::class)
+        ->loadTable()
+        ->callAction(TestAction::make('edit')->table($scrubber), data: ['save_stream_stats' => true])
+        ->assertHasNoFormErrors();
+
+    expect($scrubber->refresh()->save_stream_stats)->toBeTrue();
+    Channel::factory()->for($this->user)->for($this->playlist)->create(['enabled' => true, 'is_vod' => false]);
+    (new ProcessChannelScrubber($scrubber->id))->handle();
+
+    Bus::assertBatched(fn ($batch) => $batch->jobs->first()->saveStreamStats === true);
 });
