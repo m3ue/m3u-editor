@@ -390,6 +390,86 @@ async fn a_plugin_is_trusted_configured_and_run(app: Application) -> laravel::Re
 }
 
 #[laravel::test]
+async fn plugins_read_saved_health_and_ordered_live_failovers(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let bob = user("bob@example.com", false).await?;
+    let other = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Private")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", bob.id),
+    )
+    .await?;
+    let master = channel(&admin, playlist, "Main", None, false).await?;
+    let a = channel(&admin, playlist, "A", None, false).await?;
+    let b = channel(&admin, playlist, "B", None, false).await?;
+    let movie = channel(&admin, playlist, "Film", None, true).await?;
+    db::table("channels")
+        .filter(col("id").eq(a))
+        .update(Values::new().set("enabled", false).set("last_scrubber_live", false))
+        .await?;
+    for (sort, backup) in [(2, a), (1, b), (3, movie)] {
+        insert(
+            "channel_failovers",
+            Values::new()
+                .set("user_id", admin.id)
+                .set("channel_id", master)
+                .set("channel_failover_id", backup)
+                .set("sort", sort),
+        )
+        .await?;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("test-inventory");
+    write_plugin(
+        &dir,
+        &manifest("test-inventory", &["db_read", "hook_subscriptions", "queue_jobs"]),
+    );
+    std::fs::write(dir.join("plugin.js"), r#"
+export function runAction(action, payload, ctx) {
+    const first = ctx.playlists.liveChannels(payload.playlist, { limit: 1 }).channels;
+    if (first.length !== 1 || first[0].failover_ids.join() !== [payload.b, payload.a].join())
+        throw new Error('Wrong failover order');
+    const rest = ctx.playlists.liveChannels(payload.playlist, { after_id: first[0].id }).channels;
+    if (rest.length !== 2 || rest[0].enabled || rest[0].last_scrubber_live !== false || rest[1].last_scrubber_live !== null)
+        throw new Error('Missing or unexpected health');
+    if (first[0].provider_key.length !== 64 || 'url' in first[0] || 'source_id' in first[0]) throw new Error('Unexpected identity fields');
+    try { ctx.playlists.liveChannels(payload.other); } catch (e) { return ctx.success('denied'); }
+    throw new Error('Foreign playlist');
+}
+"#).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    let id = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("files".to_owned()),
+        json!({"playlist":playlist,"a":a,"b":b,"other":other}),
+        "manual",
+        false,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("denied"));
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_plugin_can_only_use_what_it_declares(_app: Application) -> laravel::Result<()> {
     let _queue = queue::fake();
     let admin = user("admin@example.com", true).await?;

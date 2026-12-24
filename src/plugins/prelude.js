@@ -96,6 +96,8 @@
             }),
 
             playlists: Object.freeze({
+                /** Live inputs and saved health, including disabled backups. Page by after_id. */
+                liveChannels: (playlistId, options = {}) => call('playlists.liveChannels', { ...options, playlist_id: playlistId }),
                 list: () => call('playlists.list', {}),
             }),
 

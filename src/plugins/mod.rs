@@ -11,6 +11,7 @@
 
 mod guides;
 mod host;
+mod inventory;
 mod managed;
 pub mod manager;
 pub mod manifest;
