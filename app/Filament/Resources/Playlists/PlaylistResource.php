@@ -1163,8 +1163,8 @@ class PlaylistResource extends Resource implements CopilotResource
                         ->prefixIcon('heroicon-m-globe-alt')
                         ->helperText(__('Enter the URL of the playlist file. If this is a local file, you can enter a full or relative path. If changing URL, the playlist will be re-imported. Use with caution as this could lead to data loss if the new playlist differs from the old one.'))
                         ->requiredWithout('uploads')
-                        ->rules([
-                            new CheckIfUrlOrLocalPath,
+                        ->rules(fn (): array => [
+                            new CheckIfUrlOrLocalPath(urlOnly: ! auth()->user()?->isAdmin()),
                             new UrlIsAllowed,
                         ])
                         ->maxLength(255)

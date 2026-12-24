@@ -25,7 +25,6 @@ use App\Models\Series;
 use App\Models\User;
 use App\Services\M3uProxyService;
 use Illuminate\Http\Client\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
@@ -52,7 +51,7 @@ test('getChannelUrl resolves an Emby/Jellyfin proxy URL to the real upstream bef
     $channel = Channel::factory()->for($this->user)->for($playlist)->create([
         'enabled' => true,
         'is_vod' => true,
-        'url' => "http://m3ueditor.test/media-server/{$integration->id}/stream/97255.mkv",
+        'url' => MediaServerProxyController::generateStreamProxyUrl($integration->id, '97255', 'mkv'),
     ]);
 
     Http::fake([
@@ -103,7 +102,7 @@ test('getChannelUrl resolves a WebDAV proxy URL to the real file URL with Basic 
     $channel = Channel::factory()->for($this->user)->for($playlist)->create([
         'enabled' => true,
         'is_vod' => true,
-        'url' => "http://m3ueditor.test/webdav-media/{$integration->id}/stream/{$encodedItem}",
+        'url' => MediaServerProxyController::generateWebDavStreamUrl($integration->id, $encodedItem),
     ]);
 
     Http::fake([
@@ -230,13 +229,10 @@ test('getChannelUrl resolves an AIOStreams ad-hoc "live" cache-token proxy URL t
         'xtream' => false,
     ]);
 
-    $token = 'test-live-token-1234567890';
-    Cache::put(MediaServerProxyController::aioStreamsLiveCacheKey($integration->id, $token), 'https://real-debrid.example/dl/secret-token/live.mkv');
-
     $channel = Channel::factory()->for($this->user)->for($playlist)->create([
         'enabled' => true,
         'is_vod' => true,
-        'url' => "http://m3ueditor.test/aiostreams-media/{$integration->id}/live/{$token}/stream",
+        'url' => MediaServerProxyController::generateAioStreamsLiveProxyUrl($integration->id, 'https://real-debrid.example/dl/secret-token/live.mkv'),
     ]);
 
     Http::fake([
@@ -283,5 +279,91 @@ test('getChannelUrl leaves ordinary Xtream/M3U provider URLs untouched', functio
         }
 
         return ($request->data()['url'] ?? null) === 'http://provider.example/live/user/pass/1234.ts';
+    });
+});
+
+dataset('forged media server proxy urls', [
+    'webdav' => fn (int $id): string => "http://attacker.invalid/webdav-media/{$id}/stream/".base64_encode('/private/secret.m3u8'),
+    'webdav with a forged signature' => fn (int $id): string => "http://attacker.invalid/webdav-media/{$id}/stream/".base64_encode('/private/secret.m3u8').'?v=1&signature='.str_repeat('a', 64),
+    'media server' => fn (int $id): string => "http://attacker.invalid/media-server/{$id}/stream/97255.mkv",
+]);
+
+test('getChannelUrl does not resolve an unsigned media server proxy URL typed into a channel', function (Closure $forgedUrl) {
+    $owner = User::factory()->create();
+    $integration = MediaServerIntegration::factory()->for($owner)->create([
+        'type' => 'webdav',
+        'host' => 'webdav.local',
+        'port' => 443,
+        'ssl' => true,
+        'api_key' => 'owner-secret-key',
+        'webdav_username' => 'alice',
+        'webdav_password' => 'wonderland',
+    ]);
+
+    $playlist = Playlist::factory()->for($this->user)->create([
+        'profiles_enabled' => false,
+        'enable_proxy' => true,
+        'available_streams' => 0,
+        'xtream' => false,
+    ]);
+
+    $url = $forgedUrl($integration->id);
+    $channel = Channel::factory()->for($this->user)->for($playlist)->create([
+        'enabled' => true,
+        'url' => $url,
+    ]);
+
+    Http::fake([
+        '*/streams/by-metadata*' => Http::response(['matching_streams' => [], 'total_matching' => 0, 'total_clients' => 0]),
+        '*/streams' => Http::response(['stream_id' => 'forged-stream-id']),
+    ]);
+
+    app(M3uProxyService::class)->getChannelUrl($playlist, $channel);
+
+    Http::assertSent(function (Request $request) use ($url) {
+        if ($request->method() !== 'POST' || ! str_ends_with($request->url(), '/streams')) {
+            return false;
+        }
+
+        $body = $request->data();
+
+        return ($body['url'] ?? null) === $url
+            && ! isset($body['headers']['Authorization']);
+    });
+})->with('forged media server proxy urls');
+
+test('getChannelUrl does not resolve an unsigned AIOStreams proxy URL typed into a channel', function () {
+    $integration = MediaServerIntegration::factory()->for(User::factory())->create([
+        'type' => 'aiostreams',
+    ]);
+
+    $playlist = Playlist::factory()->for($this->user)->create([
+        'profiles_enabled' => false,
+        'enable_proxy' => true,
+        'available_streams' => 0,
+        'xtream' => false,
+    ]);
+
+    $signed = MediaServerProxyController::generateAioStreamsLiveProxyUrl($integration->id, 'https://real-debrid.example/dl/victim-token/live.mkv');
+    $forged = 'http://attacker.invalid'.parse_url($signed, PHP_URL_PATH);
+
+    $channel = Channel::factory()->for($this->user)->for($playlist)->create([
+        'enabled' => true,
+        'url' => $forged,
+    ]);
+
+    Http::fake([
+        '*/streams/by-metadata*' => Http::response(['matching_streams' => [], 'total_matching' => 0, 'total_clients' => 0]),
+        '*/streams' => Http::response(['stream_id' => 'forged-stream-id']),
+    ]);
+
+    app(M3uProxyService::class)->getChannelUrl($playlist, $channel);
+
+    Http::assertSent(function (Request $request) use ($forged) {
+        if ($request->method() !== 'POST' || ! str_ends_with($request->url(), '/streams')) {
+            return false;
+        }
+
+        return ($request->data()['url'] ?? null) === $forged;
     });
 });

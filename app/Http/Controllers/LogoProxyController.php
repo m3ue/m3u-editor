@@ -144,7 +144,10 @@ class LogoProxyController extends Controller
                 return null;
             }
 
-            $contentType = $response->header('Content-Type');
+            // Compare only the media type: parameters such as "; charset=utf-8"
+            // or a different case must not let an SVG skip sanitizing below
+            // (GHSA-3f8j-m3wq-r28h).
+            $contentType = strtolower(trim(explode(';', $response->header('Content-Type'))[0]));
 
             // Some CDNs/origins (notably Cloudflare workers and Express-based image
             // servers) return image bytes without a Content-Type header. Fall back

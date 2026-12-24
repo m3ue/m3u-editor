@@ -102,6 +102,41 @@ it('strips script tags and event handlers from proxied SVG logos', function () {
     expect($response->headers->get('Content-Type'))->toStartWith('image/svg');
 });
 
+it('strips script from proxied SVG logos whose Content-Type has parameters or a different case', function (string $contentType) {
+    $remoteUrl = 'https://example.com/xss-'.md5($contentType).'.svg';
+    $maliciousSvg = '<svg xmlns="http://www.w3.org/2000/svg"><script>document.title="XSS"</script><rect width="10" height="10"/></svg>';
+
+    Http::fake([
+        $remoteUrl => Http::response($maliciousSvg, 200, ['Content-Type' => $contentType]),
+    ]);
+
+    $first = $this->get(proxyPathFor($remoteUrl));
+    $first->assertOk();
+    expect($first->streamedContent())->not->toContain('<script');
+
+    // The cached copy served on the next request is the sanitized one too.
+    $cached = $this->get(proxyPathFor($remoteUrl));
+    expect($cached->streamedContent())->not->toContain('<script');
+})->with([
+    'charset parameter' => 'image/svg+xml; charset=utf-8',
+    'uppercase' => 'IMAGE/SVG+XML',
+    'padded parameter' => ' image/svg+xml ;charset=utf-8',
+]);
+
+it('serves proxied logos with a sandboxing content security policy', function () {
+    $remoteUrl = 'https://example.com/sandboxed.svg';
+
+    Http::fake([
+        $remoteUrl => Http::response(svgBytes(), 200, ['Content-Type' => 'image/svg+xml']),
+    ]);
+
+    foreach ([$this->get(proxyPathFor($remoteUrl)), $this->get(proxyPathFor($remoteUrl))] as $response) {
+        $response->assertOk();
+        expect($response->headers->get('Content-Security-Policy'))->toContain('sandbox')
+            ->and($response->headers->get('X-Content-Type-Options'))->toBe('nosniff');
+    }
+});
+
 it('falls back to the placeholder when the body is not an image', function () {
     $remoteUrl = 'https://example.com/not-an-image';
 

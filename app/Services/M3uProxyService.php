@@ -3106,6 +3106,12 @@ class M3uProxyService
      * here because the proxy's fetch is server-side. Local media has no HTTP source and is
      * intentionally left unresolved.
      *
+     * Only a URL carrying the route's own valid signature is resolved, so this grants
+     * nothing the PHP relay route would refuse. Matching on the path alone let any user
+     * type a channel URL such as http://anything/webdav-media/1/stream/{path} and have the
+     * proxy fetch another user's media server with its stored credentials
+     * (GHSA-h853-4wfw-63wv).
+     *
      * @return array{url: string, headers: array<int, array{header: string, value: string}>}|null
      */
     protected function resolveMediaServerUpstreamUrl(?string $url): ?array
@@ -3117,6 +3123,10 @@ class M3uProxyService
         $path = parse_url($url, PHP_URL_PATH) ?? '';
 
         if (preg_match('#/aiostreams-media/(\d+)/(channel|episode|live)/([^/]+)/stream$#', $path, $matches)) {
+            if (! $this->hasValidRouteSignature($url, $matches[0], ['proxy', 'client_id'])) {
+                return null;
+            }
+
             $integration = MediaServerIntegration::find((int) $matches[1]);
             if (! $integration || ! $integration->enabled || $integration->type !== 'aiostreams') {
                 return null;
@@ -3146,6 +3156,10 @@ class M3uProxyService
         }
 
         if (preg_match('#/media-server/(\d+)/stream/([^/.]+)\.([a-zA-Z0-9]+)$#', $path, $matches)) {
+            if (! $this->hasValidRouteSignature($url, $matches[0])) {
+                return null;
+            }
+
             $integration = MediaServerIntegration::find((int) $matches[1]);
             if (! $integration || ! $integration->enabled) {
                 return null;
@@ -3157,6 +3171,10 @@ class M3uProxyService
         }
 
         if (preg_match('#/webdav-media/(\d+)/stream/([^/]+)$#', $path, $matches)) {
+            if (! $this->hasValidRouteSignature($url, $matches[0])) {
+                return null;
+            }
+
             $integration = MediaServerIntegration::find((int) $matches[1]);
             if (! $integration || ! $integration->enabled || $integration->type !== 'webdav') {
                 return null;
@@ -3188,6 +3206,24 @@ class M3uProxyService
         }
 
         return null;
+    }
+
+    /**
+     * Whether the URL carries a valid relative signature for the route at $routePath, the
+     * same check ValidateSignature::relative() makes on the route itself. The route path is
+     * taken from the match rather than the whole URL path, since the proxy base URL these
+     * URLs start with may add a path prefix the signature does not cover.
+     *
+     * @param  array<int, string>  $ignoreQuery
+     */
+    private function hasValidRouteSignature(string $url, string $routePath, array $ignoreQuery = []): bool
+    {
+        $query = parse_url($url, PHP_URL_QUERY);
+        if (! is_string($query) || $query === '') {
+            return false;
+        }
+
+        return URL::hasValidRelativeSignature(Request::create($routePath.'?'.$query), $ignoreQuery);
     }
 
     /**
