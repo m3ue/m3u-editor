@@ -844,6 +844,45 @@ async fn an_m3u_import_queues_its_staging_with_where_to_read_it(_app: Applicatio
     Ok(())
 }
 
+#[laravel::test]
+async fn only_an_admins_local_path_is_read(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let file = std::env::temp_dir().join(format!("{}.m3u", laravel::str::uuid()));
+    std::fs::write(&file, "#EXTM3U\n")?;
+    let path = file.display().to_string();
+    let fixture = fixture().await?;
+    let playlist_id = fixture.playlist(Values::new().set("url", path.as_str())).await?;
+    let start = Start {
+        playlist_id,
+        force: true,
+        is_new: false,
+        sync_run_id: None,
+        queued_at: 0.0,
+    };
+
+    // A user's path reads nothing (GHSA-22w2-rjf8-2px6)
+    editor::start(&start).await?;
+    db::table("users")
+        .filter(col("id").eq(fixture.user_id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    editor::start(&start).await?;
+
+    let pushed = queue.pushed::<ImportM3uPlaylist>();
+    assert_eq!(pushed.len(), 2);
+    assert_eq!(
+        serde_json::to_value(&pushed[0].job().options.source)?,
+        json!({"type": "missing"})
+    );
+    assert_eq!(
+        serde_json::to_value(&pushed[1].job().options.source)?,
+        json!({"type": "file", "path": path})
+    );
+
+    std::fs::remove_file(file)?;
+    Ok(())
+}
+
 // PlaylistImportStaged
 
 #[laravel::test]

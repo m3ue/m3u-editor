@@ -793,6 +793,43 @@ async fn an_m3u_source_needs_an_allowed_url_or_a_file(app: Application) -> larav
     Ok(())
 }
 
+#[laravel::test]
+async fn only_an_admin_enters_a_local_path(app: Application) -> laravel::Result<()> {
+    let file = std::env::temp_dir().join(format!("{}.m3u", laravel::str::uuid()));
+    std::fs::write(&file, "#EXTM3U\n")?;
+    let path = file.display().to_string();
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("url", "http://lists.example.test/a.m3u"),
+    )
+    .await?;
+
+    // A path reads a file on the server, which only an admin may point a source at
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"xtream": "0", "url": path}))
+        .await
+        .assert_invalid(&["url"]);
+    assert_eq!(column::<String>("url", news).await?, "http://lists.example.test/a.m3u");
+
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    let admin = User::query().find(alice.id).await?.or_abort(404)?;
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&admin)
+        .json(json!({"xtream": "0", "url": path}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<String>("url", news).await?, path);
+
+    std::fs::remove_file(file)?;
+    Ok(())
+}
+
 /// The edit page a test's redirect goes back to, with the toast it flashed.
 async fn toast_after(
     app: &Application,

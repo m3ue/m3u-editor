@@ -78,16 +78,6 @@ impl Epg {
         }
     }
 
-    /// Whether a local file path in an owner's `url` may be read: only an admin's, as only an
-    /// admin may enter one. Anyone else's could read any file on the server, `.env` included
-    /// (GHSA-22w2-rjf8-2px6).
-    pub async fn reads_local_path(user_id: i64) -> laravel::Result<bool> {
-        Ok(crate::models::User::query()
-            .find(user_id)
-            .await?
-            .is_some_and(|user| user.is_admin))
-    }
-
     /// `isSchedulesDirectDisabled()`: a SchedulesDirect EPG while `SCHEDULES_DIRECT_ENABLED` is off.
     pub fn is_schedules_direct_disabled(&self) -> bool {
         self.source_type.as_deref() == Some("schedules_direct") && !crate::config::schedules_direct_enabled()

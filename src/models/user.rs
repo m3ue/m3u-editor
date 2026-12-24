@@ -84,6 +84,13 @@ impl User {
         self.is_admin || self.permission_names().iter().any(|held| held == name)
     }
 
+    /// Whether a local file path in an owner's EPG or playlist `url` may be read: only an
+    /// admin's, as only an admin may enter one. Anyone else's could read any file on the server,
+    /// `.env` included (GHSA-22w2-rjf8-2px6).
+    pub async fn reads_local_paths(user_id: i64) -> laravel::Result<bool> {
+        Ok(Self::query().find(user_id).await?.is_some_and(|user| user.is_admin))
+    }
+
     /// `User::canUseProxy()`: the proxy integration is on, and the user may use it.
     pub fn can_use_proxy(&self) -> bool {
         crate::playlist::output::proxy_integration_enabled() && self.has_permission("use_proxy")

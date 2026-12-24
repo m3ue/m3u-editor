@@ -1488,7 +1488,12 @@ async fn prepare(
         after.xtream_fallback_urls = Some(json!(urls));
     }
     if let Sometimes::Present(url) = input.url {
-        after.url = url.filter(|url| !url.is_empty());
+        let url = url.filter(|url| !url.is_empty());
+        // `CheckIfUrlOrLocalPath(urlOnly: ! isAdmin())`: a path reads a file on the server
+        if !user.is_admin && url.as_deref().is_some_and(|url| !url.starts_with("http")) {
+            invalid!(url => lang::get!("Must be a valid URL"));
+        }
+        after.url = url;
     }
     if let Some(file) = input.uploads {
         // `FileUpload::make('uploads')->disk('local')->directory('playlist')`, its path cast to JSON

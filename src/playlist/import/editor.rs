@@ -591,7 +591,11 @@ async fn local_playlist_file(playlist: &Playlist) -> laravel::Result<Option<Stri
     {
         return Ok(Some(storage::local_disk().join(upload).to_string_lossy().into_owned()));
     }
-    Ok(playlist.url.clone().filter(|url| !strings::falsy(url)))
+    let url = playlist.url.clone().filter(|url| !strings::falsy(url));
+    match url {
+        Some(url) if crate::models::User::reads_local_paths(playlist.user_id).await? => Ok(Some(url)),
+        _ => Ok(None),
+    }
 }
 
 /// `getOrderedXtreamUrls()`: the primary, then each distinct fallback, without trailing `/`.
