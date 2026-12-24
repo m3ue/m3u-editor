@@ -198,8 +198,8 @@
             "hash": "tree-v2:4d03734af79b7f52da88e07b1480fd96b1d348de0dd92adb838d880d66323227"
         },
         "kirschbaum-development/eloquent-power-joins": {
-            "version": "4.3.6",
-            "hash": "tree-v2:ba3af5dfca295d9f7ffb7be12398d26f9db0eecbea3e4e9ee74eaa3936422e2c"
+            "version": "4.4.1",
+            "hash": "tree-v2:34d3f8bda01901157d670f80d14e5a49bb68f9da4df019f35e4fd36f5b281f4f"
         },
         "kovah/laravel-socialite-oidc": {
             "version": "v0.8.0",
