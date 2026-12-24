@@ -203,9 +203,27 @@ class Epg extends Model
         return (bool) $this->is_merged;
     }
 
+    /**
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * The server file path this EPG's url names, when it may be read. Any
+     * path on the server passes validation, so only admin-owned EPGs may
+     * read one; for anyone else it would expose files such as .env
+     * (GHSA-22w2-rjf8-2px6).
+     */
+    public function readableLocalPath(): ?string
+    {
+        if (! $this->url || str_starts_with($this->url, 'http')) {
+            return null;
+        }
+
+        return $this->user?->isAdmin() ? $this->url : null;
     }
 
     /**

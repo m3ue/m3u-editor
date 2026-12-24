@@ -33,7 +33,8 @@ beforeEach(function () {
 
     Bus::fake();
 
-    $this->user = User::factory()->create();
+    // Local EPG paths are an admin-only source (GHSA-22w2-rjf8-2px6).
+    $this->user = User::factory()->create(['is_admin' => true]);
     $this->xmltvPath = sys_get_temp_dir().'/epg_import_'.uniqid().'.xml';
     $this->epg = Epg::factory()->for($this->user)->createQuietly([
         'url' => $this->xmltvPath,

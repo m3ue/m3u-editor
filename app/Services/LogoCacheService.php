@@ -360,6 +360,10 @@ class LogoCacheService
     /**
      * Stream a cached image file with client cache headers.
      *
+     * The sandbox policy keeps an SVG opened directly from running script
+     * on the app origin, including copies cached before sanitizing caught
+     * them. It has no effect on images shown through <img>.
+     *
      * @param  array<string, string>  $headers  Extra headers merged over the defaults.
      */
     public static function streamResponse(string $cacheFile, ?string $contentType = null, int $maxAgeSeconds = 2592000, array $headers = []): StreamedResponse
@@ -376,6 +380,8 @@ class LogoCacheService
             'Cache-Control' => "public, max-age={$maxAgeSeconds}",
             'Expires' => gmdate('D, d M Y H:i:s \G\M\T', time() + $maxAgeSeconds),
             'Last-Modified' => gmdate('D, d M Y H:i:s \G\M\T', filemtime($filePath)),
+            'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            'X-Content-Type-Options' => 'nosniff',
         ], $headers));
     }
 

@@ -267,7 +267,7 @@ class ProcessEpgImport implements ShouldQueue
                 if ($uploadPath && Storage::disk('local')->exists($uploadPath)) {
                     $filePath = Storage::disk('local')->path($uploadPath);
                 } elseif ($epg->url) {
-                    $filePath = $epg->url;
+                    $filePath = $epg->readableLocalPath();
                 }
             }
 
@@ -640,8 +640,9 @@ class ProcessEpgImport implements ShouldQueue
             return Storage::disk('local')->path($uploadPath);
         }
 
-        if ($epg->url && file_exists($epg->url)) {
-            return $epg->url;
+        $localPath = $epg->readableLocalPath();
+        if ($localPath && file_exists($localPath)) {
+            return $localPath;
         }
 
         return null;

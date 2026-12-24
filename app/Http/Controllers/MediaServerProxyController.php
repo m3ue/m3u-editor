@@ -11,6 +11,7 @@ use App\Models\MediaServerIntegration;
 use App\Models\Scopes\ExcludeAioFailoverClonesScope;
 use App\Services\LogoCacheService;
 use App\Services\MediaServerService;
+use App\Support\PrivateNetworkGuard;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Http\JsonResponse;
@@ -1068,6 +1069,12 @@ class MediaServerProxyController extends Controller
      * get the actual playback request throttled or rejected outright. Status and
      * headers are instead relayed live from curl's own response as it arrives,
      * before any body bytes are written — a transparent single-pass proxy.
+     *
+     * Each connection, redirect hops included, is held to the private-address
+     * rules unless the integration's owner may reach private addresses (admins,
+     * for addons on the local network). Otherwise a stream URL, or a public one
+     * that redirects, could have this relay fetch an internal service and
+     * return its response (GHSA-mgc8-w788-hqxf).
      */
     protected function proxyResolvedUrl(Request $request, ?string $resolvedUrl, string $integrationId): StreamedResponse|JsonResponse
     {
@@ -1108,8 +1115,15 @@ class MediaServerProxyController extends Controller
         // which is what lets other players (Nuvio/Stremio) play it directly.
         $contentType = self::mimeForUrl($resolvedUrl);
 
-        $response = new StreamedResponse(function () use ($resolvedUrl, $requestHeaders, $contentType) {
+        $allowPrivate = PrivateNetworkGuard::allowsPrivateStreamChecks(
+            MediaServerIntegration::whereKey($integrationId)->value('user_id')
+        );
+
+        $response = new StreamedResponse(function () use ($resolvedUrl, $requestHeaders, $contentType, $allowPrivate) {
             $ch = curl_init($resolvedUrl);
+            if (! $allowPrivate) {
+                curl_setopt($ch, CURLOPT_PREREQFUNCTION, PrivateNetworkGuard::connectedPeerGuard(...));
+            }
             curl_setopt($ch, CURLOPT_HTTPHEADER, array_map(
                 fn ($k, $v) => "{$k}: {$v}",
                 array_keys($requestHeaders),
