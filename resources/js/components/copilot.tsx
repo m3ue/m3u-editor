@@ -333,7 +333,7 @@ function CopilotSheet({
                     {messages.length === 0 ? (
                         <EmptyState quickActions={quickActions} onPick={send} />
                     ) : (
-                        <div className="grid gap-5 p-4">
+                        <div className="grid grid-cols-1 gap-5 p-4">
                             {messages.map((message) =>
                                 message.role === 'user' ? (
                                     <UserTurn key={message.id} message={message} running={running} onDecide={decide} />
@@ -406,12 +406,12 @@ function UserTurn({
     onDecide: (decisions: { id: string; approved: boolean; answer?: string }[]) => void;
 }) {
     return (
-        <div className="grid gap-2">
-            <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm whitespace-pre-wrap text-primary-foreground">
+        <div className="grid grid-cols-1 gap-2">
+            <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-primary-foreground">
                 {message.content}
             </div>
             {message.tool_calls.length > 0 && (
-                <div className="grid gap-1.5">
+                <div className="grid grid-cols-1 gap-1.5">
                     {message.tool_calls.map((call) =>
                         call.status === 'pending' ? (
                             <PendingCall key={call.id} call={call} disabled={running} onDecide={onDecide} />
@@ -438,21 +438,25 @@ function ToolCall({ call }: { call: Call }) {
     const question = call.name === 'ask_user';
     return (
         <Collapsible className="group/call rounded-lg border bg-muted/30 text-sm">
-            <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-muted-foreground hover:text-foreground">
-                {STATUS_ICONS[call.status]}
-                <span className="min-w-0 flex-1 truncate">
+            <CollapsibleTrigger className="flex w-full items-start gap-2 px-3 py-1.5 text-left text-muted-foreground hover:text-foreground">
+                <span className="flex h-5 shrink-0 items-center">{STATUS_ICONS[call.status]}</span>
+                <span className="min-w-0 flex-1 break-words">
                     {question ? String(call.arguments.question ?? __('Ask the user')) : __(call.label)}
                     {call.status === 'rejected' && <span className="ml-1.5 text-xs">({__('rejected')})</span>}
                 </span>
-                <ChevronRight className="size-3.5 shrink-0 transition-transform group-data-[state=open]/call:rotate-90" />
+                <span className="flex h-5 shrink-0 items-center">
+                    <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/call:rotate-90" />
+                </span>
             </CollapsibleTrigger>
             <CollapsibleContent className="grid gap-2 border-t px-3 py-2">
                 {Object.keys(call.arguments).length > 0 && (
-                    <pre className="max-h-40 overflow-auto rounded bg-background p-2 text-xs whitespace-pre-wrap">
+                    <pre className="max-h-40 overflow-auto rounded bg-background p-2 text-xs break-words whitespace-pre-wrap">
                         {JSON.stringify(call.arguments, null, 2)}
                     </pre>
                 )}
-                {call.output && <pre className="max-h-64 overflow-auto rounded bg-background p-2 text-xs whitespace-pre-wrap">{call.output}</pre>}
+                {call.output && (
+                    <pre className="max-h-64 overflow-auto rounded bg-background p-2 text-xs break-words whitespace-pre-wrap">{call.output}</pre>
+                )}
             </CollapsibleContent>
         </Collapsible>
     );
@@ -470,10 +474,10 @@ function PendingCall({
 }) {
     if (call.name === 'ask_user') {
         return (
-            <div className="grid gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
+            <div className="grid grid-cols-1 gap-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
                 <p className="flex items-start gap-2 text-sm font-medium">
                     <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-primary" />
-                    {call.reason}
+                    <span className="min-w-0 break-words">{call.reason}</span>
                 </p>
                 {call.options.length > 0 && (
                     <div className="flex flex-wrap gap-2">
@@ -482,6 +486,7 @@ function PendingCall({
                                 key={option}
                                 size="sm"
                                 variant="outline"
+                                className="h-auto min-h-8 max-w-full py-1.5 text-left break-words whitespace-normal"
                                 disabled={disabled}
                                 onClick={() => onDecide([{ id: call.id, approved: true, answer: option }])}
                             >
@@ -495,15 +500,15 @@ function PendingCall({
         );
     }
     return (
-        <div className="grid gap-3 rounded-lg border border-amber-500/50 bg-amber-500/5 p-3">
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-amber-500/50 bg-amber-500/5 p-3">
             <div className="flex items-start gap-2">
                 <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                 <div className="grid min-w-0 gap-0.5">
-                    <p className="text-sm font-medium">{__(call.label)}</p>
-                    {call.reason && <p className="text-sm text-muted-foreground">{call.reason}</p>}
+                    <p className="text-sm font-medium break-words">{__(call.label)}</p>
+                    {call.reason && <p className="text-sm break-words text-muted-foreground">{call.reason}</p>}
                 </div>
             </div>
-            <pre className="max-h-48 overflow-auto rounded bg-background p-2 text-xs whitespace-pre-wrap">
+            <pre className="max-h-48 overflow-auto rounded bg-background p-2 text-xs break-words whitespace-pre-wrap">
                 {JSON.stringify(call.arguments, null, 2)}
             </pre>
             <div className="flex justify-end gap-2">
