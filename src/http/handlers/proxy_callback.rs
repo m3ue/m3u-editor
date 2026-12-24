@@ -164,8 +164,13 @@ async fn failover_resolver(request: Request) -> laravel::Result<Response> {
         return Ok(exceptions::server_error(&request));
     };
     let status_code = input.get("status_code").filter(|code| php::truthy(code)).map(php::int);
+    // Streams opened before the stream metadata named its context fall back to `playlist_uuid`
+    let context_uuid = meta("context_playlist_uuid")
+        .and_then(string_param)
+        .unwrap_or_else(|| playlist_uuid.clone());
     let lookup = Lookup {
         playlist_uuid: &playlist_uuid,
+        context_uuid: &context_uuid,
         current_url: &current_url,
         index,
         status_code,

@@ -8,7 +8,7 @@ use laravel::db::{self, Row, col};
 use regex::Regex;
 use serde_json::Value;
 
-use super::playlist::{Pool, Streaming};
+use super::playlist::{Loaded, Pool, Streaming};
 use super::profiles::PlaylistProfile;
 use crate::models::Episode;
 use crate::playlist::output::channels::OutputChannel;
@@ -78,13 +78,18 @@ impl StreamChannel {
 
     /// `getEffectivePlaylist()`: the source playlist, else the custom playlist.
     pub async fn effective_playlist(&self) -> laravel::Result<Option<Streaming>> {
+        self.effective_playlist_in(&mut Loaded::default()).await
+    }
+
+    /// `effective_playlist()` through playlists already loaded for its siblings.
+    pub async fn effective_playlist_in(&self, loaded: &mut Loaded) -> laravel::Result<Option<Streaming>> {
         if let Some(id) = self.row.playlist_id
-            && let Some(playlist) = Streaming::find(Kind::Standard, id).await?
+            && let Some(playlist) = Streaming::find_in(loaded, Kind::Standard, id).await?
         {
             return Ok(Some(playlist));
         }
         match self.row.custom_playlist_id {
-            Some(id) => Streaming::find(Kind::Custom, id).await,
+            Some(id) => Streaming::find_in(loaded, Kind::Custom, id).await,
             None => Ok(None),
         }
     }
@@ -162,7 +167,12 @@ impl StreamEpisode {
 
     /// `$episode->playlist` (its source playlist) as a streaming playlist.
     pub async fn playlist(&self) -> laravel::Result<Option<Streaming>> {
-        Streaming::find(Kind::Standard, self.row.playlist_id).await
+        self.playlist_in(&mut Loaded::default()).await
+    }
+
+    /// `playlist()` through playlists already loaded for its siblings.
+    pub async fn playlist_in(&self, loaded: &mut Loaded) -> laravel::Result<Option<Streaming>> {
+        Streaming::find_in(loaded, Kind::Standard, self.row.playlist_id).await
     }
 }
 

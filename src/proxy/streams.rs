@@ -1160,6 +1160,12 @@ pub async fn channel_url(
     metadata.insert("channel_id".into(), Value::String(actual.id().to_string()));
     metadata.insert("type".into(), Value::String("channel".into()));
     metadata.insert("playlist_uuid".into(), Value::String(playlist.uuid().to_owned()));
+    // Unlike `playlist_uuid`, which the failover resolver moves to each failover's playlist,
+    // this stays: the playlist the resolver builds failover URLs for
+    metadata.insert(
+        "context_playlist_uuid".into(),
+        Value::String(playlist.uuid().to_owned()),
+    );
     if let Some(profile) = &profile {
         metadata.insert("profile_id".into(), Value::from(profile.id));
         metadata.insert("original_channel_id".into(), Value::from(original_channel_id));
@@ -1447,6 +1453,12 @@ pub async fn episode_url(
     metadata.insert("episode_id".into(), Value::String(episode.id().to_string()));
     metadata.insert("type".into(), Value::String("episode".into()));
     metadata.insert("playlist_uuid".into(), Value::String(playlist.uuid().to_owned()));
+    // Unlike `playlist_uuid`, which the failover resolver moves to each failover's playlist,
+    // this stays: the playlist the resolver builds failover URLs for
+    metadata.insert(
+        "context_playlist_uuid".into(),
+        Value::String(playlist.uuid().to_owned()),
+    );
     if let Some(profile) = &profile {
         metadata.insert("profile_id".into(), Value::from(profile.id));
     }

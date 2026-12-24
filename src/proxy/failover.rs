@@ -7,7 +7,7 @@ use laravel::redis;
 use serde_json::{Value, json};
 
 use super::client;
-use super::playlist::Streaming;
+use super::playlist::{Loaded, Streaming};
 use super::source::{self, StreamChannel, StreamEpisode};
 use crate::playlist::output::Kind;
 use crate::support::app_time;
@@ -17,6 +17,10 @@ use crate::support::settings::GeneralSettings;
 /// A failover lookup's inputs.
 pub struct Lookup<'a> {
     pub playlist_uuid: &'a str,
+    /// The playlist the stream was opened through (`context_playlist_uuid`), which its
+    /// failover URLs are built for. `playlist_uuid` moves to each failover's own playlist
+    /// as the proxy switches (#1896), so an alias's URLs would lose its rewrite.
+    pub context_uuid: &'a str,
     pub current_url: &'a str,
     pub index: i64,
     pub status_code: Option<i64>,
@@ -167,16 +171,29 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
             "No query results for model [App\\Models\\Channel] {channel_id}"
         )));
     };
-    let context = context_playlist(lookup.playlist_uuid).await?;
+    let context = context_playlist(lookup.context_uuid).await?;
     let settings = GeneralSettings::load().await?;
     let conditions = FailConditions::load(&settings);
 
+    let mut loaded = Loaded::default();
     let mut failovers = Vec::new();
     for failover in StreamChannel::failovers(channel.id()).await? {
         let failover = failover.as_selected_failover();
-        let playlist = failover.effective_playlist().await?;
+        let playlist = failover.effective_playlist_in(&mut loaded).await?;
         failovers.push((failover, playlist));
     }
+
+    // The proxy's index counts switches, not positions in the list, so it falls behind
+    // whenever a candidate is skipped. Advance past the candidate that is actually playing.
+    let mut index = lookup.index;
+    if !channel.is_vod.unwrap_or(false)
+        && !lookup.current_url.is_empty()
+        && let Some(current) = current_failover(&failovers, lookup, context.as_ref()).await?
+    {
+        index = current as i64 + 1;
+    }
+    let lookup = &Lookup { index, ..*lookup };
+
     if conditions.matches(lookup.status_code) {
         let uuids: Vec<Option<String>> = failovers
             .iter()
@@ -199,7 +216,7 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
         }
         if has_room(playlist).await {
             let source_playlist_uuid = match failover.row.playlist_id {
-                Some(id) => Streaming::find(Kind::Standard, id)
+                Some(id) => Streaming::find_in(&mut loaded, Kind::Standard, id)
                     .await?
                     .map(|source| source.uuid().to_owned()),
                 None => None,
@@ -222,6 +239,29 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
         resolve_aio_later("channel", channel.id()).await;
     }
     Ok(answer(next))
+}
+
+/// `findCurrentFailoverCandidate()`: the position of the failover the proxy is playing, or
+/// `None` when the current URL isn't a failover (the primary is playing). The one playing
+/// can't come before the proxy's index, since skips only push it further along, so the
+/// search starts there, and the earliest match settles duplicate URLs.
+async fn current_failover(
+    failovers: &[(StreamChannel, Option<Streaming>)],
+    lookup: &Lookup<'_>,
+    context: Option<&Streaming>,
+) -> laravel::Result<Option<usize>> {
+    for (index, (failover, playlist)) in failovers.iter().enumerate() {
+        let Some(playlist) = playlist else {
+            continue;
+        };
+        if (index as i64) < lookup.index {
+            continue;
+        }
+        if source::channel_url(failover, &context.unwrap_or(playlist).playlist).await? == lookup.current_url {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
 }
 
 /// `resolveEpisodeFailoverUrl()`.
@@ -247,13 +287,14 @@ async fn resolve_episode_inner(episode_id: i64, lookup: &Lookup<'_>) -> laravel:
             "No query results for model [App\\Models\\Episode] {episode_id}"
         )));
     };
-    let context = context_playlist(lookup.playlist_uuid).await?;
+    let context = context_playlist(lookup.context_uuid).await?;
     let settings = GeneralSettings::load().await?;
     let conditions = FailConditions::load(&settings);
 
+    let mut loaded = Loaded::default();
     let mut failovers = Vec::new();
     for failover in StreamEpisode::failovers(episode.id()).await? {
-        let playlist = failover.playlist().await?;
+        let playlist = failover.playlist_in(&mut loaded).await?;
         failovers.push((failover, playlist));
     }
     if conditions.matches(lookup.status_code) {

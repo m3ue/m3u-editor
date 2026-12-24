@@ -24,7 +24,7 @@ use crate::support::json;
 pub use alias::Alias;
 
 /// What a uuid names, in the order `PlaylistService::resolvePlaylistByUuid()` looks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Standard,
     Merged,

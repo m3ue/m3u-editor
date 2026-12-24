@@ -2,6 +2,8 @@
 //! the four kinds, with its capacity, headers and stream profiles), and the standard
 //! playlist that pools provider profiles (`Pool`).
 
+use std::collections::HashMap;
+
 use laravel::db::{self, col};
 use laravel::model::model;
 use serde_json::Value;
@@ -65,6 +67,11 @@ struct ProxyColumns {
     vod_stream_profile_id: Option<i64>,
     proxy_options: Option<Value>,
 }
+
+/// The playlists one lookup has loaded (`Streaming::find_in`), as a collection's
+/// `loadMissing()` loads a relation once for every record sharing it.
+#[derive(Default)]
+pub struct Loaded(HashMap<(Kind, i64), Option<Streaming>>);
 
 /// A playlist a stream is requested through, with the columns the proxy path reads.
 #[derive(Debug, Clone)]
@@ -146,6 +153,16 @@ impl Streaming {
             pool,
             playlist,
         })
+    }
+
+    /// `find()` through `loaded`, so records sharing a playlist load it once.
+    pub async fn find_in(loaded: &mut Loaded, kind: Kind, id: i64) -> laravel::Result<Option<Self>> {
+        if let Some(found) = loaded.0.get(&(kind, id)) {
+            return Ok(found.clone());
+        }
+        let found = Self::find(kind, id).await?;
+        loaded.0.insert((kind, id), found.clone());
+        Ok(found)
     }
 
     /// `$playlist->dvrSetting` (an alias inherits its effective playlist's): its id.
