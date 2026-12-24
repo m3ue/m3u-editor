@@ -463,6 +463,65 @@ async fn a_manifest_for_the_old_php_host_is_refused(_app: Application) -> larave
     Ok(())
 }
 
+#[laravel::test]
+async fn plugin_state_is_versioned_scoped_and_respects_dry_runs(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let other = user("other@example.com", false).await?;
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("test-state");
+    write_plugin(
+        &dir,
+        &manifest(
+            "test-state",
+            &["db_read", "db_write", "hook_subscriptions", "queue_jobs"],
+        ),
+    );
+    std::fs::write(dir.join("plugin.js"), r#"
+export function runAction(action, payload, ctx) {
+    const before = ctx.state.read();
+    if (before.revision !== payload.revision) throw new Error('State leaked or a dry run wrote data');
+    const saved = ctx.state.replace(before.revision, { cursor: payload.cursor });
+    if (saved.dry_run !== ctx.dryRun || saved.revision !== before.revision + (ctx.dryRun ? 0 : 1))
+        throw new Error('Wrong revision');
+    if (!ctx.dryRun) {
+        try { ctx.state.replace(before.revision, {}); } catch (e) {
+            if (ctx.state.read().value.cursor === payload.cursor && e.message.includes('changed')) return ctx.success('ok');
+        }
+        throw new Error('Stale write');
+    }
+    return ctx.success('ok');
+}
+"#).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    for (owner, revision, cursor, preview) in [
+        (admin.id, 0, 1, false),
+        (admin.id, 1, 3, true),
+        (other.id, 0, 7, false),
+        (admin.id, 1, 9, false),
+    ] {
+        let id = manager::queue_run(
+            &plugin,
+            manager::Kind::Action("files".to_owned()),
+            json!({"cursor":cursor,"revision":revision}),
+            "manual",
+            preview,
+            Some(owner),
+        )
+        .await?;
+        manager::execute(id).await?;
+        let (status, summary, _) = run(id).await?;
+        assert_eq!(status, "completed", "{summary:?}");
+        assert_eq!(summary.as_deref(), Some("ok"));
+    }
+
+    Ok(())
+}
+
 /// Runs the test plugin's `files` action, which writes, reads and deletes its own files.
 async fn run_files(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Result<i64> {
     let id = manager::queue_run(
