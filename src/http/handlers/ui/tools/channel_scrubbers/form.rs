@@ -79,6 +79,10 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
                     ],
                 )
                 .column_span_full(),
+                Field::toggle("save_stream_stats", "Save stream stats")
+                    .help("Save the resolution, codecs and bitrate each check reads, for live channels with probing on. Uses the same FFprobe check, so it adds no connections.")
+                    .visible_when_equals("check_method", "ffprobe")
+                    .column_span_full(),
             ],
         ),
         FormSection::new(
@@ -96,22 +100,29 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
         FormSection::new(
             Some("Scan Scope"),
             vec![
-                Field::toggle("scan_all", "Scan all channels (including disabled)")
-                    .info("By default, only enabled channels are checked. Enabling this will also scan disabled channels. ")
-                    .help("Warning: this can result in a very large number of connections to the provider and significantly longer run times."),
+                Field::buttons(
+                    "scan_scope",
+                    "Channels to check",
+                    vec![
+                        Choice::new(SCOPE_ENABLED, "Enabled channels").description("Checks only the channels that are enabled."),
+                        Choice::new(SCOPE_FAILOVERS, "Enabled channels and failovers").description("Also checks both sides of every failover, including disabled backups, and keeps retrying channels found dead until they're live again or the retries are reset. Other disabled channels are skipped."),
+                        Choice::new(SCOPE_ALL, "All channels").description("Also checks every disabled channel. Warning: this can result in a very large number of connections to the provider and significantly longer run times."),
+                    ],
+                )
+                .column_span_full(),
                 Field::toggle("include_vod", "Include VOD")
                     .help("Also check VOD channel links in addition to live channels."),
                 Field::toggle("disable_dead", "Disable dead channels")
                     .info("Channels that fail the probe will be disabled. Turn off to run the scrubber in read-only mode - dead links are logged but no channels are changed.")
                     .help("Automatically disable channels whose stream URL is unreachable."),
                 Field::toggle("enable_live", "Re-enable live channels")
-                    .info("Only useful when scanning all channels (including disabled). Channels that were previously disabled but are now responding will be re-enabled.")
-                    .help("Re-enable disabled channels that are found to be live. Requires \"Scan all channels\" to be on.")
-                    .visible_when("scan_all"),
+                    .info("Channels that were previously disabled but are now responding will be re-enabled. Keep this off when auto-merge decides which channel of a failover is visible.")
+                    .help("Re-enable disabled channels that are found to be live.")
+                    .visible_when_equals("scan_scope", json!([SCOPE_FAILOVERS, SCOPE_ALL])),
                 Field::toggle("protect_failover_channels", "Keep failover channels hidden")
                     .info("When re-enabling live channels, channels that are disabled because they are configured as failovers will be logged as live but left disabled.")
                     .help("Prevents the scrubber from undoing auto-merge failover deactivation while still counting live failover channels as live.")
-                    .visible_when("scan_all")
+                    .visible_when_equals("scan_scope", json!([SCOPE_FAILOVERS, SCOPE_ALL]))
                     .visible_when("enable_live"),
                 Field::toggle("rebuild_failovers_after_scan", "Rebuild failovers after scan")
                     .info("After a successful scrubber scan, dispatch the playlist native auto-merge job so failovers can be rebuilt using fresh scan results.")
@@ -140,15 +151,31 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
     .rules_from::<ScrubberForm>())
 }
 
+const SCOPE_ENABLED: &str = "enabled";
+const SCOPE_FAILOVERS: &str = "failovers";
+const SCOPE_ALL: &str = "all";
+
+/// The "Channels to check" choice a scrubber's `scan_all` and `scan_failovers` make.
+fn scan_scope(scrubber: &ChannelScrubber) -> &'static str {
+    if scrubber.scan_failovers {
+        SCOPE_FAILOVERS
+    } else if scrubber.scan_all {
+        SCOPE_ALL
+    } else {
+        SCOPE_ENABLED
+    }
+}
+
 /// The form's values: a new scrubber's defaults, else the record's.
 fn values(scrubber: Option<&ChannelScrubber>) -> BTreeMap<String, Value> {
     let Some(scrubber) = scrubber else {
         return BTreeMap::from([
             ("recurring".to_owned(), json!(false)),
             ("check_method".to_owned(), json!("http")),
+            ("save_stream_stats".to_owned(), json!(false)),
             ("use_batching".to_owned(), json!(false)),
             ("probe_timeout".to_owned(), json!(10)),
-            ("scan_all".to_owned(), json!(false)),
+            ("scan_scope".to_owned(), json!(SCOPE_ENABLED)),
             ("include_vod".to_owned(), json!(false)),
             ("disable_dead".to_owned(), json!(true)),
             ("enable_live".to_owned(), json!(false)),
@@ -164,9 +191,10 @@ fn values(scrubber: Option<&ChannelScrubber>) -> BTreeMap<String, Value> {
         ),
         ("recurring".to_owned(), json!(scrubber.recurring)),
         ("check_method".to_owned(), json!(scrubber.check_method)),
+        ("save_stream_stats".to_owned(), json!(scrubber.save_stream_stats)),
         ("use_batching".to_owned(), json!(scrubber.use_batching)),
         ("probe_timeout".to_owned(), json!(scrubber.probe_timeout)),
-        ("scan_all".to_owned(), json!(scrubber.scan_all)),
+        ("scan_scope".to_owned(), json!(scan_scope(scrubber))),
         ("include_vod".to_owned(), json!(scrubber.include_vod)),
         ("disable_dead".to_owned(), json!(scrubber.disable_dead)),
         ("enable_live".to_owned(), json!(scrubber.enable_live)),
@@ -228,10 +256,12 @@ pub struct ScrubberForm {
     recurring: Option<bool>,
     #[validate(required, label = "Check Method")]
     check_method: String,
+    save_stream_stats: Option<bool>,
     use_batching: Option<bool>,
     #[validate(required, min_value(3), max_value(30), label = "Probe timeout (seconds)")]
     probe_timeout: i64,
-    scan_all: Option<bool>,
+    /// "Channels to check": `enabled`, `failovers` or `all`.
+    scan_scope: Option<String>,
     include_vod: Option<bool>,
     disable_dead: Option<bool>,
     enable_live: Option<bool>,
@@ -268,20 +298,45 @@ async fn saved(user: &User, input: ScrubberForm, stored: Option<&ChannelScrubber
             message("The selected :attribute is invalid.", "Check Method"),
         );
     }
+    let (scan_all, scan_failovers) = match input.scan_scope.as_deref() {
+        Some(SCOPE_ENABLED) => (false, false),
+        Some(SCOPE_FAILOVERS) => (false, true),
+        Some(SCOPE_ALL) => (true, false),
+        None => stored.map_or((false, false), |s| (s.scan_all, s.scan_failovers)),
+        Some(_) => {
+            errors.add(
+                "scan_scope",
+                message("The selected :attribute is invalid.", "Channels to check"),
+            );
+            (false, false)
+        }
+    };
     if !errors.is_empty() {
         return Err(errors.into());
     }
+    // The recovery retries start when the scope does: channels found dead before (by this
+    // scrubber's other scopes or another scrubber) aren't retried until they're found dead again
+    let starts_failovers = scan_failovers && !stored.is_some_and(|s| s.scan_failovers);
     let keep = |sent: Option<bool>, stored_value: fn(&ChannelScrubber) -> bool, default: bool| {
         sent.unwrap_or_else(|| stored.map_or(default, stored_value))
     };
-    Ok(Values::new()
+    let mut values = Values::new();
+    if starts_failovers {
+        values = values.set("recovery_reset_at", fresh_timestamp().await?);
+    }
+    Ok(values
         .set("name", input.name.trim().to_owned())
         .set("playlist_id", playlist)
         .set("recurring", keep(input.recurring, |s| s.recurring, false))
         .set("check_method", input.check_method)
+        .set(
+            "save_stream_stats",
+            keep(input.save_stream_stats, |s| s.save_stream_stats, false),
+        )
         .set("use_batching", keep(input.use_batching, |s| s.use_batching, false))
         .set("probe_timeout", input.probe_timeout)
-        .set("scan_all", keep(input.scan_all, |s| s.scan_all, false))
+        .set("scan_all", scan_all)
+        .set("scan_failovers", scan_failovers)
         .set("include_vod", keep(input.include_vod, |s| s.include_vod, false))
         .set("disable_dead", keep(input.disable_dead, |s| s.disable_dead, true))
         .set("enable_live", keep(input.enable_live, |s| s.enable_live, false))

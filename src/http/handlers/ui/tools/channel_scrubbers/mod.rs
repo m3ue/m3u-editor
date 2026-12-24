@@ -35,6 +35,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/channel-scrubbers/{record}/run", run);
     route.post("/channel-scrubbers/{record}/cancel", cancel);
     route.post("/channel-scrubbers/{record}/restart", restart);
+    route.post("/channel-scrubbers/{record}/reset-recovery", reset_recovery);
     route.delete("/channel-scrubbers/{record}/logs", view::destroy_logs);
     route.get("/channel-scrubbers/{record}/channel-scrubber-logs/{log}", view::log);
     route.delete(
@@ -337,6 +338,34 @@ pub async fn cancel(Authenticated(user): Authenticated<User>, Params(id): Params
         "Scrubber run cancelled",
         Some(&lang::get!(
             "The run has been cancelled. In-progress checks will complete before stopping."
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Reset recovery retries", which waits for a run to finish (it would change the channels the
+/// run is checking).
+pub async fn reset_recovery(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let scrubber = find(&user, id).await?;
+    if scrubber.processing {
+        toast(
+            "warning",
+            "Scrubber is running",
+            Some(&lang::get!(
+                "Recovery retries can be reset once the current run finishes."
+            )),
+        )?;
+        return Ok(Redirect::back());
+    }
+    channel_scrubber::reset_recovery(&scrubber, fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "Recovery retries reset",
+        Some(&lang::get!(
+            "Channels kept from failed checks will no longer be retried."
         )),
     )?;
     Ok(Redirect::back())

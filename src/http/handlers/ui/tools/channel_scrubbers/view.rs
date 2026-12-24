@@ -3,6 +3,7 @@
 //! summary and the dead channels it found (`DeadChannelsRelationManager`).
 
 use laravel::auth::Authenticated;
+use laravel::lang;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
@@ -83,7 +84,16 @@ async fn details(scrubber: &ChannelScrubber) -> laravel::Result<Vec<Detail>> {
         ),
         Detail::text("Last Channels Checked", scrubber.channel_count.to_string()),
         Detail::boolean("Includes VOD", scrubber.include_vod),
-        Detail::boolean("Scans All Channels", scrubber.scan_all),
+        Detail::text(
+            "Channels to check",
+            if scrubber.scan_failovers {
+                lang::get!("Enabled channels and failovers")
+            } else if scrubber.scan_all {
+                lang::get!("All channels")
+            } else {
+                lang::get!("Enabled channels")
+            },
+        ),
         Detail::boolean("Recurring", scrubber.recurring),
         Detail::text("Last Runtime", runtime(scrubber.sync_time)),
         Detail::text(
@@ -208,19 +218,36 @@ pub async fn show(
         filters: Vec::new(),
         empty: "No run logs".to_owned(),
     };
+    let mut actions = vec![
+        Action::visit("back", "Back to Scrubbers", "/channel-scrubbers")
+            .icon(Icon::ArrowLeft)
+            .variant(Variant::Outline),
+    ];
+    if scrubber.scan_failovers {
+        let mut reset = Action::post(
+            "reset_recovery",
+            "Reset recovery retries",
+            format!("{base}/reset-recovery"),
+        )
+        .confirm(
+            "Reset recovery retries",
+            Some("Stop retrying channels kept from failed checks. Enabled channels and failovers are still checked. Use this after retiring streams on purpose."),
+            "Reset",
+        );
+        reset.disabled = scrubber.processing;
+        actions.push(reset);
+    }
+    actions.extend([
+        Action::visit("edit", "Edit", format!("{base}/edit")).icon(Icon::Pencil),
+        Action::delete("delete", "Delete", format!("{base}?to=index")).confirm(
+            "Delete Channel Scrubber",
+            Some("Are you sure you would like to do this?"),
+            "Delete",
+        ),
+    ]);
     Ok(Show {
         title: scrubber.name.clone(),
-        actions: vec![
-            Action::visit("back", "Back to Scrubbers", "/channel-scrubbers")
-                .icon(Icon::ArrowLeft)
-                .variant(Variant::Outline),
-            Action::visit("edit", "Edit", format!("{base}/edit")).icon(Icon::Pencil),
-            Action::delete("delete", "Delete", format!("{base}?to=index")).confirm(
-                "Delete Channel Scrubber",
-                Some("Are you sure you would like to do this?"),
-                "Delete",
-            ),
-        ],
+        actions,
         details: details(&scrubber).await?,
         table,
     }

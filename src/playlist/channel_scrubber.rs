@@ -23,7 +23,7 @@ use crate::models::{
 };
 use crate::notifications::{Notification, existing_user};
 use crate::playlist::import::provider::{Provider, Throttle};
-use crate::playlist::{sync_pipeline, xtream_connection};
+use crate::playlist::{stream_probe, sync_pipeline, xtream_connection};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php_json, network_guard, numbers, strings};
 
@@ -53,6 +53,9 @@ pub struct Options {
     pub disable_dead: bool,
     pub enable_live: bool,
     pub protect_failover_channels: bool,
+    /// The FFprobe checks save the stream stats they read (see `stats_sample`).
+    #[serde(default)]
+    pub save_stream_stats: bool,
     /// The scrubber's `use_batching`: chunks run in parallel (as the batch's workers would)
     /// instead of one after another (the chain).
     #[serde(default)]
@@ -175,7 +178,9 @@ async fn run_started(
         if !scrubber.include_vod {
             query = query.filter(col("is_vod").eq(false));
         }
-        if !scrubber.scan_all {
+        if scrubber.scan_failovers {
+            query = query.filter(in_use(scrubber.recovery_reset_at));
+        } else if !scrubber.scan_all {
             query = query.filter(col("enabled").eq(true));
         }
         query
@@ -230,6 +235,7 @@ async fn run_started(
         disable_dead: scrubber.disable_dead,
         enable_live: scrubber.enable_live,
         protect_failover_channels: scrubber.protect_failover_channels,
+        save_stream_stats: scrubber.save_stream_stats,
         use_batching: scrubber.use_batching,
         batch_concurrency: crate::config::editor().queue_max_processes(),
         concurrency: settings
@@ -247,6 +253,32 @@ async fn run_started(
             start,
         },
     )))
+}
+
+/// The channels a scrubber that scans failovers checks: the enabled ones, both sides of every
+/// failover (a backup auto-merge disabled included), and those a check found dead since the
+/// recovery retries were last reset, so a dead channel is retried until it's live again even
+/// once it's disabled or its failover is gone.
+fn in_use(recovery_reset_at: Option<Timestamp>) -> db::Condition {
+    let linked = |column: &str| db::table("channel_failovers").select([column]);
+    let mut retry = col("last_scrubber_live").eq(false);
+    if let Some(reset_at) = recovery_reset_at {
+        retry &= col("last_scrubbed_at").ge(reset_at);
+    }
+    col("enabled").eq(true)
+        | col("id").is_in(linked("channel_id"))
+        | col("id").is_in(linked("channel_failover_id"))
+        | retry
+}
+
+/// "Reset recovery retries": the channels found dead so far are no longer retried (unless
+/// they're enabled or in a failover), as when their streams were retired on purpose.
+pub async fn reset_recovery(scrubber: &ChannelScrubber, now: Timestamp) -> laravel::Result<()> {
+    ChannelScrubber::query()
+        .filter(ChannelScrubber::id.eq(scrubber.id))
+        .update_values(Values::new().set("recovery_reset_at", now).set("updated_at", now))
+        .await?;
+    Ok(())
 }
 
 /// The scrubber failed: done, with the error.
@@ -723,33 +755,62 @@ impl Run<'_> {
                     dead.push(channel.id);
                     continue;
                 };
-                let status = self.provider.throttled_task(|| ffprobe(url, timeout)).await;
+                let stats = self.wants_stats(channel);
+                let (status, output) = self.provider.throttled_task(|| ffprobe(url, timeout, stats)).await;
                 log_result(status, channel);
                 if status != "ON" {
                     dead.push(channel.id);
                 }
+                self.save_stats(channel, output).await;
             }
             return dead;
         }
 
         for batch in channels.chunks(self.options.concurrency.max(1)) {
-            let statuses = futures_util::future::join_all(batch.iter().map(|channel| async move {
+            let results = futures_util::future::join_all(batch.iter().map(|channel| async move {
                 match channel_url(channel) {
-                    Some(url) => ffprobe(url, timeout).await,
-                    None => "OFF",
+                    Some(url) => ffprobe(url, timeout, self.wants_stats(channel)).await,
+                    None => ("OFF", None),
                 }
             }))
             .await;
-            for (channel, status) in batch.iter().zip(statuses) {
+            for (channel, (status, output)) in batch.iter().zip(results) {
                 // A process that couldn't start is plain "OFF" here
                 let status = if status == "OFF (Error)" { "OFF" } else { status };
                 log_result(status, channel);
                 if status != "ON" {
                     dead.push(channel.id);
                 }
+                self.save_stats(channel, output).await;
             }
         }
         dead
+    }
+
+    /// Whether a check reads the channel's stream stats: when the scrubber saves them, for a
+    /// live channel the stream probe would probe (`eligibleForProbe()`, not AIOStreams').
+    fn wants_stats(&self, channel: &Channel) -> bool {
+        self.options.save_stream_stats
+            && channel.is_vod != Some(true)
+            && channel.probe_enabled
+            && channel.aio_integration_id.is_none()
+    }
+
+    /// A live check's stream stats, saved when they're a complete sample. A failed write only
+    /// logs, as the probe's own, and the check's result stands.
+    async fn save_stats(&self, channel: &Channel, output: Option<Vec<u8>>) {
+        let Some(stats) = output.and_then(|output| stats_sample(&output)) else {
+            return;
+        };
+        let saved =
+            stream_probe::save_sampled_channel_stats(channel.id, channel.stream_stats_probed_at, &stats, self.timezone)
+                .await;
+        if let Err(error) = saved {
+            tracing::warn!(
+                "Channel scrubber: error saving stream stats for channel #{}: {error}",
+                channel.id
+            );
+        }
     }
 }
 
@@ -802,27 +863,39 @@ async fn head(url: &str, timeout: u64, reach_private: bool) -> Result<u16, Failu
 }
 
 /// `ffprobe -v quiet -analyzeduration 1000000 -probesize 1000000 -i <url>` with the timeout:
-/// "ON", "OFF" (a non-zero exit), "OFF (Timeout)" or "OFF (Error)" (it couldn't run).
-async fn ffprobe(url: &str, timeout: u64) -> &'static str {
+/// "ON", "OFF" (a non-zero exit), "OFF (Timeout)" or "OFF (Error)" (it couldn't run). With
+/// `stats`, the same sample's streams and format are printed as JSON too, and a live stream's
+/// output comes back with its status.
+async fn ffprobe(url: &str, timeout: u64, stats: bool) -> (&'static str, Option<Vec<u8>>) {
+    let mut arguments = vec!["-v", "quiet", "-analyzeduration", "1000000", "-probesize", "1000000"];
+    if stats {
+        arguments.extend(["-print_format", "json", "-show_streams", "-show_format"]);
+    }
+    arguments.extend(["-i", url]);
     let child = tokio::process::Command::new("ffprobe")
-        .args([
-            "-v",
-            "quiet",
-            "-analyzeduration",
-            "1000000",
-            "-probesize",
-            "1000000",
-            "-i",
-            url,
-        ])
+        .args(&arguments)
         .kill_on_drop(true)
         .output();
     match laravel::task::timeout(Duration::from_secs(timeout), child).await {
-        Ok(Ok(output)) if output.status.success() => "ON",
-        Ok(Ok(_)) => "OFF",
-        Ok(Err(_)) => "OFF (Error)",
-        Err(_) => "OFF (Timeout)",
+        Ok(Ok(output)) if output.status.success() => ("ON", stats.then_some(output.stdout)),
+        Ok(Ok(_)) => ("OFF", None),
+        Ok(Err(_)) => ("OFF (Error)", None),
+        Err(_) => ("OFF (Timeout)", None),
     }
+}
+
+/// A check's stream stats, when its short sample was enough to read the video (a codec and its
+/// size): a sample cut short leaves the saved stats as they were.
+pub fn stats_sample(output: &[u8]) -> Option<serde_json::Value> {
+    let stats = stream_probe::parse_stream_stats(output, true);
+    let complete = stats.as_array()?.iter().any(|entry| {
+        let stream = &entry["stream"];
+        stream["codec_type"] == "video"
+            && stream["codec_name"].as_str().is_some_and(|name| !name.is_empty())
+            && stream["width"].as_i64().is_some_and(|width| width > 0)
+            && stream["height"].as_i64().is_some_and(|height| height > 0)
+    });
+    complete.then_some(stats)
 }
 
 /// The IPTV-CHECK style result line: `[      ON       ] Channel Name`.
@@ -889,4 +962,41 @@ pub async fn cancel(scrubber: &ChannelScrubber, now: Timestamp) -> laravel::Resu
             .await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stats_sample;
+    use serde_json::json;
+
+    fn output(streams: serde_json::Value) -> Vec<u8> {
+        json!({"streams": streams, "format": {"format_name": "mpegts", "bit_rate": "4500000"}})
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn a_sample_with_the_videos_codec_and_size_is_kept_with_its_format() {
+        let stats = stats_sample(&output(json!([
+            {"codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080},
+            {"codec_type": "audio", "codec_name": "aac", "channels": 2},
+        ])))
+        .expect("a complete sample");
+        let entries = stats.as_array().expect("a list");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["stream"]["height"], 1080);
+        assert_eq!(entries[2]["format"]["bit_rate"], "4500000");
+    }
+
+    #[test]
+    fn a_sample_cut_short_is_dropped() {
+        assert!(stats_sample(&output(json!([{"codec_type": "audio", "codec_name": "aac"}]))).is_none());
+        assert!(
+            stats_sample(&output(
+                json!([{"codec_type": "video", "codec_name": "h264", "width": 0, "height": 0}])
+            ))
+            .is_none()
+        );
+        assert!(stats_sample(b"").is_none());
+    }
 }
