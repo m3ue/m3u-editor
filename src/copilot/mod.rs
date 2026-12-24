@@ -1,7 +1,7 @@
 //! The AI Copilot (the old panel's `filament-copilot`): a chat whose assistant answers over the
 //! provider Settings > AI Copilot picks (`crate::ai::Provider`), calling the tools `tools` lists.
-//! `agent` runs a turn (the model's steps and the tools they call, pausing for the user's
-//! approval or answer) and keeps it in the `copilot_*` tables, so the conversations the old panel
+//! `agent` runs a turn on the AI SDK's agent loop (the model's steps and the tools they call,
+//! pausing for the user's approval or answer) and keeps it in the `copilot_*` tables, so the conversations the old panel
 //! kept carry on.
 
 pub mod agent;

@@ -219,7 +219,7 @@ async fn ai_suggests_a_profile_from_sample_titles(app: Application) -> laravel::
             && body["system"]
                 .as_str()
                 .is_some_and(|system| system.contains("human-facing text in Danish"))
-            && body["messages"][0]["content"]
+            && body["messages"][0]["content"][0]["text"]
                 == json!("Target output language: Danish\n\nAnalyse these channel titles:\n\nPPV 1: A vs B")
     });
 

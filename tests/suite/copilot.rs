@@ -250,3 +250,152 @@ async fn a_change_waits_for_the_users_approval(app: Application) -> laravel::Res
         .assert_status(409);
     Ok(())
 }
+
+fn completion_call(id: &str, name: &str, arguments: serde_json::Value) -> serde_json::Value {
+    json!({
+        "choices": [{
+            "message": {"role": "assistant", "content": null, "tool_calls": [{
+                "id": id,
+                "type": "function",
+                "function": {"name": name, "arguments": arguments.to_string()},
+            }]},
+            "finish_reason": "tool_calls",
+        }],
+        "usage": {"prompt_tokens": 50, "completion_tokens": 5},
+    })
+}
+
+fn completion(answer: &str) -> serde_json::Value {
+    json!({
+        "choices": [{"message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 60, "completion_tokens": 6},
+    })
+}
+
+/// `ask_user` pauses the turn until the user answers, and the answer is the tool's result. Ollama
+/// runs at the OpenAI-compatible `/v1` of its saved URL.
+#[laravel::test]
+async fn a_question_waits_for_the_users_answer(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true, json!([])).await?;
+    setting("copilot_enabled", json!(true)).await?;
+    setting("copilot_provider", json!("ollama")).await?;
+    setting("copilot_url", json!("http://ollama.test:11434/")).await?;
+    let http = client::fake().with(
+        "http://ollama.test:11434/v1/chat/completions",
+        client::sequence()
+            .push(completion_call(
+                "call_1",
+                "ask_user",
+                json!({"question": "Which playlist?", "options": ["Sports", "Movies"]}),
+            ))
+            .push(completion("Sports it is.")),
+    );
+
+    let response = app
+        .post("/copilot/messages")
+        .acting_as(&admin)
+        .json(json!({"content": "Tidy up my playlist"}))
+        .await;
+    response.assert_ok();
+    assert!(response.text().contains("\"status\":\"pending\""));
+    assert!(response.text().contains("Which playlist?"));
+    let call = CopilotToolCall::query().first().await?.or_abort(404)?;
+    assert_eq!(call.tool_name, "ask_user");
+
+    let conversation = CopilotConversation::query().first().await?.or_abort(404)?;
+    let response = app
+        .post(format!("/copilot/conversations/{}/decisions", conversation.id.trim()))
+        .acting_as(&admin)
+        .json(json!({"decisions": [{"id": call.id.trim(), "approved": false, "answer": "Sports"}]}))
+        .await;
+    response.assert_ok();
+    assert!(response.text().contains("Sports it is."));
+    let call = CopilotToolCall::query().first().await?.or_abort(404)?;
+    assert_eq!(call.status, "executed");
+    assert_eq!(call.tool_output.as_deref(), Some("The user answered: Sports"));
+    assert_eq!(
+        call.tool_input.as_ref().map(|input| &input["answer"]),
+        Some(&json!("Sports"))
+    );
+    let answer = CopilotMessage::query()
+        .filter(col("role").eq("assistant"))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((answer.input_tokens, answer.output_tokens), (Some(110), Some(11)));
+
+    http.assert_sent(|request| {
+        let body: serde_json::Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        body["model"] == json!("llama3")
+            && body["messages"]
+                .as_array()
+                .and_then(|messages| messages.last())
+                .is_some_and(|last| last["role"] == json!("tool") && last["tool_call_id"] == json!("call_1"))
+    });
+    Ok(())
+}
+
+/// A turn paused in the format of the Copilot's own loop, before it ran on the AI SDK, can't
+/// resume: its calls are set aside, as a new message sets them aside.
+#[laravel::test]
+async fn a_turn_paused_in_the_old_format_is_set_aside(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true, json!([])).await?;
+    switch_on().await?;
+    db::table("copilot_conversations")
+        .insert(
+            Values::new()
+                .set("id", "01jconversation0000000000a")
+                .set("participant_type", "App\\Models\\User")
+                .set("participant_id", admin.id)
+                .set("panel_id", "admin")
+                .set("title", "Old")
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+        )
+        .await?;
+    db::table("copilot_messages")
+        .insert(
+            Values::new()
+                .set("id", "01jmessage000000000000000a")
+                .set("conversation_id", "01jconversation0000000000a")
+                .set("role", "user")
+                .set("content", "Rename it")
+                .set(
+                    "metadata",
+                    json!({"turn": [{"role": "user", "message": "Rename it"}], "usage": {"input": 1, "output": 1}}),
+                )
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+        )
+        .await?;
+    db::table("copilot_tool_calls")
+        .insert(
+            Values::new()
+                .set("id", "01jcall0000000000000000000")
+                .set("message_id", "01jmessage000000000000000a")
+                .set("tool_name", "update_record")
+                .set(
+                    "tool_input",
+                    json!({"resource": "playlist_auths", "id": 1, "data": {"name": "Den"}}),
+                )
+                .set("status", "pending")
+                .set("requires_approval", true)
+                .set("provider_id", "toolu_old")
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+        )
+        .await?;
+    let http = client::fake();
+
+    app.post("/copilot/conversations/01jconversation0000000000a/decisions")
+        .acting_as(&admin)
+        .json(json!({"decisions": [{"id": "01jcall0000000000000000000", "approved": true}]}))
+        .await
+        .assert_status(409);
+    let call = CopilotToolCall::query().first().await?.or_abort(404)?;
+    assert_eq!(call.status, "rejected");
+    let message = CopilotMessage::query().first().await?.or_abort(404)?;
+    assert!(message.metadata.is_none());
+    http.assert_nothing_sent();
+    Ok(())
+}

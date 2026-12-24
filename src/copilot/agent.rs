@@ -1,12 +1,16 @@
-//! A Copilot turn (`CopilotAgent` over `laravel/ai`'s agent loop): the model's steps on the
-//! conversation, the tools each calls, and its answer, kept in the `copilot_*` tables as the
+//! A Copilot turn (`CopilotAgent`, on the framework's AI SDK agent loop): the model's steps on
+//! the conversation, the tools each calls, and its answer, kept in the `copilot_*` tables as the
 //! package kept them. A call that needs the user (an approval, or `ask_user`'s question) pauses
-//! the turn: its steps so far wait in the user message's `metadata.turn` until the user decides,
-//! and the turn picks up from there.
+//! the turn: its messages so far wait in the user message's `metadata.turn` until the user
+//! decides, and the turn resumes from there with their decisions.
 //!
 //! The model is told the earlier turns as text (the user's messages and the answers); the tools
 //! a turn called stay in the turn.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use laravel::ai;
 use laravel::db::col;
 use laravel::model::{create, update};
 use serde::Serialize;
@@ -15,7 +19,7 @@ use tokio::sync::mpsc;
 
 use super::tools::{self, ASK_USER, records};
 use super::{Context, Tool};
-use crate::ai::{Message, Provider, ToolSpec};
+use crate::ai::Provider;
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::models::copilot::{PANEL_ID, PARTICIPANT_TYPE, new_key};
 use crate::models::{CopilotConversation, CopilotMessage, CopilotToolCall};
@@ -196,12 +200,20 @@ pub async fn send(
         rating: None,
         tool_calls: Vec::new(),
     };
-    let mut transcript = history;
-    transcript.push(Message::User(content));
     laravel::task::spawn(async move {
-        if let Err(error) = run(&context, &conversation, message, transcript, Usage::default(), &events).await {
+        let turn = Turn::Start { history, content };
+        if let Err(error) = run(
+            Arc::new(context),
+            &conversation,
+            message,
+            turn,
+            Usage::default(),
+            &events,
+        )
+        .await
+        {
             let _ = events.send(Event::Error {
-                message: error.to_string(),
+                message: crate::ai::described(error).to_string(),
             });
         }
     });
@@ -217,9 +229,13 @@ pub struct Decision {
     pub answer: Option<String>,
 }
 
+/// What the model is told the user said when they reject a call.
+const REJECTED: &str = "The user rejected this tool call. Do not try it again unless they ask.";
+
 /// The user's decisions on the calls their latest message's turn waits on: each approved call
 /// runs (an answered question answers), the rest are rejected, then the turn carries on in the
-/// background. `false` when nothing waits.
+/// background. `false` when nothing waits. A turn paused before the Copilot ran on the AI SDK
+/// can't carry on, so its calls are set aside as a new message sets them aside.
 pub async fn decide(
     context: Context,
     conversation: CopilotConversation,
@@ -241,60 +257,49 @@ pub async fn decide(
     if waiting.is_empty() {
         return Ok(false);
     }
-    let mut transcript: Vec<Message> = serde_json::from_value(turn).unwrap_or_default();
+    let Ok(messages) = serde_json::from_value::<Vec<ai::Message>>(turn) else {
+        reject_waiting(&conversation).await?;
+        return Ok(false);
+    };
     let usage = Usage::from_metadata(message.metadata.as_ref());
-    laravel::task::spawn(async move {
-        let result = async {
-            let tools = tools::for_context(&context);
-            for mut call in waiting {
-                let decision = decisions.iter().find(|decision| decision.call_id == call.id.trim());
-                let approved = decision.is_some_and(|decision| decision.approved);
+    let tools = tools::for_context(&context);
+    let mut answers = ai::Decisions::new();
+    for mut call in waiting {
+        let decision = decisions.iter().find(|decision| decision.call_id == call.id.trim());
+        let approved = decision.is_some_and(|decision| decision.approved);
+        let call_id = call.provider_id.clone().unwrap_or_default();
+        let answer = decision.and_then(|decision| decision.answer.clone());
+        answers = match answer {
+            Some(answer) if call.tool_name == ASK_USER => {
                 let mut arguments = call.tool_input.clone().unwrap_or_else(|| json!({}));
-                if call.tool_name == ASK_USER
-                    && let Some(answer) = decision.and_then(|decision| decision.answer.clone())
-                {
-                    arguments["answer"] = json!(answer);
-                }
-                let (status, output) = if approved || call.tool_name == ASK_USER {
-                    update!(call {
-                        status: "approved",
-                        tool_input: Some(arguments.clone())
-                    })
-                    .await?;
-                    let _ = events.send(Event::Tool {
-                        message_id: message.id.clone(),
-                        call: CallView::of(&call, &tools),
-                    });
-                    execute(&context, &tools, &call.tool_name, arguments).await
-                } else {
-                    (
-                        "rejected",
-                        "The user rejected this tool call. Do not try it again unless they ask.".to_owned(),
-                    )
-                };
+                arguments["answer"] = json!(answer);
+                answers.with(call_id, ai::Decision::edit(arguments))
+            }
+            _ if approved || call.tool_name == ASK_USER => answers.with(call_id, ai::Decision::approve()),
+            _ => {
                 let now = fresh_timestamp().await?;
                 update!(call {
-                    status: status,
-                    tool_output: Some(output.clone()),
+                    status: "rejected",
+                    tool_output: Some(REJECTED.to_owned()),
                     updated_at: Some(now)
                 })
                 .await?;
                 let _ = events.send(Event::Tool {
-                    message_id: message.id.clone(),
+                    message_id: message.id.trim().to_owned(),
                     call: CallView::of(&call, &tools),
                 });
-                transcript.push(Message::Tool {
-                    call_id: call.provider_id.clone().unwrap_or_default(),
-                    name: call.tool_name.clone(),
-                    content: output,
-                });
+                answers.with(call_id, ai::Decision::reject(REJECTED))
             }
-            run(&context, &conversation, message, transcript, usage, &events).await
-        }
-        .await;
-        if let Err(error) = result {
+        };
+    }
+    laravel::task::spawn(async move {
+        let turn = Turn::Resume {
+            messages,
+            decisions: answers,
+        };
+        if let Err(error) = run(Arc::new(context), &conversation, message, turn, usage, &events).await {
             let _ = events.send(Event::Error {
-                message: error.to_string(),
+                message: crate::ai::described(error).to_string(),
             });
         }
     });
@@ -316,15 +321,40 @@ impl Usage {
             output: usage.and_then(|usage| usage["output"].as_i64()).unwrap_or_default(),
         }
     }
+
+    fn add(self, usage: &ai::Usage) -> Self {
+        Self {
+            input: self
+                .input
+                .saturating_add(i64::try_from(usage.input_tokens).unwrap_or(i64::MAX)),
+            output: self
+                .output
+                .saturating_add(i64::try_from(usage.output_tokens).unwrap_or(i64::MAX)),
+        }
+    }
 }
 
-/// The turn's steps, from `transcript` on, until the model answers or a call waits on the user.
+/// Where a turn starts: the user's new message after the earlier turns, or a paused turn's
+/// messages with the user's decisions on the calls it waits on.
+enum Turn {
+    Start {
+        history: Vec<ai::Message>,
+        content: String,
+    },
+    Resume {
+        messages: Vec<ai::Message>,
+        decisions: ai::Decisions,
+    },
+}
+
+/// The turn's steps on the AI SDK's agent loop, until the model answers or a call waits on the
+/// user. Each call is kept in `copilot_tool_calls` as it starts and finishes.
 async fn run(
-    context: &Context,
+    context: Arc<Context>,
     conversation: &CopilotConversation,
     mut message: CopilotMessage,
-    mut transcript: Vec<Message>,
-    mut usage: Usage,
+    turn: Turn,
+    usage: Usage,
     events: &mpsc::UnboundedSender<Event>,
 ) -> laravel::Result<()> {
     let Some(provider) = super::configured(&context.settings) else {
@@ -332,110 +362,233 @@ async fn run(
             "The AI Copilot isn't set up. Choose a provider under Settings > AI Copilot.",
         ));
     };
-    let tools = tools::for_context(context);
-    let specs: Vec<ToolSpec> = tools
-        .iter()
-        .map(|tool| ToolSpec {
-            name: tool.name().to_owned(),
-            description: tool.description(context),
-            parameters: tool.parameters(context),
+    let recorder = Recorder {
+        message_id: message.id.trim().to_owned(),
+        tools: Arc::new(tools::for_context(&context)),
+        events: events.clone(),
+        failed: Arc::default(),
+    };
+    let system = system_prompt(&context, &provider).await?;
+    let mut agent = provider
+        .agent(system)
+        .max_steps(MAX_STEPS)
+        .repair_unknown_tools(true)
+        .on_tool_start({
+            let recorder = recorder.clone();
+            move |call| {
+                let (recorder, call) = (recorder.clone(), call.clone());
+                async move { recorder.report(recorder.started(&call).await) }
+            }
         })
-        .collect();
-    let system = system_prompt(context, &provider).await?;
-    for step in 0..MAX_STEPS {
-        let reply = provider.chat(&system, &transcript, &specs).await?;
-        usage.input += reply.input_tokens;
-        usage.output += reply.output_tokens;
-        if reply.tool_calls.is_empty() || step + 1 == MAX_STEPS {
-            let content = if reply.tool_calls.is_empty() {
-                reply.text
-            } else {
-                format!(
-                    "{}\n\nI stopped after {MAX_STEPS} steps without finishing. Tell me how you'd like to continue.",
-                    reply.text
-                )
-                .trim()
-                .to_owned()
-            };
-            return answer(conversation, &mut message, content, usage, events).await;
-        }
-        transcript.push(Message::Assistant {
-            text: reply.text.clone(),
-            tool_calls: reply.tool_calls.clone(),
+        .on_tool_finish({
+            let recorder = recorder.clone();
+            move |result| {
+                let (recorder, result) = (recorder.clone(), result.clone());
+                async move { recorder.report(recorder.finished(&result).await) }
+            }
+        })
+        .on_step_finish({
+            let recorder = recorder.clone();
+            move |step| {
+                let (recorder, results) = (recorder.clone(), step.tool_results.clone());
+                async move {
+                    for result in results {
+                        // A call of a tool that doesn't exist, which never started
+                        let missing = recorder.row(&result.id).await.map(|row| row.is_none());
+                        if !matches!(missing, Ok(false)) {
+                            recorder.report(recorder.finished(&result).await);
+                        }
+                    }
+                }
+            }
         });
-        let mut waiting = false;
-        for call in &reply.tool_calls {
-            let tool = tools.iter().find(|tool| tool.name() == call.name);
-            let reason = tool.and_then(|tool| tool.approval(&call.arguments));
+    for (index, tool) in recorder.tools.iter().enumerate() {
+        let handler = {
+            let (context, recorder) = (Arc::clone(&context), recorder.clone());
+            move |call: ai::ToolContext, arguments: Value| {
+                let (context, recorder) = (Arc::clone(&context), recorder.clone());
+                async move {
+                    match recorder.tools[index].run(&context, arguments).await {
+                        Ok(output) => Ok(ai::ToolOutput::text(output)),
+                        Err(error) => {
+                            recorder
+                                .failed
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .insert(call.tool_call_id);
+                            Ok(ai::ToolOutput::text(format!("The tool call failed: {error}")))
+                        }
+                    }
+                }
+            }
+        };
+        let approvals = Arc::clone(&recorder.tools);
+        agent = agent.tool(
+            ai::Tool::dynamic(
+                tool.name(),
+                tool.description(&context),
+                tool.parameters(&context),
+                handler,
+            )
+            .sequential(true)
+            .require_approval_when(move |_, arguments| approvals[index].approval(arguments).map(ai::Approval::from)),
+        );
+    }
+    let response = match turn {
+        Turn::Start { history, content } => agent.messages(history).prompt(content).await?,
+        Turn::Resume { messages, decisions } => agent.messages(messages).approvals(decisions).await?,
+    };
+    let usage = usage.add(&response.usage);
+    if response.is_awaiting_approval() {
+        for pending in &response.pending_approvals {
             let now = fresh_timestamp().await?;
-            let mut row = create!(CopilotToolCall {
+            let row = create!(CopilotToolCall {
                 id: new_key(),
                 message_id: message.id.trim(),
-                tool_name: call.name.clone(),
-                tool_input: call.arguments.clone(),
-                status: if reason.is_some() { "pending" } else { "approved" },
-                requires_approval: reason.is_some(),
-                provider_id: call.id.clone(),
+                tool_name: pending.tool.clone(),
+                tool_input: pending.arguments.clone(),
+                status: "pending",
+                requires_approval: true,
+                provider_id: pending.id.clone(),
                 created_at: Some(now),
                 updated_at: Some(now),
             })
             .await?;
-            let _ = events.send(Event::Tool {
-                message_id: message.id.trim().to_owned(),
-                call: CallView::of(&row, &tools),
-            });
-            if reason.is_some() {
-                waiting = true;
-                continue;
-            }
-            let (status, output) = execute(context, &tools, &call.name, call.arguments.clone()).await;
-            let now = fresh_timestamp().await?;
-            update!(row {
-                status: status,
-                tool_output: Some(output.clone()),
-                updated_at: Some(now)
-            })
-            .await?;
-            let _ = events.send(Event::Tool {
-                message_id: message.id.trim().to_owned(),
-                call: CallView::of(&row, &tools),
-            });
-            transcript.push(Message::Tool {
-                call_id: call.id.clone(),
-                name: call.name.clone(),
-                content: output,
-            });
+            recorder.tell(&row);
         }
-        if waiting {
-            let mut metadata = message
-                .metadata
-                .clone()
-                .filter(Value::is_object)
-                .unwrap_or_else(|| json!({}));
-            metadata["turn"] = serde_json::to_value(&transcript)?;
-            metadata["usage"] = json!({"input": usage.input, "output": usage.output});
-            update!(message {
-                metadata: Some(metadata)
-            })
-            .await?;
-            return Ok(());
-        }
+        let mut metadata = message
+            .metadata
+            .clone()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        metadata["turn"] = serde_json::to_value(&response.messages)?;
+        metadata["usage"] = json!({"input": usage.input, "output": usage.output});
+        update!(message {
+            metadata: Some(metadata)
+        })
+        .await?;
+        return Ok(());
     }
-    Ok(())
+    let content = if response.stopped_by == ai::StoppedBy::MaxSteps {
+        format!(
+            "{}\n\nI stopped after {MAX_STEPS} steps without finishing. Tell me how you'd like to continue.",
+            response.text
+        )
+        .trim()
+        .to_owned()
+    } else {
+        response.text
+    };
+    answer(conversation, &mut message, content, usage, events).await
 }
 
-/// Runs a tool: its status (`executed` or `failed`) and what the model is told.
-async fn execute(context: &Context, tools: &[Box<dyn Tool>], name: &str, arguments: Value) -> (&'static str, String) {
-    let Some(tool) = tools.iter().find(|tool| tool.name() == name) else {
-        let names: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
-        return (
-            "failed",
-            format!("There is no tool named {name}. The tools are: {}.", names.join(", ")),
-        );
-    };
-    match tool.run(context, arguments).await {
-        Ok(output) => ("executed", output),
-        Err(error) => ("failed", format!("The tool call failed: {error}")),
+/// Keeps a turn's tool calls in `copilot_tool_calls` and tells the chat about each.
+#[derive(Clone)]
+struct Recorder {
+    message_id: String,
+    tools: Arc<Vec<Box<dyn Tool>>>,
+    events: mpsc::UnboundedSender<Event>,
+    /// The calls whose tool failed, which the model is told as a result.
+    failed: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Recorder {
+    async fn row(&self, call_id: &str) -> laravel::Result<Option<CopilotToolCall>> {
+        CopilotToolCall::query()
+            .filter(col("message_id").eq(self.message_id.as_str()) & col("provider_id").eq(call_id))
+            .first()
+            .await
+    }
+
+    /// A call starts: a new row, or the waiting one the user approved (with `ask_user`'s answer).
+    async fn started(&self, call: &ai::ToolCall) -> laravel::Result<()> {
+        let now = fresh_timestamp().await?;
+        let row = match self.row(&call.id).await? {
+            Some(mut row) => {
+                update!(row {
+                    status: "approved",
+                    tool_input: Some(call.arguments.clone()),
+                    updated_at: Some(now)
+                })
+                .await?;
+                row
+            }
+            None => {
+                create!(CopilotToolCall {
+                    id: new_key(),
+                    message_id: self.message_id.as_str(),
+                    tool_name: call.name.clone(),
+                    tool_input: call.arguments.clone(),
+                    status: "approved",
+                    requires_approval: false,
+                    provider_id: call.id.clone(),
+                    created_at: Some(now),
+                    updated_at: Some(now),
+                })
+                .await?
+            }
+        };
+        self.tell(&row);
+        Ok(())
+    }
+
+    /// A call finishes: its status (`executed`, `failed` or `rejected`) and what the model is told.
+    async fn finished(&self, result: &ai::ToolResult) -> laravel::Result<()> {
+        let failed = result.failed
+            || self
+                .failed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&result.id);
+        let status = match (result.denied, failed) {
+            (true, _) => "rejected",
+            (false, true) => "failed",
+            (false, false) => "executed",
+        };
+        let output = result.output.as_text();
+        let now = fresh_timestamp().await?;
+        let row = match self.row(&result.id).await? {
+            Some(mut row) => {
+                update!(row {
+                    status: status,
+                    tool_output: Some(output),
+                    updated_at: Some(now)
+                })
+                .await?;
+                row
+            }
+            None => {
+                create!(CopilotToolCall {
+                    id: new_key(),
+                    message_id: self.message_id.as_str(),
+                    tool_name: result.name.clone(),
+                    tool_input: result.arguments.clone(),
+                    tool_output: output,
+                    status: status,
+                    requires_approval: false,
+                    provider_id: result.id.clone(),
+                    created_at: Some(now),
+                    updated_at: Some(now),
+                })
+                .await?
+            }
+        };
+        self.tell(&row);
+        Ok(())
+    }
+
+    fn tell(&self, row: &CopilotToolCall) {
+        let _ = self.events.send(Event::Tool {
+            message_id: self.message_id.clone(),
+            call: CallView::of(row, &self.tools),
+        });
+    }
+
+    /// A hook can't fail the turn, so a call it couldn't keep is reported.
+    fn report(&self, result: laravel::Result<()>) {
+        if let Err(error) = result {
+            laravel::report(error);
+        }
     }
 }
 
@@ -528,7 +681,7 @@ async fn reject_waiting(conversation: &CopilotConversation) -> laravel::Result<(
 }
 
 /// The earlier turns as the model is told them: the user's messages and the answers.
-async fn history(conversation: &CopilotConversation) -> laravel::Result<Vec<Message>> {
+async fn history(conversation: &CopilotConversation) -> laravel::Result<Vec<ai::Message>> {
     let mut recent = CopilotMessage::query()
         .filter(col("conversation_id").eq(conversation.id.as_str()) & col("role").is_in(["user", "assistant"]))
         .order_by(col("created_at").desc())
@@ -542,11 +695,8 @@ async fn history(conversation: &CopilotConversation) -> laravel::Result<Vec<Mess
         .filter_map(|message| {
             let content = message.content.filter(|content| !content.trim().is_empty())?;
             Some(match message.role.as_str() {
-                "user" => Message::User(content),
-                _ => Message::Assistant {
-                    text: content,
-                    tool_calls: Vec::new(),
-                },
+                "user" => ai::Message::user(content),
+                _ => ai::Message::assistant(content),
             })
         })
         .collect())

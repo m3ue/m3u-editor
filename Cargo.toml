@@ -26,7 +26,7 @@ laravel-sanctum = { version = "=0.6.0", default-features = false, features = ["p
 laravel-openapi = "=0.5.0"
 # Community port of lab404/laravel-impersonate (pinned exactly while pre-1.0): Users' "Impersonate".
 laravel-impersonate = "=0.5.0"
-laravel-rust = { version = "=0.5.0", default-features = false, features = ["database-postgres", "inertia", "minijinja", "redis", "reverb"] }
+laravel-rust = { version = "=0.5.0", default-features = false, features = ["ai", "database-postgres", "inertia", "minijinja", "redis", "reverb"] }
 # Community port of laravel/wayfinder (pinned exactly): typed TypeScript routes and Inertia page
 # props for the UI (`wayfinder:generate`). tighten-ziggy needs laravel-rust 0.2.
 laravel-rust-wayfinder = "=0.5.1"

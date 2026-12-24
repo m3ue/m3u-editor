@@ -1,14 +1,11 @@
-//! The AI provider Settings > AI Copilot picks (`CopilotProvider` and `laravel/ai`'s drivers):
-//! its model, key and URL, and a prompt or a conversation step (with tool calls) over the
-//! provider's own API. Anthropic, Gemini and Ollama have their own; the OpenAI-compatible one
-//! speaks OpenAI's chat completions at any base URL (`dialect` writes and reads each).
+//! The AI provider Settings > AI Copilot picks (`CopilotProvider`): its model, key and URL, as
+//! the framework's AI SDK runs it (`Provider::target`, a runtime provider), and a prompt to it.
+//! Anthropic and Gemini have their own drivers; Ollama and the OpenAI-compatible one speak
+//! OpenAI's chat completions at a base URL.
 
-mod dialect;
-
-use laravel::http::client;
+use laravel::ai::{self, AnonymousAgent, PendingPrompt, ProviderError, ProviderTarget};
+use laravel::config::ai::{Anthropic, Gemini, OpenAiCompatible};
 use laravel::prelude::*;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::support::settings::GeneralSettings;
 
@@ -226,159 +223,101 @@ impl Provider {
         Some(Self { name, model, key, url })
     }
 
-    fn endpoint(&self, path: &str) -> String {
-        format!("{}/{}", self.url.trim_end_matches('/'), path.trim_start_matches('/'))
+    /// The provider as the AI SDK runs it: Anthropic's messages, Gemini's interactions, and the
+    /// chat completions of Ollama (at its `/v1`) or any OpenAI-compatible server.
+    pub fn target(&self) -> ProviderTarget {
+        match self.name.as_str() {
+            "anthropic" => {
+                let config = Anthropic::default().base_url(&self.url);
+                match &self.key {
+                    Some(key) => config.api_key(key).into(),
+                    None => config.into(),
+                }
+            }
+            "gemini" => {
+                let config = Gemini::default().base_url(&self.url);
+                match &self.key {
+                    Some(key) => config.api_key(key).into(),
+                    None => config.into(),
+                }
+            }
+            "ollama" => self.compatible(&ollama_url(&self.url)).into(),
+            _ => {
+                let config = self.compatible(&self.url);
+                if self.url.contains("opencode.ai/inference/go") {
+                    // `requestHeaders()`: OpenCode Go wants a session per conversation
+                    config
+                        .header("x-opencode-session", laravel::str::uuid().to_string())
+                        .into()
+                } else {
+                    config.into()
+                }
+            }
+        }
+    }
+
+    fn compatible(&self, url: &str) -> OpenAiCompatible {
+        let config = OpenAiCompatible::new(url).default_model(&self.model);
+        match &self.key {
+            Some(key) => config.api_key(key),
+            None => config,
+        }
+    }
+
+    /// `agent($instructions)` on this provider's model.
+    pub fn agent(&self, instructions: impl Into<String>) -> PendingPrompt<AnonymousAgent> {
+        let agent = ai::agent(instructions)
+            .provider(self.target())
+            .model(self.model.as_str())
+            .timeout(TIMEOUT_SECONDS.seconds());
+        match self.name.as_str() {
+            "anthropic" => agent.max_tokens(8192),
+            _ => agent,
+        }
     }
 
     /// `agent($system)->prompt($user)`: the model's answer as text.
     pub async fn prompt(&self, system: &str, user: &str) -> laravel::Result<String> {
-        Ok(self.chat(system, &[Message::User(user.to_owned())], &[]).await?.text)
-    }
-
-    /// One step of a conversation: the model's answer to `messages`, which may call `tools`
-    /// instead of (or as well as) answering in text.
-    pub async fn chat(&self, system: &str, messages: &[Message], tools: &[ToolSpec]) -> laravel::Result<Reply> {
-        match self.name.as_str() {
-            "anthropic" => {
-                let mut request = client::post(self.endpoint("messages"))
-                    .header("anthropic-version", "2023-06-01")
-                    .timeout(TIMEOUT_SECONDS.seconds());
-                if let Some(key) = &self.key {
-                    request = request.header("x-api-key", key);
-                }
-                let mut payload = json!({
-                    "model": self.model,
-                    "max_tokens": 8192,
-                    "system": system,
-                    "messages": dialect::anthropic_messages(messages),
-                });
-                if !tools.is_empty() {
-                    payload["tools"] = tools
-                        .iter()
-                        .map(|tool| json!({"name": tool.name, "description": tool.description, "input_schema": tool.parameters}))
-                        .collect();
-                }
-                Ok(dialect::anthropic_reply(&send(request, payload).await?))
-            }
-            "gemini" => {
-                let mut request = client::post(self.endpoint(&format!("models/{}:generateContent", self.model)))
-                    .timeout(TIMEOUT_SECONDS.seconds());
-                if let Some(key) = &self.key {
-                    request = request.header("x-goog-api-key", key);
-                }
-                let mut payload = json!({
-                    "systemInstruction": {"parts": [{"text": system}]},
-                    "contents": dialect::gemini_contents(messages),
-                });
-                if !tools.is_empty() {
-                    payload["tools"] = json!([{"functionDeclarations": tools.iter().map(dialect::gemini_declaration).collect::<Vec<_>>()}]);
-                }
-                Ok(dialect::gemini_reply(&send(request, payload).await?))
-            }
-            "ollama" => {
-                let mut payload = json!({
-                    "model": self.model,
-                    "stream": false,
-                    "messages": dialect::chat_messages(system, messages, false),
-                });
-                if !tools.is_empty() {
-                    payload["tools"] = dialect::function_tools(tools);
-                }
-                let body = send(self.authorized(client::post(self.endpoint("api/chat"))), payload).await?;
-                Ok(dialect::ollama_reply(&body))
-            }
-            _ => {
-                let mut request = self.authorized(client::post(self.endpoint("chat/completions")));
-                if self.url.contains("opencode.ai/inference/go") {
-                    // `requestHeaders()`: OpenCode Go wants a session per conversation
-                    request = request.header("x-opencode-session", laravel::str::uuid().to_string());
-                }
-                let mut payload =
-                    json!({"model": self.model, "messages": dialect::chat_messages(system, messages, true)});
-                if !tools.is_empty() {
-                    payload["tools"] = dialect::function_tools(tools);
-                }
-                Ok(dialect::completions_reply(&send(request, payload).await?))
-            }
-        }
-    }
-
-    fn authorized(&self, request: client::PendingRequest) -> client::PendingRequest {
-        let request = request.timeout(TIMEOUT_SECONDS.seconds());
-        match &self.key {
-            Some(key) => request.header("Authorization", format!("Bearer {key}")),
-            None => request,
+        match self.agent(system).prompt(user).await {
+            Ok(response) => Ok(response.text),
+            Err(error) => Err(described(error)),
         }
     }
 }
 
-/// A message of a conversation, as the providers' dialects each write it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "role", content = "message", rename_all = "snake_case")]
-pub enum Message {
-    User(String),
-    Assistant {
-        text: String,
-        tool_calls: Vec<ToolCall>,
-    },
-    /// A tool's answer to the assistant's call of the same `call_id`.
-    Tool {
-        call_id: String,
-        name: String,
-        content: String,
-    },
-}
-
-/// The assistant's call of a tool.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolCall {
-    pub id: String,
-    pub name: String,
-    pub arguments: Value,
-    /// Gemini's thought signature, which must go back with the call.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signature: Option<String>,
-}
-
-/// A tool the model may call: its name, what it does, and its arguments' JSON schema (an object).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolSpec {
-    pub name: String,
-    pub description: String,
-    pub parameters: Value,
-}
-
-/// The model's answer to one step.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Reply {
-    pub text: String,
-    pub tool_calls: Vec<ToolCall>,
-    pub input_tokens: i64,
-    pub output_tokens: i64,
-}
-
-/// Posts `payload`, answering the response's JSON, or an error with the provider's message.
-async fn send(request: client::PendingRequest, payload: Value) -> laravel::Result<Value> {
-    let response = match request.accept_json().json(&payload).await {
-        Ok(response) => response,
-        Err(error) => {
-            return Err(laravel::Error::msg(format!(
-                "The AI provider couldn't be reached: {error}"
-            )));
-        }
-    };
-    let body = response.json::<Value>().unwrap_or(Value::Null);
-    if response.successful() {
-        return Ok(body);
+/// Ollama's OpenAI-compatible API, under `/v1` of the server's URL (which Settings saves without it).
+fn ollama_url(url: &str) -> String {
+    let url = url.trim_end_matches('/');
+    if url.ends_with("/v1") {
+        url.to_owned()
+    } else {
+        format!("{url}/v1")
     }
-    let message = body["error"]["message"]
-        .as_str()
-        .or_else(|| body["error"].as_str())
-        .or_else(|| body["message"].as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| String::from_utf8_lossy(response.bytes()).chars().take(300).collect());
-    Err(laravel::Error::msg(format!(
-        "The AI provider answered {}: {message}",
-        response.status().as_u16()
-    )))
+}
+
+/// A provider's error as the chat and the forms show it, with the status it answered.
+pub fn described(error: laravel::Error) -> laravel::Error {
+    match error.downcast_ref::<ProviderError>() {
+        Some(ProviderError {
+            status: Some(status),
+            message,
+            ..
+        }) => laravel::Error::msg(format!("The AI provider answered {status}: {message}")),
+        Some(ProviderError { message, .. }) => {
+            laravel::Error::msg(format!("The AI provider couldn't be reached: {message}"))
+        }
+        None => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ollama_runs_at_the_v1_of_its_saved_url() {
+        assert_eq!(ollama_url("http://localhost:11434"), "http://localhost:11434/v1");
+        assert_eq!(ollama_url("http://ollama:11434/"), "http://ollama:11434/v1");
+        assert_eq!(ollama_url("http://ollama:11434/v1/"), "http://ollama:11434/v1");
+    }
 }
