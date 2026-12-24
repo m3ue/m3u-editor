@@ -314,10 +314,17 @@ async fn saved(user: &User, input: ScrubberForm, stored: Option<&ChannelScrubber
     if !errors.is_empty() {
         return Err(errors.into());
     }
+    // The recovery retries start when the scope does: channels found dead before (by this
+    // scrubber's other scopes or another scrubber) aren't retried until they're found dead again
+    let starts_failovers = scan_failovers && !stored.is_some_and(|s| s.scan_failovers);
     let keep = |sent: Option<bool>, stored_value: fn(&ChannelScrubber) -> bool, default: bool| {
         sent.unwrap_or_else(|| stored.map_or(default, stored_value))
     };
-    Ok(Values::new()
+    let mut values = Values::new();
+    if starts_failovers {
+        values = values.set("recovery_reset_at", fresh_timestamp().await?);
+    }
+    Ok(values
         .set("name", input.name.trim().to_owned())
         .set("playlist_id", playlist)
         .set("recurring", keep(input.recurring, |s| s.recurring, false))

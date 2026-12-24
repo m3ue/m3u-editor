@@ -263,7 +263,7 @@ fn in_use(recovery_reset_at: Option<Timestamp>) -> db::Condition {
     let linked = |column: &str| db::table("channel_failovers").select([column]);
     let mut retry = col("last_scrubber_live").eq(false);
     if let Some(reset_at) = recovery_reset_at {
-        retry &= col("last_scrubbed_at").gt(reset_at);
+        retry &= col("last_scrubbed_at").ge(reset_at);
     }
     col("enabled").eq(true)
         | col("id").is_in(linked("channel_id"))
@@ -539,7 +539,7 @@ impl Run<'_> {
         };
 
         let dead = if options.check_method == "ffprobe" {
-            self.check_ffprobe(&channels).await?
+            self.check_ffprobe(&channels).await
         } else {
             self.check_http(&channels, reach_private).await
         };
@@ -745,7 +745,7 @@ impl Run<'_> {
 
     /// `probeFfprobeBatch()`: ffprobe opens each stream, one at a time under the provider
     /// throttle, or `concurrency` at a time without it. The dead channels' ids.
-    async fn check_ffprobe(&self, channels: &[Channel]) -> laravel::Result<Vec<i64>> {
+    async fn check_ffprobe(&self, channels: &[Channel]) -> Vec<i64> {
         let mut dead = Vec::new();
         let timeout = self.options.probe_timeout;
         if self.options.throttle.enabled {
@@ -761,9 +761,9 @@ impl Run<'_> {
                 if status != "ON" {
                     dead.push(channel.id);
                 }
-                self.save_stats(channel, output).await?;
+                self.save_stats(channel, output).await;
             }
-            return Ok(dead);
+            return dead;
         }
 
         for batch in channels.chunks(self.options.concurrency.max(1)) {
@@ -781,10 +781,10 @@ impl Run<'_> {
                 if status != "ON" {
                     dead.push(channel.id);
                 }
-                self.save_stats(channel, output).await?;
+                self.save_stats(channel, output).await;
             }
         }
-        Ok(dead)
+        dead
     }
 
     /// Whether a check reads the channel's stream stats: when the scrubber saves them, for a
@@ -798,9 +798,9 @@ impl Run<'_> {
 
     /// A live check's stream stats, saved when they're a complete sample. A failed write only
     /// logs, as the probe's own, and the check's result stands.
-    async fn save_stats(&self, channel: &Channel, output: Option<Vec<u8>>) -> laravel::Result<()> {
+    async fn save_stats(&self, channel: &Channel, output: Option<Vec<u8>>) {
         let Some(stats) = output.and_then(|output| stats_sample(&output)) else {
-            return Ok(());
+            return;
         };
         let saved =
             stream_probe::save_sampled_channel_stats(channel.id, channel.stream_stats_probed_at, &stats, self.timezone)
@@ -811,7 +811,6 @@ impl Run<'_> {
                 channel.id
             );
         }
-        Ok(())
     }
 }
 

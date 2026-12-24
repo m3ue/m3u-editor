@@ -529,6 +529,28 @@ async fn a_checks_stream_stats_dont_replace_a_newer_probe(_app: Application) -> 
         .value("stream_stats")
         .await?;
     assert_eq!(saved, Some(stats.clone()));
+    // Still unprobed, so the probe of unprobed channels gives it a full probe
+    let stamped = db::table("channels")
+        .filter(col("id").eq(unprobed) & col("stream_stats_probed_at").is_not_null())
+        .count()
+        .await?;
+    assert_eq!(stamped, 0);
+
+    // A probed channel's stats are refreshed, and its probe time with them
+    let probed = fixture
+        .channel(
+            Values::new()
+                .set("stream_stats", serde_json::json!([]))
+                .set("stream_stats_probed_at", db::raw!("'2026-01-01 00:00:00'::timestamp")),
+        )
+        .await?;
+    let seen = laravel::time::Timestamp::from_second(1_767_225_600).expect("a time");
+    app::playlist::stream_probe::save_sampled_channel_stats(probed, Some(seen), &stats, &timezone).await?;
+    let refreshed = db::table("channels")
+        .filter(col("id").eq(probed) & col("stream_stats_probed_at").gt(db::raw!("'2026-01-01 00:00:00'::timestamp")))
+        .count()
+        .await?;
+    assert_eq!(refreshed, 1);
 
     // A full probe stamped it after the check read the channel
     let reprobed = fixture

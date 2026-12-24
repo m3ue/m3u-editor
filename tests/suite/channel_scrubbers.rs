@@ -284,6 +284,25 @@ async fn a_scrubber_scans_failovers_and_resets_its_recovery_retries(app: Applica
         .equals("form.values.scan_scope", "failovers")
         .equals("form.values.save_stream_stats", true);
 
+    // The retries start with the scope, and a save that keeps the scope keeps them
+    let reset_since = |at: &'static str| async move {
+        db::table("channel_scrubbers")
+            .filter(col("id").eq(scrubber) & col("recovery_reset_at").ge(db::raw!("{at}::timestamp")))
+            .count()
+            .await
+    };
+    assert_eq!(reset_since("2026-01-01 00:00:00").await?, 1);
+    db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber))
+        .update(Values::new().set("recovery_reset_at", db::raw!("'2000-01-01 00:00:00'::timestamp")))
+        .await?;
+    app.put(format!("/channel-scrubbers/{scrubber}"))
+        .acting_as(&bob)
+        .json(json!({"name": "In use", "playlist_id": playlist.to_string(), "check_method": "ffprobe", "probe_timeout": 10, "scan_scope": "failovers"}))
+        .await
+        .assert_redirect();
+    assert_eq!(reset_since("2026-01-01 00:00:00").await?, 0);
+
     // Not while it runs: the reset would change the channels the run checks
     db::table("channel_scrubbers")
         .filter(col("id").eq(scrubber))
@@ -293,11 +312,7 @@ async fn a_scrubber_scans_failovers_and_resets_its_recovery_retries(app: Applica
         .acting_as(&bob)
         .await
         .assert_redirect();
-    let reset = db::table("channel_scrubbers")
-        .filter(col("id").eq(scrubber) & col("recovery_reset_at").is_not_null())
-        .count()
-        .await?;
-    assert_eq!(reset, 0);
+    assert_eq!(reset_since("2026-01-01 00:00:00").await?, 0);
 
     db::table("channel_scrubbers")
         .filter(col("id").eq(scrubber))
@@ -313,11 +328,7 @@ async fn a_scrubber_scans_failovers_and_resets_its_recovery_retries(app: Applica
         .acting_as(&bob)
         .await
         .assert_redirect();
-    let reset = db::table("channel_scrubbers")
-        .filter(col("id").eq(scrubber) & col("recovery_reset_at").is_not_null())
-        .count()
-        .await?;
-    assert_eq!(reset, 1);
+    assert_eq!(reset_since("2026-01-01 00:00:00").await?, 1);
 
     let eve = user("eve@example.com").await?;
     app.post(format!("/channel-scrubbers/{scrubber}/reset-recovery"))

@@ -156,7 +156,8 @@ pub async fn save_channel_stats(channel_id: i64, stats: &Value, timezone: &TimeZ
 }
 
 /// Stats a channel scrubber's check read, saved unless the channel's stats were probed again
-/// since `seen` (a full probe's stats win over the check's shorter sample).
+/// since `seen` (a full probe's stats win over the check's shorter sample). A channel never
+/// probed stays unprobed, so the probe of unprobed channels still gives it a full probe.
 pub async fn save_sampled_channel_stats(
     channel_id: i64,
     seen: Option<Timestamp>,
@@ -170,7 +171,7 @@ pub async fn save_sampled_channel_stats(
     let now = app_time::now(timezone);
     update!(Channel::query().filter(Channel::id.eq(channel_id) & unchanged) {
         stream_stats: Some(stats.clone()),
-        stream_stats_probed_at: Some(now),
+        stream_stats_probed_at: seen.map(|_| now),
         updated_at: Some(now),
     })
     .await?;
