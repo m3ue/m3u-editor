@@ -20,8 +20,12 @@ pub fn aiostreams_live_cache_key(integration_id: i64, token: &str) -> String {
 }
 
 /// The upstream URL and the headers it needs, or `None` when the URL isn't one of ours (or
-/// can't be resolved).
-pub async fn resolve(url: &str, request: &StreamRequest) -> laravel::Result<Option<(String, Vec<Value>)>> {
+/// can't be resolved). `owner` is the stream's owner, whose integrations alone resolve.
+pub async fn resolve(
+    url: &str,
+    owner: Option<i64>,
+    request: &StreamRequest,
+) -> laravel::Result<Option<(String, Vec<Value>)>> {
     if url.is_empty() {
         return Ok(None);
     }
@@ -34,7 +38,7 @@ pub async fn resolve(url: &str, request: &StreamRequest) -> laravel::Result<Opti
     static WEBDAV: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/webdav-media/(\d+)/stream/([^/]+)$").unwrap());
 
     if let Some(m) = AIO.captures(path) {
-        let Some(integration) = Integration::query().find(crate::support::numbers::int(&m[1])).await? else {
+        let Some(integration) = owned_integration(url, &m[1], owner, &["proxy", "client_id"]).await? else {
             return Ok(None);
         };
         if !integration.enabled || integration.kind != "aiostreams" {
@@ -61,7 +65,7 @@ pub async fn resolve(url: &str, request: &StreamRequest) -> laravel::Result<Opti
     }
 
     if let Some(m) = MEDIA.captures(path) {
-        let Some(integration) = Integration::query().find(crate::support::numbers::int(&m[1])).await? else {
+        let Some(integration) = owned_integration(url, &m[1], owner, &[]).await? else {
             return Ok(None);
         };
         if !integration.enabled {
@@ -72,7 +76,7 @@ pub async fn resolve(url: &str, request: &StreamRequest) -> laravel::Result<Opti
     }
 
     if let Some(m) = WEBDAV.captures(path) {
-        let Some(integration) = Integration::query().find(crate::support::numbers::int(&m[1])).await? else {
+        let Some(integration) = owned_integration(url, &m[1], owner, &[]).await? else {
             return Ok(None);
         };
         if !integration.enabled || integration.kind != "webdav" {
@@ -108,6 +112,25 @@ pub async fn resolve(url: &str, request: &StreamRequest) -> laravel::Result<Opti
     }
 
     Ok(None)
+}
+
+/// The integration a media proxy URL names, when this app signed the URL (as its route
+/// requires) and the integration is the stream owner's. A URL typed into a channel otherwise
+/// borrows another user's server credentials (GHSA-h853-4wfw-63wv).
+async fn owned_integration(
+    url: &str,
+    id: &str,
+    owner: Option<i64>,
+    ignore: &[&str],
+) -> laravel::Result<Option<Integration>> {
+    let Some(owner) = owner else {
+        return Ok(None);
+    };
+    if !crate::support::url::has_valid_relative_signature(url, ignore) {
+        return Ok(None);
+    }
+    let integration = Integration::query().find(crate::support::numbers::int(id)).await?;
+    Ok(integration.filter(|integration| integration.user_id == owner))
 }
 
 /// `...['aiostreams']['resolved_url']` of a decoded column.

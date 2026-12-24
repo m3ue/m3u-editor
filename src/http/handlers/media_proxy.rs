@@ -17,7 +17,7 @@ use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::proxy::media_server::Integration;
 use crate::proxy::upstream::{aio_item_data, aiostreams_live_cache_key, php_base64_decode};
-use crate::support::{json as php, numbers, php_cache};
+use crate::support::{json as php, network_guard, numbers, php_cache};
 
 pub(super) fn routes(router: &mut Router) {
     router.get(
@@ -475,19 +475,20 @@ async fn aiostreams_media(
     if let Some(response) = rejected(&request, &["proxy", "client_id"]) {
         return Ok(response);
     }
-    if let Err(response) = integration(
+    let aio = match integration(
         integration_id,
         Some(("aiostreams", "Integration is not an AIOStreams type")),
     )
     .await?
     {
-        return Ok(response);
-    }
+        Ok(aio) => aio,
+        Err(response) => return Ok(response),
+    };
     let resolved = match kind.as_str() {
         kind @ ("channel" | "episode") => resolved_from(aio_item_data(kind, item_id, integration_id).await?),
         _ => live_token_url(integration_id, &item).await,
     };
-    Ok(proxy_resolved(&request, resolved).await)
+    Ok(proxy_resolved(&request, &aio, resolved).await)
 }
 
 /// The resolved URL in an item's stored AIOStreams data (decoded when stored as JSON text).
@@ -514,15 +515,16 @@ pub(super) async fn aiostreams_live_token(
     integration_id: i64,
     token: &str,
 ) -> laravel::Result<Response> {
-    if let Err(response) = integration(
+    let aio = match integration(
         integration_id,
         Some(("aiostreams", "Integration is not an AIOStreams type")),
     )
     .await?
     {
-        return Ok(response);
-    }
-    Ok(proxy_resolved(request, live_token_url(integration_id, token).await).await)
+        Ok(aio) => aio,
+        Err(response) => return Ok(response),
+    };
+    Ok(proxy_resolved(request, &aio, live_token_url(integration_id, token).await).await)
 }
 
 /// `mimeForUrl()`.
@@ -561,7 +563,7 @@ fn stream_content_type(upstream: &str, from_url: &str) -> String {
 
 /// `proxyResolvedUrl()`: one upstream GET, its status (200 or 206) and headers relayed. An
 /// upstream error answers with its status, not as playable media.
-async fn proxy_resolved(request: &Request, resolved: Option<String>) -> Response {
+async fn proxy_resolved(request: &Request, aio: &Integration, resolved: Option<String>) -> Response {
     let Some(url) = resolved.filter(|url| {
         crate::support::php_url::is_valid(url)
             && matches!(
@@ -572,13 +574,20 @@ async fn proxy_resolved(request: &Request, resolved: Option<String>) -> Response
         return error(404, "Resolved URL not found. Please re-sync.");
     };
     let url_type = mime_for_url(&url);
-    let mut pending = client::get(&url).header("Accept", "*/*");
+    let mut headers = vec![("Accept", "*/*")];
     if let Some(range) = request.header("range") {
-        pending = pending.header("Range", range);
+        headers.push(("Range", range));
     }
-    let upstream = match pending.stream().await {
-        Ok(upstream) => upstream,
-        Err(_) => {
+    // Each redirect hop too: an addon or stream host could point at the server's own network
+    // (GHSA-mgc8-w788-hqxf), which only an admin's addons may reach
+    let reach_private = network_guard::stream_checks_reach_private(Some(aio.user_id)).await;
+    let upstream = match network_guard::stream(&url, &headers, reach_private).await {
+        network_guard::Stream::Response(upstream) => *upstream,
+        network_guard::Stream::Refused(message) => {
+            tracing::warn!("AIOStreams media: resolved URL refused: {message}");
+            return php_json(403, &json!({ "error": "The resolved upstream URL is not allowed" }));
+        }
+        network_guard::Stream::Failed => {
             tracing::warn!("AIOStreams media: upstream request failed before any content was received");
             return php_json(502, &json!({ "error": "Failed to reach the resolved upstream URL" }));
         }

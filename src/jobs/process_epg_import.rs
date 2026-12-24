@@ -170,7 +170,11 @@ impl ProcessEpgImport {
                     .filter(|upload| !strings::falsy(upload))
                     .map(|upload| storage::local_disk().join(upload))
                     .filter(|path| path.exists());
-                upload.or_else(|| url.map(PathBuf::from))
+                match (upload, url) {
+                    (Some(upload), _) => Some(upload),
+                    (None, Some(url)) if Epg::reads_local_path(epg.user_id).await? => Some(PathBuf::from(url)),
+                    _ => None,
+                }
             }
         };
 

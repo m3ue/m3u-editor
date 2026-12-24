@@ -32,6 +32,19 @@ async fn user() -> laravel::Result<i64> {
         .await
 }
 
+async fn admin() -> laravel::Result<i64> {
+    db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", "admin")
+                .set("email", laravel::str::uuid().to_string() + "@example.test")
+                .set("password", "secret")
+                .set("is_admin", true),
+            "id",
+        )
+        .await
+}
+
 async fn epg(user_id: i64, attributes: Values) -> laravel::Result<Fixture> {
     let uuid = laravel::str::uuid();
     let epg_id: i64 = db::table("epgs")
@@ -279,7 +292,7 @@ async fn hands_a_local_xmltv_file_to_the_channel_import(_app: Application) -> la
     let queue = queue::fake().only::<ImportEpgChannels>();
     let file = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
     std::fs::write(&file, GUIDE)?;
-    let fixture = epg(user().await?, Values::new().set("url", file.display().to_string())).await?;
+    let fixture = epg(admin().await?, Values::new().set("url", file.display().to_string())).await?;
 
     ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
 
@@ -287,6 +300,26 @@ async fn hands_a_local_xmltv_file_to_the_channel_import(_app: Application) -> la
     assert_eq!(pushed.len(), 1);
     assert_eq!(pushed[0].job().file, file);
     assert_eq!(pushed[0].job().context["download_path"], json!(null));
+
+    std::fs::remove_file(file)?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn reads_no_local_path_of_a_user_who_is_not_an_admin(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake().await?;
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let file = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
+    std::fs::write(&file, GUIDE)?;
+    let fixture = epg(user().await?, Values::new().set("url", file.display().to_string())).await?;
+
+    ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
+
+    let (status, _, processing, errors) = state(&fixture).await?;
+    assert_eq!((status.as_str(), processing), ("failed", false));
+    assert!(errors.is_some_and(|errors| errors.contains("Invalid EPG file")));
+    queue.assert_not_pushed::<ImportEpgChannels>();
 
     std::fs::remove_file(file)?;
     Ok(())

@@ -50,6 +50,24 @@ pub fn signed_relative(path: &str) -> String {
     laravel_http::url::sign_relative(path).unwrap_or_else(|_| path.to_owned())
 }
 
+/// `hasValidRelativeSignatureWhileIgnoring()` for a URL the app stored rather than received:
+/// its path and query signed with this app's key, whatever host it names.
+pub fn has_valid_relative_signature(url: &str, ignore: &[&str]) -> bool {
+    let Some(path) = crate::support::php_url::path(url) else {
+        return false;
+    };
+    let ignore: Vec<String> = ignore.iter().map(|name| (*name).to_owned()).collect();
+    laravel_http::routing::signed::verify(
+        &laravel::config().app,
+        "",
+        path,
+        crate::support::php_url::query(url),
+        &ignore,
+        std::time::SystemTime::now(),
+    )
+    .is_ok()
+}
+
 /// `parse_url($url, PHP_URL_HOST)`.
 pub fn host(url: &str) -> Option<String> {
     let rest = if let Some(at) = url.find("://") {

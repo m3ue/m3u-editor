@@ -1118,7 +1118,7 @@ pub async fn channel_url(
     );
 
     let mut primary_url = primary_url;
-    if let Some((url, extra)) = super::upstream::resolve(&primary_url, request).await? {
+    if let Some((url, extra)) = super::upstream::resolve(&primary_url, Some(channel.row.user_id), request).await? {
         primary_url = url;
         headers.extend(extra);
     }
@@ -1137,7 +1137,7 @@ pub async fn channel_url(
                 }
                 _ => source::channel_url(&failover, &playlist.playlist).await?,
             };
-            let url = match super::upstream::resolve(&url, request).await? {
+            let url = match super::upstream::resolve(&url, Some(failover.row.user_id), request).await? {
                 Some((resolved, _)) => resolved,
                 None => url,
             };
@@ -1375,7 +1375,9 @@ pub async fn episode_url(
                 None => None,
             };
             let resolved = match &failover_url {
-                Some(url) => super::upstream::resolve(url, request).await?.map(|(url, _)| url),
+                Some(url) => super::upstream::resolve(url, failover.row.user_id, request)
+                    .await?
+                    .map(|(url, _)| url),
                 None => None,
             };
             if let Some(url) = resolved
@@ -1442,7 +1444,7 @@ pub async fn episode_url(
         }
     }
 
-    if let Some((resolved, extra)) = super::upstream::resolve(&url, request).await? {
+    if let Some((resolved, extra)) = super::upstream::resolve(&url, episode.row.user_id, request).await? {
         url = resolved;
         headers.extend(extra);
     }

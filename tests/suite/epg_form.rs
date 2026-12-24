@@ -467,3 +467,53 @@ async fn an_edit_page_draws_its_types_sections(app: Application) -> laravel::Res
         .equals("form.tabs.0.sections.3.label", "Scheduling");
     Ok(())
 }
+
+#[laravel::test]
+async fn only_an_admin_enters_a_local_path(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake().only::<ProcessEpgImport>();
+    let file = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
+    std::fs::write(&file, "<tv/>")?;
+    let path = file.display().to_string();
+    let form = json!({"name": "Local", "source_type": "url", "url": path, "user_agent": "Agent"});
+
+    let alice = user("alice@example.com").await?;
+    app.post("/epgs")
+        .acting_as(&alice)
+        .json(form.clone())
+        .await
+        .assert_invalid(&["url"]);
+    assert_eq!(db::table("epgs").filter(col("user_id").eq(alice.id)).count().await?, 0);
+    // Nor onto an EPG of theirs
+    let guide = epg(
+        &alice,
+        "Guide",
+        Values::new().set("url", "http://guide.example.test/epg.xml"),
+    )
+    .await?;
+    app.put(format!("/epgs/{guide}"))
+        .acting_as(&alice)
+        .json(json!({"url": path}))
+        .await
+        .assert_invalid(&["url"]);
+    assert_eq!(
+        column::<String>(guide, "url").await?,
+        "http://guide.example.test/epg.xml"
+    );
+
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    let admin = User::query().find(alice.id).await?.or_abort(404)?;
+    app.post("/epgs").acting_as(&admin).json(form).await.assert_redirect();
+    assert_eq!(
+        db::table("epgs")
+            .filter(col("user_id").eq(alice.id) & col("url").eq(path.as_str()))
+            .count()
+            .await?,
+        1
+    );
+
+    std::fs::remove_file(file)?;
+    Ok(())
+}

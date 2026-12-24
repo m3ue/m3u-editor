@@ -130,10 +130,76 @@ pub async fn get(url: &str, user_agent: Option<&str>) -> Option<client::Response
     None
 }
 
+/// How a guarded streamed GET ended.
+pub enum Stream {
+    /// The final response, its body not read yet.
+    Response(Box<client::StreamedResponse>),
+    /// A hop the guard refused, with its message.
+    Refused(String),
+    /// The request failed without a response, or redirected too often.
+    Failed,
+}
+
+/// A streamed GET for a media relay, held to the guard as [`get`] is (each hop checked and
+/// pinned to the address that passed) unless `reach_private`, with `headers` on every hop and
+/// no timeout on the body.
+pub async fn stream(url: &str, headers: &[(&str, &str)], reach_private: bool) -> Stream {
+    let mut current = url.to_owned();
+    for _ in 0..=5 {
+        let Ok(parsed) = Url::parse(&current) else {
+            return Stream::Refused(format!("URL is missing scheme or host: {current}"));
+        };
+        let pinned = if reach_private {
+            None
+        } else {
+            match assert_url_safe(&current, &[]).await {
+                Ok(ip) => Some(std::net::SocketAddr::new(
+                    ip,
+                    parsed.port_or_known_default().unwrap_or(80),
+                )),
+                Err(message) => return Stream::Refused(message),
+            }
+        };
+        let host = parsed
+            .host_str()
+            .unwrap_or_default()
+            .trim_matches(['[', ']'])
+            .to_owned();
+        let mut request = client::get(current.clone());
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request
+            .configure_transport(move |transport| {
+                let transport = transport.redirect(client::reqwest::redirect::Policy::none());
+                match pinned {
+                    Some(pinned) => transport.resolve(&host, pinned),
+                    None => transport,
+                }
+            })
+            .stream()
+            .await;
+        let Ok(response) = response else {
+            return Stream::Failed;
+        };
+        match response.header("Location").map(str::to_owned) {
+            Some(location) if response.redirect() && !location.is_empty() => {
+                let Ok(next) = parsed.join(&location) else {
+                    return Stream::Failed;
+                };
+                current = next.to_string();
+            }
+            _ => return Stream::Response(Box::new(response)),
+        }
+    }
+    Stream::Failed
+}
+
 /// Whether stream checks on an owner's channels (availability, stability, probes, scrubbers)
-/// may reach private and reserved addresses: an admin's may, as tuners on the local network
-/// need, and other users' only with `ALLOW_PRIVATE_STREAM_CHECKS` on. Otherwise a check is an
-/// oracle for the server's own network (GHSA-6r5g-cm2r-vp39).
+/// and the AIOStreams relay of an owner's resolved URLs may reach private and reserved
+/// addresses: an admin's may, as tuners and addons on the local network need, and other users'
+/// only with `ALLOW_PRIVATE_STREAM_CHECKS` on. Otherwise a check is an oracle for the server's
+/// own network (GHSA-6r5g-cm2r-vp39) and the relay reads it back (GHSA-mgc8-w788-hqxf).
 pub async fn stream_checks_reach_private(owner: Option<i64>) -> bool {
     if crate::config::editor().private_stream_checks_allowed() {
         return true;

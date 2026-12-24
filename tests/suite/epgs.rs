@@ -136,7 +136,7 @@ async fn processing_queues_a_forced_import_of_the_users_own_epg(app: Application
     app.post(format!("/epgs/{other}/process"))
         .acting_as(&alice)
         .await
-        .assert_not_found();
+        .assert_status(404);
     app.post(format!("/epgs/{guide}/process"))
         .acting_as(&alice)
         .from("/epgs")
@@ -271,5 +271,41 @@ async fn an_uploaded_epg_downloads_its_file(app: Application) -> laravel::Result
         .assert_header("content-type", "application/xml")
         .assert_see(xml);
     std::fs::remove_file(disk.join("epgs/uploaded-guide.xml"))?;
+    Ok(())
+}
+
+async fn uuid_of(id: i64) -> laravel::Result<String> {
+    Ok(db::table("epgs")
+        .filter(col("id").eq(id))
+        .value::<laravel::str::Uuid>("uuid")
+        .await?
+        .map(|uuid| uuid.to_string())
+        .unwrap_or_default())
+}
+
+#[laravel::test]
+async fn only_an_admins_local_path_downloads(app: Application) -> laravel::Result<()> {
+    let secret = std::env::temp_dir().join(format!("{}.env", laravel::str::uuid()));
+    std::fs::write(&secret, "APP_KEY=base64:secret")?;
+    let path = secret.display().to_string();
+
+    // Anyone's file route needs no sign-in, so a user's path would read any file (GHSA-22w2-rjf8-2px6)
+    let taylor = user("taylor@example.com").await?;
+    let theirs = epg(&taylor, "Local Guide", Values::new().set("url", path.as_str())).await?;
+    app.get(format!("/epgs/{}/epg.xml", uuid_of(theirs).await?))
+        .await
+        .assert_status(404)
+        .assert_dont_see("APP_KEY");
+
+    db::table("users")
+        .filter(col("id").eq(taylor.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    app.get(format!("/epgs/{}/epg.xml", uuid_of(theirs).await?))
+        .await
+        .assert_ok()
+        .assert_see("APP_KEY=base64:secret");
+
+    std::fs::remove_file(secret)?;
     Ok(())
 }

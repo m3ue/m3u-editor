@@ -48,11 +48,11 @@ async fn epg_file(uuid: String, request: Request) -> laravel::Result<Response> {
         return Ok(exceptions::server_error(&request));
     };
     let row = db::table("epgs")
-        .select(["name", "url", "uploads"])
+        .select(["name", "url", "uploads", "user_id"])
         .filter(crate::models::Epg::uuid_is(&parsed))
-        .first::<(String, Option<String>, Option<String>)>()
+        .first::<(String, Option<String>, Option<String>, i64)>()
         .await?;
-    let Some((name, url, uploads)) = row else {
+    let Some((name, url, uploads, user_id)) = row else {
         return Ok(exceptions::model_not_found(&request, "Epg", &[]));
     };
     let disk = support_storage::local_disk();
@@ -64,7 +64,9 @@ async fn epg_file(uuid: String, request: Request) -> laravel::Result<Response> {
     let path = match (url, uploads) {
         (Some(url), _) if url.starts_with("http") => file_path,
         (_, Some(uploads)) if disk.join(&uploads).exists() => disk.join(uploads),
-        (Some(url), _) => std::path::PathBuf::from(url),
+        (Some(url), _) if crate::models::Epg::reads_local_path(user_id).await? => std::path::PathBuf::from(url),
+        // An unprivileged owner's path stays unread
+        (Some(_), _) => return Ok(exceptions::abort(&request, 404, "")),
         // A SchedulesDirect EPG's generated file
         _ => file_path,
     };

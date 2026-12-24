@@ -97,7 +97,7 @@ async fn serve_logo(request: Request, encoded: String) -> laravel::Result<Respon
             &file,
             None,
             logo_cache::DEFAULT_MAX_AGE,
-            &[],
+            &logo_headers(),
         ));
     }
     let Some((bytes, content_type)) = fetch_remote_logo(&original).await else {
@@ -108,8 +108,19 @@ async fn serve_logo(request: Request, encoded: String) -> laravel::Result<Respon
         &file,
         Some(&content_type),
         logo_cache::DEFAULT_MAX_AGE,
-        &[],
+        &logo_headers(),
     ))
+}
+
+/// A remote image served from the app's origin never runs script, opened on its own included.
+fn logo_headers() -> [(&'static str, String); 2] {
+    [
+        (
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_owned(),
+        ),
+        ("X-Content-Type-Options", "nosniff".to_owned()),
+    ]
 }
 
 /// `resolveProfile()`: `?p=` by name, or a `?w=` / `?h=` hint snapped to a profile.
@@ -170,9 +181,12 @@ async fn fetch_remote_logo(url: &str) -> Option<(Vec<u8>, String)> {
         Some(kind) => kind,
         None => sniff(&bytes)?.to_owned(),
     };
-    if content_type == "image/svg+xml" {
+    // By media type (`image/svg+xml; charset=utf-8` too) or by body, which the cached copy is
+    // served by: no SVG reaches the cache unsanitized (GHSA-3f8j-m3wq-r28h)
+    let media_type = content_type.split(';').next().unwrap_or("").trim().to_lowercase();
+    if media_type == "image/svg+xml" || logo_cache::is_svg(&bytes) {
         let sanitized = sanitize_svg(&bytes)?;
-        return Some((sanitized, content_type));
+        return Some((sanitized, "image/svg+xml".to_owned()));
     }
     Some((bytes, content_type))
 }
