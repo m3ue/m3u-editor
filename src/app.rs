@@ -183,6 +183,9 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
     // The crate's stock `production` and `local` supervisors work `default`, the PHP queue
     horizon.defaults.clear();
     horizon.environments.clear();
+    // Each `timeout` is the longest job its queue works: a worker scaled down or over its
+    // `memory` is killed that long after it's told to stop, so a shorter one kills a job mid-run
+    // (the PHP supervisors' `timeout`s; the Rust queue also works the six-hour scrubber scans)
     let mut supervisors = vec![(
         "rust-queue",
         SupervisorConfig::new()
@@ -193,7 +196,8 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
             .max_processes(crate::config::env_number("HORIZON_QUEUE_MAX_PROCESSES", 2))
             .balance_max_shift(1)
             .balance_cooldown(3)
-            .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
+            .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512))
+            .timeout(6 * 60 * 60),
     )];
     supervisors.push((
         "rust-dvr-queue",
@@ -205,7 +209,8 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
             .max_processes(crate::config::env_number("HORIZON_DVR_MAX_PROCESSES", 4))
             .balance_max_shift(1)
             .balance_cooldown(3)
-            .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
+            .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512))
+            .timeout(60 * 60),
     ));
     if crate::config::cached_content_enabled() {
         supervisors.push((
@@ -218,7 +223,8 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .max_processes(crate::config::env_number("HORIZON_CACHE_MAX_PROCESSES", 4))
                 .balance_max_shift(1)
                 .balance_cooldown(3)
-                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
+                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512))
+                .timeout(65 * 60),
         ));
     }
     // The editor's `aiostreams-queue`: AIOStreams resolves, gone with `AIOSTREAMS_ENABLED` false
@@ -233,7 +239,8 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .max_processes(crate::config::env_number("HORIZON_AIOSTREAMS_MAX_PROCESSES", 2))
                 .balance_max_shift(1)
                 .balance_cooldown(3)
-                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
+                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512))
+                .timeout(5 * 60),
         ));
     }
     // `m3u-editor-sd-queue`: SchedulesDirect syncs, one at a time unless raised
@@ -246,7 +253,8 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .balance(Balance::Simple)
                 .min_processes(1)
                 .max_processes(crate::config::env_number("HORIZON_SD_MAX_PROCESSES", 1))
-                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512)),
+                .memory(crate::config::env_number("HORIZON_QUEUE_MEMORY", 512))
+                .timeout(125 * 60),
         ));
     }
     horizon.environment("*", supervisors);
@@ -271,7 +279,21 @@ fn quiet_redis(level: &laravel::config::logging::LogLevel) -> laravel::config::l
 
 #[cfg(test)]
 mod tests {
-    use super::quiet_redis;
+    use super::{quiet_redis, supervisors};
+
+    #[test]
+    fn supervisors_let_a_stopped_worker_finish_its_longest_job() {
+        let mut horizon = laravel_horizon::HorizonConfig::default();
+        supervisors(&mut horizon);
+        let timeouts: Vec<_> = horizon.environments["*"]
+            .iter()
+            .map(|(name, supervisor)| (name.as_str(), supervisor.timeout))
+            .collect();
+
+        assert!(timeouts.iter().all(|(_, timeout)| timeout.is_some()), "{timeouts:?}");
+        // `media-server.sync` runs up to 126 minutes and `channel-scrubber.scan` six hours
+        assert_eq!(timeouts[0], ("rust-queue", Some(6 * 60 * 60)));
+    }
 
     fn quieted(filter: &str) -> String {
         quiet_redis(&filter.parse().unwrap()).to_string()
