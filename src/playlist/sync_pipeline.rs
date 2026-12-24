@@ -318,7 +318,13 @@ pub async fn resolve_pipeline(playlist_id: i64) -> laravel::Result<Vec<Phase>> {
     if merges("merge_series") {
         phases.push(Phase::SeriesMerge);
     }
-    if (has_vod || has_series) && on(playlist.prefer_media_server_sources) {
+    if (has_vod || has_series)
+        && (on(playlist.prefer_media_server_sources)
+            || db::table("playlists")
+                .filter(col("playlists.id").eq(playlist_id) & crate::media::source_match::matching_playlists())
+                .exists()
+                .await?)
+    {
         phases.push(Phase::MediaSourceMatch);
     }
 

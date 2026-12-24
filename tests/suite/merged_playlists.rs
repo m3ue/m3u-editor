@@ -213,3 +213,180 @@ async fn sources_are_attached_toggled_and_detached(app: Application) -> laravel:
     );
     Ok(())
 }
+
+async fn catalog_show(owner: &User, playlist_id: i64, episodes: i32) -> laravel::Result<(i64, Vec<i64>)> {
+    let series_id: i64 = db::table("series")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Test Show")
+                .set("tmdb_id", "1399")
+                .set("import_batch_no", "catalog-test")
+                .set("user_id", owner.id)
+                .set("playlist_id", playlist_id)
+                .set("enabled", true)
+                .set("metadata", json!({"media_server_id": "test-show"})),
+            "id",
+        )
+        .await?;
+    let season_id: i64 = db::table("seasons")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Season 1")
+                .set("season_number", 1)
+                .set("import_batch_no", "catalog-test")
+                .set("user_id", owner.id)
+                .set("playlist_id", playlist_id)
+                .set("series_id", series_id),
+            "id",
+        )
+        .await?;
+    let mut ids = Vec::new();
+    for number in 1..=episodes {
+        ids.push(
+            db::table("episodes")
+                .insert_get_id(
+                    Values::new()
+                        .set("title", format!("Episode {number}"))
+                        .set("import_batch_no", "catalog-test")
+                        .set("user_id", owner.id)
+                        .set("playlist_id", playlist_id)
+                        .set("series_id", series_id)
+                        .set("season_id", season_id)
+                        .set("season", 1)
+                        .set("episode_num", number)
+                        .set("enabled", true)
+                        .set("url", format!("http://example.test/{playlist_id}/{number}.mkv")),
+                    "id",
+                )
+                .await?,
+        );
+    }
+    Ok((series_id, ids))
+}
+
+#[laravel::test]
+async fn unmatched_catalog_preserves_missing_episodes_with_provider_first(app: Application) -> laravel::Result<()> {
+    use app::media::source_match;
+    use app::models::Playlist;
+    use laravel::time::tz::TimeZone;
+
+    let owner = user("catalog@example.test").await?;
+    let provider = source(&owner, "Provider").await?;
+    let media = source(&owner, "Plex").await?;
+    db::table("media_server_integrations")
+        .insert(
+            Values::new()
+                .set("name", "Plex")
+                .set("type", "plex")
+                .set("enabled", true)
+                .set("user_id", owner.id)
+                .set("playlist_id", media),
+        )
+        .await?;
+    let (provider_series, provider_episodes) = catalog_show(&owner, provider, 1).await?;
+    let (local_series, local_episodes) = catalog_show(&owner, media, 2).await?;
+    let uuid = laravel::str::uuid().to_string();
+    let merged: i64 = db::table("merged_playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Catalog")
+                .set("uuid", uuid.clone())
+                .set("user_id", owner.id),
+            "id",
+        )
+        .await?;
+    db::table("merged_playlist_playlist")
+        .insert([
+            Values::new()
+                .set("merged_playlist_id", merged)
+                .set("playlist_id", provider)
+                .set("only_unmatched", false),
+            Values::new()
+                .set("merged_playlist_id", merged)
+                .set("playlist_id", media)
+                .set("only_unmatched", true),
+        ])
+        .await?;
+
+    let rebuilt = source_match::rebuild_for_playlist(provider, &TimeZone::UTC)
+        .await?
+        .or_abort(404)?;
+    assert_eq!(rebuilt.episodes, 1);
+    assert!(!Playlist::find_or_fail(provider).await?.prefer_media_server_sources);
+    let api = format!("/player_api.php?username={}&password={uuid}", owner.name);
+    app.get(format!("{api}&action=get_series"))
+        .await
+        .assert_ok()
+        .assert_json_count(2);
+    app.get(format!("{api}&action=get_series_info&series_id={local_series}"))
+        .await
+        .assert_ok()
+        .assert_json_count_at("episodes.1", 1)
+        .assert_json_path("episodes.1.0.id", local_episodes[1].to_string());
+
+    db::table("episodes")
+        .filter(col("id").eq(provider_episodes[0]))
+        .update(Values::new().set("enabled", false))
+        .await?;
+    app.get(format!("{api}&action=get_series_info&series_id={local_series}"))
+        .await
+        .assert_ok()
+        .assert_json_count_at("episodes.1", 2);
+
+    db::table("episodes")
+        .filter(col("id").eq(provider_episodes[0]))
+        .update(Values::new().set("enabled", true))
+        .await?;
+    db::table("episodes")
+        .filter(col("id").eq(local_episodes[1]))
+        .update(Values::new().set("enabled", false))
+        .await?;
+    app.get(format!("{api}&action=get_series"))
+        .await
+        .assert_ok()
+        .assert_json_count(1)
+        .assert_json_path("0.series_id", provider_series);
+
+    db::table("merged_playlist_playlist")
+        .filter(col("merged_playlist_id").eq(merged) & col("playlist_id").eq(media))
+        .update(Values::new().set("only_unmatched", false))
+        .await?;
+    let rebuilt = source_match::rebuild_for_playlist(provider, &TimeZone::UTC)
+        .await?
+        .or_abort(404)?;
+    assert_eq!(rebuilt.episodes, 0);
+    assert!(
+        !db::table("media_source_matches")
+            .filter(col("playlist_id").eq(provider))
+            .exists()
+            .await?
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn merged_source_edits_do_not_rebuild_another_owners_playlist(app: Application) -> laravel::Result<()> {
+    let owner = user("owner@example.test").await?;
+    let other = user("other@example.test").await?;
+    let foreign_source = source(&other, "Other provider").await?;
+    db::table("playlists")
+        .filter(col("id").eq(foreign_source))
+        .update(Values::new().set("prefer_media_server_sources", true))
+        .await?;
+    let merged: i64 = db::table("merged_playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Catalog")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", owner.id),
+            "id",
+        )
+        .await?;
+    let queue = laravel::queue::fake();
+    app.delete(format!("/merged-playlists/{merged}/playlists/{foreign_source}"))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+    queue.assert_nothing_pushed();
+    Ok(())
+}

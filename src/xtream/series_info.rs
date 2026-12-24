@@ -12,7 +12,9 @@ use super::info::{
 };
 use super::streams::{RatingContext, content_rating, normalize_release_date, raster_logo_url, release_date};
 use super::{Context, dvr_fields, features};
+use crate::playlist::output::Playlist;
 use crate::playlist::output::m3u::{Environment, php_truthy};
+use crate::playlist::output::series::merged_series_items;
 use crate::support::json as php;
 use crate::support::{app_time, numbers, php_url};
 
@@ -77,8 +79,8 @@ pub async fn payload(context: &Context, series: &SeriesRow) -> laravel::Result<V
             .cloned()
     };
 
-    let seasons = seasons(series.id).await?;
-    let episodes = episodes(seasons.iter().map(|season| season.id).collect()).await?;
+    let seasons = seasons(series.id, playlist).await?;
+    let episodes = episodes(seasons.iter().map(|season| season.id).collect(), playlist).await?;
     let has_dvr_episodes = episodes.iter().any(|episode| episode.dvr_recording_id.is_some());
     let dvr_granted = has_dvr_episodes && {
         let effective = features::effective_playlist(playlist).await?;
@@ -356,15 +358,16 @@ async fn episode_item(
     Ok(item)
 }
 
-async fn seasons(series_id: i64) -> laravel::Result<Vec<Season>> {
+async fn seasons(series_id: i64, playlist: &Playlist) -> laravel::Result<Vec<Season>> {
     db::table("seasons")
+        .filter(merged_series_items(playlist, "seasons"))
         .filter(col("seasons.series_id").eq(series_id) & col("seasons.series_id").is_not_null())
         .order_by(col("season_number").asc())
         .get()
         .await
 }
 
-async fn episodes(season_ids: Vec<i64>) -> laravel::Result<Vec<Episode>> {
+async fn episodes(season_ids: Vec<i64>, playlist: &Playlist) -> laravel::Result<Vec<Episode>> {
     if season_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -373,6 +376,7 @@ async fn episodes(season_ids: Vec<i64>) -> laravel::Result<Vec<Episode>> {
     ids.dedup();
     // Every column, as the eager load selects them (these come back unordered)
     db::table("episodes")
+        .filter(merged_series_items(playlist, "episodes"))
         .filter(col("episodes.season_id").is_in(ids) & col("episodes.is_aio_failover_clone").eq(false))
         .get()
         .await
