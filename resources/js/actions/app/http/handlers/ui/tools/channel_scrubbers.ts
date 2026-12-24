@@ -43,6 +43,14 @@ export const index = $action<void, ['get', 'head']>({
     segments: ['channel-scrubbers'],
 });
 
+/** `POST /channel-scrubbers/{record}/reset-recovery`: `app::http::handlers::ui::tools::channel_scrubbers::reset_recovery` */
+export const resetRecovery = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::tools::channel_scrubbers::reset_recovery',
+    methods: ['post'],
+    uri: '/channel-scrubbers/{record}/reset-recovery',
+    segments: ['channel-scrubbers', ['', { name: 'record' }], 'reset-recovery'],
+});
+
 /** `POST /channel-scrubbers/{record}/restart`: `app::http::handlers::ui::tools::channel_scrubbers::restart` */
 export const restart = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::tools::channel_scrubbers::restart',
@@ -67,4 +75,4 @@ export const runSelected = $action<void, ['post']>({
     segments: ['channel-scrubbers', 'run'],
 });
 
-export default { cancel, destroy, destroySelected, flags, index, restart, run, runSelected };
+export default { cancel, destroy, destroySelected, flags, index, resetRecovery, restart, run, runSelected };

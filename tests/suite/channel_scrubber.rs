@@ -429,3 +429,120 @@ async fn fails_the_scrubber_when_its_checks_failed(_app: Application) -> laravel
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn scanning_failovers_checks_the_channels_in_use_and_retries_dead_ones(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ScrubChannels>();
+    let _broadcasts = broadcast::fake();
+    let fixture = fixture().await?;
+    let primary = fixture.channel(Values::new().set("enabled", true)).await?;
+    let backup = fixture.channel(Values::new().set("enabled", false)).await?;
+    let dead = fixture
+        .channel(
+            Values::new()
+                .set("enabled", false)
+                .set("last_scrubber_live", false)
+                .set("last_scrubbed_at", db::raw!("'2026-12-20 03:00:00'::timestamp")),
+        )
+        .await?;
+    // Left out: a disabled channel in no failover, one that recovered, one found dead before
+    // the retries were reset, and a backup in another playlist
+    fixture.channel(Values::new().set("enabled", false)).await?;
+    fixture
+        .channel(Values::new().set("enabled", false).set("last_scrubber_live", true))
+        .await?;
+    fixture
+        .channel(
+            Values::new()
+                .set("enabled", false)
+                .set("last_scrubber_live", false)
+                .set("last_scrubbed_at", db::raw!("'2026-12-01 03:00:00'::timestamp")),
+        )
+        .await?;
+    let elsewhere: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Other")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", fixture.user_id),
+            "id",
+        )
+        .await?;
+    let other_backup: i64 = db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", fixture.user_id)
+                .set("playlist_id", elsewhere)
+                .set("title", "Channel")
+                .set("enabled", false),
+            "id",
+        )
+        .await?;
+    for failover in [backup, other_backup] {
+        db::table("channel_failovers")
+            .insert(
+                Values::new()
+                    .set("user_id", fixture.user_id)
+                    .set("channel_id", primary)
+                    .set("channel_failover_id", failover),
+            )
+            .await?;
+    }
+    let scrubber_id = fixture
+        .scrubber(
+            Values::new()
+                .set("playlist_id", fixture.playlist_id)
+                .set("scan_failovers", true)
+                .set("save_stream_stats", true)
+                .set("recovery_reset_at", db::raw!("'2026-12-10 00:00:00'::timestamp")),
+        )
+        .await?;
+
+    ProcessChannelScrubber {
+        channel_scrubber_id: scrubber_id,
+    }
+    .dispatch_sync()
+    .await?;
+
+    let pushed = queue.pushed::<ScrubChannels>();
+    let scan = pushed[0].job();
+    let mut channel_ids = scan.options.channel_ids.clone();
+    channel_ids.sort_unstable();
+    let mut expected = vec![primary, backup, dead];
+    expected.sort_unstable();
+    assert_eq!(channel_ids, expected);
+    assert_eq!(scan.options.total_channels, 3);
+    assert!(scan.options.save_stream_stats);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_checks_stream_stats_dont_replace_a_newer_probe(_app: Application) -> laravel::Result<()> {
+    let fixture = fixture().await?;
+    let timezone = laravel::time::tz::TimeZone::UTC;
+    let stats =
+        serde_json::json!([{"stream": {"codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080}}]);
+    let unprobed = fixture.channel(Values::new()).await?;
+    app::playlist::stream_probe::save_sampled_channel_stats(unprobed, None, &stats, &timezone).await?;
+    let saved: Option<Value> = db::table("channels")
+        .filter(col("id").eq(unprobed))
+        .value("stream_stats")
+        .await?;
+    assert_eq!(saved, Some(stats.clone()));
+
+    // A full probe stamped it after the check read the channel
+    let reprobed = fixture
+        .channel(
+            Values::new()
+                .set("stream_stats", serde_json::json!([]))
+                .set("stream_stats_probed_at", db::raw!("'2026-12-24 01:00:00'::timestamp")),
+        )
+        .await?;
+    app::playlist::stream_probe::save_sampled_channel_stats(reprobed, None, &stats, &timezone).await?;
+    let kept: Option<Value> = db::table("channels")
+        .filter(col("id").eq(reprobed))
+        .value("stream_stats")
+        .await?;
+    assert_eq!(kept, Some(serde_json::json!([])));
+    Ok(())
+}

@@ -15,7 +15,13 @@ pub struct ChannelScrubber {
     pub processing: bool,
     pub include_vod: bool,
     pub scan_all: bool,
+    /// Checks the channels in use: enabled ones, both sides of every failover, and those found
+    /// dead since `recovery_reset_at` (their recovery retries).
+    pub scan_failovers: bool,
+    pub recovery_reset_at: Option<Timestamp>,
     pub check_method: String,
+    /// The FFprobe checks save the stream stats they read.
+    pub save_stream_stats: bool,
     pub use_batching: bool,
     pub probe_timeout: i16,
     pub disable_dead: bool,

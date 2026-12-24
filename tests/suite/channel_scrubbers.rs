@@ -65,27 +65,43 @@ async fn a_channel_scrubber_is_created_run_and_deleted(app: Application) -> lara
             "playlist_id": playlist.to_string(),
             "check_method": "ffprobe",
             "probe_timeout": 15,
-            "scan_all": true,
+            "scan_scope": "all",
             "disable_dead": false,
         }))
         .await
         .assert_redirect_to("/channel-scrubbers");
-    let (scrubber, status, method, enable_live, protect): (i64, String, String, bool, bool) =
-        db::table("channel_scrubbers")
-            .select([
-                "id",
-                "status",
-                "check_method",
-                "enable_live",
-                "protect_failover_channels",
-            ])
-            .filter(col("name").eq("Dead links"))
-            .first()
-            .await?
-            .or_abort(404)?;
+    let (scrubber, status, method, enable_live, protect, scan_all, save_stats): (
+        i64,
+        String,
+        String,
+        bool,
+        bool,
+        bool,
+        bool,
+    ) = db::table("channel_scrubbers")
+        .select([
+            "id",
+            "status",
+            "check_method",
+            "enable_live",
+            "protect_failover_channels",
+            "scan_all",
+            "save_stream_stats",
+        ])
+        .filter(col("name").eq("Dead links"))
+        .first()
+        .await?
+        .or_abort(404)?;
     assert_eq!(
-        (status.as_str(), method.as_str(), enable_live, protect),
-        ("processing", "ffprobe", false, true)
+        (
+            status.as_str(),
+            method.as_str(),
+            enable_live,
+            protect,
+            scan_all,
+            save_stats
+        ),
+        ("processing", "ffprobe", false, true, true, false)
     );
 
     app.get("/channel-scrubbers")
@@ -135,18 +151,21 @@ async fn a_channel_scrubber_is_created_run_and_deleted(app: Application) -> lara
             "playlist_id": playlist.to_string(),
             "check_method": "http",
             "probe_timeout": 5,
-            "scan_all": false,
+            "scan_scope": "enabled",
         }))
         .await
         .assert_redirect();
-    let (name, timeout, disable_dead): (String, i16, bool) = db::table("channel_scrubbers")
-        .select(["name", "probe_timeout", "disable_dead"])
+    let (name, timeout, disable_dead, scan_all): (String, i16, bool, bool) = db::table("channel_scrubbers")
+        .select(["name", "probe_timeout", "disable_dead", "scan_all"])
         .filter(col("id").eq(scrubber))
         .first()
         .await?
         .or_abort(404)?;
     // A switch the form didn't send keeps its stored value
-    assert_eq!((name.as_str(), timeout, disable_dead), ("Dead links 2", 5, false));
+    assert_eq!(
+        (name.as_str(), timeout, disable_dead, scan_all),
+        ("Dead links 2", 5, false, false)
+    );
 
     app.put(format!("/channel-scrubbers/{scrubber}/flags"))
         .acting_as(&bob)
@@ -219,5 +238,91 @@ async fn a_channel_scrubber_is_created_run_and_deleted(app: Application) -> lara
         .await
         .assert_redirect();
     assert_eq!(db::table("channel_scrubbers").count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_scrubber_scans_failovers_and_resets_its_recovery_retries(app: Application) -> laravel::Result<()> {
+    let bob = user("bob@example.com").await?;
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", bob.id),
+            "id",
+        )
+        .await?;
+
+    app.post("/channel-scrubbers")
+        .acting_as(&bob)
+        .json(json!({"name": "Odd", "playlist_id": playlist.to_string(), "check_method": "http", "probe_timeout": 10, "scan_scope": "some"}))
+        .await
+        .assert_invalid(&["scan_scope"]);
+    app.post("/channel-scrubbers")
+        .acting_as(&bob)
+        .json(json!({
+            "name": "In use",
+            "playlist_id": playlist.to_string(),
+            "check_method": "ffprobe",
+            "save_stream_stats": true,
+            "probe_timeout": 10,
+            "scan_scope": "failovers",
+        }))
+        .await
+        .assert_redirect_to("/channel-scrubbers");
+    let (scrubber, scan_all, scan_failovers, save_stats): (i64, bool, bool, bool) = db::table("channel_scrubbers")
+        .select(["id", "scan_all", "scan_failovers", "save_stream_stats"])
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((scan_all, scan_failovers, save_stats), (false, true, true));
+    app.get(format!("/channel-scrubbers/{scrubber}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_inertia()
+        .equals("form.values.scan_scope", "failovers")
+        .equals("form.values.save_stream_stats", true);
+
+    // Not while it runs: the reset would change the channels the run checks
+    db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber))
+        .update(Values::new().set("processing", true))
+        .await?;
+    app.post(format!("/channel-scrubbers/{scrubber}/reset-recovery"))
+        .acting_as(&bob)
+        .await
+        .assert_redirect();
+    let reset = db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber) & col("recovery_reset_at").is_not_null())
+        .count()
+        .await?;
+    assert_eq!(reset, 0);
+
+    db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber))
+        .update(Values::new().set("processing", false).set("status", "completed"))
+        .await?;
+    app.get(format!("/channel-scrubbers/{scrubber}"))
+        .acting_as(&bob)
+        .await
+        .assert_inertia()
+        .equals("actions.1.name", "reset_recovery")
+        .equals("actions.1.disabled", false);
+    app.post(format!("/channel-scrubbers/{scrubber}/reset-recovery"))
+        .acting_as(&bob)
+        .await
+        .assert_redirect();
+    let reset = db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber) & col("recovery_reset_at").is_not_null())
+        .count()
+        .await?;
+    assert_eq!(reset, 1);
+
+    let eve = user("eve@example.com").await?;
+    app.post(format!("/channel-scrubbers/{scrubber}/reset-recovery"))
+        .acting_as(&eve)
+        .await
+        .assert_not_found();
     Ok(())
 }

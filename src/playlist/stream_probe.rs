@@ -62,8 +62,14 @@ pub async fn probe_stream_stats(url: Option<&str>, label: &str, title: &str, wit
         }
     };
 
+    parse_stream_stats(&output.stdout, with_format)
+}
+
+/// ffprobe's JSON output (`-print_format json -show_streams`, and `-show_format` when
+/// `with_format`) in the shape the editor stores as `stream_stats`, or `[]` without streams.
+pub fn parse_stream_stats(stdout: &[u8], with_format: bool) -> Value {
     // `json_decode($output, true)`: PHP holds arrays, so `{}` comes back as `[]`
-    let json = json::decoded_as_array(serde_json::from_slice(&output.stdout).unwrap_or(Value::Null));
+    let json = json::decoded_as_array(serde_json::from_slice(stdout).unwrap_or(Value::Null));
     let Some(streams) = json.get("streams").and_then(Value::as_array) else {
         return json!([]);
     };
@@ -147,6 +153,28 @@ fn episode_stats_value(encoded: Option<&str>) -> Raw {
 /// `$channel->updateQuietly(['stream_stats' => $stats, 'stream_stats_probed_at' => now()])`.
 pub async fn save_channel_stats(channel_id: i64, stats: &Value, timezone: &TimeZone) -> laravel::Result<()> {
     write_channel_stats(channel_id, Some(stats.clone()), timezone).await
+}
+
+/// Stats a channel scrubber's check read, saved unless the channel's stats were probed again
+/// since `seen` (a full probe's stats win over the check's shorter sample).
+pub async fn save_sampled_channel_stats(
+    channel_id: i64,
+    seen: Option<Timestamp>,
+    stats: &Value,
+    timezone: &TimeZone,
+) -> laravel::Result<()> {
+    let unchanged = match seen {
+        Some(seen) => col("stream_stats_probed_at").eq(seen),
+        None => col("stream_stats_probed_at").is_null(),
+    };
+    let now = app_time::now(timezone);
+    update!(Channel::query().filter(Channel::id.eq(channel_id) & unchanged) {
+        stream_stats: Some(stats.clone()),
+        stream_stats_probed_at: Some(now),
+        updated_at: Some(now),
+    })
+    .await?;
+    Ok(())
 }
 
 /// `channels.stream_stats` is `jsonb`, which normalizes the text, so the model writes it.
