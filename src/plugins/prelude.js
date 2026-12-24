@@ -112,6 +112,8 @@
 
             /** The plugin's own EPG (one per user), its channels and its XMLTV file. */
             epg: Object.freeze({
+                /** Page through an imported guide by database ID, without access to its source URL. */
+                channels: (epgId, options = {}) => call('epg.channels', { ...options, epg_id: epgId }),
                 ensure: (name) => call('epg.ensure', { name }),
                 upsertChannel: (channel) => call('epg.upsertChannel', channel),
                 deleteChannel: (id) => call('epg.deleteChannel', { id }),

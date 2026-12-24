@@ -9,6 +9,7 @@
 //! - `managed`: the channels and the EPG a plugin makes and owns (marked with its id).
 //! - `youtube`: yt-dlp lookups of YouTube URLs, through the proxy or the local binary.
 
+mod guides;
 mod host;
 mod managed;
 pub mod manager;
