@@ -3627,8 +3627,15 @@ class M3uProxyService
             $duplicates = [];
             // A provider profile can rewrite the initial URL without changing the source playlist.
             $knownPrimary = $markInvalid && $index === -1 && ! $channel->is_vod && ! $channel->is_custom
-                && $playlistUuid !== '' && $channel->playlist instanceof Playlist && $channel->playlist->uuid === $playlistUuid;
-            if (! $channel->is_vod && ! $knownPrimary && ($markInvalid || ($index >= 0 && $currentUrl !== ''))) {
+                && $playlistUuid !== '' && $channel->playlist instanceof Playlist
+                && ($channel->playlist->uuid === $playlistUuid || ($contextPlaylist instanceof MergedPlaylist
+                    && $contextPlaylist->playlists()->whereKey($channel->playlist_id)->exists()));
+            if ($knownPrimary) {
+                $failed = $channel->playlist->uuid;
+            } elseif ($markInvalid && $index === -1 && ! $channel->is_vod && ! $channel->is_custom && $contextPlaylist instanceof MergedPlaylist) {
+                // A removed source cannot be identified by matching its profile URL to a backup.
+                $matched = null;
+            } elseif (! $channel->is_vod && ($markInvalid || ($index >= 0 && $currentUrl !== ''))) {
                 // The proxy counts switches, not skipped candidates. Locate the failed source before marking it.
                 $failoverChannels->loadMissing(['playlist', 'customPlaylist']);
                 // A custom master without a URL borrows its first backup, not its playlist identity.
@@ -3659,16 +3666,15 @@ class M3uProxyService
                     $matched ??= $position;
                     $failed = $source->uuid;
                 }
-                // Unknown or shared URLs cannot identify a playlist to penalize. Keep the proxy's cursor.
-                if ($matched === null && $markInvalid && $statusCode === 429) {
-                    // Do not retry an unidentified rate-limited provider. Keep the normal exhaustion path.
-                    $failoverChannels = $failoverChannels->take(0);
-                }
                 if ($matched !== null && $matched > 0) {
                     $index = max($index, $matched);
                 } else {
                     $duplicates = [];
                 }
+            }
+            if ($matched === null && $markInvalid && $statusCode === 429) {
+                // Do not retry an unidentified rate-limited provider. Keep the normal exhaustion path.
+                $failoverChannels = $failoverChannels->take(0);
             }
             if ($markInvalid && $matched !== null && ($failed || $channel->is_vod)) {
                 $this->markPlaylistInvalidForFailover($failoverChannels, $failed, $matched, $statusCode, $failTimeout);

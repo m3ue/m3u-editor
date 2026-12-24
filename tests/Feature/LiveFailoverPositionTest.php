@@ -4,6 +4,7 @@ use App\Jobs\ResolveAioStreamsChannel;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\MediaServerIntegration;
+use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Services\M3uProxyService;
 use App\Settings\GeneralSettings;
@@ -99,7 +100,7 @@ it('advances from the actual live source after skipped backups', function (bool 
     'a URL-less custom master borrows B' => [true, 0, 429],
 ]);
 
-it('keeps a backup available when a provider profile rewrites the initial live URL', function () {
+it('identifies the initial live source independently of the profile URL', function (string $scope, string $url, ?string $expected) {
     $settings = app(GeneralSettings::class);
     $settings->failover_fail_conditions_enabled = true;
     $settings->failover_fail_conditions = ['429'];
@@ -117,13 +118,28 @@ it('keeps a backup available when a provider profile rewrites the initial live U
         'channel_failover_id' => $backup->id,
         'sort' => 0,
     ]);
-    Redis::shouldReceive('hset')->once()->with('playlist_invalid', $primary->playlist->uuid, Mockery::any());
+    $context = $primary->playlist;
+    if ($scope !== 'direct') {
+        $context = MergedPlaylist::factory()->create(['user_id' => $primary->user_id]);
+        $context->playlists()->attach($scope === 'merged' ? $primary->playlist_id : $source->id);
+    }
+    if ($scope === 'removed') {
+        Redis::shouldReceive('hset')->never();
+    } else {
+        Redis::shouldReceive('hset')->once()->with('playlist_invalid', $primary->playlist->uuid, Mockery::any());
+    }
     Redis::shouldReceive('hget')->with('playlist_invalid', $source->uuid)->andReturn(null);
     $result = app(M3uProxyService::class)->resolveFailoverUrl(
-        $primary->id, $primary->playlist->uuid, 'https://profile.test/a.ts', -1, 429
+        $primary->id, $context->uuid, $url, -1, 429
     );
-    expect($result['next_url'])->toBe('https://example.test/b.ts');
-});
+    expect($result['next_url'])->toBe($expected);
+})->with([
+    'direct' => ['direct', 'https://profile.test/a.ts', 'https://example.test/b.ts'],
+    'merged' => ['merged', 'https://profile.test/a.ts', 'https://example.test/b.ts'],
+    'merged profile matches backup URL' => ['merged', 'https://example.test/b.ts', null],
+    'removed source' => ['removed', 'https://profile.test/a.ts', null],
+    'removed source matches backup URL' => ['removed', 'https://example.test/b.ts', null],
+]);
 
 it('respects rate limits without penalizing an unidentified source', function (bool $shared, int $status) {
     $settings = app(GeneralSettings::class);
