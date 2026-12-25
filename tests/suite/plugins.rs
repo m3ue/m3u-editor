@@ -481,6 +481,13 @@ async fn plugin_state_is_versioned_scoped_and_respects_dry_runs(_app: Applicatio
 export function runAction(action, payload, ctx) {
     const before = ctx.state.read();
     if (before.revision !== payload.revision) throw new Error('State leaked or a dry run wrote data');
+    if (ctx.dryRun) {
+        // The JSON quotes put this string two bytes over the size limit.
+        let rejected = false;
+        try { ctx.state.replace(before.revision, 'x'.repeat(4 * 1024 * 1024)); }
+        catch (e) { rejected = e.message.includes('4 MiB'); }
+        if (!rejected) throw new Error('Oversized state was accepted');
+    }
     const saved = ctx.state.replace(before.revision, { cursor: payload.cursor });
     if (saved.dry_run !== ctx.dryRun || saved.revision !== before.revision + (ctx.dryRun ? 0 : 1))
         throw new Error('Wrong revision');
@@ -518,6 +525,36 @@ export function runAction(action, payload, ctx) {
         assert_eq!(status, "completed", "{summary:?}");
         assert_eq!(summary.as_deref(), Some("ok"));
     }
+
+    // The same user also runs a different plugin that only declared read access.
+    let reader = folder.path().join("test-state-reader");
+    write_plugin(
+        &reader,
+        &manifest("test-state-reader", &["db_read", "hook_subscriptions", "queue_jobs"]),
+    );
+    std::fs::write(
+        reader.join("plugin.js"),
+        r#"
+export function runAction(action, payload, ctx) {
+    const state = ctx.state.read();
+    if (state.revision !== 0 || state.value !== null) throw new Error('State leaked between plugins');
+    try { ctx.state.replace(0, {}); } catch (e) {
+        if (e.message.includes('db_write')) return ctx.success('denied');
+    }
+    throw new Error('Expected a write permission error');
+}
+"#,
+    )
+    .unwrap();
+    let reader = manager::register(&reader, "local_dev").await?;
+    manager::trust(&reader, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let reader = manager::set_enabled(&reader, true).await.map_err(laravel::Error::msg)?;
+    let id = run_files(&reader, admin.id).await?;
+    let (status, summary, _) = run(id).await?;
+    assert_eq!(status, "completed", "{summary:?}");
+    assert_eq!(summary.as_deref(), Some("denied"));
 
     Ok(())
 }
