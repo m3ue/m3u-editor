@@ -22,7 +22,7 @@ use crate::notifications::Notification;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
 use crate::playlist::sync_reset;
-use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
+use crate::support::{app_time, json, numbers, pcre::Pattern, plugin_hooks, strings};
 use laravel::lang;
 
 /// Channels per chunk job (`MapPlaylistChannelsToEpg::CHUNK_SIZE`).
@@ -298,6 +298,23 @@ pub async fn complete(context: &MapContext, mapped: u64, timezone: &TimeZone) ->
     }
 
     clear_epg_playlist_caches(epg.id).await?;
+
+    if let Some(map) = &map {
+        plugin_hooks::dispatch(
+            "after.epg.map",
+            map.user_id,
+            serde_json::json!({
+                "map_id": map.id,
+                "epg_id": epg.id,
+                "playlist_id": map.playlist_id,
+                "user_id": map.user_id,
+                "mapped": mapped,
+                "channel_count": context.channel_count,
+            }),
+            serde_json::json!({"dry_run": false}),
+        )
+        .await?;
+    }
 
     let map_name = map.map_or_else(|| format!("EPG \"{}\"", epg.name), |map| map.name);
     let Some(user_id) = crate::notifications::existing_user(Some(epg.user_id)).await? else {

@@ -277,7 +277,7 @@ async fn epg_synced(epg_id: i64) -> laravel::Result<()> {
         "epg.synced",
         epg.user_id,
         json!({"epg_id": epg.id, "user_id": epg.user_id}),
-        json!({"user_id": epg.user_id}),
+        json!({"dry_run": false, "user_id": epg.user_id}),
     )
     .await?;
 
