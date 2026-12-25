@@ -132,6 +132,9 @@
                 list: (filter = {}) => call('channels.list', filter),
                 get: (id, options = {}) => call('channels.get', { ...options, id }),
                 update: (id, fields) => call('channels.update', { id, fields }),
+                /** Apply a previewed live service only if its inputs still match. */
+                planLive: (selection) => call('channels.planLive', { selection }),
+                applyLive: (selection, revision) => call('channels.applyLive', { selection, revision }),
                 updateMany: (rows) => call('channels.updateMany', { rows }),
                 /** The channels this plugin made (marked with its id in their info). */
                 listOwned: () => call('channels.listOwned', {}),

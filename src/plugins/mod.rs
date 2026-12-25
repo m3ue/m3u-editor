@@ -13,6 +13,7 @@
 //!   and guides, to read.
 //! - `programmes`: a guide's cached programmes, to read and change.
 //! - `native_jobs`: the editor's own jobs a plugin may ask for.
+//! - `policy`: previewing and applying a live service with the native merge rules.
 //! - `state`: a plugin's versioned JSON document per user.
 //! - `store`: its keyed entries per user, which may expire, and the names its runs lock.
 //! - `tmdb`: TMDB lookups with the editor's key.
@@ -27,6 +28,7 @@ pub mod manager;
 pub mod manifest;
 pub(crate) mod native_jobs;
 pub mod official;
+mod policy;
 mod programmes;
 mod records;
 mod runtime;

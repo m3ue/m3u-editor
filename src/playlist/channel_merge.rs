@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use laravel::db::{Builder, Values};
 use laravel::model::{create, update};
 use laravel::stream::TryStreamExt;
-use laravel::time::tz::TimeZone;
+use laravel::time::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -316,6 +316,7 @@ fn tmdb_id(channel: &models::Channel) -> Option<i64> {
 }
 
 struct Merge<'a> {
+    probe_missing: bool,
     options: &'a Options,
     timezone: TimeZone,
     playlist_ids: Vec<i64>,
@@ -337,6 +338,12 @@ struct Merge<'a> {
 }
 
 pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Counts> {
+    let mut merge = prepare(options, timezone);
+    merge.run().await?;
+    Ok(merge.counts)
+}
+
+fn prepare<'a>(options: &'a Options, timezone: &TimeZone) -> Merge<'a> {
     // Unified playlist ids, the preferred playlist first
     let mut ids: Vec<i64> = options
         .playlists
@@ -354,8 +361,9 @@ pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
     ids.retain(|id| seen.insert(*id));
     let playlist_priority = ids.iter().enumerate().map(|(index, id)| (*id, index as i64)).collect();
 
-    let mut merge = Merge {
+    Merge {
         options,
+        probe_missing: true,
         timezone: timezone.clone(),
         playlist_ids: ids,
         playlist_priority,
@@ -366,12 +374,44 @@ pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
         priority_order: priority_order(options.weighted_config.as_ref()),
         probed: HashMap::new(),
         enabled: HashMap::new(),
+        counts: Counts::default(),
         linked: HashMap::new(),
         unresolved: HashSet::new(),
-        counts: Counts::default(),
-    };
-    merge.run().await?;
-    Ok(merge.counts)
+    }
+}
+
+/// Rank an explicitly confirmed live service using the playlist's own settings.
+/// A preview and its matching write must both use only the saved measurements.
+pub(crate) async fn rank_live(
+    playlist: &models::Playlist,
+    channels: Vec<models::Channel>,
+    timezone: &TimeZone,
+) -> laravel::Result<(i64, Vec<i64>)> {
+    let config = playlist.auto_merge_config.clone().unwrap_or_default();
+    let mut options = super::sync_pipeline::auto_merge(playlist, playlist.auto_merge_deactivate_failover, &config)
+        .channel_merge("live");
+    options.playlists.clear();
+    options.playlist_id = playlist.id;
+    options.scrubber_aware_master_selection = true;
+    let mut merge = prepare(&options, timezone);
+    merge.probe_missing = false;
+    merge.initialize_caches().await?;
+    let group: Vec<_> = channels
+        .into_iter()
+        .map(|channel| Channel::from_model(channel, true, false))
+        .collect();
+    // The caller has explicitly admitted these candidates, including recovering backups.
+    merge
+        .existing_failover_ids
+        .extend(group.iter().map(|channel| channel.id));
+    let master = merge
+        .select_master(&group)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("No eligible live primary."))?;
+    let peers = group.into_iter().filter(|channel| channel.id != master.id).collect();
+    let peers = merge.filter_failover_candidates(peers, &master);
+    let backups = merge.sort_failovers(peers).await?;
+    Ok((master.id, backups.into_iter().map(|channel| channel.id).collect()))
 }
 
 /// `getPriorityOrder()`
@@ -711,11 +751,30 @@ impl Merge<'_> {
         Ok(())
     }
 
-    /// `ChannelFailover::updateOrCreate()`: written only when `user_id` or `sort` changed.
     async fn link(&mut self, master: i64, failover: i64, sort: i64, regex: bool) -> laravel::Result<()> {
-        use models::ChannelFailover as Link;
         *self.linked.entry((master, failover)).or_default() |= regex;
-        let now = app_time::now(&self.timezone);
+        LinkWriter {
+            user_id: self.options.user_id,
+            auto_merge_playlist_id: self.options.auto_merge_playlist_id,
+            now: app_time::now(&self.timezone),
+        }
+        .save(master, failover, sort, regex)
+        .await
+    }
+}
+
+/// Both a playlist merge and an explicitly selected live service save links
+/// through the same ownership and legacy adoption rules.
+pub(crate) struct LinkWriter {
+    pub user_id: i64,
+    pub auto_merge_playlist_id: Option<i64>,
+    pub now: Timestamp,
+}
+
+impl LinkWriter {
+    pub(crate) async fn save(&self, master: i64, failover: i64, sort: i64, regex: bool) -> laravel::Result<()> {
+        use models::ChannelFailover as Link;
+        let now = self.now;
         let existing = Link::query()
             .filter(Link::channel_id.eq(master) & Link::channel_failover_id.eq(failover))
             .first()
@@ -724,10 +783,8 @@ impl Merge<'_> {
             Some(mut link) => {
                 // A link from before they had an owner is this merge's from here on. One with
                 // metadata came through the API or AIOStreams
-                if link.origin_unknown
-                    && link.auto_merge_playlist_id.is_none()
-                    && link.metadata.is_none()
-                    && let Some(owner) = self.options.auto_merge_playlist_id
+                if link.can_adopt()
+                    && let Some(owner) = self.auto_merge_playlist_id
                 {
                     Link::query()
                         .filter(Link::channel_id.eq(master) & Link::channel_failover_id.eq(failover))
@@ -747,9 +804,9 @@ impl Merge<'_> {
                         .update_values(Values::new().set("regex_matched", true))
                         .await?;
                 }
-                if link.user_id != self.options.user_id || link.sort != Some(sort as i32) {
+                if link.user_id != self.user_id || link.sort != Some(sort as i32) {
                     link.update()
-                        .user_id(self.options.user_id)
+                        .user_id(self.user_id)
                         .sort(Some(sort as i32))
                         .updated_at(Some(now))
                         .await?;
@@ -759,9 +816,9 @@ impl Merge<'_> {
                 create!(Link {
                     channel_id: master,
                     channel_failover_id: failover,
-                    user_id: self.options.user_id,
+                    user_id: self.user_id,
                     sort: Some(sort as i32),
-                    auto_merge_playlist_id: self.options.auto_merge_playlist_id,
+                    auto_merge_playlist_id: self.auto_merge_playlist_id,
                     regex_matched: regex,
                     created_at: now,
                     updated_at: now,
@@ -771,7 +828,9 @@ impl Merge<'_> {
         }
         Ok(())
     }
+}
 
+impl Merge<'_> {
     /// `prepareSelectedMaster()`: the master stops being anyone's failover in this merge, and
     /// is enabled when it may be.
     async fn prepare_master(&mut self, master: &Channel) -> laravel::Result<()> {
@@ -1111,6 +1170,9 @@ impl Merge<'_> {
             }
         }
 
+        if !self.probe_missing {
+            return Ok(Value::Null);
+        }
         let url = channel.url_custom.clone().or_else(|| channel.url.clone());
         let title = channel.title.as_deref().unwrap_or("");
         if let Some(refused) = stream_probe::refused_url(url.as_deref(), Some(self.options.user_id)).await {

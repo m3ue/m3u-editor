@@ -25,3 +25,10 @@ pub struct ChannelFailover {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+impl ChannelFailover {
+    /// An older link with metadata came through the API or AIOStreams.
+    pub(crate) fn can_adopt(&self) -> bool {
+        self.origin_unknown && self.auto_merge_playlist_id.is_none() && self.metadata.is_none()
+    }
+}

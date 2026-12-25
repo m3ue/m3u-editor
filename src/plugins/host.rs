@@ -175,6 +175,14 @@ impl Host {
                 }
                 self.update_channels(vec![row]).await
             }
+            "channels.planLive" | "channels.applyLive" => {
+                self.require("db_read")?;
+                self.require("live_policy")?;
+                if op == "channels.applyLive" {
+                    self.require("db_write")?;
+                }
+                self.live_policy(&args, op == "channels.applyLive").await
+            }
             "channels.updateMany" => {
                 self.require("db_write")?;
                 let rows = args.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
