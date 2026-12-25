@@ -318,7 +318,7 @@ class PlaylistGenerateController extends Controller
                                 $q->where('episodes.enabled', true);
                                 $merged = $playlist instanceof MergedPlaylist ? $playlist
                                     : ($playlist instanceof PlaylistAlias ? $playlist->mergedPlaylist : null);
-                                if ($merged) {
+                                if ($merged instanceof MergedPlaylist) {
                                     $q->whereIn('episodes.id', $merged->episodes()->select('episodes.id'));
                                 }
                             },

@@ -1257,7 +1257,7 @@ class XtreamApiController extends Controller
 
             $mergedPlaylist = $playlist instanceof MergedPlaylist ? $playlist
                 : ($playlist instanceof PlaylistAlias ? $playlist->mergedPlaylist : null);
-            if ($mergedPlaylist) {
+            if ($mergedPlaylist instanceof MergedPlaylist) {
                 $seriesItem->load([
                     'seasons' => fn ($query) => $query->whereIn('seasons.id', $mergedPlaylist->seasons()->select('seasons.id')),
                     'seasons.episodes' => fn ($query) => $query->whereIn('episodes.id', $mergedPlaylist->episodes()->select('episodes.id')),
