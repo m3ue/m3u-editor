@@ -24,6 +24,9 @@ fn old_install() -> std::path::PathBuf {
             CREATE TABLE channels (id integer primary key, title varchar, name varchar, enabled tinyint(1), user_id integer, playlist_id integer, group_id integer, info text, is_vod tinyint(1));
             INSERT INTO channels VALUES (21, 'CNN', 'CNN', 1, 7, 3, 11, '{"plot": "News"}', 0);
             INSERT INTO channels VALUES (22, 'Lost', 'Lost', 0, 7, 3, 99, NULL, 0);
+            INSERT INTO channels VALUES (23, 'CNN 2', 'CNN 2', 1, 7, 3, 11, NULL, 0);
+            CREATE TABLE channel_failovers (id integer primary key, user_id integer, channel_id integer, channel_failover_id integer, sort integer);
+            INSERT INTO channel_failovers VALUES (31, 7, 21, 23, 1);
             CREATE TABLE settings (id integer primary key, "group" varchar, name varchar, locked tinyint(1), payload text);
             INSERT INTO settings VALUES (1, 'general', 'content_width', 0, '"screen-lg"');
             INSERT INTO settings VALUES (2, 'general', 'admin_nav_layout', 0, 'null');
@@ -53,7 +56,19 @@ async fn an_old_sqlite_install_moves_into_postgres(app: Application) -> laravel:
         .get()
         .await?;
     // The channel whose group is gone went with it, as its key's cascade would have
-    assert_eq!(channels, vec![(21, true, Some(11), Some(json!({"plot": "News"})))]);
+    assert_eq!(
+        channels,
+        vec![
+            (21, true, Some(11), Some(json!({"plot": "News"}))),
+            (23, true, Some(11), None),
+        ]
+    );
+    // PHP never recorded who made a link, so an auto-merge may take it over
+    let links: Vec<(i64, i64, bool)> = db::table("channel_failovers")
+        .select(["channel_id", "channel_failover_id", "origin_unknown"])
+        .get()
+        .await?;
+    assert_eq!(links, [(21, 23, true)]);
 
     // Merged over the defaults: the old values win, the rest stay
     assert_eq!(db::table("settings").count().await?, defaults);
@@ -73,7 +88,7 @@ async fn an_old_sqlite_install_moves_into_postgres(app: Application) -> laravel:
         .unwrap_or(0);
     assert!(keys > 50);
     let next: Option<i64> = db::query!("SELECT nextval('channels_id_seq')").scalar().await?;
-    assert_eq!(next, Some(22));
+    assert_eq!(next, Some(24));
 
     // Once there are users, only --force replaces them
     app.command(&format!("db:import-sqlite {}", path.display()))

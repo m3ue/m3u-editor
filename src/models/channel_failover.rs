@@ -12,6 +12,10 @@ pub struct ChannelFailover {
     pub sort: Option<i32>,
     /// The playlist whose auto-merge made the link, until it's edited by hand.
     pub auto_merge_playlist_id: Option<i64>,
+    /// Made before links had an owner, by hand or not, until an auto-merge makes it too or it's
+    /// edited by hand.
+    #[default]
+    pub origin_unknown: bool,
     pub metadata: Option<Value>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,

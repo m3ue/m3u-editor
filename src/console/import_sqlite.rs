@@ -110,6 +110,10 @@ pub async fn import_sqlite(
             };
             report.push(format!("  {table}: {copied} row(s){note}"));
         }
+        // Copied after the migration that marks the links from before they had an owner
+        db::table("channel_failovers")
+            .update(db::Values::new().set("origin_unknown", true))
+            .await?;
         let orphans = clear_orphans(&keys).await?;
         if orphans > 0 {
             report.push(format!(

@@ -948,6 +948,172 @@ async fn a_backup_takes_over_whoever_made_the_link(_app: Application) -> laravel
     Ok(())
 }
 
+/// The failover links made before they had an owner.
+async fn unknown_links() -> laravel::Result<Vec<(i64, i64)>> {
+    db::table("channel_failovers")
+        .select(["channel_id", "channel_failover_id"])
+        .filter(col("origin_unknown").eq(true))
+        .order_by("id")
+        .get()
+        .await
+}
+
+#[laravel::test]
+async fn an_auto_merge_takes_over_the_older_links_it_would_make(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let main = channel(&alice, source, "Main", feed("one").set("catchup", "7")).await?;
+    let backup = channel(&alice, source, "Backup", feed("one")).await?;
+    let mapped = channel(&alice, source, "Mapped", feed("one")).await?;
+    let by_hand = channel(&alice, source, "By hand", feed("one")).await?;
+    let spare = channel(&alice, source, "Spare", feed("spare")).await?;
+    let older = |failover: i64, sort: i32| {
+        Values::new()
+            .set("channel_id", main)
+            .set("channel_failover_id", failover)
+            .set("user_id", alice.id)
+            .set("sort", sort)
+    };
+    // Links as an install from before the owner and its mark has them, one of them twice
+    let columns = ["auto_merge_playlist_id", "origin_unknown"];
+    for column in columns {
+        db::default_connection()?
+            .query(db::AssertSqlSafe(format!(
+                "ALTER TABLE channel_failovers DROP COLUMN {column}"
+            )))
+            .statement()
+            .await?;
+        db::table("migrations")
+            .filter(col("migration").like(format!("%add_{column}_to_channel_failovers")))
+            .delete()
+            .await?;
+    }
+    for link in [
+        older(backup, 1),
+        older(backup, 1),
+        older(mapped, 2).set("metadata", json!({"from": "api"})),
+        older(spare, 3),
+    ] {
+        insert("channel_failovers", link).await?;
+    }
+    app.command("migrate --force").await.assert_successful();
+    assert_eq!(
+        unknown_links().await?,
+        [(main, backup), (main, backup), (main, mapped), (main, spare)]
+    );
+    // One made since is known to be by hand
+    insert("channel_failovers", older(by_hand, 4)).await?;
+    assert_eq!(unknown_links().await?.len(), 4);
+
+    // It takes over the links it makes too, but not the one from the API, the one by hand or the
+    // one it wouldn't make
+    let owners = async || -> laravel::Result<Vec<(i64, Option<i64>)>> {
+        db::table("channel_failovers")
+            .select(["channel_failover_id", "auto_merge_playlist_id"])
+            .order_by("id")
+            .get()
+            .await
+    };
+    auto_merge(&alice, source, "live", json!({})).await?;
+    assert_eq!(
+        owners().await?,
+        [
+            (backup, Some(source)),
+            (backup, Some(source)),
+            (mapped, None),
+            (spare, None),
+            (by_hand, None),
+        ]
+    );
+    assert_eq!(unknown_links().await?, [(main, mapped), (main, spare)]);
+
+    // So once the provider reuses their stream ids, only its own go
+    db::table("channels")
+        .filter(col("id").is_in(vec![backup, mapped, by_hand]))
+        .update(Values::new().set("stream_id", "two"))
+        .await?;
+    auto_merge(&alice, source, "live", json!({})).await?;
+    let left = links().await?;
+    for kept in [mapped, spare, by_hand] {
+        assert!(left.contains(&(main, kept, None)), "{left:?}");
+    }
+    assert!(
+        !left
+            .iter()
+            .any(|(master, failover, _)| (*master, *failover) == (main, backup)),
+        "{left:?}"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_auto_merge_leaves_an_older_link_to_the_playlist_that_owns_it(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let other = playlist(&alice, "Other", Values::new()).await?;
+    let main = channel(&alice, source, "Main", feed("one").set("catchup", "7")).await?;
+    let backup = channel(&alice, source, "Backup", feed("one")).await?;
+    // Made between the two migrations, so it has an owner and the mark
+    insert(
+        "channel_failovers",
+        Values::new()
+            .set("channel_id", main)
+            .set("channel_failover_id", backup)
+            .set("user_id", alice.id)
+            .set("sort", 1)
+            .set("auto_merge_playlist_id", other)
+            .set("origin_unknown", true),
+    )
+    .await?;
+
+    auto_merge(&alice, source, "live", json!({})).await?;
+    assert_eq!(links().await?, [(main, backup, Some(other))]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_older_link_edited_by_hand_stays_the_users(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let main = channel(&alice, source, "Main", feed("one").set("catchup", "7")).await?;
+    let a = channel(&alice, source, "A", feed("one")).await?;
+    let b = channel(&alice, source, "B", feed("one")).await?;
+    for (failover, sort) in [(a, 1), (b, 2)] {
+        insert(
+            "channel_failovers",
+            Values::new()
+                .set("channel_id", main)
+                .set("channel_failover_id", failover)
+                .set("user_id", alice.id)
+                .set("sort", sort)
+                .set("origin_unknown", true),
+        )
+        .await?;
+    }
+    let save = |failovers: &[i64]| {
+        let failovers: Vec<String> = failovers.iter().map(i64::to_string).collect();
+        app.put(format!("/channels/{main}"))
+            .acting_as(&alice)
+            .json(json!({"title_custom": "Main HD", "failovers": failovers}))
+    };
+
+    // A save that leaves the list alone says nothing about who made it
+    save(&[a, b]).await.assert_redirect();
+    assert_eq!(unknown_links().await?, [(main, a), (main, b)]);
+
+    // The bulk action's "add as failover" picks one by hand
+    let master = app::models::Channel::find_or_fail(main).await?;
+    app::playlist::channels::add_failovers(&[b], &master, laravel::time::Timestamp::now()).await?;
+    assert_eq!(unknown_links().await?, [(main, a)]);
+
+    // And so does a changed list, for the one that keeps its place too
+    save(&[a]).await.assert_redirect();
+    assert_eq!(unknown_links().await?, []);
+    auto_merge(&alice, source, "live", json!({})).await?;
+    assert_eq!(links().await?, [(main, a, None), (main, b, Some(source))]);
+    Ok(())
+}
+
 #[laravel::test]
 async fn editing_a_channels_failovers_takes_them_from_the_auto_merge(app: Application) -> laravel::Result<()> {
     let alice = user("alice@example.com").await?;

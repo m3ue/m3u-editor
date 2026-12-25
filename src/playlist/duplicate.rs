@@ -238,7 +238,7 @@ async fn copy_playlist(
             tx,
             "channel_failovers",
             &failover_ids,
-            &["auto_merge_playlist_id"],
+            &["auto_merge_playlist_id", "origin_unknown"],
             vec![("channel_id", Value::Ints(failover_targets))],
         )
         .await?;

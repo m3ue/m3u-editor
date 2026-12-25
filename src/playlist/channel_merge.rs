@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use laravel::db::Builder;
+use laravel::db::{Builder, Values};
 use laravel::model::{create, update};
 use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
@@ -707,6 +707,25 @@ impl Merge<'_> {
             .await?;
         match existing {
             Some(mut link) => {
+                // A link from before they had an owner is this merge's from here on. One with
+                // metadata came through the API or AIOStreams
+                if link.origin_unknown
+                    && link.auto_merge_playlist_id.is_none()
+                    && link.metadata.is_none()
+                    && let Some(owner) = self.options.auto_merge_playlist_id
+                {
+                    Link::query()
+                        .filter(Link::channel_id.eq(master) & Link::channel_failover_id.eq(failover))
+                        .filter(Link::origin_unknown.eq(true) & Link::metadata.is_null())
+                        .filter(Link::auto_merge_playlist_id.is_null())
+                        .update_values(
+                            Values::new()
+                                .set("auto_merge_playlist_id", owner)
+                                .set("origin_unknown", false)
+                                .set("updated_at", now),
+                        )
+                        .await?;
+                }
                 if link.user_id != self.options.user_id || link.sort != Some(sort as i32) {
                     link.update()
                         .user_id(self.options.user_id)

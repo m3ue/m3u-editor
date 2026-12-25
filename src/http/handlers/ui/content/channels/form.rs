@@ -1317,8 +1317,9 @@ async fn sync_failovers(user: &User, channel_id: i64, ids: &[i64]) -> laravel::R
             .iter()
             .find(|failover| failover.channel_failover_id == *failover_id)
         {
-            Some(failover) if failover.sort == Some(sort) && !(edited && failover.auto_merge_playlist_id.is_some()) => {
-            }
+            Some(failover)
+                if failover.sort == Some(sort)
+                    && !(edited && (failover.auto_merge_playlist_id.is_some() || failover.origin_unknown)) => {}
             Some(failover) => {
                 let owner = failover.auto_merge_playlist_id.filter(|_| !edited);
                 ChannelFailover::query()
@@ -1327,6 +1328,7 @@ async fn sync_failovers(user: &User, channel_id: i64, ids: &[i64]) -> laravel::R
                         db::Values::new()
                             .set("sort", sort)
                             .set("auto_merge_playlist_id", owner)
+                            .set("origin_unknown", failover.origin_unknown && !edited)
                             .set("updated_at", now),
                     )
                     .await?;
