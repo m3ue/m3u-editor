@@ -9,11 +9,10 @@ use futures_util::StreamExt;
 use laravel::http::client::{self, Error, Response};
 use laravel::redis;
 use laravel::time::ToSpan;
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
-
-use super::provider_scope;
 
 /// The General Settings that throttle provider requests, read by the editor at hand-off.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -31,6 +30,21 @@ fn default_max_concurrent() -> i64 {
 }
 
 const SLOT_TTL_SECONDS: i64 = 300;
+
+/// The counter of a provider's requests in flight: one per hostname, whatever the scheme, port or
+/// account, as a stream's path doesn't reliably tell an account from a folder. A request without
+/// a web address shares one with the others like it.
+fn counter_key(url: Option<&str>) -> String {
+    let url = url.and_then(|url| Url::parse(url).ok());
+    match url
+        .as_ref()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .and_then(Url::host_str)
+    {
+        Some(host) => format!("provider_concurrent_requests:{host}:count"),
+        None => "provider_concurrent_requests:count".to_owned(),
+    }
+}
 
 pub struct Provider {
     pub user_agent: String,
@@ -114,7 +128,7 @@ impl Provider {
         if !self.throttle.enabled {
             return task().await;
         }
-        let key = provider_scope::counter_key(url, laravel::config().app.key.as_deref());
+        let key = counter_key(url);
         let acquired = self.acquire_slot(&key).await;
         if self.throttle.delay_ms > 0 {
             laravel::task::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
@@ -149,7 +163,7 @@ impl Provider {
         .await
     }
 
-    /// Wait up to 60s for this account, then proceed without a slot as PHP does.
+    /// Wait up to 60s for one of the provider's slots, then proceed without a slot as PHP does.
     async fn acquire_slot(&self, key: &str) -> bool {
         let started = Instant::now();
         loop {
@@ -367,5 +381,34 @@ mod tests {
 
         std::fs::write(&path, "not json").unwrap();
         assert!(for_each_item(&path, |_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn a_hostname_has_one_counter() {
+        let expected = "provider_concurrent_requests:provider.test:count";
+        for url in [
+            "https://provider.test/player_api.php?username=one&password=pass",
+            "http://PROVIDER.TEST:8080/live/two/pass/1.ts",
+            "https://user:pass@provider.test/guide.xml",
+            // Public streams, whose folders look like an account
+            "https://provider.test/espn/720p/playlist.m3u8",
+            "https://provider.test/cnn/720p/1.ts",
+        ] {
+            assert_eq!(super::counter_key(Some(url)), expected, "{url}");
+        }
+        assert_ne!(super::counter_key(Some("https://other.test/guide.xml")), expected);
+    }
+
+    #[test]
+    fn requests_without_a_web_address_share_a_counter() {
+        for url in [
+            None,
+            Some(""),
+            Some("/tmp/list.m3u"),
+            Some("file:///tmp/list.m3u"),
+            Some("http://host:invalid"),
+        ] {
+            assert_eq!(super::counter_key(url), "provider_concurrent_requests:count");
+        }
     }
 }

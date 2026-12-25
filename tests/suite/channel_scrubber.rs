@@ -570,7 +570,7 @@ async fn a_checks_stream_stats_dont_replace_a_newer_probe(_app: Application) -> 
 }
 
 #[laravel::test]
-async fn the_scrubber_uses_the_custom_streams_account(_app: Application) -> laravel::Result<()> {
+async fn the_scrubber_uses_the_custom_streams_host(_app: Application) -> laravel::Result<()> {
     use std::time::Duration;
 
     use app::playlist::import::provider::{Provider, Throttle};
@@ -583,13 +583,13 @@ async fn the_scrubber_uses_the_custom_streams_account(_app: Application) -> lara
         .filter(col("id").eq(fixture.user_id))
         .update(Values::new().set("is_admin", true))
         .await?;
-    let origin = format!("https://{}.test", laravel::str::uuid());
+    let host = format!("{}.test", laravel::str::uuid());
     fixture
         .channel(
             Values::new()
                 .set("enabled", true)
-                .set("url", format!("{origin}/live/original/pass/1.ts"))
-                .set("url_custom", format!("{origin}/live/custom/pass/1.ts")),
+                .set("url", format!("https://{host}/live/user/pass/1.ts"))
+                .set("url_custom", format!("https://custom-{host}/live/user/pass/1.ts")),
         )
         .await?;
     let id = fixture
@@ -608,7 +608,7 @@ async fn the_scrubber_uses_the_custom_streams_account(_app: Application) -> lara
     };
     options.throttle = imports.throttle.clone();
 
-    let custom = format!("{origin}/xmltv.php?username=custom&password=pass");
+    let custom = format!("https://custom-{host}/xmltv.php");
     imports
         .throttled_task(Some(&custom), || async {
             assert!(
@@ -618,13 +618,13 @@ async fn the_scrubber_uses_the_custom_streams_account(_app: Application) -> lara
             );
         })
         .await;
-    let original = format!("{origin}/xmltv.php?username=original&password=pass");
+    let original = format!("https://{host}/xmltv.php");
     let counts = imports
         .throttled_task(Some(&original), || async {
             timeout(Duration::from_secs(3), channel_scrubber::scrub(&options, &timezone)).await
         })
         .await
-        .expect("the original account blocked the override")?;
+        .expect("the original host blocked the override")?;
     assert_eq!(counts.live, 1);
     Ok(())
 }

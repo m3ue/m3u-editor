@@ -20,24 +20,23 @@ fn provider(limit: i64) -> Provider {
 }
 
 #[laravel::test]
-async fn a_stream_check_only_blocks_requests_for_its_account(_app: Application) -> laravel::Result<()> {
+async fn a_stream_check_only_blocks_requests_to_its_host(_app: Application) -> laravel::Result<()> {
     let _http = client::fake().with("*", 200);
-    let host = format!("https://{}.test", laravel::str::uuid());
-    let stream = format!("{host}/live/one/pass/9.ts");
-    let guide = format!("{host}/xmltv.php?username=one&password=pass");
-    let other = format!("{host}/player_api.php?username=two&password=pass");
+    let host = format!("{}.test", laravel::str::uuid());
+    let stream = format!("https://{host}/live/one/pass/9.ts");
+    // Another account, over another scheme and port
+    let guide = format!("http://{host}:8080/xmltv.php?username=two&password=pass");
+    let other = format!("https://other-{host}/live/one/pass/9.ts");
     let imports = provider(1);
     let files = tempfile::tempdir()?;
     let path = files.path().join("guide.xml");
 
     provider(1)
         .throttled_task(Some(&stream), || async {
-            for url in [&other[..], "https://different.test/live/one/pass/9.ts"] {
-                timeout(Duration::from_secs(2), imports.get(url, 5))
-                    .await
-                    .expect("an unrelated account was blocked")
-                    .unwrap();
-            }
+            timeout(Duration::from_secs(2), imports.get(&other, 5))
+                .await
+                .expect("an unrelated provider was blocked")
+                .unwrap();
             assert!(
                 timeout(Duration::from_millis(200), imports.download(&guide, &path, 5))
                     .await
@@ -79,7 +78,7 @@ async fn a_failed_request_releases_only_its_own_slot(_app: Application) -> larav
 }
 
 #[laravel::test]
-async fn series_imports_wait_for_the_fallback_accounts_slot(_app: Application) -> laravel::Result<()> {
+async fn series_imports_wait_for_the_fallback_hosts_slot(_app: Application) -> laravel::Result<()> {
     use app::media::vod_metadata::Xtream;
     use app::playlist::xtream_account::{SeriesOptions, sync_series};
 
