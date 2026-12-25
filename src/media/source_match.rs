@@ -63,7 +63,7 @@ pub async fn rebuild_for_playlist(playlist_id: i64, timezone: &TimeZone) -> lara
         return Ok(None);
     };
 
-    let integrations = if playlist.prefer_media_server_sources {
+    let integrations = if uses_matches(playlist.id).await? {
         eligible_integration_playlists(&playlist).await?
     } else {
         HashMap::new()
@@ -96,6 +96,70 @@ pub async fn rebuild_for_playlist(playlist_id: i64, timezone: &TimeZone) -> lara
         "MediaSourceMatchService: rebuilt matches"
     );
     Ok(Some(Rebuilt { changed, ..rebuilt }))
+}
+
+/// The playlists that use matches: those that prefer media server sources, and those merged
+/// with an `only_unmatched` source, whose listing hides what they serve.
+pub fn matching_playlists() -> db::Condition {
+    let merged = db::table("merged_playlist_playlist as own_source")
+        .join(
+            "merged_playlist_playlist as unmatched_source",
+            col("unmatched_source.merged_playlist_id").eq(col("own_source.merged_playlist_id")),
+        )
+        .filter(
+            col("own_source.playlist_id").eq(col("playlists.id"))
+                & col("unmatched_source.playlist_id").ne(col("playlists.id"))
+                & col("unmatched_source.only_unmatched").eq(true),
+        );
+    col("playlists.prefer_media_server_sources").eq(true) | db::exists(merged)
+}
+
+/// Whether [`matching_playlists`] has this playlist.
+pub async fn uses_matches(playlist_id: i64) -> laravel::Result<bool> {
+    db::table("playlists")
+        .filter(col("playlists.id").eq(playlist_id) & matching_playlists())
+        .exists()
+        .await
+}
+
+/// Queue a rebuild of a merged playlist's sources (and those just taken out of it) that use
+/// matches, or hold some they may no longer need.
+pub async fn rebuild_merged_sources(merged_id: i64, removed_ids: Vec<i64>) -> laravel::Result<()> {
+    let mut ids: Vec<i64> = db::table("merged_playlist_playlist")
+        .filter(col("merged_playlist_id").eq(merged_id))
+        .pluck("playlist_id")
+        .await?;
+    ids.extend(removed_ids);
+    ids.sort_unstable();
+    ids.dedup();
+    let ids: Vec<i64> = db::table("playlists")
+        .filter(
+            col("playlists.id").is_in(ids)
+                & col("playlists.user_id").is_in(
+                    db::table("merged_playlists")
+                        .select(["user_id"])
+                        .filter(col("id").eq(merged_id)),
+                )
+                & (matching_playlists()
+                    | db::exists(
+                        db::table("media_source_matches")
+                            .filter(col("media_source_matches.playlist_id").eq(col("playlists.id"))),
+                    )),
+        )
+        .order_by(col("playlists.id").asc())
+        .pluck("id")
+        .await?;
+    if !ids.is_empty() {
+        crate::jobs::RunFollowUps {
+            steps: ids
+                .into_iter()
+                .map(|playlist_id| crate::playlist::follow_ups::FollowUp::MatchSources { playlist_id })
+                .collect(),
+        }
+        .dispatch()
+        .await?;
+    }
+    Ok(())
 }
 
 /// `eligibleIntegrationPlaylists()`: [playlist_id => integration_id] of the owner's enabled,
@@ -215,6 +279,7 @@ pub async fn create_merged_with_local_media(
     })
     .await?;
     crate::models::PlaylistViewer::create_admin("merged_playlist", merged, now).await?;
+    rebuild_merged_sources(merged, Vec::new()).await?;
     Ok(Some(Merged { id: merged, name }))
 }
 

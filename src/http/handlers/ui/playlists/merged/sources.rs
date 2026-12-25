@@ -39,7 +39,7 @@ fn content_type_fields() -> Vec<Field> {
         Field::toggle("include_vod", "Include VOD").on(),
         Field::toggle("include_series", "Include Series").on(),
         Field::toggle("only_unmatched", "Only items not already provided by another playlist").help(
-            "For media server sources: hide titles another playlist in this merge already serves through \"Prefer media server sources\".",
+            "For media server sources: hide movies and episodes another playlist in this merge already provides.",
         ),
     ]
 }
@@ -272,6 +272,7 @@ pub async fn attach(
             .set("playlist_id", playlist_id),
         )
         .await?;
+    crate::media::source_match::rebuild_merged_sources(merged.id, Vec::new()).await?;
     toast("success", "Attached", None)?;
     Ok(Redirect::back())
 }
@@ -287,6 +288,7 @@ pub async fn content_types(
         .filter(col("merged_playlist_id").eq(merged.id) & col("playlist_id").eq(playlist_id))
         .update(input.values())
         .await?;
+    crate::media::source_match::rebuild_merged_sources(merged.id, Vec::new()).await?;
     toast("success", "Saved", None)?;
     Ok(Redirect::back())
 }
@@ -318,8 +320,8 @@ pub async fn detach_selected(
 
 async fn detach_ids(merged_playlist_id: i64, playlist_ids: Vec<i64>) -> laravel::Result<()> {
     db::table("merged_playlist_playlist")
-        .filter(col("merged_playlist_id").eq(merged_playlist_id) & col("playlist_id").is_in(playlist_ids))
+        .filter(col("merged_playlist_id").eq(merged_playlist_id) & col("playlist_id").is_in(playlist_ids.clone()))
         .delete()
         .await?;
-    Ok(())
+    crate::media::source_match::rebuild_merged_sources(merged_playlist_id, playlist_ids).await
 }

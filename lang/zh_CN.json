@@ -2330,7 +2330,7 @@
     "Follow the setup guide above to create a Slack App and generate a webhook URL.": "按照上方的设置指南创建 Slack 应用并生成 Webhook URL。",
     "Football": "美式橄榄球",
     "For \"recent\" view, filter by status: scheduled, recording, post_processing, completed, failed, cancelled": "对于“最近”视图，按状态过滤：已计划、正在记录、后​​期处理、已完成、失败、已取消",
-    "For media server sources: hide titles another playlist in this merge already serves through \"Prefer media server sources\".": "适用于媒体服务器来源：隐藏此合并中其他播放列表已通过\"Prefer media server sources\"提供的标题。",
+    "For media server sources: hide movies and episodes another playlist in this merge already provides.": "适用于媒体服务器来源：隐藏此合并中其他播放列表已提供的电影和剧集。",
     "For sports airings without season/episode data: a same-title airing within this many days of a recent game is treated as a replay (skipped); beyond it, a new event is recorded. Blank uses the playlist default (2 days); 0 records every same-title airing.": "对于没有季/集数据的体育节目：在最近一场比赛后的此天数内播出的同名节目将视为重播（跳过）；超出此天数则录制为新赛事。留空则使用播放列表默认值（2 天）；0 表示录制所有同名节目。",
     "For the around action: number of programmes to show AFTER the matched show on the same channel. Default: 3.": "对于周围操作：同一频道上匹配的节目之后要显示的节目数量。默认值：3。",
     "For the around action: number of programmes to show BEFORE the matched show on the same channel. Default: 2.": "对于周围操作：同一频道上匹配节目之前显示的节目数。默认值：2。",
