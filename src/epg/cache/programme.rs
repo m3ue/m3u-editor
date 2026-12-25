@@ -1,7 +1,7 @@
 //! One `<programme>`, built like `EpgCacheService::applyProgrammeElement()` and stored like
 //! `EpgProgrammeStore::dehydrate()`: canonical key order, keys at their empty default left out.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::episode::{self, EpisodeNumber};
 use super::subtree::{Node, Subtree};
@@ -11,7 +11,8 @@ use crate::support::{json, numbers, strings};
 /// `App\Services\EpgProgrammeArtwork::ROLES`
 const ARTWORK_ROLES: [&str; 5] = ["poster", "backdrop", "still", "person", "character"];
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Image {
     pub url: String,
     #[serde(rename = "type")]
@@ -22,14 +23,16 @@ pub struct Image {
     pub size: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Url {
     pub system: String,
     pub value: String,
 }
 
 /// The stored JSON blob. Field order is `EpgProgrammeStore::EMPTY_PROGRAMME`'s.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Programme {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,

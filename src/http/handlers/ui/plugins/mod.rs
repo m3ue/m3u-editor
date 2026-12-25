@@ -1,11 +1,16 @@
 //! Plugins (`PluginResource`, admins only): the plugins found on disk, discovered again on
 //! demand, each with its page (`show`: details, Trust, Block, Enable, its settings and actions,
-//! and its runs) and a run's page with its logs (`runs`).
+//! and its runs) and a run's page with its logs (`runs`). Beside it, the Overview (`overview`),
+//! installing from a zip or GitHub (`installs`) and Create Plugin (`create`).
 
+mod create;
+mod installs;
+mod overview;
 mod runs;
 mod show;
 
 use laravel::auth::Authenticated;
+use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 use laravel_rust_wayfinder::Page;
 
@@ -17,19 +22,53 @@ use laravel::lang;
 const PATH: &str = "/plugins";
 
 pub(super) fn routes(route: &mut Router) {
+    // These wait on GitHub (a download alone may take two minutes), or on a plugin's upload
+    let slow = || Timeout::after(5.minutes());
     route.get(PATH, index);
     route.post(&format!("{PATH}/discover"), discover);
     route.put(&format!("{PATH}/{{record}}/enabled"), show::enabled);
+    route.post(&format!("{PATH}/{{record}}/uninstall"), show::uninstall);
     route.get(&format!("{PATH}/{{record}}"), show::show);
     route.post(&format!("{PATH}/{{record}}/trust"), show::trust);
     route.post(&format!("{PATH}/{{record}}/block"), show::block);
     route.post(&format!("{PATH}/{{record}}/verify"), show::verify);
-    route.post(&format!("{PATH}/{{record}}/install"), show::install);
-    route.post(&format!("{PATH}/{{record}}/check-updates"), show::check_updates);
+    route
+        .post(&format!("{PATH}/{{record}}/install"), show::install)
+        .middleware(slow());
+    route
+        .post(&format!("{PATH}/{{record}}/check-updates"), show::check_updates)
+        .middleware(slow());
     route.put(&format!("{PATH}/{{record}}/settings"), show::save_settings);
     route.post(&format!("{PATH}/{{record}}/actions/{{action}}"), show::run_action);
     route.get(&format!("{PATH}/{{record}}/runs/{{run}}"), runs::show);
     route.post(&format!("{PATH}/{{record}}/runs/{{run}}/cancel"), runs::cancel);
+
+    route.get(overview::PATH, overview::index);
+    // Every plugin's repository, one after another
+    route
+        .post(&format!("{}/check-updates", overview::PATH), overview::check_updates)
+        .middleware(Timeout::after(15.minutes()));
+
+    let installs = installs::PATH;
+    route.get(installs, installs::index);
+    route
+        .post(&format!("{installs}/upload"), installs::upload)
+        .middleware(LimitUploads::megabytes(51))
+        .middleware(slow());
+    route
+        .post(&format!("{installs}/github"), installs::github)
+        .middleware(slow());
+    route.get(&format!("{installs}/{{record}}"), installs::show);
+    route
+        .post(&format!("{installs}/{{record}}/install"), installs::install)
+        .middleware(slow());
+    route.post(&format!("{installs}/{{record}}/discard"), installs::discard);
+
+    let create = create::PATH;
+    route.get(create, create::create);
+    route.post(create, create::store).precognitive();
+    route.get(&format!("{create}/ready"), create::ready);
+    route.get(&format!("{create}/download"), create::download);
 }
 
 /// `canManagePlugins()`: admins, while plugins are on.
@@ -185,9 +224,10 @@ pub async fn index(
     };
     Ok(Index {
         actions: vec![
-            Action::post("discover", "Discover plugins", format!("{PATH}/discover"))
-                .icon(Icon::RefreshCw)
+            Action::visit("add", "Install Plugin", installs::PATH)
+                .icon(Icon::Download)
                 .variant(Variant::Default),
+            Action::post("discover", "Discover plugins", format!("{PATH}/discover")).icon(Icon::RefreshCw),
         ],
         table,
     }

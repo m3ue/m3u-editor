@@ -12,13 +12,13 @@ use laravel_rust_wayfinder::{Page, typescript};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{PATH, STATE_COLORS, find, label, ready, tone};
+use super::{PATH, STATE_COLORS, find, installs as install_pages, label, ready, tone};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Form, FormSection, FormTab, Icon, Method, Row, Table, TableQuery, Tone,
     Variant, toast,
 };
 use crate::models::{ExtensionPlugin, ExtensionPluginRun, User};
-use crate::plugins::{manager, manifest, official};
+use crate::plugins::{installs, manager, manifest, official};
 use laravel::lang;
 
 #[derive(Page)]
@@ -152,12 +152,15 @@ pub(super) fn installable(plugin: &ExtensionPlugin) -> bool {
     official::official(&plugin.plugin_id).is_some() && plugin.source_type == "official" && plugin.path.is_none()
 }
 
-/// An installed official plugin with a newer release to install.
+/// Whether the plugin's newest release is one the editor can look for and install.
+fn has_releases(plugin: &ExtensionPlugin) -> bool {
+    installs::is_managed(&plugin.source_type)
+        && (official::official(&plugin.plugin_id).is_some() || plugin.repository.is_some())
+}
+
+/// An installed plugin with a newer release to install.
 fn updatable(plugin: &ExtensionPlugin) -> bool {
-    official::official(&plugin.plugin_id).is_some()
-        && plugin.source_type == "official"
-        && plugin.path.is_some()
-        && plugin.has_update_available()
+    has_releases(plugin) && plugin.path.is_some() && plugin.has_update_available()
 }
 
 /// The page's header actions: install or update, the manifest's actions while it can run,
@@ -234,7 +237,7 @@ async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Resu
         .join("\n");
     let mut security =
         vec![Action::post("verify", "Check for File Changes", format!("{base}/verify")).icon(Icon::Fingerprint)];
-    if official::official(&plugin.plugin_id).is_some() && plugin.source_type == "official" {
+    if has_releases(plugin) {
         security.push(
             Action::post("check-updates", "Check for updates", format!("{base}/check-updates")).icon(Icon::RefreshCw),
         );
@@ -259,6 +262,21 @@ async fn header_actions(plugin: &ExtensionPlugin, user_id: i64) -> laravel::Resu
                     Some("The plugin is disabled and can't run until it's trusted again."),
                     "Block",
                 ),
+        );
+    }
+    if installs::can_uninstall(plugin) && !installable(plugin) {
+        security.push(
+            Action::post("uninstall", "Uninstall", format!("{base}/uninstall"))
+                .icon(Icon::Trash2)
+                .variant(Variant::Destructive)
+                .confirm(
+                    "Uninstall plugin",
+                    Some("Deletes the plugin's files. Channels and guides it added stay where they are."),
+                    "Uninstall",
+                )
+                .field(Field::toggle("purge", "Delete its data too").help(
+                    "Its settings, run history, saved state and files. Leave off to keep them for a later install.",
+                )),
         );
     }
     actions.push(Action::group("security", "Security", security).icon(Icon::ShieldAlert));
@@ -323,7 +341,7 @@ pub struct PluginOverview {
 }
 
 /// A manifest list of objects (actions, API endpoints) as entries.
-fn entries(definitions: Vec<Value>) -> Vec<PluginEntry> {
+pub(super) fn entries(definitions: Vec<Value>) -> Vec<PluginEntry> {
     definitions
         .iter()
         .map(|definition| {
@@ -342,7 +360,7 @@ fn entries(definitions: Vec<Value>) -> Vec<PluginEntry> {
 }
 
 /// A described name from one of the manifest's lists (`PERMISSIONS`, `HOOKS`).
-fn described(name: String, known: &[(&str, &str)]) -> PluginEntry {
+pub(super) fn described(name: String, known: &[(&str, &str)]) -> PluginEntry {
     let description = known
         .iter()
         .find(|(known, _)| *known == name)
@@ -572,14 +590,27 @@ pub async fn verify(Authenticated(user): Authenticated<User>, Params(id): Params
     Ok(Redirect::back())
 }
 
-/// Installs an official plugin, or updates it, from its newest release built for this host.
+/// Installs an official plugin, or updates it, from its newest release built for this host. Any
+/// other plugin's update is downloaded for review first.
 pub async fn install(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let plugin = find(&user, id).await?;
     let Some(listed) = official::official(&plugin.plugin_id).filter(|_| plugin.source_type == "official") else {
-        toast("warning", "Only official plugins install from GitHub", None)?;
-        return Ok(Redirect::back());
+        let Some(repository) = plugin.repository.clone().filter(|_| updatable(&plugin)) else {
+            toast("warning", "There's no update to install", None)?;
+            return Ok(Redirect::back());
+        };
+        // An official plugin installed from a zip still updates from its own repository
+        let repository =
+            official::official(&plugin.plugin_id).map_or(repository, |listed| listed.repository.to_owned());
+        return match installs::stage_release(&repository, Some(&plugin.plugin_id), user.id).await {
+            Ok(review) => Ok(Redirect::to(format!("{}/{review}", install_pages::PATH))),
+            Err(error) => {
+                toast("error", "The update couldn't be downloaded", Some(&error.to_string()))?;
+                Ok(Redirect::back())
+            }
+        };
     };
-    let release = match official::latest_release(listed.repository, listed.id).await {
+    let release = match official::latest_release(listed.repository, Some(listed.id)).await {
         Ok(Some(release)) => release,
         Ok(None) => {
             toast(
@@ -610,6 +641,30 @@ pub async fn install(Authenticated(user): Authenticated<User>, Params(id): Param
         Err(error) => toast("error", "The plugin couldn't be installed", Some(&error.to_string()))?,
     }
     Ok(Redirect::back())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Uninstall {
+    purge: Option<bool>,
+}
+
+pub async fn uninstall(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Uninstall>,
+) -> laravel::Result<Redirect> {
+    let plugin = find(&user, id).await?;
+    match installs::uninstall(&plugin, input.purge.unwrap_or(false)).await {
+        Ok(()) => {
+            toast("success", "Plugin uninstalled", None)?;
+            Ok(Redirect::to(PATH))
+        }
+        Err(error) => {
+            toast("error", "The plugin couldn't be uninstalled", Some(&error.to_string()))?;
+            Ok(Redirect::back())
+        }
+    }
 }
 
 /// Checks the plugin's GitHub releases for a newer one now.

@@ -31,6 +31,13 @@ pub fn active_dir(disk: &Path, uuid: &str) -> PathBuf {
         .unwrap_or_else(|| directory(CACHE_VERSIONS[0]))
 }
 
+/// `getProgrammeStorePath()`: the current version's programme store, when that's the active cache.
+pub fn programmes_path(disk: &Path, uuid: &str) -> Option<PathBuf> {
+    let directory = active_dir(disk, uuid);
+    let path = directory.join(PROGRAMMES_DB_FILE);
+    (directory.ends_with(CACHE_VERSIONS[0]) && path.is_file()).then_some(path)
+}
+
 /// `getCacheMetadata()`: the active cache's metadata, `None` when it has none (or it isn't
 /// JSON, which PHP's `json_decode()` reads as `null`).
 pub fn metadata(disk: &Path, uuid: &str) -> Option<Value> {

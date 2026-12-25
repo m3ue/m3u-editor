@@ -124,12 +124,15 @@ fn security_state(
 /// The manifest's columns, as discovery and validation write them.
 fn manifest_values(checked: &Checked, existing: Option<&ExtensionPlugin>, fallback_id: &str) -> Values {
     let data = &checked.data;
-    let text = |key: &str| checked.string(key);
+    let text = |key: &str| checked.column(key);
     Values::new()
         .set("name", text("name").unwrap_or_else(|| fallback_id.to_owned()))
         .set("version", text("version"))
         .set("api_version", text("api_version"))
-        .set("description", text("description"))
+        .set(
+            "description",
+            checked.string("description").map(|text| text.replace('\0', "")),
+        )
         .set("entrypoint", text("entrypoint"))
         .set("class_name", Option::<String>::None)
         .set("capabilities", json_column(&checked.list("capabilities")))
@@ -148,7 +151,12 @@ fn manifest_values(checked: &Checked, existing: Option<&ExtensionPlugin>, fallba
         )
         .set(
             "repository",
-            text("repository").or_else(|| existing.and_then(|plugin| plugin.repository.clone())),
+            // Updates keep coming from where the files were downloaded, whatever a manifest claims
+            existing
+                .filter(|plugin| matches!(plugin.source_type.as_str(), "official" | "github_release"))
+                .and_then(|plugin| plugin.repository.clone())
+                .or_else(|| text("repository"))
+                .or_else(|| existing.and_then(|plugin| plugin.repository.clone())),
         )
         .set("validation_status", if checked.valid() { "valid" } else { "invalid" })
         .set("validation_errors", json_column(&json!(checked.errors)))
@@ -169,9 +177,11 @@ pub async fn register(path: &Path, source: &str) -> laravel::Result<ExtensionPlu
         .filter(ExtensionPlugin::plugin_id.eq(&plugin_id))
         .first()
         .await?;
-    // An official plugin found again where it was installed stays official
+    // A plugin found again where the editor installed it keeps where it came from
     let source = match &existing {
-        Some(plugin) if plugin.source_type == "official" && plugin.path.as_deref() == path.to_str() => "official",
+        Some(plugin) if super::installs::is_managed(&plugin.source_type) && plugin.path.as_deref() == path.to_str() => {
+            plugin.source_type.as_str()
+        }
         _ => source,
     };
     let current = hash_snapshot(path, checked.string("entrypoint").as_deref());

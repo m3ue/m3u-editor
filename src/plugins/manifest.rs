@@ -70,6 +70,10 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
         "playlist_jobs",
         "Run a playlist's saved EPG maps and channel scrubbers, and probe selected live channels",
     ),
+    (
+        "tmdb",
+        "Look up titles on TMDB with the editor's API key, without seeing the key",
+    ),
     ("yt_dlp", "Look up YouTube videos and channels with yt-dlp"),
 ];
 
@@ -105,6 +109,9 @@ pub fn model_table(model: &str) -> Option<&'static str> {
         .map(|(_, table)| *table)
 }
 
+/// The longest a field kept in a column of its own may be.
+const MAX_FIELD_LENGTH: usize = 255;
+
 /// A manifest read from disk, with its checks' errors (`PluginValidationResult`).
 #[derive(Clone, Debug, Default)]
 pub struct Checked {
@@ -121,6 +128,13 @@ impl Checked {
 
     pub fn string(&self, key: &str) -> Option<String> {
         self.data.get(key).and_then(Value::as_str).map(str::to_owned)
+    }
+
+    /// A field as its column holds it: a field too long for it is one of the `errors`, but the
+    /// plugin is still recorded, to show them.
+    pub fn column(&self, key: &str) -> Option<String> {
+        self.string(key)
+            .map(|text| text.chars().filter(|c| *c != '\0').take(MAX_FIELD_LENGTH).collect())
     }
 
     pub fn list(&self, key: &str) -> Value {
@@ -142,6 +156,15 @@ fn names(value: Option<&Value>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A plugin's id, which names its folders too.
+pub fn valid_id(id: &str) -> bool {
+    id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
 }
 
 /// `PluginValidator::validatePath()`: reads `plugin.json` in `path` and checks it.
@@ -176,14 +199,19 @@ pub fn check(path: &Path) -> Checked {
             errors.push(format!("Missing required manifest field [{key}]"));
         }
     }
+    for key in ["name", "version", "api_version", "entrypoint", "repository"] {
+        let length = data
+            .get(key)
+            .and_then(Value::as_str)
+            .map_or(0, |text| text.chars().count());
+        if length > MAX_FIELD_LENGTH {
+            errors.push(format!(
+                "Manifest field [{key}] is longer than {MAX_FIELD_LENGTH} characters."
+            ));
+        }
+    }
     if let Some(id) = data.get("id").and_then(Value::as_str) {
-        let valid = !id.is_empty()
-            && id.len() <= 64
-            && id
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-            && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
-        if valid {
+        if valid_id(id) {
             checked.plugin_id = Some(id.to_owned());
         } else {
             errors

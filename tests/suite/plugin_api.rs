@@ -10,6 +10,7 @@ use app::plugins::{manager, manifest};
 use app::support::{app_time, plugin_hooks};
 use laravel::broadcast;
 use laravel::db::{self, Values, col};
+use laravel::http::client;
 use laravel::queue;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -21,6 +22,8 @@ const ALL: &[&str] = &[
     "network_egress",
     "playlist_jobs",
     "hook_subscriptions",
+    "plugin_state",
+    "tmdb",
 ];
 
 async fn insert(table: &str, values: Values) -> laravel::Result<i64> {
@@ -409,6 +412,241 @@ async fn a_finished_map_and_guide_fire_real_runs(_app: Application) -> laravel::
         answer["echo"],
         "A map can't be run again from its own after.epg.map hook."
     );
+    Ok(())
+}
+
+/// A finished programme store for the guide, as `GenerateEpgCache` leaves it.
+async fn programme_store(guide: i64, programmes: &[(&str, i64, Value)]) -> laravel::Result<std::path::PathBuf> {
+    let uuid: String = db::table("epgs")
+        .filter(col("id").eq(guide))
+        .value(db::raw!("uuid::text"))
+        .await?
+        .or_abort(404)?;
+    let directory = app::support::storage::local_disk()
+        .join("epg-cache")
+        .join(uuid)
+        .join("v2");
+    std::fs::create_dir_all(&directory)?;
+    std::fs::write(directory.join("metadata.json"), json!({"cache_created": 1}).to_string())?;
+    let path = directory.join("programmes.sqlite");
+    let store = rusqlite::Connection::open(&path).unwrap();
+    store
+        .execute_batch(
+            "CREATE TABLE programmes (channel_id TEXT NOT NULL, date TEXT NOT NULL, start_ts INTEGER NOT NULL, stop_ts INTEGER, data TEXT NOT NULL)",
+        )
+        .unwrap();
+    for (channel, start, data) in programmes {
+        store
+            .execute(
+                "INSERT INTO programmes VALUES (?1, '2026-01-01', ?2, ?3, ?4)",
+                rusqlite::params![channel, start, start + 3600, data.to_string()],
+            )
+            .unwrap();
+    }
+    Ok(path)
+}
+
+#[laravel::test]
+async fn a_guides_programmes_change_only_while_theyre_what_was_read(_app: Application) -> laravel::Result<()> {
+    let (admin, other) = (user("admin@example.com").await?, user("other@example.com").await?);
+    let guide = named("epgs", admin.id, "Guide").await?;
+    let theirs = named("epgs", other.id, "Theirs").await?;
+    let unbuilt = named("epgs", admin.id, "Unbuilt").await?;
+    db::table("epgs")
+        .update(Values::new().set("status", "completed"))
+        .await?;
+    let path = programme_store(
+        guide,
+        &[
+            ("one", 1_767_225_600, json!({"title": "Film"})),
+            ("one", 1_767_229_200, json!({"title": "News", "new": true})),
+            ("two", 1_767_225_600, json!({"title": "Quiz"})),
+        ],
+    )
+    .await?;
+
+    let answer = script(
+        &admin,
+        "const first = ctx.epgs.programmes(input.guide, { limit: 2 });
+         const rest = ctx.epgs.programmes(input.guide, { limit: 2, after_id: first.next });
+         const [film, news] = first.programmes;
+         const update = (patches) => attempt(() => ctx.epgs.updateProgrammes(input.guide, patches));
+         const image = { url: 'https://image.test/a.jpg', type: 'poster' };
+         return {
+            titles: first.programmes.map((row) => row.programme.title), film: film.programme,
+            rest: rest.programmes.map((row) => row.programme.title), next: rest.next,
+            two: ctx.epgs.programmes(input.guide, { channel_ids: ['two'] }).programmes.length,
+            unbuilt: ctx.epgs.programmes(input.unbuilt).status,
+            theirs: attempt(() => ctx.epgs.programmes(input.theirs)),
+            invalid: update([{ id: film.id, hash: film.hash, changes: { start: 1 } }]),
+            stale: update([
+                { id: film.id, hash: film.hash, changes: { desc: 'Lost' } },
+                { id: news.id, hash: film.hash, changes: { desc: 'Lost' } },
+            ]),
+            applied: update([
+                { id: film.id, hash: film.hash, changes: { desc: 'A film.', images: [image], production_year: 1995 } },
+                { id: news.id, hash: news.hash, changes: { new: true } },
+            ]),
+            again: update([{ id: film.id, hash: film.hash, changes: { desc: 'Late' } }]),
+         };",
+        json!({"guide": guide, "theirs": theirs, "unbuilt": unbuilt}),
+        go(),
+    )
+    .await?;
+    assert_eq!(answer["titles"], json!(["Film", "News"]));
+    assert_eq!(answer["film"]["channel"], "one");
+    assert_eq!(answer["film"]["start"], "2026-01-01T00:00:00.000000Z");
+    assert_eq!(answer["film"]["desc"], "");
+    assert_eq!((&answer["rest"], &answer["next"]), (&json!(["Quiz"]), &Value::Null));
+    assert_eq!(answer["two"], 1);
+    assert_eq!(answer["unbuilt"], "unavailable");
+    assert_eq!(answer["theirs"], "Guide not found.");
+    assert_eq!(answer["invalid"], "Programme change 0 has an invalid [start].");
+    assert_eq!(answer["stale"]["status"], "stale");
+    // News already said it was new, so only the film changed
+    assert_eq!(
+        answer["applied"],
+        json!({"status": "applied", "updated": 1, "dry_run": false})
+    );
+    assert_eq!(answer["again"]["status"], "stale");
+
+    let store = rusqlite::Connection::open(&path).unwrap();
+    let data: String = store
+        .query_row("SELECT data FROM programmes WHERE rowid = 1", [], |row| row.get(0))
+        .unwrap();
+    // Stored as the guide's own builder writes it
+    assert!(
+        data.starts_with(r#"{"title":"Film","desc":"A film.","images":[{"url":"https:\/\/image.test\/a.jpg""#),
+        "{data}"
+    );
+    assert!(data.ends_with(r#""production_year":1995}"#), "{data}");
+    let _ = std::fs::remove_dir_all(path.ancestors().nth(2).unwrap());
+    Ok(())
+}
+
+#[laravel::test]
+async fn entries_expire_and_are_the_users_own(_app: Application) -> laravel::Result<()> {
+    let (admin, other) = (user("admin@example.com").await?, user("other@example.com").await?);
+    let answer = script(
+        &admin,
+        "ctx.store.set('kept', { a: 1 });
+         ctx.store.setMany({ brief: 1, gone: 2 }, { ttl: 60 });
+         ctx.store.set('kept', { a: 2 });
+         return {
+            kept: ctx.store.get('kept'), missing: ctx.store.get('missing'),
+            many: ctx.store.getMany(['kept', 'brief', 'missing']),
+            deleted: ctx.store.delete('gone').deleted, gone: ctx.store.get('gone'),
+            ttl: attempt(() => ctx.store.set('x', 1, { ttl: 0 })), key: attempt(() => ctx.store.set('', 1)),
+            big: attempt(() => ctx.store.set('x', 'x'.repeat(300000))),
+         };",
+        json!({}),
+        go(),
+    )
+    .await?;
+    assert_eq!(answer["kept"], json!({"a": 2}));
+    assert_eq!(answer["missing"], Value::Null);
+    assert_eq!(answer["many"], json!({"kept": {"a": 2}, "brief": 1}));
+    assert_eq!((&answer["deleted"], &answer["gone"]), (&json!(1), &Value::Null));
+    assert_eq!(answer["ttl"], "The ttl must be a whole number of seconds above 0.");
+    assert_eq!(answer["key"], "A key must be 1 to 255 characters.");
+    assert_eq!(answer["big"], "The entry [x] is larger than 256 KB.");
+
+    db::table("extension_plugin_entries")
+        .filter(col("key").eq("brief"))
+        .update(Values::new().set("expires_at", 1))
+        .await?;
+    let body = "return ctx.store.getMany(['kept', 'brief']);";
+    assert_eq!(script(&admin, body, json!({}), go()).await?, json!({"kept": {"a": 2}}));
+    assert_eq!(script(&other, body, json!({}), go()).await?, json!({}));
+    app::support::prune::prune_models().await?;
+    assert_eq!(db::table("extension_plugin_entries").count().await?, 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_running_run_holds_a_name(_app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com").await?;
+    let body = "return { got: ctx.locks.acquire('guide:1'), again: ctx.locks.acquire('guide:1') };";
+    let first = script(&admin, body, json!({}), go()).await?;
+    assert_eq!(first, json!({"got": true, "again": true}));
+    // The run ended, so the next one gets it
+    assert_eq!(script(&admin, body, json!({}), go()).await?["got"], true);
+
+    let holder: i64 = db::table("extension_plugin_locks")
+        .value("extension_plugin_run_id")
+        .await?
+        .or_abort(404)?;
+    let holder_is = async |status: &str| {
+        db::table("extension_plugin_runs")
+            .filter(col("id").eq(holder))
+            .update(Values::new().set("status", status))
+            .await
+    };
+    holder_is("running").await?;
+    let refused = script(&admin, body, json!({}), go()).await?;
+    assert_eq!(refused, json!({"got": false, "again": false}));
+    let release = "return { released: ctx.locks.release('guide:1'), got: ctx.locks.acquire('guide:1') };";
+    let answer = script(&admin, release, json!({}), go()).await?;
+    assert_eq!(answer, json!({"released": false, "got": false}));
+    // A worker that stopped mid-run lets go once its run is marked stale
+    holder_is("stale").await?;
+    assert_eq!(script(&admin, body, json!({}), go()).await?["got"], true);
+    Ok(())
+}
+
+#[laravel::test]
+async fn tmdb_answers_without_showing_the_key(_app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com").await?;
+    let answer = script(
+        &admin,
+        "return { info: ctx.tmdb.info(), get: attempt(() => ctx.tmdb.get('/movie/1')) };",
+        json!({}),
+        go(),
+    )
+    .await?;
+    assert_eq!(answer["info"]["configured"], false);
+    assert_eq!(
+        answer["get"],
+        "TMDB isn't set up. Add an API key in Settings > Integrations."
+    );
+
+    db::table("settings")
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "tmdb_api_key")
+                    .set("payload", db::raw!("'\"s3cret\"'::json")),
+            ],
+            ["group", "name"],
+            ["payload"],
+        )
+        .await?;
+    let http = client::fake().with("*/search/movie*", json!({"results": [{"id": 949}]}));
+    let answer = script(
+        &admin,
+        "return {
+            info: ctx.tmdb.info(),
+            search: ctx.tmdb.get('/search/movie', { query: 'Heat', year: 1995, language: 'de-DE' }),
+            key: attempt(() => ctx.tmdb.get('/search/movie', { api_key: 'mine' })),
+            account: attempt(() => ctx.tmdb.get('/account')),
+         };",
+        json!({}),
+        go(),
+    )
+    .await?;
+    assert_eq!(answer["info"]["configured"], true);
+    assert_eq!(answer["search"]["data"]["results"][0]["id"], 949);
+    assert_eq!(answer["key"], "tmdb.get can't set [api_key].");
+    assert_eq!(
+        answer["account"],
+        "tmdb.get can't request [/account]. Use a path such as /search/movie."
+    );
+    assert!(!answer.to_string().contains("s3cret"), "{answer}");
+    http.assert_sent(|request| {
+        let url = request.url().to_string();
+        url.contains("api_key=s3cret") && url.contains("language=de-DE") && !url.contains("en-US")
+    });
     Ok(())
 }
 

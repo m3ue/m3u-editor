@@ -1,9 +1,10 @@
 //! `App\Services\EpisodeNumberNormalizer::normalize()` for one `<episode-num>`.
 
 use crate::support::strings;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EpisodeNumber {
     pub system: Option<String>,
     pub value: String,

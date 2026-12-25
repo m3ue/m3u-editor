@@ -68,6 +68,26 @@ pub async fn prune_models() -> laravel::Result<Vec<(&'static str, u64)>> {
         .await?,
     ));
 
+    // A plugin's entries past their `ttl`
+    pruned.push((
+        "extension_plugin_entries",
+        delete(
+            "extension_plugin_entries",
+            col("expires_at").le(laravel::time::Timestamp::now().as_second()),
+        )
+        .await?,
+    ));
+
+    // `PluginInstallReview`: installed and discarded ones after 90 days
+    pruned.push((
+        "plugin_install_reviews",
+        delete(
+            "plugin_install_reviews",
+            col("status").is_in(["installed", "discarded"]) & col("updated_at").lt(days_ago(90)),
+        )
+        .await?,
+    ));
+
     // `ProviderMigrationPlanRow`: abandoned previews after six hours
     pruned.push((
         "provider_migration_plan_rows",
