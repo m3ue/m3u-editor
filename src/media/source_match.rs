@@ -63,11 +63,7 @@ pub async fn rebuild_for_playlist(playlist_id: i64, timezone: &TimeZone) -> lara
         return Ok(None);
     };
 
-    let integrations = if Playlist::query()
-        .filter(Playlist::id.eq(playlist.id) & matching_playlists())
-        .exists()
-        .await?
-    {
+    let integrations = if uses_matches(playlist.id).await? {
         eligible_integration_playlists(&playlist).await?
     } else {
         HashMap::new()
@@ -102,35 +98,32 @@ pub async fn rebuild_for_playlist(playlist_id: i64, timezone: &TimeZone) -> lara
     Ok(Some(Rebuilt { changed, ..rebuilt }))
 }
 
-/// Playback preference and merged catalog filtering both consume the identity index.
+/// The playlists that use matches: those that prefer media server sources, and those merged
+/// with an `only_unmatched` source, whose listing hides what they serve.
 pub fn matching_playlists() -> db::Condition {
-    let sources = db::table("merged_playlist_playlist as provider_sources")
+    let merged = db::table("merged_playlist_playlist as own_source")
         .join(
-            "merged_playlists",
-            col("merged_playlists.id").eq(col("provider_sources.merged_playlist_id")),
-        )
-        .join(
-            "merged_playlist_playlist as media_sources",
-            col("media_sources.merged_playlist_id").eq(col("provider_sources.merged_playlist_id")),
-        )
-        .join(
-            "media_server_integrations as integrations",
-            col("integrations.playlist_id").eq(col("media_sources.playlist_id")),
+            "merged_playlist_playlist as unmatched_source",
+            col("unmatched_source.merged_playlist_id").eq(col("own_source.merged_playlist_id")),
         )
         .filter(
-            col("provider_sources.playlist_id").eq(col("playlists.id"))
-                & col("merged_playlists.user_id").eq(col("playlists.user_id"))
-                & col("integrations.user_id").eq(col("playlists.user_id"))
-                & col("media_sources.playlist_id").ne(col("playlists.id"))
-                & col("media_sources.only_unmatched").eq(true)
-                & col("integrations.enabled").eq(true)
-                & col("integrations.type").is_in(SUPPORTED_INTEGRATION_TYPES)
-                & ((col("provider_sources.include_vod").eq(true) & col("media_sources.include_vod").eq(true))
-                    | (col("provider_sources.include_series").eq(true) & col("media_sources.include_series").eq(true))),
+            col("own_source.playlist_id").eq(col("playlists.id"))
+                & col("unmatched_source.playlist_id").ne(col("playlists.id"))
+                & col("unmatched_source.only_unmatched").eq(true),
         );
-    col("playlists.prefer_media_server_sources").eq(true) | db::exists(sources)
+    col("playlists.prefer_media_server_sources").eq(true) | db::exists(merged)
 }
 
+/// Whether [`matching_playlists`] has this playlist.
+pub async fn uses_matches(playlist_id: i64) -> laravel::Result<bool> {
+    db::table("playlists")
+        .filter(col("playlists.id").eq(playlist_id) & matching_playlists())
+        .exists()
+        .await
+}
+
+/// Queue a rebuild of a merged playlist's sources (and those just taken out of it) that use
+/// matches, or hold some they may no longer need.
 pub async fn rebuild_merged_sources(merged_id: i64, removed_ids: Vec<i64>) -> laravel::Result<()> {
     let mut ids: Vec<i64> = db::table("merged_playlist_playlist")
         .filter(col("merged_playlist_id").eq(merged_id))

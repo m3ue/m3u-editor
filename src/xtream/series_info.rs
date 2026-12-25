@@ -14,7 +14,7 @@ use super::streams::{RatingContext, content_rating, normalize_release_date, rast
 use super::{Context, dvr_fields, features};
 use crate::playlist::output::Playlist;
 use crate::playlist::output::m3u::{Environment, php_truthy};
-use crate::playlist::output::series::merged_series_items;
+use crate::playlist::output::series::{uncovered_episodes, uncovered_seasons};
 use crate::support::json as php;
 use crate::support::{app_time, numbers, php_url};
 
@@ -360,7 +360,7 @@ async fn episode_item(
 
 async fn seasons(series_id: i64, playlist: &Playlist) -> laravel::Result<Vec<Season>> {
     db::table("seasons")
-        .filter(merged_series_items(playlist, "seasons"))
+        .filter(uncovered_seasons(playlist))
         .filter(col("seasons.series_id").eq(series_id) & col("seasons.series_id").is_not_null())
         .order_by(col("season_number").asc())
         .get()
@@ -376,7 +376,7 @@ async fn episodes(season_ids: Vec<i64>, playlist: &Playlist) -> laravel::Result<
     ids.dedup();
     // Every column, as the eager load selects them (these come back unordered)
     db::table("episodes")
-        .filter(merged_series_items(playlist, "episodes"))
+        .filter(uncovered_episodes(playlist))
         .filter(col("episodes.season_id").is_in(ids) & col("episodes.is_aio_failover_clone").eq(false))
         .get()
         .await

@@ -39,7 +39,7 @@ fn content_type_fields() -> Vec<Field> {
         Field::toggle("include_vod", "Include VOD").on(),
         Field::toggle("include_series", "Include Series").on(),
         Field::toggle("only_unmatched", "Only items not already provided by another playlist").help(
-            "For media server sources: hide titles another playlist in this merge already serves through \"Prefer media server sources\".",
+            "For media server sources: hide movies and episodes another playlist in this merge already provides.",
         ),
     ]
 }

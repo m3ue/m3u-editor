@@ -189,7 +189,6 @@ struct PipelineSettings {
     auto_merge_channels_enabled: Option<bool>,
     auto_merge_config: Option<Value>,
     auto_probe_streams: Option<bool>,
-    prefer_media_server_sources: Option<bool>,
     auto_sync_vod_stream_files: Option<bool>,
     auto_sync_series_stream_files: Option<bool>,
     auto_sync_to_custom_config: Option<Value>,
@@ -213,7 +212,6 @@ pub async fn resolve_pipeline(playlist_id: i64) -> laravel::Result<Vec<Phase>> {
             "auto_merge_channels_enabled",
             "auto_merge_config",
             "auto_probe_streams",
-            "prefer_media_server_sources",
             "auto_sync_vod_stream_files",
             "auto_sync_series_stream_files",
             "auto_sync_to_custom_config",
@@ -318,13 +316,7 @@ pub async fn resolve_pipeline(playlist_id: i64) -> laravel::Result<Vec<Phase>> {
     if merges("merge_series") {
         phases.push(Phase::SeriesMerge);
     }
-    if (has_vod || has_series)
-        && (on(playlist.prefer_media_server_sources)
-            || db::table("playlists")
-                .filter(col("playlists.id").eq(playlist_id) & crate::media::source_match::matching_playlists())
-                .exists()
-                .await?)
-    {
+    if (has_vod || has_series) && crate::media::source_match::uses_matches(playlist_id).await? {
         phases.push(Phase::MediaSourceMatch);
     }
 

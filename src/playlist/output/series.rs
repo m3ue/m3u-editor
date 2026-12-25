@@ -197,77 +197,98 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
 
 /// `MergedPlaylist::series()`'s rules (`includesSeriesFromSource('series')`,
 /// `onlyUnmatchedSeries('series')`): a source's series when it includes series (or its DVR
-/// series when it includes live or VOD). An `only_unmatched` series remains while it
-/// has an enabled episode that the providers in this merge do not serve.
+/// series when it includes live or VOD), less `only_unmatched` series an enabled provider
+/// series in the merge serves. One with an enabled episode no provider serves stays, listing
+/// only those episodes ([`uncovered_episodes`]).
 pub(crate) fn merged_series_condition() -> Condition {
-    merged_series_item_condition("series")
-}
-
-fn merged_series_item_condition(table: &str) -> Condition {
-    let included = col("merged_playlist_playlist.include_series").eq(true)
-        | (col(format!("{table}.import_batch_no")).eq("dvr")
-            & (col("merged_playlist_playlist.include_live").eq(true)
-                | col("merged_playlist_playlist.include_vod").eq(true)));
-    let unmatched = if table == "episodes" {
-        unmatched_episodes(table)
-    } else {
-        let mut episodes = db::table("episodes as unmatched_episodes").filter(
-            col("unmatched_episodes.series_id").eq(col(if table == "series" {
-                "series.id"
-            } else {
-                "seasons.series_id"
-            })) & col("unmatched_episodes.enabled").eq(true)
-                & col("unmatched_episodes.is_aio_failover_clone").eq(false)
-                & unmatched_episodes("unmatched_episodes"),
-        );
-        if table == "seasons" {
-            episodes = episodes.filter(col("unmatched_episodes.season_id").eq(col("seasons.id")));
-        }
-        db::exists(episodes)
-    };
-    included & (col("merged_playlist_playlist.only_unmatched").eq(false) | unmatched)
-}
-
-pub(crate) fn merged_series_items(playlist: &Playlist, table: &str) -> Option<Condition> {
-    let merged_id = match playlist.kind {
-        Kind::Merged => Some(playlist.id),
-        Kind::Alias => playlist.alias.as_ref().and_then(|alias| alias.merged_playlist_id),
-        _ => None,
-    }?;
-    Some(db::exists(db::table("merged_playlist_playlist").filter(
-        col("merged_playlist_playlist.merged_playlist_id").eq(merged_id)
-            & col("merged_playlist_playlist.playlist_id").eq(col(format!("{table}.playlist_id")))
-            & merged_series_item_condition(table),
-    )))
-}
-
-fn unmatched_episodes(table: &str) -> Condition {
     let merge_copies = db::table("merged_playlist_playlist as merge_copies")
         .select(["merge_copies.playlist_id"])
         .filter(col("merge_copies.merged_playlist_id").eq(col("merged_playlist_playlist.merged_playlist_id")));
-    let served_elsewhere = db::table("episodes as copies")
-        .join(
-            "series as copy_series",
-            col("copy_series.id").eq(col("copies.series_id")),
-        )
+    let served_elsewhere = db::table("series as copies")
         .join(
             "series as own_series",
-            col("own_series.tmdb_id").eq(col("copy_series.tmdb_id")),
+            col("own_series.tmdb_id").eq(col("copies.tmdb_id")),
         )
         .filter(
-            col("own_series.id").eq(col(format!("{table}.series_id")))
+            col("own_series.id").eq(col("series.id"))
                 & col("copies.playlist_id").is_in(merge_copies)
-                & col("copies.id").ne(col(format!("{table}.id")))
-                & col("copies.season").eq(col(format!("{table}.season")))
-                & col("copies.episode_num").eq(col(format!("{table}.episode_num")))
+                & col("copies.id").ne(col("series.id"))
                 & db::exists(enabled_episode_matches().filter(
-                    col("media_source_matches.media_episode_id").eq(col("copies.id"))
-                        & col("media_source_matches.playlist_id").ne(col(format!("{table}.playlist_id"))),
+                    col("matched_episodes.series_id").eq(col("copies.id"))
+                        & col("media_source_matches.playlist_id").ne(col("series.playlist_id")),
                 )),
         );
-    !db::exists(
-        enabled_episode_matches().filter(col("media_source_matches.media_episode_id").eq(col(format!("{table}.id")))),
-    ) & !db::exists(served_elsewhere)
+    let included = col("merged_playlist_playlist.include_series").eq(true)
+        | (col("series.import_batch_no").eq("dvr")
+            & (col("merged_playlist_playlist.include_live").eq(true)
+                | col("merged_playlist_playlist.include_vod").eq(true)));
+    let unmatched = col("merged_playlist_playlist.only_unmatched").eq(false)
+        | (!db::exists(enabled_episode_matches().filter(col("matched_episodes.series_id").eq(col("series.id"))))
+            & !db::exists(served_elsewhere))
+        | db::exists(db::table("episodes").filter(
+            col("episodes.series_id").eq(col("series.id"))
+                & col("episodes.enabled").eq(true)
+                & col("episodes.is_aio_failover_clone").eq(false)
+                & !covered_episode(),
+        ));
+    included & unmatched
+}
+
+/// The merged playlist a login or output lists, its own or its alias's.
+fn merged_id(playlist: &Playlist) -> Option<i64> {
+    match playlist.kind {
+        Kind::Merged => Some(playlist.id),
+        Kind::Alias => playlist.alias.as_ref().and_then(|alias| alias.merged_playlist_id),
+        _ => None,
+    }
+}
+
+/// In a merged playlist, an `only_unmatched` source's episodes less those a provider serves.
+pub(crate) fn uncovered_episodes(playlist: &Playlist) -> Option<Condition> {
+    let id = merged_id(playlist)?;
+    Some(!db::exists(db::table("merged_playlist_playlist").filter(
+        col("merged_playlist_playlist.merged_playlist_id").eq(id)
+            & col("merged_playlist_playlist.playlist_id").eq(col("episodes.playlist_id"))
+            & col("merged_playlist_playlist.only_unmatched").eq(true)
+            & covered_episode(),
+    )))
+}
+
+/// The seasons [`uncovered_episodes`] doesn't empty. One that had no episodes stays listed.
+pub(crate) fn uncovered_seasons(playlist: &Playlist) -> Option<Condition> {
+    let uncovered = uncovered_episodes(playlist)?;
+    let episodes = || {
+        db::table("episodes")
+            .filter(col("episodes.season_id").eq(col("seasons.id")) & col("episodes.is_aio_failover_clone").eq(false))
+    };
+    Some(!db::exists(episodes()) | db::exists(episodes().filter(uncovered)))
+}
+
+/// An episode an enabled provider episode in the merge serves, by its own match or that of
+/// another local copy (the same show, season and number).
+fn covered_episode() -> Condition {
+    let merge_copies = db::table("merged_playlist_playlist as merge_copies")
+        .select(["merge_copies.playlist_id"])
+        .filter(col("merge_copies.merged_playlist_id").eq(col("merged_playlist_playlist.merged_playlist_id")));
+    let served_elsewhere = db::table("series as own_series")
+        .join(
+            "series as copy_series",
+            col("copy_series.tmdb_id").eq(col("own_series.tmdb_id")),
+        )
+        .join("episodes as copies", col("copies.series_id").eq(col("copy_series.id")))
+        .filter(
+            col("own_series.id").eq(col("episodes.series_id"))
+                & col("copy_series.playlist_id").is_in(merge_copies)
+                & col("copies.id").ne(col("episodes.id"))
+                & col("copies.season").eq(col("episodes.season"))
+                & col("copies.episode_num").eq(col("episodes.episode_num"))
+                & db::exists(enabled_episode_matches().filter(
+                    col("media_source_matches.media_episode_id").eq(col("copies.id"))
+                        & col("media_source_matches.playlist_id").ne(col("episodes.playlist_id")),
+                )),
+        );
+    db::exists(enabled_episode_matches().filter(col("media_source_matches.media_episode_id").eq(col("episodes.id"))))
+        | db::exists(served_elsewhere)
 }
 
 /// `enabledEpisodeMatches()`.
@@ -380,7 +401,7 @@ async fn load(playlist: &Playlist, page: Vec<OutputSeries>) -> laravel::Result<V
     // Every column, as the eager load selects them (`episode_num` ties keep the order rows
     // come back in)
     let found: Vec<OutputEpisode> = db::table("episodes")
-        .filter(merged_series_items(playlist, "episodes"))
+        .filter(uncovered_episodes(playlist))
         .filter(
             col("episodes.series_id").is_in(id_list(page.iter().map(|series| series.id)))
                 & col("episodes.enabled").eq(true)

@@ -648,7 +648,7 @@ async fn dispatch_source_matching(integration: &MediaServerSyncSettings, timezon
     Ok(())
 }
 
-/// `sourceMatchingPlaylistIds()`: the owner's playback or catalog match consumers,
+/// `sourceMatchingPlaylistIds()`: the owner's playlists that use matches,
 /// never the integration's own playlist.
 async fn source_matching_playlist_ids(integration: &MediaServerSyncSettings) -> laravel::Result<Vec<i64>> {
     // `where('id', '!=', null)` matches nothing, as SQL's `id <> null` does

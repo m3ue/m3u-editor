@@ -390,3 +390,110 @@ async fn merged_source_edits_do_not_rebuild_another_owners_playlist(app: Applica
     queue.assert_nothing_pushed();
     Ok(())
 }
+
+#[laravel::test]
+async fn an_unmatched_source_loses_only_what_a_provider_serves(app: Application) -> laravel::Result<()> {
+    let owner = user("partial@example.test").await?;
+    let provider = source(&owner, "Provider").await?;
+    let media = source(&owner, "Plex").await?;
+    db::table("media_server_integrations")
+        .insert(
+            Values::new()
+                .set("name", "Plex")
+                .set("type", "plex")
+                .set("enabled", true)
+                .set("user_id", owner.id)
+                .set("playlist_id", media),
+        )
+        .await?;
+    catalog_show(&owner, provider, 1).await?;
+    let (show, _) = catalog_show(&owner, media, 1).await?;
+    // Season 2 has an episode the provider lacks, and season 3 has none yet
+    let mut seasons = Vec::new();
+    for number in [2, 3] {
+        let id: i64 = db::table("seasons")
+            .insert_get_id(
+                Values::new()
+                    .set("name", format!("Season {number}"))
+                    .set("season_number", number)
+                    .set("import_batch_no", "catalog-test")
+                    .set("user_id", owner.id)
+                    .set("playlist_id", media)
+                    .set("series_id", show),
+                "id",
+            )
+            .await?;
+        seasons.push(id);
+    }
+    db::table("episodes")
+        .insert(
+            Values::new()
+                .set("title", "Only on Plex")
+                .set("import_batch_no", "catalog-test")
+                .set("user_id", owner.id)
+                .set("playlist_id", media)
+                .set("series_id", show)
+                .set("season_id", seasons[0])
+                .set("season", 2)
+                .set("episode_num", 1)
+                .set("enabled", true)
+                .set("url", "http://example.test/only-on-plex.mkv"),
+        )
+        .await?;
+    // A series whose episodes load when a client first opens it
+    let unfetched: i64 = db::table("series")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Not Fetched Yet")
+                .set("tmdb_id", "42")
+                .set("import_batch_no", "catalog-test")
+                .set("user_id", owner.id)
+                .set("playlist_id", media)
+                .set("enabled", true),
+            "id",
+        )
+        .await?;
+    let uuid = laravel::str::uuid().to_string();
+    let merged: i64 = db::table("merged_playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Catalog")
+                .set("uuid", uuid.clone())
+                .set("user_id", owner.id)
+                .set("include_series_in_m3u", true),
+            "id",
+        )
+        .await?;
+    for (playlist_id, only_unmatched) in [(provider, false), (media, true)] {
+        db::table("merged_playlist_playlist")
+            .insert(
+                Values::new()
+                    .set("merged_playlist_id", merged)
+                    .set("playlist_id", playlist_id)
+                    .set("only_unmatched", only_unmatched),
+            )
+            .await?;
+    }
+    app::media::source_match::rebuild_for_playlist(provider, &laravel::time::tz::TimeZone::UTC).await?;
+
+    let api = format!("/player_api.php?username={}&password={uuid}", owner.name);
+    let listed = app.get(format!("{api}&action=get_series")).await.assert_ok().text();
+    let listed: Vec<serde_json::Value> = serde_json::from_str(&listed)?;
+    let ids: Vec<_> = listed.iter().map(|series| series["series_id"].clone()).collect();
+    assert_eq!(ids.len(), 3);
+    assert!(ids.contains(&json!(show)) && ids.contains(&json!(unfetched)));
+
+    app.get(format!("{api}&action=get_series_info&series_id={show}"))
+        .await
+        .assert_ok()
+        .assert_json_count_at("seasons", 2)
+        .assert_json_path("seasons.0.season_number", 2)
+        .assert_json_path("seasons.1.season_number", 3)
+        .assert_json_count_at("episodes.2", 1);
+
+    let m3u = app.get(format!("/{uuid}/playlist.m3u")).await.assert_ok().text();
+
+    assert!(m3u.contains("Only on Plex"), "{m3u}");
+    assert_eq!(m3u.matches("#EXTINF").count(), 2, "{m3u}");
+    Ok(())
+}
