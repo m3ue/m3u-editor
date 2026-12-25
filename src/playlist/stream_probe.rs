@@ -307,7 +307,7 @@ pub async fn probe_live_channels(options: &LiveOptions, ids: &[i64], timezone: &
                         continue;
                     }
                     let stats = provider
-                        .throttled_task(|| {
+                        .throttled_task(url.as_deref(), || {
                             probe_stream_stats(
                                 url.as_deref(),
                                 "channel",
@@ -695,7 +695,7 @@ impl ItemProbe<'_> {
         }
         let stats = self
             .provider
-            .throttled_task(|| {
+            .throttled_task(item.url.as_deref(), || {
                 probe_stream_stats(
                     item.url.as_deref(),
                     label,

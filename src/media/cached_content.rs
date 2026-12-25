@@ -245,7 +245,7 @@ impl<'a> Download<'a> {
         };
 
         provider
-            .throttled_task(|| async {
+            .throttled_task(Some(&self.options.url), || async {
                 let mut attempt = 1;
                 loop {
                     match self.fetch_with_safe_redirects().await {

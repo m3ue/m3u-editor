@@ -119,7 +119,7 @@ async fn listing(xtream: &Xtream, action: &str, category: Option<&str>) -> larav
         Some(id) => session.action_url(action, "category_id", id),
         None => session.listing_url(action),
     };
-    let items = match session.provider.throttled_task(|| session.call(&url, 60)).await {
+    let items = match session.call(&url, 60).await {
         Ok(Ok(Value::Array(items))) => items,
         Ok(Ok(Value::Object(items))) => items.into_iter().map(|(_, item)| item).collect(),
         _ => Vec::new(),

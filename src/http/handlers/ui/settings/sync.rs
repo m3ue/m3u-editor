@@ -154,8 +154,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                             .help("When enabled, a delay will be added between requests to the provider during playlist and EPG syncs and other stream processing tasks.")
                             .column_span(2),
                         Field::number("provider_max_concurrent_requests", "Max concurrent requests", Some(1), None)
-                            .info("Lower values (1-2) are safer but slower. Set to 1 to process requests sequentially.")
-                            .help("Maximum number of simultaneous requests allowed. Also controls the level of parallelism for batch operations such as stream probing and channel scrubbing.")
+                            .info("Set to 1 to process one request at a time per provider. Other providers can run in parallel.")
+                            .help("Maximum simultaneous requests per provider hostname. Every account and playlist on the same hostname shares this limit, while a fallback URL on another hostname has its own. This setting also controls batch probing and channel scrubbing.")
                             .column_span(2),
                         Field::number("provider_request_delay_ms", "Request delay", Some(100), Some(10000))
                             .step(100.0)

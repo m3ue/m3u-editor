@@ -108,7 +108,7 @@ pub(crate) struct RateLimited;
 /// fallback answers (`call()`), and the rate-limit flag that cancels the batch.
 pub(crate) struct Session {
     xtream: Mutex<Xtream>,
-    pub(crate) provider: Provider,
+    provider: Provider,
     pub(crate) rate_limited: AtomicBool,
     /// The batch was cancelled: chunks that haven't started return straight away.
     cancelled: AtomicBool,
@@ -172,8 +172,20 @@ impl Session {
         )
     }
 
+    // Each fallback can point to another provider. Release the previous slot
+    // before trying it and keep the retries for one address under one slot.
+    async fn request(&self, url: &str, timeout: i64) -> Result<Option<Value>, RateLimited> {
+        self.provider
+            .throttled_task(Some(url), || self.attempt(url, timeout))
+            .await
+    }
+
     /// `attemptCall()`: up to `retry_limit` tries a second apart; a 429 starts the cooldown.
     async fn attempt(&self, url: &str, timeout: i64) -> Result<Option<Value>, RateLimited> {
+        // Another chunk can start a cooldown while this request waits for a slot.
+        if self.rate_limited.load(Ordering::SeqCst) {
+            return Err(RateLimited);
+        }
         let (user_agent, verify, retry_limit) = {
             let xtream = self.xtream.lock().unwrap();
             (xtream.user_agent.clone(), xtream.verify_tls, xtream.retry_limit)
@@ -213,10 +225,7 @@ impl Session {
 
     /// `call()`: the primary, then each fallback, rotating the first that answers to primary.
     pub(crate) async fn call(&self, url: &str, timeout: i64) -> Result<Result<Value, String>, RateLimited> {
-        if self.rate_limited.load(Ordering::SeqCst) {
-            return Err(RateLimited);
-        }
-        if let Some(result) = self.attempt(url, timeout).await? {
+        if let Some(result) = self.request(url, timeout).await? {
             return Ok(Ok(result));
         }
         let (original, fallbacks) = {
@@ -227,7 +236,7 @@ impl Session {
             let fallback = fallback.trim_end_matches('/').to_string();
             let fallback_url = url.replace(original.trim_end_matches('/'), &fallback.replace(' ', "%20"));
             tracing::info!("Xtream failover: trying a fallback URL");
-            if let Some(result) = self.attempt(&fallback_url, timeout).await? {
+            if let Some(result) = self.request(&fallback_url, timeout).await? {
                 let mut xtream = self.xtream.lock().unwrap();
                 xtream.server = fallback.clone();
                 xtream.fallback_urls.retain(|url| url.trim_end_matches('/') != fallback);
@@ -291,10 +300,7 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
                 .await?;
             let count = ids.len();
             for (position, row) in rows.iter().enumerate() {
-                let result = session
-                    .provider
-                    .throttled_task(|| fetch_channel(session, row, options.refresh, options.prefer_tmdb, timezone))
-                    .await;
+                let result = fetch_channel(session, row, options.refresh, options.prefer_tmdb, timezone).await;
                 match result {
                     Err(RateLimited) => {
                         tracing::warn!(

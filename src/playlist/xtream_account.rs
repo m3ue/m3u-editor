@@ -136,8 +136,7 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
     let series_ids: Vec<Value> = if options.import_all {
         let url = session.action_url("get_series", "category_id", &options.source_category_id.to_string());
         let listing = session
-            .provider
-            .throttled_task(|| session.call(&url, 60 * 15))
+            .call(&url, 60 * 15)
             .await
             .map_err(|_| laravel::Error::msg("Xtream account is rate limited"))?
             .map_err(laravel::Error::msg)?;
@@ -233,7 +232,7 @@ async fn sync_one(
     }
 
     let url = session.action_url("get_series_info", "series_id", series_id);
-    let response = match session.provider.throttled_task(|| session.call(&url, 60)).await {
+    let response = match session.call(&url, 60).await {
         Err(_) => return Err(Step::RateLimited),
         Ok(Err(message)) => return Err(Step::Failed(message)),
         Ok(Ok(response)) => response,

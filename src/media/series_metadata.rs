@@ -145,12 +145,7 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
                 }
                 let series = SeriesRow::from_model(row);
                 let result = match &session {
-                    Some(session) => {
-                        session
-                            .provider
-                            .throttled_task(|| fetch_series(session, options, &series, timezone))
-                            .await
-                    }
+                    Some(session) => fetch_series(session, options, &series, timezone).await,
                     None => Err(Stop::Failed),
                 };
                 match result {
@@ -222,11 +217,7 @@ async fn sync_named(
             }
             let series = SeriesRow::from_model(row);
             let Some(session) = session else { continue };
-            match session
-                .provider
-                .throttled_task(|| fetch_series(session, options, &series, timezone))
-                .await
-            {
+            match fetch_series(session, options, &series, timezone).await {
                 Ok(()) => {
                     succeeded.push(series.id);
                     fetched.push(series.id);

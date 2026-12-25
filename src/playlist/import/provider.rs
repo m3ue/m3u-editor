@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use laravel::http::client::{self, Error, Response};
 use laravel::redis;
 use laravel::time::ToSpan;
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -28,10 +29,22 @@ fn default_max_concurrent() -> i64 {
     2
 }
 
-/// Slot counter shared with the editor's PHP workers (`ProviderRequestDelay`, on the
-/// `app` Redis connection). Keys are unprefixed, like the queue's.
-const SLOT_COUNT_KEY: &str = "provider_concurrent_requests:count";
 const SLOT_TTL_SECONDS: i64 = 300;
+
+/// The counter of a provider's requests in flight: one per hostname, whatever the scheme, port or
+/// account, as a stream's path doesn't reliably tell an account from a folder. A request without
+/// a web address shares one with the others like it.
+fn counter_key(url: Option<&str>) -> String {
+    let url = url.and_then(|url| Url::parse(url).ok());
+    match url
+        .as_ref()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .and_then(Url::host_str)
+    {
+        Some(host) => format!("provider_concurrent_requests:{host}:count"),
+        None => "provider_concurrent_requests:count".to_owned(),
+    }
+}
 
 pub struct Provider {
     pub user_agent: String,
@@ -55,7 +68,7 @@ impl std::fmt::Display for RequestFailed {
 impl Provider {
     /// `Http::withUserAgent()->withOptions(['verify' => …])->timeout(…)->throw()->get($url)`.
     pub async fn get(&self, url: &str, timeout_seconds: i64) -> Result<Response, RequestFailed> {
-        self.throttled(|| async {
+        self.throttled(url, || async {
             let response = self
                 .request(url, timeout_seconds)
                 .send()
@@ -69,7 +82,7 @@ impl Provider {
     /// The same request with `->sink($path)`: the body streams to `path`, which is left with
     /// the error body when the provider answers outside 2xx.
     pub async fn download(&self, url: &str, path: &Path, timeout_seconds: i64) -> Result<u16, RequestFailed> {
-        self.throttled(|| async {
+        self.throttled(url, || async {
             let response = self
                 .request(url, timeout_seconds)
                 .stream()
@@ -105,62 +118,53 @@ impl Provider {
             .configure_transport(move |transport| transport.tls_danger_accept_invalid_certs(!verify))
     }
 
-    /// `withProviderThrottling()` around work that is not an HTTP request (ffprobe): the slot
-    /// and delay, with no retries since it raises no `RequestException`.
-    pub async fn throttled_task<T, F, Fut>(&self, task: F) -> T
+    /// Hold one slot across the delay and all retries. Only release the key
+    /// we acquired, including when the operation returned an error.
+    pub async fn throttled_task<T, F, Fut>(&self, url: Option<&str>, task: F) -> T
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = T>,
     {
-        let slot = self.acquire_slot().await;
-        if self.throttle.enabled && self.throttle.delay_ms > 0 {
+        if !self.throttle.enabled {
+            return task().await;
+        }
+        let key = counter_key(url);
+        let acquired = self.acquire_slot(&key).await;
+        if self.throttle.delay_ms > 0 {
             laravel::task::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
         }
         let result = task().await;
-        if slot {
-            self.release_slot().await;
+        if acquired {
+            Self::release_slot(&key).await;
         }
         result
     }
 
-    /// `withProviderThrottling()`: a concurrency slot, the configured delay, then the request
-    /// with `callWithHttpRetry()`'s three attempts on 429/500/502/503/504.
-    async fn throttled<T, F, Fut>(&self, send: F) -> Result<T, RequestFailed>
+    /// `callWithHttpRetry()` makes up to three attempts on 429/500/502/503/504.
+    async fn throttled<T, F, Fut>(&self, url: &str, send: F) -> Result<T, RequestFailed>
     where
         F: Fn() -> Fut,
         Fut: Future<Output = Result<T, RequestFailed>>,
     {
-        let slot = self.acquire_slot().await;
-        if self.throttle.enabled && self.throttle.delay_ms > 0 {
-            laravel::task::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
-        }
-
-        let mut attempt = 1;
-        let result = loop {
-            match send().await {
-                Err(failed) if attempt < 3 && matches!(failed.status, Some(429 | 500 | 502 | 503 | 504)) => {
-                    let wait = 1000 * 2u64.pow(attempt - 1);
-                    tracing::info!("HTTP {:?} on attempt {attempt}/3, retrying in {wait}ms", failed.status);
-                    laravel::task::sleep(Duration::from_millis(wait)).await;
-                    attempt += 1;
+        self.throttled_task(Some(url), || async {
+            let mut attempt = 1;
+            loop {
+                match send().await {
+                    Err(failed) if attempt < 3 && matches!(failed.status, Some(429 | 500 | 502 | 503 | 504)) => {
+                        let wait = 1000 * 2u64.pow(attempt - 1);
+                        tracing::info!("HTTP {:?} on attempt {attempt}/3, retrying in {wait}ms", failed.status);
+                        laravel::task::sleep(Duration::from_millis(wait)).await;
+                        attempt += 1;
+                    }
+                    result => break result,
                 }
-                result => break result,
             }
-        };
-
-        if slot {
-            self.release_slot().await;
-        }
-        result
+        })
+        .await
     }
 
-    /// Wait up to 60s for one of the shared provider request slots. Proceeds without one
-    /// when throttling is off, or after the wait, as PHP does.
-    async fn acquire_slot(&self) -> bool {
-        if !self.throttle.enabled {
-            return false;
-        }
-
+    /// Wait up to 60s for one of the provider's slots, then proceed without a slot as PHP does.
+    async fn acquire_slot(&self, key: &str) -> bool {
         let started = Instant::now();
         loop {
             let acquired: Result<i64, _> = async {
@@ -171,7 +175,7 @@ impl Provider {
                            redis.call('set', KEYS[1], count + 1, 'EX', ARGV[2]) return 1 \
                          end return 0",
                     )
-                    .key(SLOT_COUNT_KEY)
+                    .key(key)
                     .arg(self.throttle.max_concurrent)
                     .arg(SLOT_TTL_SECONDS)
                     .await
@@ -195,7 +199,7 @@ impl Provider {
         }
     }
 
-    async fn release_slot(&self) {
+    async fn release_slot(key: &str) {
         let released: laravel::Result<i64> = async {
             redis::default_connection()?
                 .eval(
@@ -203,7 +207,7 @@ impl Provider {
                      if count < 0 then count = 0 end \
                      redis.call('set', KEYS[1], count, 'EX', ARGV[1]) return count",
                 )
-                .key(SLOT_COUNT_KEY)
+                .key(key)
                 .arg(SLOT_TTL_SECONDS)
                 .await
         }
@@ -377,5 +381,34 @@ mod tests {
 
         std::fs::write(&path, "not json").unwrap();
         assert!(for_each_item(&path, |_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn a_hostname_has_one_counter() {
+        let expected = "provider_concurrent_requests:provider.test:count";
+        for url in [
+            "https://provider.test/player_api.php?username=one&password=pass",
+            "http://PROVIDER.TEST:8080/live/two/pass/1.ts",
+            "https://user:pass@provider.test/guide.xml",
+            // Public streams, whose folders look like an account
+            "https://provider.test/espn/720p/playlist.m3u8",
+            "https://provider.test/cnn/720p/1.ts",
+        ] {
+            assert_eq!(super::counter_key(Some(url)), expected, "{url}");
+        }
+        assert_ne!(super::counter_key(Some("https://other.test/guide.xml")), expected);
+    }
+
+    #[test]
+    fn requests_without_a_web_address_share_a_counter() {
+        for url in [
+            None,
+            Some(""),
+            Some("/tmp/list.m3u"),
+            Some("file:///tmp/list.m3u"),
+            Some("http://host:invalid"),
+        ] {
+            assert_eq!(super::counter_key(url), "provider_concurrent_requests:count");
+        }
     }
 }
