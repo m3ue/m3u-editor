@@ -117,19 +117,16 @@ async fn reconcile(
     {
         return Err(laravel::Error::msg("Selection has links outside this service."));
     }
-    let held = db::table("extension_plugin_channel_holds")
-        .filter(
-            col("extension_plugin_id").eq(plugin)
-                & col("user_id").eq(owner)
-                & col("channel_id").is_in(ids.iter().copied()),
-        )
+    let holds: Vec<(i64, i64, i64)> = db::table("extension_plugin_channel_holds")
+        .filter(col("channel_id").is_in(ids.iter().copied()))
+        .select(["channel_id", "extension_plugin_id", "user_id"])
         .order_by("channel_id")
         .lock_for_update()
-        .pluck::<i64>("channel_id")
+        .get()
         .await?;
-    if channels
-        .iter()
-        .any(|c| c.can_merge != Some(true) && !held.contains(&c.id))
+    let held: Vec<i64> = holds.iter().map(|row| row.0).collect();
+    if holds.iter().any(|&(_, holder, user)| holder != plugin || user != owner)
+        || channels.iter().any(|c| c.can_merge != Some(!held.contains(&c.id)))
     {
         return Err(laravel::Error::msg(
             "Merge eligibility was disabled outside this plugin.",

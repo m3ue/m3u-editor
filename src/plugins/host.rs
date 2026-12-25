@@ -58,7 +58,7 @@ pub struct Host {
 pub(super) type Answer = Result<Value, String>;
 
 impl Host {
-    fn require(&self, permission: &str) -> Result<(), String> {
+    pub(super) fn require(&self, permission: &str) -> Result<(), String> {
         if self.permissions.iter().any(|held| held == permission) {
             Ok(())
         } else {
