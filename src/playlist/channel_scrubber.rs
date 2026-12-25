@@ -698,7 +698,7 @@ impl Run<'_> {
                 };
                 let is_dead = self
                     .provider
-                    .throttled_task(|| async {
+                    .throttled_task(Some(url), || async {
                         // `Http::head()` turns a redirect loop's last response into a
                         // ConnectionException, which the job counts as dead
                         !matches!(head(url, self.options.probe_timeout, reach_private).await, Ok(status) if status < 300)
@@ -756,7 +756,10 @@ impl Run<'_> {
                     continue;
                 };
                 let stats = self.wants_stats(channel);
-                let (status, output) = self.provider.throttled_task(|| ffprobe(url, timeout, stats)).await;
+                let (status, output) = self
+                    .provider
+                    .throttled_task(Some(url), || ffprobe(url, timeout, stats))
+                    .await;
                 log_result(status, channel);
                 if status != "ON" {
                     dead.push(channel.id);

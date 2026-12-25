@@ -568,3 +568,63 @@ async fn a_checks_stream_stats_dont_replace_a_newer_probe(_app: Application) -> 
     assert_eq!(kept, Some(serde_json::json!([])));
     Ok(())
 }
+
+#[laravel::test]
+async fn the_scrubber_uses_the_custom_streams_account(_app: Application) -> laravel::Result<()> {
+    use std::time::Duration;
+
+    use app::playlist::import::provider::{Provider, Throttle};
+    use laravel::task::timeout;
+
+    let _http = laravel::http::client::fake().with("*", 200);
+    let _broadcasts = broadcast::fake();
+    let fixture = fixture().await?;
+    db::table("users")
+        .filter(col("id").eq(fixture.user_id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    let origin = format!("https://{}.test", laravel::str::uuid());
+    fixture
+        .channel(
+            Values::new()
+                .set("enabled", true)
+                .set("url", format!("{origin}/live/original/pass/1.ts"))
+                .set("url_custom", format!("{origin}/live/custom/pass/1.ts")),
+        )
+        .await?;
+    let id = fixture
+        .scrubber(Values::new().set("playlist_id", fixture.playlist_id))
+        .await?;
+    let timezone = laravel::time::tz::TimeZone::UTC;
+    let (mut options, _) = channel_scrubber::start(id, &timezone).await?.expect("scrubber started");
+    let imports = Provider {
+        user_agent: "Test".into(),
+        verify_tls: true,
+        throttle: Throttle {
+            enabled: true,
+            max_concurrent: 1,
+            delay_ms: 0,
+        },
+    };
+    options.throttle = imports.throttle.clone();
+
+    let custom = format!("{origin}/xmltv.php?username=custom&password=pass");
+    imports
+        .throttled_task(Some(&custom), || async {
+            assert!(
+                timeout(Duration::from_millis(200), channel_scrubber::scrub(&options, &timezone))
+                    .await
+                    .is_err()
+            );
+        })
+        .await;
+    let original = format!("{origin}/xmltv.php?username=original&password=pass");
+    let counts = imports
+        .throttled_task(Some(&original), || async {
+            timeout(Duration::from_secs(3), channel_scrubber::scrub(&options, &timezone)).await
+        })
+        .await
+        .expect("the original account blocked the override")?;
+    assert_eq!(counts.live, 1);
+    Ok(())
+}

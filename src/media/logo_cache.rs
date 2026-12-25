@@ -14,6 +14,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::support::settings::GeneralSettings;
+pub use crate::support::url::rawurldecode;
 use crate::support::{app_time, hash, json as php, php_url, storage};
 
 pub const CACHE_DIRECTORY: &str = "cached-logos";
@@ -449,28 +450,6 @@ pub fn media_server_source_key(integration_id: i64, item_id: &str, image_type: &
 
 pub fn schedules_direct_source_key(epg_uuid: &str, image_hash: &str) -> String {
     format!("schedules-direct://{epg_uuid}/{image_hash}")
-}
-
-/// `rawurldecode()`.
-pub fn rawurldecode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && bytes[index + 1].is_ascii_hexdigit()
-            && bytes[index + 2].is_ascii_hexdigit()
-        {
-            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("00");
-            out.push(u8::from_str_radix(hex, 16).unwrap_or(0));
-            index += 3;
-            continue;
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A cache file's modification time, in seconds.

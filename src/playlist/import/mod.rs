@@ -9,6 +9,7 @@ pub mod editor;
 pub mod m3u;
 pub mod m3u_parser;
 pub mod provider;
+mod provider_scope;
 pub mod rules;
 pub mod series;
 pub mod sql;

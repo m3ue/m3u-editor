@@ -103,6 +103,7 @@ mod plugins;
 mod post_processes;
 mod process_epg_import;
 mod profile;
+mod provider_requests;
 mod proxy_capacity;
 mod queue_monitor;
 mod release_logs;
