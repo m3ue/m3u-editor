@@ -3669,7 +3669,17 @@ class M3uProxyService
 
             // If a fail condition status code was received, mark the appropriate playlist as invalid
             if ($failConditionsEnabled && $statusCode && in_array((string) $statusCode, $failConditions, true)) {
-                $this->markPlaylistInvalidForFailover($failoverChannels, $playlistUuid, $index, $statusCode, $failTimeout);
+                $failedPlaylistUuid = $playlistUuid;
+                if (! $channel->is_vod && $index <= 0 && $contextPlaylist instanceof CustomPlaylist
+                    && $currentUrl !== '' && PlaylistUrlService::getChannelUrl($channel, $contextPlaylist) === $currentUrl) {
+                    // The custom playlist supplies URL context, but backups check the source's cooldown.
+                    $sourcePlaylist = $channel->playlist;
+                    if ($sourcePlaylist instanceof Playlist) {
+                        $failedPlaylistUuid = $sourcePlaylist->uuid;
+                    }
+                }
+
+                $this->markPlaylistInvalidForFailover($failoverChannels, $failedPlaylistUuid, $index, $statusCode, $failTimeout);
             }
 
             // Find the first valid failover URL that has capacity
