@@ -77,6 +77,13 @@
                     request({ ...options, method: 'PATCH', url, ...(typeof body === 'string' ? { body } : { json: body ?? null }) }),
             }),
 
+            state: Object.freeze({
+                /** One JSON document per plugin and run owner. Revision zero means no saved state. */
+                read: () => call('state.read', {}),
+                /** A stale revision fails. A dry run validates without advancing the revision. */
+                replace: (revision, value) => call('state.replace', { revision, value }),
+            }),
+
             /** The plugin's own files, under storage's plugin-data/<plugin id> folder. */
             files: Object.freeze({
                 read: (name) => call('files.read', { name }),
@@ -97,10 +104,18 @@
 
             playlists: Object.freeze({
                 list: () => call('playlists.list', {}),
+                /** One playlist's merge settings, and whether it's `syncing` or `scrubbing`. */
+                get: (id) => call('playlists.get', { id }),
             }),
+            customPlaylists: Object.freeze({ list: () => call('customPlaylists.list', {}) }),
+            mergedPlaylists: Object.freeze({ list: () => call('mergedPlaylists.list', {}) }),
+            groups: Object.freeze({ list: (filter = {}) => call('groups.list', filter) }),
+            streamProfiles: Object.freeze({ list: () => call('streamProfiles.list', {}) }),
 
             channels: Object.freeze({
+                /** A page by `after_id`. `with: ['health', 'failovers']` adds what's saved of each. */
                 list: (filter = {}) => call('channels.list', filter),
+                get: (id, options = {}) => call('channels.get', { ...options, id }),
                 update: (id, fields) => call('channels.update', { id, fields }),
                 updateMany: (rows) => call('channels.updateMany', { rows }),
                 /** The channels this plugin made (marked with its id in their info). */
@@ -110,6 +125,12 @@
                 deleteOwned: (ids) => call('channels.deleteOwned', { ids }),
             }),
 
+            /** The user's guides, to read. A page of one's channels by `after_id`. */
+            epgs: Object.freeze({
+                list: () => call('epgs.list', {}),
+                channels: (epgId, options = {}) => call('epgs.channels', { ...options, epg_id: epgId }),
+            }),
+
             /** The plugin's own EPG (one per user), its channels and its XMLTV file. */
             epg: Object.freeze({
                 ensure: (name) => call('epg.ensure', { name }),
@@ -117,6 +138,16 @@
                 deleteChannel: (id) => call('epg.deleteChannel', { id }),
                 writeXmltv: (xml, counts = {}) => call('epg.writeXmltv', { xml: text(xml), ...counts }),
                 delete: () => call('epg.delete', {}),
+            }),
+
+            /** The editor's own jobs. Each answers `{ queued, busy, dry_run }` and runs later. */
+            jobs: Object.freeze({
+                epgMaps: (playlistId) => call('jobs.epgMaps', { playlist_id: playlistId }),
+                runEpgMap: (mapId) => call('jobs.runEpgMap', { map_id: mapId }),
+                scrubbers: (playlistId) => call('jobs.scrubbers', { playlist_id: playlistId }),
+                runScrubber: (scrubberId) => call('jobs.runScrubber', { scrubber_id: scrubberId }),
+                /** Up to 30 explicitly selected live channels, serialized per playlist. */
+                probeLive: (playlistId, ids) => call('jobs.probeLive', { playlist_id: playlistId, ids }),
             }),
 
             /** yt-dlp's metadata for a YouTube URL, or null when it couldn't say. */

@@ -224,7 +224,7 @@ pub async fn register(path: &Path, source: &str) -> laravel::Result<ExtensionPlu
 pub fn built_for_another_api(checked: &Checked) -> bool {
     checked
         .string("api_version")
-        .is_some_and(|version| !manifest::api_compatible(&version))
+        .is_some_and(|version| !manifest::same_api(&version))
 }
 
 /// Takes a record built for another plugin API out of use, so an upgraded install doesn't
@@ -282,7 +282,7 @@ pub async fn retire_incompatible() -> laravel::Result<usize> {
         if plugin
             .api_version
             .as_deref()
-            .is_some_and(|version| !manifest::api_compatible(version))
+            .is_some_and(|version| !manifest::same_api(version))
         {
             retire(&plugin).await?;
             retired += 1;

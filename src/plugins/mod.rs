@@ -7,14 +7,23 @@
 //! - `runtime`: the QuickJS engine a run happens in, and `prelude.js`, the `ctx` API.
 //! - `host`: what a plugin's `ctx` reaches, checked against its permissions.
 //! - `managed`: the channels and the EPG a plugin makes and owns (marked with its id).
+//! - `inventory`, `records` and `guides`: the user's playlists, channels, groups, stream profiles
+//!   and guides, to read.
+//! - `native_jobs`: the editor's own jobs a plugin may ask for.
+//! - `state`: a plugin's versioned JSON document per user.
 //! - `youtube`: yt-dlp lookups of YouTube URLs, through the proxy or the local binary.
 
+mod guides;
 mod host;
+mod inventory;
 mod managed;
 pub mod manager;
 pub mod manifest;
+pub(crate) mod native_jobs;
 pub mod official;
+mod records;
 mod runtime;
+mod state;
 mod youtube;
 
 pub use manager::{dispatch_hook, settings_for};

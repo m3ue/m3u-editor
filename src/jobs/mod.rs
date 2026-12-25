@@ -95,7 +95,7 @@ pub use monitor_arr_search::MonitorArrSearch;
 pub use network_broadcast::{ControlNetworkBroadcast, HandleNetworkBroadcastCallback};
 pub use network_schedule::GenerateNetworkSchedule;
 pub use plex_dvr_sync::SyncPlexDvr;
-pub use plugins::ExecutePluginInvocation;
+pub use plugins::{ExecutePluginInvocation, ProbePluginChannels};
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use post_process::RunPostProcess;
 pub use postgres_rollback::DeletePostgresRollbackCopies;
