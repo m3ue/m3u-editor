@@ -103,13 +103,19 @@
             }),
 
             playlists: Object.freeze({
-                /** Live inputs and saved health, including disabled backups. Page by after_id. */
-                liveChannels: (playlistId, options = {}) => call('playlists.liveChannels', { ...options, playlist_id: playlistId }),
                 list: () => call('playlists.list', {}),
+                /** One playlist's merge settings, and whether it's `syncing` or `scrubbing`. */
+                get: (id) => call('playlists.get', { id }),
             }),
+            customPlaylists: Object.freeze({ list: () => call('customPlaylists.list', {}) }),
+            mergedPlaylists: Object.freeze({ list: () => call('mergedPlaylists.list', {}) }),
+            groups: Object.freeze({ list: (filter = {}) => call('groups.list', filter) }),
+            streamProfiles: Object.freeze({ list: () => call('streamProfiles.list', {}) }),
 
             channels: Object.freeze({
+                /** A page by `after_id`. `with: ['health', 'failovers']` adds what's saved of each. */
                 list: (filter = {}) => call('channels.list', filter),
+                get: (id, options = {}) => call('channels.get', { ...options, id }),
                 update: (id, fields) => call('channels.update', { id, fields }),
                 updateMany: (rows) => call('channels.updateMany', { rows }),
                 /** The channels this plugin made (marked with its id in their info). */
@@ -119,10 +125,14 @@
                 deleteOwned: (ids) => call('channels.deleteOwned', { ids }),
             }),
 
+            /** The user's guides, to read. A page of one's channels by `after_id`. */
+            epgs: Object.freeze({
+                list: () => call('epgs.list', {}),
+                channels: (epgId, options = {}) => call('epgs.channels', { ...options, epg_id: epgId }),
+            }),
+
             /** The plugin's own EPG (one per user), its channels and its XMLTV file. */
             epg: Object.freeze({
-                /** Page through an imported guide by database ID, without access to its source URL. */
-                channels: (epgId, options = {}) => call('epg.channels', { ...options, epg_id: epgId }),
                 ensure: (name) => call('epg.ensure', { name }),
                 upsertChannel: (channel) => call('epg.upsertChannel', channel),
                 deleteChannel: (id) => call('epg.deleteChannel', { id }),
@@ -130,9 +140,12 @@
                 delete: () => call('epg.delete', {}),
             }),
 
+            /** The editor's own jobs. Each answers `{ queued, busy, dry_run }` and runs later. */
             jobs: Object.freeze({
                 epgMaps: (playlistId) => call('jobs.epgMaps', { playlist_id: playlistId }),
                 runEpgMap: (mapId) => call('jobs.runEpgMap', { map_id: mapId }),
+                scrubbers: (playlistId) => call('jobs.scrubbers', { playlist_id: playlistId }),
+                runScrubber: (scrubberId) => call('jobs.runScrubber', { scrubber_id: scrubberId }),
                 /** Up to 30 explicitly selected live channels, serialized per playlist. */
                 probeLive: (playlistId, ids) => call('jobs.probeLive', { playlist_id: playlistId, ids }),
             }),

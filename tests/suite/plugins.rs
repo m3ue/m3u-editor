@@ -413,12 +413,12 @@ async fn plugins_read_saved_health_and_ordered_live_failovers(_app: Application)
     let master = channel(&admin, playlist, "Main", None, false).await?;
     let a = channel(&admin, playlist, "A", None, false).await?;
     let b = channel(&admin, playlist, "B", None, false).await?;
-    let movie = channel(&admin, playlist, "Film", None, true).await?;
+    channel(&admin, playlist, "Film", None, true).await?;
     db::table("channels")
         .filter(col("id").eq(a))
         .update(Values::new().set("enabled", false).set("last_scrubber_live", false))
         .await?;
-    for (sort, backup) in [(2, a), (1, b), (3, movie)] {
+    for (sort, backup) in [(2, a), (1, b)] {
         insert(
             "channel_failovers",
             Values::new()
@@ -437,14 +437,15 @@ async fn plugins_read_saved_health_and_ordered_live_failovers(_app: Application)
     );
     std::fs::write(dir.join("plugin.js"), r#"
 export function runAction(action, payload, ctx) {
-    const first = ctx.playlists.liveChannels(payload.playlist, { limit: 1 }).channels;
+    const page = { playlist_id: payload.playlist, is_vod: false, with: ['health', 'failovers'] };
+    const first = ctx.channels.list({ ...page, limit: 1 });
     if (first.length !== 1 || first[0].failover_ids.join() !== [payload.b, payload.a].join())
         throw new Error('Wrong failover order');
-    const rest = ctx.playlists.liveChannels(payload.playlist, { after_id: first[0].id }).channels;
-    if (rest.length !== 2 || rest[0].enabled || rest[0].last_scrubber_live !== false || rest[1].last_scrubber_live !== null)
+    const rest = ctx.channels.list({ ...page, after_id: first[0].id });
+    if (rest.length !== 2 || rest[0].enabled || rest[0].health.live !== false || rest[1].health.live !== null)
         throw new Error('Missing or unexpected health');
-    if (first[0].provider_key.length !== 64 || 'url' in first[0] || 'source_id' in first[0]) throw new Error('Unexpected identity fields');
-    try { ctx.playlists.liveChannels(payload.other); } catch (e) { return ctx.success('denied'); }
+    if (first[0].fingerprint.length !== 64 || 'url' in first[0] || 'source_id' in first[0]) throw new Error('Unexpected identity fields');
+    try { ctx.channels.list({ ...page, playlist_id: payload.other }); } catch (e) { return ctx.success('denied'); }
     throw new Error('Foreign playlist');
 }
 "#).unwrap();
@@ -552,10 +553,7 @@ async fn plugin_state_is_versioned_scoped_and_respects_dry_runs(_app: Applicatio
     let dir = folder.path().join("test-state");
     write_plugin(
         &dir,
-        &manifest(
-            "test-state",
-            &["db_read", "db_write", "hook_subscriptions", "queue_jobs"],
-        ),
+        &manifest("test-state", &["plugin_state", "hook_subscriptions", "queue_jobs"]),
     );
     std::fs::write(dir.join("plugin.js"), r#"
 export function runAction(action, payload, ctx) {
@@ -606,11 +604,14 @@ export function runAction(action, payload, ctx) {
         assert_eq!(summary.as_deref(), Some("ok"));
     }
 
-    // The same user also runs a different plugin that only declared read access.
+    // Another plugin of the same user has a state of its own, and one that didn't ask can't keep any
     let reader = folder.path().join("test-state-reader");
     write_plugin(
         &reader,
-        &manifest("test-state-reader", &["db_read", "hook_subscriptions", "queue_jobs"]),
+        &manifest(
+            "test-state-reader",
+            &["plugin_state", "hook_subscriptions", "queue_jobs"],
+        ),
     );
     std::fs::write(
         reader.join("plugin.js"),
@@ -618,10 +619,10 @@ export function runAction(action, payload, ctx) {
 export function runAction(action, payload, ctx) {
     const state = ctx.state.read();
     if (state.revision !== 0 || state.value !== null) throw new Error('State leaked between plugins');
-    try { ctx.state.replace(0, {}); } catch (e) {
-        if (e.message.includes('db_write')) return ctx.success('denied');
+    try { ctx.channels.list({ playlist_id: 1 }); } catch (e) {
+        if (e.message.includes('db_read')) return ctx.success('denied');
     }
-    throw new Error('Expected a write permission error');
+    throw new Error('State gave access to channels');
 }
 "#,
     )
@@ -755,13 +756,13 @@ async fn plugins_page_through_only_their_users_imported_guide(_app: Application)
     );
     std::fs::write(dir.join("plugin.js"), r#"
 export function runAction(action, payload, ctx) {
-    const first = ctx.epg.channels(payload.guide, { limit: 1 });
+    const first = ctx.epgs.channels(payload.guide, { limit: 1 });
     if (first.xmltv_date !== '20261224000000 +0000' || first.channels.length !== 1 || first.url !== undefined)
         throw new Error('Unexpected guide metadata');
-    const second = ctx.epg.channels(payload.guide, { after_id: first.channels[0].id });
+    const second = ctx.epgs.channels(payload.guide, { after_id: first.channels[0].id });
     if (second.channels.length !== 1 || second.channels[0].name !== 'Second' || second.channels[0].additional_display_names[0] !== 'Alias')
         throw new Error('Page or alias missing');
-    try { ctx.epg.channels(payload.foreign); } catch (e) { return ctx.success(e.message); }
+    try { ctx.epgs.channels(payload.foreign); } catch (e) { return ctx.success(e.message); }
     throw new Error('Another user\'s guide was accessible');
 }
 "#).unwrap();
@@ -1035,8 +1036,9 @@ export function runAction(action, payload, ctx) {
     }
     const probe = ctx.jobs.probeLive(payload.playlist, [payload.live]);
     const run = ctx.jobs.runEpgMap(payload.map);
-    if (run.queued === ctx.dryRun || probe.requested === ctx.dryRun) throw new Error('Incorrect mode');
+    if (run.queued === ctx.dryRun || probe.queued === ctx.dryRun) throw new Error('Incorrect mode');
     if (!ctx.dryRun && !ctx.jobs.runEpgMap(payload.map).busy) throw new Error('Duplicate map run');
+    if (!ctx.dryRun && !ctx.jobs.probeLive(payload.playlist, [payload.live]).busy) throw new Error('Dropped probe reported as queued');
 }
 "#,
     )

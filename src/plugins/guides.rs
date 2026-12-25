@@ -1,4 +1,5 @@
-//! Read-only access to an existing guide, separate from the EPG a plugin owns.
+//! Read-only access to the user's guides (`ctx.epgs`), separate from the EPG a plugin owns
+//! (`ctx.epg`).
 
 use std::io::Read;
 
@@ -12,7 +13,7 @@ use crate::support::storage;
 impl Host {
     pub(super) async fn guide_channels(&self, args: &Value) -> Answer {
         let user = self.user()?;
-        let id = args["epg_id"].as_i64().ok_or("epg.channels needs an [epg_id].")?;
+        let id = args["epg_id"].as_i64().ok_or("epgs.channels needs an [epg_id].")?;
         let guide = Epg::query()
             .filter(Epg::id.eq(id) & Epg::user_id.eq(user))
             .first()
@@ -40,12 +41,25 @@ impl Host {
             })
             .collect();
         let date = if guide.processing { None } else { xmltv_date(&guide) };
-        Ok(json!({
-            "id": guide.id, "uuid": guide.uuid, "name": guide.name,
-            "status": guide.status, "processing": guide.processing, "synced": guide.synced,
-            "xmltv_date": date, "channels": rows,
-        }))
+        let mut answer = summary(&guide);
+        answer["xmltv_date"] = json!(date);
+        answer["channels"] = Value::Array(rows);
+        Ok(answer)
     }
+}
+
+/// A guide without its source: its URL may hold the provider's login.
+pub(super) fn summary(guide: &Epg) -> Value {
+    json!({
+        "id": guide.id,
+        "uuid": guide.uuid,
+        "name": guide.name,
+        "status": guide.status,
+        "processing": guide.processing,
+        "synced": guide.synced,
+        "is_merged": guide.is_merged.unwrap_or(false),
+        "channel_count": guide.channel_count,
+    })
 }
 
 // The XMLTV generation can differ from the time the editor imported it. Only

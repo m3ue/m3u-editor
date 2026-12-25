@@ -7,21 +7,25 @@ use std::path::{Component, Path};
 
 use serde_json::Value;
 
-/// The plugin API this host offers. A manifest's `api_version` must share its major version.
-pub const API_VERSION: &str = "2.0.0";
+/// The plugin API this host offers. A minor version adds to it, so a manifest's `api_version`
+/// must share its major version and ask for no later a minor.
+pub const API_VERSION: &str = "2.1.0";
 
-/// Whether a manifest's `api_version` is one this host runs: the same major version.
+/// A version's major and minor (`2` is `2.0`).
+fn version_parts(version: &str) -> (Option<u32>, u32) {
+    let mut parts = version.trim().trim_start_matches(['v', 'V']).split('.');
+    let major = parts.next().and_then(|part| part.parse().ok());
+    (major, parts.next().and_then(|part| part.parse().ok()).unwrap_or(0))
+}
+
+/// Whether a manifest's `api_version` is for this plugin API at all: the same major version.
+pub fn same_api(version: &str) -> bool {
+    version_parts(version).0 == version_parts(API_VERSION).0
+}
+
+/// Whether a manifest's `api_version` is one this host runs.
 pub fn api_compatible(version: &str) -> bool {
-    let major = |value: &str| {
-        value
-            .trim()
-            .trim_start_matches(['v', 'V'])
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    };
-    major(version) == major(API_VERSION)
+    same_api(version) && version_parts(version).1 <= version_parts(API_VERSION).1
 }
 
 /// `config('plugins.capabilities')`.
@@ -46,12 +50,14 @@ pub const HOOKS: &[(&str, &str)] = &[
     ("after.epg.map", "After EPG mapping runs"),
     ("before.epg.output.generate", "Before EPG output generation"),
     ("after.epg.output.generate", "After EPG output generation"),
+    ("channels.probed", "After a probe a plugin asked for finishes"),
 ];
 
 /// `config('plugins.permissions')`, with what each allows.
 pub const PERMISSIONS: &[(&str, &str)] = &[
     ("db_read", "Read plugin-relevant database records"),
     ("db_write", "Write plugin-relevant database records"),
+    ("plugin_state", "Keep its own saved state for each user"),
     ("schema_manage", "Ask the host to create or remove plugin-owned schema"),
     ("filesystem_read", "Read plugin-owned files from storage"),
     ("filesystem_write", "Write plugin-owned files to storage"),
@@ -62,7 +68,7 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("api_endpoints", "Expose HTTP endpoints that any Xtream login can call"),
     (
         "playlist_jobs",
-        "Run saved playlist EPG maps and probe selected live channels",
+        "Run a playlist's saved EPG maps and channel scrubbers, and probe selected live channels",
     ),
     ("yt_dlp", "Look up YouTube videos and channels with yt-dlp"),
 ];
@@ -187,9 +193,13 @@ pub fn check(path: &Path) -> Checked {
     if let Some(version) = data.get("api_version").and_then(Value::as_str)
         && !api_compatible(version)
     {
-        errors.push(format!(
+        errors.push(if same_api(version) {
+            format!("Plugin api_version [{version}] needs a newer M3U Editor: this one runs plugin API {API_VERSION}.")
+        } else {
+            format!(
                 "Plugin api_version [{version}] does not match the host plugin API version [{API_VERSION}]. PHP plugins (api_version 1) need porting to JavaScript."
-            ));
+            )
+        });
     }
     if let Some(repository) = data.get("repository").and_then(Value::as_str) {
         let parts: Vec<&str> = repository.split('/').collect();

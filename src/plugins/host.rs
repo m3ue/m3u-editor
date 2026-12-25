@@ -3,46 +3,19 @@
 //! arguments, checked against the permissions the trusted manifest declares and scoped to the
 //! user the run is for (the acting admin, or a hook's playlist owner).
 
+use std::collections::{BTreeSet, HashMap};
+
 use laravel::db::{self, Values, col};
 use laravel::http::client;
+use laravel::numeric::Decimal;
 use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
-use crate::models::{Channel, ExtensionPluginRun, Playlist};
-
-/// The most channels one `channels.list` call answers.
-const MAX_LIST: i64 = 5000;
+use crate::models::{EpgChannel, ExtensionPluginRun, Group, Playlist};
+use crate::playlist::channels::UPDATE_BATCH;
 
 /// The largest file a plugin may write (`ctx.files.write`).
 pub(super) const MAX_FILE_BYTES: usize = 20_000_000;
-
-/// The channel columns a plugin reads.
-const READABLE: &[&str] = &[
-    "id",
-    "playlist_id",
-    "group_id",
-    "group",
-    "title",
-    "title_custom",
-    "name",
-    "name_custom",
-    "logo",
-    "logo_internal",
-    "channel",
-    "sort",
-    "enabled",
-    "is_vod",
-    "station_id",
-    "stream_id",
-    "stream_id_custom",
-    "tvg_shift",
-    "epg_channel_id",
-    "tmdb_id",
-    "imdb_id",
-    "year",
-    "lang",
-    "country",
-];
 
 /// The channel columns a plugin may change, with the JSON kind each takes.
 const WRITABLE: &[(&str, Kind)] = &[
@@ -56,18 +29,9 @@ const WRITABLE: &[(&str, Kind)] = &[
     ("imdb_id", Kind::Text),
     ("enabled", Kind::Bool),
     ("channel", Kind::Int),
-];
-
-/// The channel columns a `channels.list` filter's `missing` may name.
-const MISSABLE: &[&str] = &[
-    "station_id",
-    "logo",
-    "tvg_shift",
-    "tmdb_id",
-    "imdb_id",
-    "title_custom",
-    "name_custom",
-    "epg_channel_id",
+    ("sort", Kind::Decimal),
+    ("epg_channel_id", Kind::EpgChannel),
+    ("group_id", Kind::Group),
 ];
 
 #[derive(Clone, Copy)]
@@ -75,6 +39,11 @@ enum Kind {
     Text,
     Bool,
     Int,
+    Decimal,
+    /// A channel of one of the user's guides, or null.
+    EpgChannel,
+    /// A group of the channel's own playlist and kind (live or VOD).
+    Group,
 }
 
 /// A run's way into the editor.
@@ -95,6 +64,13 @@ impl Host {
         } else {
             Err(format!("This plugin didn't declare the [{permission}] permission."))
         }
+    }
+
+    /// What asking for one of the editor's own jobs takes.
+    fn require_jobs(&self) -> Result<(), String> {
+        ["db_read", "db_write", "queue_jobs", "playlist_jobs"]
+            .into_iter()
+            .try_for_each(|permission| self.require(permission))
     }
 
     pub(super) fn user(&self) -> Result<i64, String> {
@@ -133,10 +109,6 @@ impl Host {
                 self.require("network_egress")?;
                 http(&args).await
             }
-            "playlists.liveChannels" => {
-                self.require("db_read")?;
-                self.live_channels(&args).await
-            }
             "playlists.list" => {
                 self.require("db_read")?;
                 let user = self.user()?;
@@ -150,6 +122,38 @@ impl Host {
                     .into_iter()
                     .map(|playlist| json!({"id": playlist.id, "name": playlist.name, "uuid": playlist.uuid}))
                     .collect())
+            }
+            "playlists.get" => {
+                self.require("db_read")?;
+                self.playlist(&args).await
+            }
+            "customPlaylists.list" => {
+                self.require("db_read")?;
+                self.list_custom_playlists().await
+            }
+            "mergedPlaylists.list" => {
+                self.require("db_read")?;
+                self.list_merged_playlists().await
+            }
+            "groups.list" => {
+                self.require("db_read")?;
+                self.list_groups(&args).await
+            }
+            "streamProfiles.list" => {
+                self.require("db_read")?;
+                self.list_stream_profiles().await
+            }
+            "epgs.list" => {
+                self.require("db_read")?;
+                self.list_guides().await
+            }
+            "epgs.channels" => {
+                self.require("db_read")?;
+                self.guide_channels(&args).await
+            }
+            "channels.get" => {
+                self.require("db_read")?;
+                self.get_channel(&args).await
             }
             "channels.list" => {
                 self.require("db_read")?;
@@ -184,10 +188,6 @@ impl Host {
                 self.require("db_write")?;
                 self.delete_owned_channels(&args).await
             }
-            "epg.channels" => {
-                self.require("db_read")?;
-                self.guide_channels(&args).await
-            }
             "epg.ensure" => {
                 self.require("db_write")?;
                 self.ensure_epg(&args).await
@@ -212,29 +212,34 @@ impl Host {
                 self.require("db_read")?;
                 self.playlist_maps(&args).await
             }
-            "jobs.runEpgMap" | "jobs.probeLive" => {
+            "jobs.scrubbers" => {
                 self.require("db_read")?;
-                self.require("db_write")?;
-                self.require("queue_jobs")?;
-                self.require("playlist_jobs")?;
-                if op == "jobs.probeLive" {
-                    self.require("network_egress")?;
-                    self.probe_live(&args).await
-                } else {
-                    self.run_map(&args).await
-                }
+                self.playlist_scrubbers(&args).await
+            }
+            "jobs.runEpgMap" => {
+                self.require_jobs()?;
+                self.run_map(&args).await
+            }
+            "jobs.runScrubber" => {
+                self.require_jobs()?;
+                self.require("network_egress")?;
+                self.run_scrubber(&args).await
+            }
+            "jobs.probeLive" => {
+                self.require_jobs()?;
+                self.require("network_egress")?;
+                self.probe_live(&args).await
             }
             "youtube.metadata" => {
                 self.require("yt_dlp")?;
                 self.youtube_metadata(&args).await
             }
             "state.read" => {
-                self.require("db_read")?;
+                self.require("plugin_state")?;
                 self.read_state().await
             }
             "state.replace" => {
-                self.require("db_read")?;
-                self.require("db_write")?;
+                self.require("plugin_state")?;
                 self.replace_state(&args).await
             }
             "files.read" => {
@@ -334,78 +339,24 @@ impl Host {
     }
 
     /// The user's playlist, or an error naming it.
-    pub(super) async fn owned_playlist(&self, id: i64) -> Result<(), String> {
+    pub(super) async fn owned_playlist(&self, id: i64) -> Result<Playlist, String> {
         let user = self.user()?;
-        let owned = Playlist::query()
-            .filter(Playlist::id.eq(id))
-            .filter(Playlist::user_id.eq(user))
-            .exists()
+        Playlist::query()
+            .filter(Playlist::id.eq(id) & Playlist::user_id.eq(user))
+            .first()
             .await
-            .map_err(|error| error.to_string())?;
-        if owned {
-            Ok(())
-        } else {
-            Err(format!("Playlist #{id} isn't one of this user's playlists."))
-        }
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("Playlist #{id} isn't one of this user's playlists."))
     }
 
-    async fn list_channels(&self, args: &Value) -> Answer {
-        let Some(playlist_id) = args.get("playlist_id").and_then(Value::as_i64) else {
-            return Err("channels.list needs a [playlist_id].".to_owned());
-        };
-        self.owned_playlist(playlist_id).await?;
-        let mut query = Channel::query().filter(Channel::playlist_id.eq(playlist_id));
-        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
-            query = query.filter(Channel::enabled.eq(enabled));
-        }
-        if let Some(is_vod) = args.get("is_vod").and_then(Value::as_bool) {
-            query = query.filter(Channel::is_vod.eq(is_vod));
-        }
-        if let Some(group_id) = args.get("group_id").and_then(Value::as_i64) {
-            query = query.filter(Channel::group_id.eq(group_id));
-        }
-        if let Some(column) = args.get("missing").and_then(Value::as_str) {
-            if !MISSABLE.contains(&column) {
-                return Err(format!("channels.list can't filter on a missing [{column}]."));
-            }
-            query = if column == "epg_channel_id" {
-                query.filter(col(column).is_null())
-            } else {
-                query.filter(col(column).is_null() | col(column).eq(""))
-            };
-        }
-        if let Some(after) = args.get("after_id").and_then(Value::as_i64) {
-            query = query.filter(Channel::id.gt(after));
-        }
-        let limit = args
-            .get("limit")
-            .and_then(Value::as_i64)
-            .unwrap_or(MAX_LIST)
-            .clamp(1, MAX_LIST);
-        let channels = query
-            .order_by(Channel::id.asc())
-            .limit(limit as u64)
-            .get()
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok(channels
-            .into_iter()
-            .map(|channel| {
-                let full = serde_json::to_value(&channel).unwrap_or_default();
-                let row: Map<String, Value> = READABLE
-                    .iter()
-                    .map(|column| ((*column).to_owned(), full.get(*column).cloned().unwrap_or(Value::Null)))
-                    .collect();
-                Value::Object(row)
-            })
-            .collect::<Vec<Value>>()
-            .into())
-    }
-
-    /// Changes channels in the user's playlists. A dry run checks them and writes nothing.
+    /// Changes channels in the user's playlists, all of them or none. A dry run checks them and
+    /// writes nothing.
     async fn update_channels(&self, rows: Vec<Value>) -> Answer {
         let user = self.user()?;
         let mut changes = Vec::with_capacity(rows.len());
+        // The guide channels and the groups the changes point at, checked once each
+        let mut guide_channels = BTreeSet::new();
+        let mut moves = Vec::new();
         for row in rows {
             let Some(id) = row.get("id").and_then(Value::as_i64) else {
                 return Err("Each channel change needs its [id].".to_owned());
@@ -416,51 +367,153 @@ impl Host {
                 if column == "id" {
                     continue;
                 }
-                let Some((_, kind)) = WRITABLE.iter().find(|(name, _)| name == column) else {
+                let Some((column, kind)) = WRITABLE.iter().find(|(name, _)| name == column) else {
                     return Err(format!("Plugins can't change a channel's [{column}]."));
                 };
                 values = match (kind, value) {
-                    (_, Value::Null) => values.set(column.as_str(), Option::<String>::None),
-                    (Kind::Text, Value::String(text)) => values.set(column.as_str(), text.clone()),
-                    (Kind::Text, Value::Number(number)) => values.set(column.as_str(), number.to_string()),
-                    (Kind::Bool, Value::Bool(flag)) => values.set(column.as_str(), *flag),
+                    (Kind::Text, Value::Null) => values.set(*column, Option::<String>::None),
+                    (Kind::Text, Value::String(text)) => values.set(*column, text.clone()),
+                    (Kind::Text, Value::Number(number)) => values.set(*column, number.to_string()),
+                    (Kind::Bool, Value::Bool(flag)) => values.set(*column, *flag),
+                    (Kind::Int, Value::Null) => values.set(*column, Option::<i32>::None),
                     (Kind::Int, Value::Number(number)) if number.as_i64().is_some() => {
-                        values.set(column.as_str(), number.as_i64().unwrap_or_default() as i32)
+                        values.set(*column, number.as_i64().unwrap_or_default() as i32)
+                    }
+                    (Kind::Decimal, Value::Null) => values.set(*column, Option::<Decimal>::None),
+                    (Kind::Decimal, Value::Number(number)) if number.to_string().parse::<Decimal>().is_ok() => {
+                        values.set(*column, number.to_string().parse::<Decimal>().unwrap_or_default())
+                    }
+                    (Kind::EpgChannel, Value::Null) => values.set(*column, Option::<i64>::None),
+                    (Kind::EpgChannel, Value::Number(number)) if number.as_i64().is_some() => {
+                        let guide_channel = number.as_i64().unwrap_or_default();
+                        guide_channels.insert(guide_channel);
+                        values.set(*column, guide_channel)
+                    }
+                    (Kind::Group, Value::Number(number)) if number.as_i64().is_some() => {
+                        // Set once the group is known to fit the channel, with its name
+                        moves.push((changes.len(), number.as_i64().unwrap_or_default()));
+                        values
                     }
                     _ => return Err(format!("A channel's [{column}] can't be set to {value}.")),
                 };
                 any = true;
             }
             if any {
-                changes.push((id, values));
+                changes.push(Change {
+                    id,
+                    values,
+                    maps: row.get("epg_channel_id").is_some(),
+                });
             }
         }
-        let ids: Vec<i64> = changes.iter().map(|(id, _)| *id).collect();
-        let owned = Channel::query()
-            .filter(Channel::id.is_in(ids.clone()))
-            .filter(Channel::user_id.eq(user))
-            .count()
-            .await
-            .map_err(|error| error.to_string())?;
-        let mut unique = ids.clone();
-        unique.sort_unstable();
-        unique.dedup();
-        if owned as usize != unique.len() {
+
+        let ids: BTreeSet<i64> = changes.iter().map(|change| change.id).collect();
+        let mut channels: HashMap<i64, (Option<i64>, bool)> = HashMap::with_capacity(ids.len());
+        for chunk in ids.into_iter().collect::<Vec<_>>().chunks(UPDATE_BATCH) {
+            let owned: Vec<(i64, Option<i64>, Option<bool>)> = db::table("channels")
+                .filter(col("id").is_in(chunk.iter().copied()) & col("user_id").eq(user))
+                .select(["id", "playlist_id", "is_vod"])
+                .get()
+                .await
+                .map_err(|error| error.to_string())?;
+            channels.extend(
+                owned
+                    .into_iter()
+                    .map(|(id, playlist, vod)| (id, (playlist, vod.unwrap_or(false)))),
+            );
+        }
+        if changes.iter().any(|change| !channels.contains_key(&change.id)) {
             return Err("Some of those channels aren't in this user's playlists.".to_owned());
         }
+        self.check_guide_channels(user, guide_channels).await?;
+        self.move_to_groups(user, &moves, &channels, &mut changes).await?;
         if self.dry_run {
             return Ok(json!({"updated": 0, "dry_run": true}));
         }
+
+        let updated = changes.len();
+        let mapped: Vec<i64> = changes
+            .iter()
+            .filter(|change| change.maps)
+            .map(|change| change.id)
+            .collect();
+        // In id order, so two runs changing the same channels don't deadlock
+        changes.sort_by_key(|change| change.id);
         let now = laravel::now();
-        for (id, values) in changes.iter().cloned() {
-            db::table("channels")
-                .filter(col("id").eq(id))
-                .update(values.set("updated_at", now.clone()))
+        db::transaction(async |_| {
+            for change in &changes {
+                db::table("channels")
+                    .filter(col("id").eq(change.id))
+                    .update(change.values.clone().set("updated_at", now.clone()))
+                    .await?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error: laravel::Error| error.to_string())?;
+        crate::playlist::output::epg::clear_cache_for_channel_ids(&mapped)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(json!({"updated": updated, "dry_run": false}))
+    }
+
+    async fn check_guide_channels(&self, user: i64, ids: BTreeSet<i64>) -> Result<(), String> {
+        for chunk in ids.into_iter().collect::<Vec<_>>().chunks(UPDATE_BATCH) {
+            let owned = EpgChannel::query()
+                .filter(EpgChannel::id.is_in(chunk.iter().copied()) & EpgChannel::user_id.eq(user))
+                .count()
                 .await
                 .map_err(|error| error.to_string())?;
+            if owned as usize != chunk.len() {
+                return Err("Some of those EPG channels aren't in this user's guides.".to_owned());
+            }
         }
-        Ok(json!({"updated": changes.len(), "dry_run": false}))
+        Ok(())
     }
+
+    /// Sets the group (and its name, which the channel repeats) on each change that moves its
+    /// channel: only to a group of the channel's own playlist and kind, never to a merged one.
+    async fn move_to_groups(
+        &self,
+        user: i64,
+        moves: &[(usize, i64)],
+        channels: &HashMap<i64, (Option<i64>, bool)>,
+        changes: &mut [Change],
+    ) -> Result<(), String> {
+        let ids: BTreeSet<i64> = moves.iter().map(|(_, group)| *group).collect();
+        let mut groups = HashMap::with_capacity(ids.len());
+        for chunk in ids.into_iter().collect::<Vec<_>>().chunks(UPDATE_BATCH) {
+            let found = Group::query()
+                .filter(Group::id.is_in(chunk.iter().copied()) & Group::user_id.eq(user))
+                .filter(Group::deleted_at.is_null() & Group::is_merged.eq(false))
+                .get()
+                .await
+                .map_err(|error| error.to_string())?;
+            groups.extend(found.into_iter().map(|group| (group.id, group)));
+        }
+        for (index, group_id) in moves {
+            let change = &mut changes[*index];
+            let (playlist, vod) = channels[&change.id];
+            let group = groups.get(group_id).filter(|group| {
+                playlist.is_some() && group.playlist_id == playlist && (group.kind.as_deref() == Some("vod")) == vod
+            });
+            let Some(group) = group else {
+                return Err(format!("Channel #{} can't move to group #{group_id}.", change.id));
+            };
+            change.values = std::mem::take(&mut change.values)
+                .set("group_id", group.id)
+                .set("group", group.name.clone());
+        }
+        Ok(())
+    }
+}
+
+/// One channel's changes.
+struct Change {
+    id: i64,
+    values: Values,
+    /// Whether its guide match changes, which its playlists' cached guides show.
+    maps: bool,
 }
 
 /// `Http::timeout()->send()`: a request to anywhere the plugin names (its own LAN services
