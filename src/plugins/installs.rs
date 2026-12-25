@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use laravel::db::{self, Values, col};
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -21,6 +22,10 @@ use crate::support::{safe_zip, storage};
 pub const MAX_ARCHIVE_BYTES: usize = 50 * 1024 * 1024;
 const MAX_FILE_COUNT: usize = 500;
 const MAX_EXTRACTED_BYTES: u64 = 100 * 1024 * 1024;
+
+/// How long an approval may take, past the time its request has: one that takes longer was cut
+/// short.
+const APPROVAL_MINUTES: i64 = 10;
 
 /// Where the archives waiting on a review are kept, on the `local` disk.
 const ARCHIVES: &str = "plugin-installs";
@@ -84,10 +89,14 @@ fn plugin_root(extracted: &Path) -> Option<PathBuf> {
     (folders.next().is_none() && folder.join("plugin.json").is_file()).then_some(folder)
 }
 
+pub fn too_large() -> &'static str {
+    "The archive is larger than a plugin may be (50 MB)."
+}
+
 /// Unpacks a plugin's zip and checks its manifest, whose problems are in `checked`.
 pub async fn unpack(bytes: Vec<u8>) -> laravel::Result<Unpacked> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err(message("The archive is larger than a plugin may be (50 MB)."));
+        return Err(message(too_large()));
     }
     laravel::task::spawn_blocking(move || {
         let staging = Staging::new()?;
@@ -274,30 +283,22 @@ async fn stage(archive: Archive, plugin_id: Option<&str>, user_id: i64) -> larav
             checked.plugin_id.as_deref().unwrap_or("unknown")
         )));
     }
-    if let Some(id) = &checked.plugin_id {
-        let waiting = PluginInstallReview::query()
-            .filter(PluginInstallReview::plugin_id.eq(id) & PluginInstallReview::status.eq("review_ready"))
-            .get()
-            .await?;
-        for review in waiting {
-            discard(&review, user_id).await?;
-        }
-    }
     let path = format!("{ARCHIVES}/{}.zip", laravel::str::random(32));
-    laravel::storage::disk("local")?.put(&path, archive.bytes).await?;
+    let disk = laravel::storage::disk("local")?;
+    disk.put(&path, archive.bytes).await?;
     let now = laravel::now();
-    db::table("plugin_install_reviews")
+    let saved = db::table("plugin_install_reviews")
         .insert_get_id(
             Values::new()
                 .set("plugin_id", checked.plugin_id.clone())
-                .set("plugin_name", checked.string("name"))
-                .set("plugin_version", checked.string("version"))
-                .set("api_version", checked.string("api_version"))
+                .set("plugin_name", checked.column("name"))
+                .set("plugin_version", checked.column("version"))
+                .set("api_version", checked.column("api_version"))
                 .set("source_type", archive.source)
                 .set("source_origin", archive.origin)
                 .set("source_metadata", json_column(&archive.metadata))
                 .set("archive_filename", archive.filename)
-                .set("archive_path", path)
+                .set("archive_path", path.clone())
                 .set("archive_sha256", sha256)
                 .set("status", "review_ready")
                 .set("validation_status", if checked.valid() { "valid" } else { "invalid" })
@@ -312,7 +313,26 @@ async fn stage(archive: Archive, plugin_id: Option<&str>, user_id: i64) -> larav
                 .set("updated_at", now),
             "id",
         )
-        .await
+        .await;
+    let id: i64 = match saved {
+        Ok(id) => id,
+        Err(error) => {
+            let _ = disk.delete(&path).await;
+            tracing::error!(%error, "A plugin's review couldn't be saved");
+            return Err(message("The plugin couldn't be saved for review."));
+        }
+    };
+    if let Some(plugin_id) = &checked.plugin_id {
+        let earlier = PluginInstallReview::query()
+            .filter(PluginInstallReview::plugin_id.eq(plugin_id) & PluginInstallReview::status.eq("review_ready"))
+            .filter(PluginInstallReview::id.lt(id))
+            .get()
+            .await?;
+        for review in earlier {
+            discard(&review, user_id).await?;
+        }
+    }
+    Ok(id)
 }
 
 pub async fn stage_upload(bytes: Vec<u8>, filename: &str, user_id: i64) -> laravel::Result<i64> {
@@ -359,13 +379,31 @@ fn waiting(id: i64) -> db::Condition {
     col("id").eq(id) & col("status").eq("review_ready")
 }
 
+/// Puts the reviews whose approval was cut short (the app stopped) back to waiting: their archive
+/// is still there, to install again or discard.
+pub async fn recover_interrupted() -> laravel::Result<()> {
+    db::table("plugin_install_reviews")
+        .filter(col("status").eq("approved") & col("updated_at").lt(laravel::now() - APPROVAL_MINUTES.minutes()))
+        .update(
+            Values::new()
+                .set("status", "review_ready")
+                .set("updated_at", laravel::now()),
+        )
+        .await?;
+    Ok(())
+}
+
 /// Installs a reviewed archive, trusted by the admin who approved it.
 pub async fn approve(review: &PluginInstallReview, user_id: i64, enable: bool) -> laravel::Result<ExtensionPlugin> {
     // Taken first, so approving twice installs once
     let taken = db::table("plugin_install_reviews")
         .filter(waiting(review.id))
         .filter(col("validation_status").eq("valid"))
-        .update(Values::new().set("status", "approved"))
+        .update(
+            Values::new()
+                .set("status", "approved")
+                .set("updated_at", laravel::now()),
+        )
         .await?;
     if taken == 0 {
         return Err(message("This plugin isn't waiting on a review any more."));
@@ -420,10 +458,8 @@ async fn install_review(review: &PluginInstallReview, user_id: i64, enable: bool
         Some((user_id, reason)),
     )
     .await?;
-    if enable {
-        return manager::set_enabled(&plugin, true).await.map_err(message);
-    }
-    Ok(plugin)
+    // Off too: installed over an enabled plugin's same files, it's still on
+    manager::set_enabled(&plugin, enable).await.map_err(message)
 }
 
 async fn delete_archive(review: &PluginInstallReview) -> laravel::Result<()> {

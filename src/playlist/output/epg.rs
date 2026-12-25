@@ -1140,8 +1140,6 @@ pub async fn clear_cache_for_custom_playlist_id(custom_playlist_id: i64) -> lara
     .await
 }
 
-/// `EpgCacheService::bulkDeleteCacheFiles()`: each playlist's cached EPG files (by its
-/// `getTable()`); Storage::delete() skips files that aren't there.
 /// Clears the served files of every playlist a guide's channels are mapped in.
 pub async fn clear_guide_cache(guide: &crate::models::Epg) -> laravel::Result<()> {
     for (table, id) in guide.all_playlists().await? {
@@ -1150,6 +1148,8 @@ pub async fn clear_guide_cache(guide: &crate::models::Epg) -> laravel::Result<()
     Ok(())
 }
 
+/// `EpgCacheService::bulkDeleteCacheFiles()`: each playlist's cached EPG files (by its
+/// `getTable()`); Storage::delete() skips files that aren't there.
 pub async fn bulk_delete_cache_files(tables: &[(&str, &[i64])]) -> laravel::Result<()> {
     let disk = laravel::storage::disk("local")?;
     for (table, ids) in tables {

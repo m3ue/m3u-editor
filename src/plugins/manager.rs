@@ -124,12 +124,15 @@ fn security_state(
 /// The manifest's columns, as discovery and validation write them.
 fn manifest_values(checked: &Checked, existing: Option<&ExtensionPlugin>, fallback_id: &str) -> Values {
     let data = &checked.data;
-    let text = |key: &str| checked.string(key);
+    let text = |key: &str| checked.column(key);
     Values::new()
         .set("name", text("name").unwrap_or_else(|| fallback_id.to_owned()))
         .set("version", text("version"))
         .set("api_version", text("api_version"))
-        .set("description", text("description"))
+        .set(
+            "description",
+            checked.string("description").map(|text| text.replace('\0', "")),
+        )
         .set("entrypoint", text("entrypoint"))
         .set("class_name", Option::<String>::None)
         .set("capabilities", json_column(&checked.list("capabilities")))

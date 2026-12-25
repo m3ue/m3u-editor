@@ -115,6 +115,8 @@ pub struct Release {
     pub version: String,
     pub asset_name: String,
     pub asset_url: String,
+    /// The zip's size, as GitHub lists it.
+    pub asset_size: Option<u64>,
     pub sha256: String,
     pub html_url: Option<String>,
     pub prerelease: bool,
@@ -248,6 +250,7 @@ pub async fn latest_release(repository: &str, plugin_id: Option<&str>) -> larave
             version: tag.trim_start_matches(['v', 'V']).to_owned(),
             asset_name,
             asset_url: asset_url.to_owned(),
+            asset_size: asset.get("size").and_then(Value::as_u64),
             sha256,
             html_url: release.get("html_url").and_then(Value::as_str).map(str::to_owned),
             prerelease: release.get("prerelease").and_then(Value::as_bool).unwrap_or(false),
@@ -304,7 +307,9 @@ pub async fn check_updates() -> laravel::Result<(usize, Vec<String>)> {
     for plugin in plugins {
         match check_for_update(&plugin).await {
             Ok(_) => {
-                if manager::reload(plugin.id).await?.has_update_available() {
+                // An official plugin that isn't installed has a release to install, not an update
+                let checked = manager::reload(plugin.id).await?;
+                if checked.path.is_some() && checked.has_update_available() {
                     updates += 1;
                 }
             }
@@ -324,6 +329,13 @@ fn json_column(value: &Value) -> laravel::db::Raw {
 
 /// Downloads a release's zip, which must match its checksum.
 pub async fn download(release: &Release) -> laravel::Result<Vec<u8>> {
+    // Before it's read into memory
+    if release
+        .asset_size
+        .is_some_and(|size| size > installs::MAX_ARCHIVE_BYTES as u64)
+    {
+        return Err(laravel::Error::msg(installs::too_large()));
+    }
     let response = github(release.asset_url.clone())
         .timeout(120.seconds())
         .send()

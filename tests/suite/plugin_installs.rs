@@ -10,6 +10,7 @@ use app::plugins::{installs, manager, official};
 use laravel::db::{self, Values, col};
 use laravel::http::client::{self, Attachment};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -310,6 +311,103 @@ async fn a_github_plugin_updates_through_another_review(app: Application) -> lar
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_approval_says_whether_the_plugin_is_on(app: Application) -> laravel::Result<()> {
+    let _folder = Folder::new("sample-toggle");
+    let admin = admin().await?;
+    let stage = async || {
+        let id = installs::stage_upload(archive("sample-toggle", "1.0.0", &[]), "sample.zip", admin.id).await?;
+        review(id).await
+    };
+    assert!(installs::approve(&stage().await?, admin.id, true).await?.enabled);
+    // The same files again, which stay trusted
+    assert!(!installs::approve(&stage().await?, admin.id, false).await?.enabled);
+
+    // An approval the app stopped in the middle of can be made again, once it can't be running
+    let cut_short = stage().await?;
+    let approved = async |minutes: i64| {
+        db::table("plugin_install_reviews")
+            .filter(col("id").eq(cut_short.id))
+            .update(
+                Values::new()
+                    .set("status", "approved")
+                    .set("updated_at", laravel::now() - minutes.minutes()),
+            )
+            .await
+    };
+    for (minutes, action) in [(1, json!([])), (11, json!("install"))] {
+        approved(minutes).await?;
+        let page = app
+            .get(format!("/plugin-install-reviews/{}", cut_short.id))
+            .acting_as(&admin)
+            .await
+            .assert_ok()
+            .assert_inertia();
+        if action.is_string() {
+            page.equals("actions.0.name", action);
+        } else {
+            page.equals("actions", action);
+        }
+    }
+    installs::approve(&review(cut_short.id).await?, admin.id, true).await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_manifest_too_long_to_record_is_a_problem_to_read(app: Application) -> laravel::Result<()> {
+    let folder = Folder::new("sample-long");
+    let admin = admin().await?;
+    let mut long = manifest("sample-long", "1.0.0", &[]);
+    long["name"] = json!("n".repeat(300));
+    long["description"] = json!("a\0b");
+    let zip = zipped(&[("plugin.json", &long.to_string()), ("plugin.js", "")]);
+    let staged = installs::stage_upload(zip, "sample.zip", admin.id).await?;
+    app.get(format!("/plugin-install-reviews/{staged}"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "review.problems.0",
+            "Manifest field [name] is longer than 255 characters.",
+        );
+    // Found on disk, too
+    std::fs::create_dir_all(&folder.0)?;
+    std::fs::write(folder.0.join("plugin.json"), long.to_string())?;
+    std::fs::write(folder.0.join("plugin.js"), "")?;
+    let found = manager::register(&folder.0, "local_directory").await?;
+    assert_eq!((found.name.len(), found.validation_status.as_str()), (255, "invalid"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_an_installed_plugin_has_an_update(_app: Application) -> laravel::Result<()> {
+    let repository = official::OFFICIAL[0].repository;
+    let id = official::OFFICIAL[0].id;
+    let release = |size: usize| {
+        json!([{
+            "tag_name": "v9.0.0",
+            "assets": [{
+                "name": format!("{id}-v9.0.0.zip"), "size": size, "digest": format!("sha256:{}", "a".repeat(64)),
+                "browser_download_url": format!("https://github.com/{repository}/releases/download/v9.0.0/{id}-v9.0.0.zip"),
+            }],
+        }])
+    };
+    // Too large to download: the zip's own URL isn't faked, so asking for it would fail otherwise
+    let _http = client::fake()
+        .with(
+            &format!("api.github.com/repos/{repository}/releases*"),
+            release(installs::MAX_ARCHIVE_BYTES + 1),
+        )
+        .with("api.github.com/*", json!([]))
+        .with("raw.githubusercontent.com/*", manifest(id, "9.0.0", &[]));
+    assert_eq!(official::check_updates().await?, (0, Vec::new()));
+    assert_eq!(plugin(id).await?.latest_version.as_deref(), Some("9.0.0"));
+    let error = installs::stage_release(repository, None, 1).await.unwrap_err();
+    assert!(error.to_string().contains("larger than"), "{error}");
     Ok(())
 }
 

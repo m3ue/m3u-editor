@@ -10,7 +10,7 @@ mod runs;
 mod show;
 
 use laravel::auth::Authenticated;
-use laravel::http::middleware::LimitUploads;
+use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 use laravel_rust_wayfinder::Page;
 
@@ -22,6 +22,8 @@ use laravel::lang;
 const PATH: &str = "/plugins";
 
 pub(super) fn routes(route: &mut Router) {
+    // These wait on GitHub (a download alone may take two minutes), or on a plugin's upload
+    let slow = || Timeout::after(5.minutes());
     route.get(PATH, index);
     route.post(&format!("{PATH}/discover"), discover);
     route.put(&format!("{PATH}/{{record}}/enabled"), show::enabled);
@@ -30,24 +32,36 @@ pub(super) fn routes(route: &mut Router) {
     route.post(&format!("{PATH}/{{record}}/trust"), show::trust);
     route.post(&format!("{PATH}/{{record}}/block"), show::block);
     route.post(&format!("{PATH}/{{record}}/verify"), show::verify);
-    route.post(&format!("{PATH}/{{record}}/install"), show::install);
-    route.post(&format!("{PATH}/{{record}}/check-updates"), show::check_updates);
+    route
+        .post(&format!("{PATH}/{{record}}/install"), show::install)
+        .middleware(slow());
+    route
+        .post(&format!("{PATH}/{{record}}/check-updates"), show::check_updates)
+        .middleware(slow());
     route.put(&format!("{PATH}/{{record}}/settings"), show::save_settings);
     route.post(&format!("{PATH}/{{record}}/actions/{{action}}"), show::run_action);
     route.get(&format!("{PATH}/{{record}}/runs/{{run}}"), runs::show);
     route.post(&format!("{PATH}/{{record}}/runs/{{run}}/cancel"), runs::cancel);
 
     route.get(overview::PATH, overview::index);
-    route.post(&format!("{}/check-updates", overview::PATH), overview::check_updates);
+    // Every plugin's repository, one after another
+    route
+        .post(&format!("{}/check-updates", overview::PATH), overview::check_updates)
+        .middleware(Timeout::after(15.minutes()));
 
     let installs = installs::PATH;
     route.get(installs, installs::index);
     route
         .post(&format!("{installs}/upload"), installs::upload)
-        .middleware(LimitUploads::megabytes(51));
-    route.post(&format!("{installs}/github"), installs::github);
+        .middleware(LimitUploads::megabytes(51))
+        .middleware(slow());
+    route
+        .post(&format!("{installs}/github"), installs::github)
+        .middleware(slow());
     route.get(&format!("{installs}/{{record}}"), installs::show);
-    route.post(&format!("{installs}/{{record}}/install"), installs::install);
+    route
+        .post(&format!("{installs}/{{record}}/install"), installs::install)
+        .middleware(slow());
     route.post(&format!("{installs}/{{record}}/discard"), installs::discard);
 
     let create = create::PATH;

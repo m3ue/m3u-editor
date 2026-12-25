@@ -84,6 +84,7 @@ pub async fn index(
     Query(query): Query<TableQuery>,
 ) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
+    installs::recover_interrupted().await?;
     let query = TableQuery {
         sort: query.sort.clone().or_else(|| Some("created_at".to_owned())),
         direction: query.direction.or(Some(resource::Direction::Desc)),
@@ -177,6 +178,7 @@ fn name(review: &PluginInstallReview) -> String {
 
 async fn find(user: &User, id: i64) -> laravel::Result<PluginInstallReview> {
     access(user)?;
+    installs::recover_interrupted().await?;
     PluginInstallReview::query()
         .filter(PluginInstallReview::id.eq(id))
         .first()

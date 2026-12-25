@@ -66,6 +66,7 @@ fn when(at: Option<Timestamp>) -> Option<String> {
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     manager::recover_stale_runs_by_config().await?;
+    crate::plugins::installs::recover_interrupted().await?;
     // The plugins with files here, or whose files went missing
     let plugins = ExtensionPlugin::query()
         .filter(ExtensionPlugin::path.is_not_null())
