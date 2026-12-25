@@ -62,7 +62,9 @@ impl Fixture {
                 db::raw!("data::json->>'body'").alias("body"),
             ])
             .filter(col("notifiable_id").eq(self.user_id))
+            // Kept to the second, so two sent in one come by title
             .order_by(col("created_at").asc())
+            .order_by("title")
             .get()
             .await
     }
