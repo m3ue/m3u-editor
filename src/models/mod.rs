@@ -72,6 +72,7 @@ mod output;
 mod playlist;
 mod playlist_request_setting;
 mod playlist_sync_status;
+mod plugin_install_review;
 mod post_process;
 mod provider_migration_plan_row;
 mod queue_monitor;
@@ -120,6 +121,7 @@ pub use output::{
 pub use playlist::{Playlist, PlaylistPolicy};
 pub use playlist_request_setting::PlaylistRequestSetting;
 pub use playlist_sync_status::{PlaylistSyncStatus, PlaylistSyncStatusLog};
+pub use plugin_install_review::PluginInstallReview;
 pub use post_process::{PostProcess, PostProcessLog};
 pub use provider_migration_plan_row::ProviderMigrationPlanRow;
 pub use queue_monitor::QueueMonitor;

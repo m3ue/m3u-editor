@@ -67,6 +67,14 @@ export const trust = $action<{ record: $Value } | [record: $Value] | $Value, ['p
     segments: ['plugins', ['', { name: 'record' }], 'trust'],
 });
 
+/** `POST /plugins/{record}/uninstall`: `app::http::handlers::ui::plugins::show::uninstall` */
+export const uninstall = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::plugins::show::uninstall',
+    methods: ['post'],
+    uri: '/plugins/{record}/uninstall',
+    segments: ['plugins', ['', { name: 'record' }], 'uninstall'],
+});
+
 /** `POST /plugins/{record}/verify`: `app::http::handlers::ui::plugins::show::verify` */
 export const verify = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::plugins::show::verify',
@@ -75,4 +83,4 @@ export const verify = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['plugins', ['', { name: 'record' }], 'verify'],
 });
 
-export default { block, checkUpdates, enabled, install, runAction, saveSettings, show, trust, verify };
+export default { block, checkUpdates, enabled, install, runAction, saveSettings, show, trust, uninstall, verify };

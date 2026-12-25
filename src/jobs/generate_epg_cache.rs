@@ -473,7 +473,7 @@ pub async fn cache_generated(
         "epg.cache.generated",
         epg.user_id,
         json!({ "epg_id": epg.id, "playlist_ids": playlist_ids, "user_id": epg.user_id }),
-        json!({ "user_id": epg.user_id, "dry_run": true }),
+        json!({ "user_id": epg.user_id, "dry_run": false }),
     )
     .await
 }

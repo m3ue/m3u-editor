@@ -237,15 +237,10 @@ async fn signing_out_goes_back_to_the_sign_in_page(app: Application) -> laravel:
 #[laravel::test]
 async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
     let user = user("taylor@example.com", false).await?;
-    app.get("/plugins-dashboard").await.assert_redirect_to("/login");
+    app.get("/devices/create").await.assert_redirect_to("/login");
 
     // Three segments too, which the Xtream stream route would otherwise take
-    for page in [
-        "/plugins-dashboard",
-        "/devices/12/edit?tab=output",
-        "/devices/4/edit",
-        "/devices/create",
-    ] {
+    for page in ["/devices/12/edit?tab=output", "/devices/4/edit", "/devices/create"] {
         app.get(page)
             .acting_as(&user)
             .await

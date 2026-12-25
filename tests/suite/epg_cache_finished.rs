@@ -154,6 +154,7 @@ async fn completes_the_cache_and_rescans_the_playlists_dvr_rules(_app: Applicati
     let fired = hooks.take();
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0]["hook"], json!("epg.cache.generated"));
+    assert_eq!(fired[0]["options"]["dry_run"], json!(false));
     assert_eq!(
         fired[0]["payload"],
         json!({ "epg_id": fixture.epg_id, "playlist_ids": [playlist_id], "user_id": fixture.user_id })

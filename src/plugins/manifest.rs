@@ -70,6 +70,10 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
         "playlist_jobs",
         "Run a playlist's saved EPG maps and channel scrubbers, and probe selected live channels",
     ),
+    (
+        "tmdb",
+        "Look up titles on TMDB with the editor's API key, without seeing the key",
+    ),
     ("yt_dlp", "Look up YouTube videos and channels with yt-dlp"),
 ];
 
@@ -144,6 +148,15 @@ fn names(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A plugin's id, which names its folders too.
+pub fn valid_id(id: &str) -> bool {
+    id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+}
+
 /// `PluginValidator::validatePath()`: reads `plugin.json` in `path` and checks it.
 pub fn check(path: &Path) -> Checked {
     let mut checked = Checked::default();
@@ -177,13 +190,7 @@ pub fn check(path: &Path) -> Checked {
         }
     }
     if let Some(id) = data.get("id").and_then(Value::as_str) {
-        let valid = !id.is_empty()
-            && id.len() <= 64
-            && id
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-            && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
-        if valid {
+        if valid_id(id) {
             checked.plugin_id = Some(id.to_owned());
         } else {
             errors

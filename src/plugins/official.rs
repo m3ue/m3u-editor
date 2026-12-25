@@ -4,12 +4,10 @@
 //! GitHub release built for this host's plugin API.
 //!
 //! A release is `<id>-<tag>.zip` with `plugin.json` at its root, beside `<id>-<tag>.zip.sha256`.
-//! Its files are checked against that checksum, unpacked with `safe_zip`, and must pass the
-//! manifest's checks under the plugin's own id before they replace anything. A release from a
+//! Its files are checked against that checksum, and `installs` unpacks them and puts them in place
+//! once they pass the manifest's checks under the plugin's own id. A release from a
 //! trusted org's repository is trusted on install (`PLUGIN_AUTO_TRUST_OFFICIAL`): the trust
 //! rests on where the files were downloaded from, never on the repository a manifest claims.
-
-use std::path::{Path, PathBuf};
 
 use laravel::db::{self, Values, col};
 use laravel::http::client;
@@ -17,9 +15,8 @@ use laravel::time::ToSpan;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{manager, manifest};
+use super::{installs, manager, manifest};
 use crate::models::ExtensionPlugin;
-use crate::support::safe_zip;
 
 /// `config('plugins.trusted_orgs')`: the GitHub orgs whose releases are trusted on install.
 const TRUSTED_ORGS: &[&str] = &["m3ue"];
@@ -52,11 +49,6 @@ pub const OFFICIAL: &[Official] = &[
         description: "Monitors YouTube channels for active livestreams and automatically creates or removes custom channels. Zero API quota, uses yt-dlp.",
     },
 ];
-
-/// `config('plugins.github')`'s archive limits.
-const MAX_ARCHIVE_BYTES: usize = 50 * 1024 * 1024;
-const MAX_FILE_COUNT: usize = 500;
-const MAX_EXTRACTED_BYTES: u64 = 100 * 1024 * 1024;
 
 /// How many of a repository's newest releases the update check looks through.
 const RELEASES_SCANNED: usize = 30;
@@ -139,8 +131,8 @@ fn github(url: impl Into<String>) -> client::PendingRequest {
     }
 }
 
-/// The `api_version` a release's `plugin.json` declares, read at its tag.
-async fn release_api_version(repository: &str, tag: &str) -> Option<String> {
+/// A release's `plugin.json`, read at its tag.
+async fn release_manifest(repository: &str, tag: &str) -> Option<Value> {
     let response = github(format!(
         "https://raw.githubusercontent.com/{repository}/{tag}/plugin.json"
     ))
@@ -150,8 +142,7 @@ async fn release_api_version(repository: &str, tag: &str) -> Option<String> {
     if !response.successful() {
         return None;
     }
-    let manifest = serde_json::from_slice::<Value>(response.bytes()).ok()?;
-    manifest.get("api_version").and_then(Value::as_str).map(str::to_owned)
+    serde_json::from_slice::<Value>(response.bytes()).ok()
 }
 
 /// A release's checksum: its `.sha256` asset, else the digest GitHub records for the zip.
@@ -182,8 +173,9 @@ async fn release_sha256(assets: &[Value], asset: &Value, asset_name: &str) -> Op
 /// The newest release of `repository` (pre-releases included, drafts not) whose `plugin.json`
 /// targets this host's plugin API and that has the plugin's zip, or `None` when there's none.
 /// A pre-release counts: a new plugin API's first releases are published as pre-releases so
-/// older editors, which only read a repository's latest release, never see them.
-pub async fn latest_release(repository: &str, plugin_id: &str) -> laravel::Result<Option<Release>> {
+/// older editors, which only read a repository's latest release, never see them. Without a
+/// `plugin_id`, the plugin is the one its manifest names.
+pub async fn latest_release(repository: &str, plugin_id: Option<&str>) -> laravel::Result<Option<Release>> {
     let response = github(format!("https://api.github.com/repos/{repository}/releases"))
         .query([("per_page", RELEASES_SCANNED)])
         .send()
@@ -213,7 +205,6 @@ pub async fn latest_release(repository: &str, plugin_id: &str) -> laravel::Resul
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let named = format!("{plugin_id}-{tag}.zip");
         let zips: Vec<&Value> = assets
             .iter()
             .filter(|asset| {
@@ -223,6 +214,17 @@ pub async fn latest_release(repository: &str, plugin_id: &str) -> laravel::Resul
                     .is_some_and(|name| name.ends_with(".zip"))
             })
             .collect();
+        if zips.is_empty() {
+            continue;
+        }
+        let Some(manifest) = release_manifest(repository, tag).await else {
+            continue;
+        };
+        let text = |key: &str| manifest.get(key).and_then(Value::as_str);
+        if !text("api_version").is_some_and(manifest::api_compatible) {
+            continue;
+        }
+        let named = format!("{}-{tag}.zip", plugin_id.or(text("id")).unwrap_or_default());
         // The plugin's own zip, else the release's only one
         let asset = zips
             .iter()
@@ -237,12 +239,6 @@ pub async fn latest_release(repository: &str, plugin_id: &str) -> laravel::Resul
         else {
             continue;
         };
-        let Some(api_version) = release_api_version(repository, tag).await else {
-            continue;
-        };
-        if !manifest::api_compatible(&api_version) {
-            continue;
-        }
         let Some(sha256) = release_sha256(&assets, asset, &asset_name).await else {
             continue;
         };
@@ -271,7 +267,7 @@ pub async fn check_for_update(plugin: &ExtensionPlugin) -> laravel::Result<Optio
     else {
         return Ok(None);
     };
-    let release = latest_release(&repository, &plugin.plugin_id).await?;
+    let release = latest_release(&repository, Some(&plugin.plugin_id)).await?;
     let now = laravel::now();
     let values = match &release {
         Some(release) => Values::new()
@@ -286,11 +282,7 @@ pub async fn check_for_update(plugin: &ExtensionPlugin) -> laravel::Result<Optio
                     "prerelease": release.prerelease,
                 })),
             ),
-        None => Values::new()
-            .set("latest_version", Option::<String>::None)
-            .set("latest_release_url", Option::<String>::None)
-            .set("latest_release_sha256", Option::<String>::None)
-            .set("latest_release_metadata", Option::<String>::None),
+        None => installs::no_update(),
     };
     db::table("extension_plugins")
         .filter(col("id").eq(plugin.id))
@@ -330,33 +322,8 @@ fn json_column(value: &Value) -> laravel::db::Raw {
     db::raw!("{encoded}::json")
 }
 
-/// The directory a downloaded plugin is unpacked into: the plugin's own `plugin.json` at the
-/// archive's root, or under its one top-level folder.
-fn plugin_root(extracted: &Path) -> Option<PathBuf> {
-    if extracted.join("plugin.json").is_file() {
-        return Some(extracted.to_path_buf());
-    }
-    let mut folders = std::fs::read_dir(extracted)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir());
-    let folder = folders.next()?;
-    (folders.next().is_none() && folder.join("plugin.json").is_file()).then_some(folder)
-}
-
-/// The plugin's copy from before M3U Editor 1.0 (built for another plugin API), which its
-/// release for this API replaces. Never a checkout someone is working in.
-fn legacy_copy(destination: &Path, plugin_id: &str) -> bool {
-    if destination.join(".git").exists() {
-        return false;
-    }
-    let checked = manifest::check(destination);
-    checked.plugin_id.as_deref() == Some(plugin_id) && manager::built_for_another_api(&checked)
-}
-
-/// Downloads, checks and unpacks a release into `staging`, returning the plugin's directory.
-async fn stage(release: &Release, plugin_id: &str, staging: &Path) -> laravel::Result<PathBuf> {
+/// Downloads a release's zip, which must match its checksum.
+pub async fn download(release: &Release) -> laravel::Result<Vec<u8>> {
     let response = github(release.asset_url.clone())
         .timeout(120.seconds())
         .send()
@@ -369,149 +336,45 @@ async fn stage(release: &Release, plugin_id: &str, staging: &Path) -> laravel::R
             response.status().as_u16()
         )));
     }
-    let bytes = response.bytes();
-    if bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err(laravel::Error::msg(format!(
-            "{} is larger than a plugin may be.",
-            release.asset_name
-        )));
-    }
-    if hex::encode(Sha256::digest(bytes)) != release.sha256 {
+    let bytes = response.bytes().to_vec();
+    if hex::encode(Sha256::digest(&bytes)) != release.sha256 {
         return Err(laravel::Error::msg(format!(
             "GitHub release checksum mismatch for [{}].",
             release.asset_name
         )));
     }
-    let archive = staging.join("plugin.zip");
-    std::fs::write(&archive, bytes)?;
-    let extracted = staging.join("extracted");
-    std::fs::create_dir_all(&extracted)?;
-    let (archive_path, extract_path) = (archive.clone(), extracted.clone());
-    laravel::task::spawn_blocking(move || {
-        safe_zip::extract(
-            &archive_path,
-            &extract_path,
-            &safe_zip::Limits {
-                label: "Plugin archive",
-                invalid: "The plugin release is not a valid zip file.",
-                max_files: MAX_FILE_COUNT,
-                max_bytes: MAX_EXTRACTED_BYTES,
-            },
-        )
-    })
-    .await??;
-    let root = plugin_root(&extracted)
-        .ok_or_else(|| laravel::Error::msg("The plugin release has no plugin.json at its root."))?;
-    let checked = manifest::check(&root);
-    if checked.plugin_id.as_deref() != Some(plugin_id) {
-        return Err(laravel::Error::msg(format!(
-            "The release is for plugin [{}], not [{plugin_id}].",
-            checked.plugin_id.as_deref().unwrap_or("unknown")
-        )));
-    }
-    if !checked.valid() {
-        return Err(laravel::Error::msg(format!(
-            "The release doesn't pass validation: {}",
-            checked.errors.join(" ")
-        )));
-    }
-    Ok(root)
+    Ok(bytes)
 }
 
-/// Installs or updates `plugin_id` from `release` into the editor's `plugins` directory, then
-/// records it. A trusted org's release is trusted (and stays enabled, when the plugin was), as
+/// Installs or updates the official `plugin_id` from `release` into the editor's `plugins`
+/// directory. A trusted org's release is trusted (and stays enabled, when the plugin was), as
 /// `PLUGIN_AUTO_TRUST_OFFICIAL` allows; any other waits for an admin's trust.
-///
-/// Only a directory the editor installed, or the plugin's copy from before 1.0, is replaced: a
-/// plugin folder placed there by hand (a checkout being worked on) is left alone, and the
-/// install refused.
 pub async fn install(plugin_id: &str, release: &Release, user_id: i64) -> laravel::Result<ExtensionPlugin> {
-    let existing = ExtensionPlugin::query()
-        .filter(ExtensionPlugin::plugin_id.eq(plugin_id))
-        .first()
-        .await?;
-    let plugins_root = crate::support::version::base_path().join("plugins");
-    let destination = plugins_root.join(plugin_id);
-    let installed_here = existing.as_ref().is_some_and(|plugin| {
-        plugin.source_type == "official" && plugin.path.as_deref().map(Path::new) == Some(destination.as_path())
-    });
-    if destination.exists() && !installed_here && !legacy_copy(&destination, plugin_id) {
+    let existing = installs::existing(plugin_id).await?;
+    if let Some(reason) = installs::blocked(plugin_id, existing.as_ref()) {
+        return Err(laravel::Error::msg(reason));
+    }
+    let unpacked = installs::unpack(download(release).await?).await?;
+    if unpacked.checked.plugin_id.as_deref() != Some(plugin_id) {
         return Err(laravel::Error::msg(format!(
-            "A plugin folder already exists at {}. Remove it to install the official release.",
-            destination.display()
+            "The release is for plugin [{}], not [{plugin_id}].",
+            unpacked.checked.plugin_id.as_deref().unwrap_or("unknown")
         )));
     }
-    let was_enabled = existing.as_ref().is_some_and(|plugin| plugin.enabled);
-
-    std::fs::create_dir_all(&plugins_root)?;
-    let staging = plugins_root.join(format!(".staging-{}", laravel::str::random(12)));
-    std::fs::create_dir_all(&staging)?;
-    let staged = stage(release, plugin_id, &staging).await;
-    let root = match staged {
-        Ok(root) => root,
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(error);
-        }
+    let trust = (is_from_trusted_org(&release.repository) && crate::config::editor().plugin_auto_trust_official())
+        .then(|| {
+            let reason = format!("Official plugin installed from {}@{}.", release.repository, release.tag);
+            (user_id, reason)
+        });
+    let origin = installs::Origin {
+        source: "official",
+        repository: Some(&release.repository),
     };
-
-    // The old files aside until the new ones are in place
-    let previous = staging.join("previous");
-    if destination.exists() {
-        std::fs::rename(&destination, &previous)?;
+    let plugin = installs::place(unpacked, &origin, trust).await?;
+    if plugin.is_trusted() && existing.is_some_and(|plugin| plugin.enabled) {
+        return manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg);
     }
-    if let Err(error) = std::fs::rename(&root, &destination) {
-        if previous.exists() {
-            let _ = std::fs::rename(&previous, &destination);
-        }
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(laravel::Error::msg(format!(
-            "The plugin couldn't be moved into place: {error}"
-        )));
-    }
-    let _ = std::fs::remove_dir_all(&staging);
-
-    let plugin = manager::register(&destination, "official").await?;
-    db::table("extension_plugins")
-        .filter(col("id").eq(plugin.id))
-        .update(
-            Values::new()
-                .set("repository", release.repository.clone())
-                .set("updated_at", laravel::now()),
-        )
-        .await?;
-
-    let mut plugin = manager::reload(plugin.id).await?;
-    if is_from_trusted_org(&release.repository) && crate::config::editor().plugin_auto_trust_official() {
-        plugin = manager::trust(
-            &plugin,
-            user_id,
-            Some(format!(
-                "Official plugin installed from {}@{}.",
-                release.repository, release.tag
-            )),
-        )
-        .await
-        .map_err(laravel::Error::msg)?;
-        if was_enabled {
-            plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
-        }
-    }
-    if plugin.has_update_available() {
-        return Ok(plugin);
-    }
-    // Installed what the check found: no update to offer
-    db::table("extension_plugins")
-        .filter(col("id").eq(plugin.id))
-        .update(
-            Values::new()
-                .set("latest_version", Option::<String>::None)
-                .set("latest_release_url", Option::<String>::None)
-                .set("latest_release_sha256", Option::<String>::None)
-                .set("latest_release_metadata", Option::<String>::None),
-        )
-        .await?;
-    manager::reload(plugin.id).await
+    Ok(plugin)
 }
 
 #[cfg(test)]
@@ -526,22 +389,5 @@ mod tests {
         assert!(!is_from_trusted_org("m3ue/"));
         assert!(!is_from_trusted_org("m3ue-fork/tv-logos-plugin"));
         assert!(!is_from_trusted_org("someone/m3ue"));
-    }
-
-    #[test]
-    fn a_release_unpacks_at_its_root_or_one_folder() {
-        let temp = tempfile::tempdir().unwrap();
-        let flat = temp.path().join("flat");
-        std::fs::create_dir_all(&flat).unwrap();
-        std::fs::write(flat.join("plugin.json"), "{}").unwrap();
-        assert_eq!(plugin_root(&flat), Some(flat.clone()));
-
-        let nested = temp.path().join("nested");
-        std::fs::create_dir_all(nested.join("tv-logos")).unwrap();
-        std::fs::write(nested.join("tv-logos/plugin.json"), "{}").unwrap();
-        assert_eq!(plugin_root(&nested), Some(nested.join("tv-logos")));
-
-        std::fs::create_dir_all(nested.join("other")).unwrap();
-        assert_eq!(plugin_root(&nested), None);
     }
 }

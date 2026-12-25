@@ -13,7 +13,7 @@ use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const BASE_URL: &str = "https://api.themoviedb.org/3";
+pub const BASE_URL: &str = "https://api.themoviedb.org/3";
 
 /// Unprefixed, like the queue's and the provider slot counter's keys.
 const RATE_LIMIT_KEY: &str = "tmdb_requests:window";

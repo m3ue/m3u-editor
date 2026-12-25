@@ -151,6 +151,14 @@ impl Host {
                 self.require("db_read")?;
                 self.guide_channels(&args).await
             }
+            "epgs.programmes" => {
+                self.require("db_read")?;
+                self.guide_programmes(&args).await
+            }
+            "epgs.updateProgrammes" => {
+                self.require("db_write")?;
+                self.update_programmes(&args).await
+            }
             "channels.get" => {
                 self.require("db_read")?;
                 self.get_channel(&args).await
@@ -241,6 +249,28 @@ impl Host {
             "state.replace" => {
                 self.require("plugin_state")?;
                 self.replace_state(&args).await
+            }
+            "store.get" => {
+                self.require("plugin_state")?;
+                self.store_get(&args).await
+            }
+            "store.set" => {
+                self.require("plugin_state")?;
+                self.store_set(&args).await
+            }
+            "store.delete" => {
+                self.require("plugin_state")?;
+                self.store_delete(&args).await
+            }
+            "locks.acquire" => self.acquire_lock(&args).await,
+            "locks.release" => self.release_lock(&args).await,
+            "tmdb.info" => {
+                self.require("tmdb")?;
+                self.tmdb_info().await
+            }
+            "tmdb.get" => {
+                self.require("tmdb")?;
+                self.tmdb_get(&args).await
             }
             "files.read" => {
                 self.require("filesystem_read")?;

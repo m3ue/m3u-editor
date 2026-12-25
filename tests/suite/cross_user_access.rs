@@ -26,9 +26,11 @@ const MARKER: &str = "alice-secret";
 
 /// The sections whose records no user owns: admins manage them for everyone (and the sweep's
 /// users aren't admins, so these refuse both). The admin-only sweep covers them.
-const GLOBAL: [&str; 6] = [
+const GLOBAL: [&str; 8] = [
     "/users",
     "/plugins",
+    "/plugin-install-reviews",
+    "/create-plugin",
     "/backups",
     "/devices/registered",
     "/queue-monitor",

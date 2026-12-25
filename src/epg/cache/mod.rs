@@ -6,7 +6,7 @@
 mod channels;
 mod datetime;
 pub mod episode;
-mod programme;
+pub mod programme;
 mod store;
 mod subtree;
 

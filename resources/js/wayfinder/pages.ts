@@ -871,9 +871,36 @@ export type PluginEntry = { name: string,
 label: string | null, description: string | null, };
 
 /**
+ * One of the new plugin's files.
+ */
+export type PluginFile = { path: string, contents: string, };
+
+/**
+ * A line of one of the page's lists, which opens `url`.
+ */
+export type PluginItem = { title: string, detail: string | null, badge: string | null, tone: Tone, url: string, at: string | null, };
+
+/**
  * What the plugin page shows about the plugin (`EditPlugin`'s infolist).
  */
 export type PluginOverview = { plugin_id: string, version: string | null, api_version: string | null, enabled: boolean, available: boolean, checks: Array<PluginCheck>, validation_errors: Array<string>, permissions: Array<PluginEntry>, capabilities: Array<string>, hooks: Array<PluginEntry>, actions: Array<PluginEntry>, endpoints: Array<PluginEntry>, source: string, path: string | null, repository: string | null, trust_reason: string | null, trusted_at: string | null, validated_at: string | null, verified_at: string | null, };
+
+/**
+ * What an admin reads before installing a plugin.
+ */
+export type PluginReview = { plugin_id: string | null, version: string | null, 
+/**
+ * The version it replaces.
+ */
+installed_version: string | null, api_version: string | null, status: string, tone: Tone, waiting: boolean, 
+/**
+ * What stops it being installed.
+ */
+problems: Array<string>, permissions: Array<PluginEntry>, 
+/**
+ * The permissions the installed version doesn't have.
+ */
+new_permissions: Array<string>, capabilities: Array<string>, hooks: Array<PluginEntry>, actions: Array<PluginEntry>, endpoints: Array<PluginEntry>, source: string, repository: string | null, release: string | null, release_url: string | null, filename: string | null, sha256: string | null, added_at: string | null, };
 
 /**
  * A conditional presence rule a field's input type declares, by its name and parameters as the
@@ -1789,10 +1816,47 @@ export type PlaylistsSyncStatus = {
     table: Table;
 };
 
+/** The props of the page `plugins/Create`. */
+export type PluginsCreate = {
+    form: Form;
+};
+
+/** The props of the page `plugins/Created`. */
+export type PluginsCreated = {
+    title: string;
+    download_url: string;
+    filename: string;
+    files: Array<PluginFile>;
+};
+
 /** The props of the page `plugins/Index`. */
 export type PluginsIndex = {
     actions: Array<Action>;
     table: Table;
+};
+
+/** The props of the page `plugins/Installs`. */
+export type PluginsInstalls = {
+    actions: Array<Action>;
+    table: Table;
+};
+
+/** The props of the page `plugins/Overview`. */
+export type PluginsOverview = {
+    actions: Array<Action>;
+    stats: Array<Stat>;
+    installed: Array<PluginItem>;
+    updates: Array<PluginItem>;
+    attention: Array<PluginItem>;
+    runs: Array<PluginItem>;
+};
+
+/** The props of the page `plugins/Review`. */
+export type PluginsReview = {
+    title: string;
+    description: string | null;
+    actions: Array<Action>;
+    review: PluginReview;
 };
 
 /** The props of the page `plugins/Run`. */
@@ -2155,7 +2219,12 @@ export type PagePropsByComponent = {
     'playlists/SyncList': PlaylistsSyncList;
     'playlists/SyncRun': PlaylistsSyncRun;
     'playlists/SyncStatus': PlaylistsSyncStatus;
+    'plugins/Create': PluginsCreate;
+    'plugins/Created': PluginsCreated;
     'plugins/Index': PluginsIndex;
+    'plugins/Installs': PluginsInstalls;
+    'plugins/Overview': PluginsOverview;
+    'plugins/Review': PluginsReview;
     'plugins/Run': PluginsRun;
     'plugins/Show': PluginsShow;
     'post-processes/Edit': PostProcessesEdit;

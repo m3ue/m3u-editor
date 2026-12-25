@@ -84,6 +84,21 @@
                 replace: (revision, value) => call('state.replace', { revision, value }),
             }),
 
+            /** Entries by key for the run's user, each kept for `ttl` seconds (or until deleted). */
+            store: Object.freeze({
+                get: (key) => call('store.get', { keys: [key] })[key] ?? null,
+                getMany: (keys) => call('store.get', { keys }),
+                set: (key, value, options = {}) => call('store.set', { entries: { [key]: value ?? null }, ttl: options.ttl ?? null }),
+                setMany: (entries, options = {}) => call('store.set', { entries, ttl: options.ttl ?? null }),
+                delete: (keys) => call('store.delete', { keys: [].concat(keys) }),
+            }),
+
+            /** Names one running run of the plugin holds at a time, given back when it ends. */
+            locks: Object.freeze({
+                acquire: (name) => call('locks.acquire', { name }),
+                release: (name) => call('locks.release', { name }),
+            }),
+
             /** The plugin's own files, under storage's plugin-data/<plugin id> folder. */
             files: Object.freeze({
                 read: (name) => call('files.read', { name }),
@@ -125,10 +140,14 @@
                 deleteOwned: (ids) => call('channels.deleteOwned', { ids }),
             }),
 
-            /** The user's guides, to read. A page of one's channels by `after_id`. */
+            /** The user's guides. A page of one's channels by `after_id`. */
             epgs: Object.freeze({
                 list: () => call('epgs.list', {}),
                 channels: (epgId, options = {}) => call('epgs.channels', { ...options, epg_id: epgId }),
+                /** A page of `{ id, hash, programme }` by `after_id`, up to 500. */
+                programmes: (epgId, options = {}) => call('epgs.programmes', { ...options, epg_id: epgId }),
+                /** Up to 500 `{ id, hash, changes }`, all made or none (`stale` once one changed). */
+                updateProgrammes: (epgId, patches) => call('epgs.updateProgrammes', { epg_id: epgId, patches }),
             }),
 
             /** The plugin's own EPG (one per user), its channels and its XMLTV file. */
@@ -148,6 +167,12 @@
                 runScrubber: (scrubberId) => call('jobs.runScrubber', { scrubber_id: scrubberId }),
                 /** Up to 30 explicitly selected live channels, serialized per playlist. */
                 probeLive: (playlistId, ids) => call('jobs.probeLive', { playlist_id: playlistId, ids }),
+            }),
+
+            /** TMDB with the editor's key: `{ ok, status, data }`. */
+            tmdb: Object.freeze({
+                info: () => call('tmdb.info', {}),
+                get: (path, query = {}) => call('tmdb.get', { path, query }),
             }),
 
             /** yt-dlp's metadata for a YouTube URL, or null when it couldn't say. */

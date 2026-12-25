@@ -279,9 +279,9 @@ export const navigation: NavSection[] = [
                 adminOnly: true,
                 tabs: [
                     { title: 'Plugins', href: '/plugins', icon: Blocks, ported: true },
-                    { title: 'Overview', href: '/plugins-dashboard', icon: LayoutDashboard },
-                    { title: 'Installs', href: '/plugin-install-reviews', icon: Download },
-                    { title: 'Create Plugin', href: '/create-plugin', icon: SquarePlus },
+                    { title: 'Overview', href: '/plugins-dashboard', icon: LayoutDashboard, ported: true },
+                    { title: 'Installs', href: '/plugin-install-reviews', icon: Download, ported: true },
+                    { title: 'Create Plugin', href: '/create-plugin', icon: SquarePlus, ported: true },
                 ],
             },
             {

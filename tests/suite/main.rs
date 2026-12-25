@@ -99,6 +99,7 @@ mod playlist_view_pages;
 mod playlist_viewers;
 mod plex_dvr_sync;
 mod plugin_api;
+mod plugin_installs;
 mod plugin_official;
 mod plugin_stale_runs;
 mod plugins;
