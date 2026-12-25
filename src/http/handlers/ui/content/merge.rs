@@ -504,6 +504,7 @@ pub async fn merge(user: &User, form: &MergeForm, content: Content, group: Optio
         .collect();
     let options = Options {
         user_id: user.id,
+        auto_merge_playlist_id: None,
         playlists,
         playlist_id: preferred.id,
         check_resolution: content == Content::Live && form.by_resolution,

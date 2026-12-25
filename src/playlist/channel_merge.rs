@@ -34,6 +34,10 @@ const DEFAULT_PRIORITY_ORDER: [&str; 6] = [
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
     pub user_id: i64,
+    /// The playlist whose auto-merge this is, which owns the links it makes. None for a merge
+    /// run by hand, whose links no later merge removes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_merge_playlist_id: Option<i64>,
     /// Playlist ids, or `{playlist_failover_id}` objects, in priority order.
     #[serde(default)]
     pub playlists: Vec<Value>,
@@ -130,6 +134,7 @@ impl AutoMerge<'_> {
         };
         Options {
             user_id: self.user_id,
+            auto_merge_playlist_id: Some(self.playlist_id),
             playlists,
             playlist_id,
             check_resolution: self.flag("check_resolution", false),
@@ -324,6 +329,10 @@ struct Merge<'a> {
     probed: HashMap<i64, String>,
     /// `enabled` changes made this run, which later reads of the same channel see.
     enabled: HashMap<i64, bool>,
+    /// The (master, failover) links this run made or kept.
+    linked: HashSet<(i64, i64)>,
+    /// The channels of groups no master could be picked for, whose links stay as they are.
+    unresolved: HashSet<i64>,
     counts: Counts,
 }
 
@@ -357,6 +366,8 @@ pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
         priority_order: priority_order(options.weighted_config.as_ref()),
         probed: HashMap::new(),
         enabled: HashMap::new(),
+        linked: HashSet::new(),
+        unresolved: HashSet::new(),
         counts: Counts::default(),
     };
     merge.run().await?;
@@ -455,6 +466,45 @@ impl Merge<'_> {
 
         // Pass 3: the playlist's regex patterns
         self.regex_merges().await?;
+        self.remove_stale_links().await
+    }
+
+    /// After a full auto-merge, the links it made on an earlier run and no longer makes (the
+    /// provider reused a stream id, say) go, so a channel doesn't fail over to another one.
+    async fn remove_stale_links(&self) -> laravel::Result<()> {
+        use models::ChannelFailover as Link;
+        let options = self.options;
+        let Some(owner) = options.auto_merge_playlist_id else {
+            return Ok(());
+        };
+        if !options.force_complete_remerge
+            || options.new_channels_only == Some(true)
+            || options.group_id.is_some_and(|id| id != 0)
+        {
+            return Ok(());
+        }
+        let merged = || self.channels().select_column(models::Channel::id);
+        let mut pages = Link::query()
+            .filter(Link::user_id.eq(options.user_id) & Link::auto_merge_playlist_id.eq(owner))
+            .filter(Link::channel_id.is_in(merged()) & Link::channel_failover_id.is_in(merged()))
+            .chunk_by_id(1000);
+        while let Some(page) = pages.try_next().await? {
+            let stale: Vec<i64> = page
+                .iter()
+                .filter(|link| {
+                    !self.linked.contains(&(link.channel_id, link.channel_failover_id))
+                        && !self.unresolved.contains(&link.channel_id)
+                        && !self.unresolved.contains(&link.channel_failover_id)
+                })
+                .map(|link| link.id)
+                .collect();
+            if !stale.is_empty() {
+                Link::query()
+                    .filter(Link::id.is_in(stale) & Link::auto_merge_playlist_id.eq(owner))
+                    .delete()
+                    .await?;
+            }
+        }
         Ok(())
     }
 
@@ -585,6 +635,7 @@ impl Merge<'_> {
     async fn link_group(&mut self, group: Vec<Channel>, continue_sort: bool) -> laravel::Result<()> {
         let group: Vec<Channel> = group.into_iter().map(|channel| self.current(channel)).collect();
         let Some(master) = self.select_master(&group).await? else {
+            self.unresolved.extend(group.iter().map(|channel| channel.id));
             return Ok(());
         };
         self.prepare_master(&master).await?;
@@ -646,8 +697,9 @@ impl Merge<'_> {
     }
 
     /// `ChannelFailover::updateOrCreate()`: written only when `user_id` or `sort` changed.
-    async fn link(&self, master: i64, failover: i64, sort: i64) -> laravel::Result<()> {
+    async fn link(&mut self, master: i64, failover: i64, sort: i64) -> laravel::Result<()> {
         use models::ChannelFailover as Link;
+        self.linked.insert((master, failover));
         let now = app_time::now(&self.timezone);
         let existing = Link::query()
             .filter(Link::channel_id.eq(master) & Link::channel_failover_id.eq(failover))
@@ -669,6 +721,7 @@ impl Merge<'_> {
                     channel_failover_id: failover,
                     user_id: self.options.user_id,
                     sort: Some(sort as i32),
+                    auto_merge_playlist_id: self.options.auto_merge_playlist_id,
                     created_at: now,
                     updated_at: now,
                 })
