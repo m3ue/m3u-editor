@@ -839,6 +839,16 @@ pub async fn complete_sync_phases(phases: PathBuf, console: &mut Console) -> lar
     Ok(())
 }
 
+/// The merges as PHP's `MergeChannels` had them, for the goldens: without the playlist that owns
+/// their links.
+fn php_merges(merges: &[crate::playlist::channel_merge::Options]) -> Vec<crate::playlist::channel_merge::Options> {
+    let mut merges = merges.to_vec();
+    for merge in &mut merges {
+        merge.auto_merge_playlist_id = None;
+    }
+    merges
+}
+
 /// Dispatch sync run phases now, with the queue faked (for local testing): prints a summary
 /// of each job the worker would queue, one JSON line per job. The file holds a list of
 /// `{sync_run_id, phase}` whose phases the worker dispatches itself.
@@ -956,7 +966,7 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         }
         for pushed in queue.pushed::<MergePlaylistChannels>() {
             let job = pushed.job();
-            lines.push(json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": job.merges, "timezone": job.timezone, "context": job.context}));
+            lines.push(json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": php_merges(&job.merges), "timezone": job.timezone, "context": job.context}));
         }
         for pushed in queue.pushed::<MergePlaylistSeries>() {
             let job = pushed.job();
@@ -1184,7 +1194,7 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
         json!({"job": "playlist.find-replace-rules", "playlist_id": job.playlist_id, "user_id": job.user_id, "rules": job.rules.len(), "sort_rules": job.sort_rules.len(), "timezone": job.timezone, "context": job.context})
     }
     fn channel_merge(job: &MergePlaylistChannels) -> Value {
-        json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": job.merges, "timezone": job.timezone, "context": job.context})
+        json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": php_merges(&job.merges), "timezone": job.timezone, "context": job.context})
     }
     fn probe(job: &ProbeLiveStreams) -> Value {
         json!({"job": "playlist.probe-live-streams", "options": job.options, "timezone": job.timezone, "context": job.context})

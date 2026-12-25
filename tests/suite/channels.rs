@@ -811,3 +811,168 @@ fn an_unmerge_of_an_unknown_kind_is_refused() {
     assert_eq!(options("episodes").unwrap().kind, Kind::Episodes);
     assert_eq!(options("channels").unwrap().kind, Kind::Channels);
 }
+
+/// A playlist's auto-merge of live channels, with "Force complete re-merge" and these options.
+async fn auto_merge(user: &User, playlist: i64, content_type: &str, extra: serde_json::Value) -> laravel::Result<()> {
+    use app::playlist::channel_merge::{AutoMerge, merge};
+    let mut config =
+        json!({"force_complete_remerge": true, "new_channels_only": false, "prefer_catchup_as_primary": true});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        config[key] = value.clone();
+    }
+    let options = AutoMerge {
+        playlist_id: playlist,
+        user_id: user.id,
+        config: &config,
+        deactivate_failover: true,
+    }
+    .channel_merge(content_type);
+    merge(&options, &laravel::time::tz::TimeZone::UTC).await?;
+    Ok(())
+}
+
+/// Every failover link, as (master, failover, the playlist whose auto-merge made it).
+async fn links() -> laravel::Result<Vec<(i64, i64, Option<i64>)>> {
+    db::table("channel_failovers")
+        .select(["channel_id", "channel_failover_id", "auto_merge_playlist_id"])
+        .order_by("channel_id")
+        .order_by("sort")
+        .get()
+        .await
+}
+
+fn feed(stream_id: &str) -> Values {
+    Values::new()
+        .set("enabled", true)
+        .set("can_merge", true)
+        .set("stream_id", stream_id.to_owned())
+        .set("last_scrubber_live", true)
+}
+
+#[laravel::test]
+async fn a_full_auto_merge_removes_only_the_links_it_no_longer_makes(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let other = playlist(&alice, "Other", Values::new()).await?;
+    let main = channel(&alice, source, "Main", feed("one").set("catchup", "7")).await?;
+    let backup = channel(&alice, source, "Backup", feed("one")).await?;
+    let moved = channel(&alice, source, "Moved", feed("one")).await?;
+    let spare = channel(&alice, source, "Spare", feed("spare")).await?;
+    auto_merge(&alice, source, "live", json!({})).await?;
+    assert_eq!(
+        links().await?,
+        [(main, backup, Some(source)), (main, moved, Some(source))]
+    );
+
+    // A link made by hand, and one another playlist's auto-merge made
+    for (from, owner) in [(main, None), (backup, Some(other))] {
+        insert(
+            "channel_failovers",
+            Values::new()
+                .set("channel_id", from)
+                .set("channel_failover_id", spare)
+                .set("user_id", alice.id)
+                .set("auto_merge_playlist_id", owner)
+                .set("sort", 9),
+        )
+        .await?;
+    }
+    // The provider gives the stream id to another channel
+    db::table("channels")
+        .filter(col("id").eq(moved))
+        .update(Values::new().set("stream_id", "two"))
+        .await?;
+
+    // Neither a merge of new channels only nor one of the VOD looks at every live channel
+    auto_merge(&alice, source, "live", json!({"new_channels_only": true})).await?;
+    auto_merge(&alice, source, "vod", json!({})).await?;
+    assert_eq!(links().await?.len(), 4);
+
+    auto_merge(&alice, source, "live", json!({})).await?;
+    assert_eq!(
+        links().await?,
+        [
+            (main, backup, Some(source)),
+            (main, spare, None),
+            (backup, spare, Some(other)),
+        ]
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_backup_takes_over_whoever_made_the_link(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let main = channel(&alice, source, "Main", feed("one").set("catchup", "7")).await?;
+    let backup = channel(&alice, source, "Backup", feed("one").set("enabled", false)).await?;
+    // As a merge before the links had an owner left it, twice over
+    for _ in 0..2 {
+        insert(
+            "channel_failovers",
+            Values::new()
+                .set("channel_id", main)
+                .set("channel_failover_id", backup)
+                .set("user_id", alice.id)
+                .set("sort", 1),
+        )
+        .await?;
+    }
+    let health = async |id: i64, live: bool| {
+        db::table("channels")
+            .filter(col("id").eq(id))
+            .update(Values::new().set("last_scrubber_live", live))
+            .await
+    };
+    let aware = json!({"scrubber_aware_master_selection": true});
+
+    // With every feed dead there is no master to pick, so the links stay
+    health(main, false).await?;
+    health(backup, false).await?;
+    auto_merge(&alice, source, "live", aware.clone()).await?;
+    assert_eq!(links().await?, [(main, backup, None), (main, backup, None)]);
+
+    health(backup, true).await?;
+    auto_merge(&alice, source, "live", aware.clone()).await?;
+    assert_eq!(links().await?, [(backup, main, Some(source))]);
+    assert!(column::<bool>(backup, "enabled").await?);
+    assert!(!column::<bool>(main, "enabled").await?);
+
+    // An owned link stays too while nothing answers, then turns back
+    health(backup, false).await?;
+    auto_merge(&alice, source, "live", aware.clone()).await?;
+    assert_eq!(links().await?, [(backup, main, Some(source))]);
+    health(main, true).await?;
+    auto_merge(&alice, source, "live", aware).await?;
+    assert_eq!(links().await?, [(main, backup, Some(source))]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn editing_a_channels_failovers_takes_them_from_the_auto_merge(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let main = channel(&alice, source, "Main", feed("one").set("catchup", "7")).await?;
+    let a = channel(&alice, source, "A", feed("one")).await?;
+    let b = channel(&alice, source, "B", feed("one")).await?;
+    auto_merge(&alice, source, "live", json!({})).await?;
+    let save = |first: i64, second: i64| {
+        app.put(format!("/channels/{main}"))
+            .acting_as(&alice)
+            .json(json!({"title_custom": "Main HD", "failovers": [first.to_string(), second.to_string()]}))
+    };
+
+    save(a, b).await.assert_redirect();
+    assert_eq!(links().await?, [(main, a, Some(source)), (main, b, Some(source))]);
+    save(b, a).await.assert_redirect();
+    assert_eq!(links().await?, [(main, b, None), (main, a, None)]);
+
+    // The bulk action's "add as failover" keeps a link the auto-merge made, too
+    db::table("channel_failovers")
+        .update(Values::new().set("auto_merge_playlist_id", source))
+        .await?;
+    let master = app::models::Channel::find_or_fail(main).await?;
+    app::playlist::channels::add_failovers(&[a], &master, laravel::time::Timestamp::now()).await?;
+    assert_eq!(links().await?, [(main, b, Some(source)), (main, a, None)]);
+    Ok(())
+}

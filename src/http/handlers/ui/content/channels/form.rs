@@ -1290,8 +1290,15 @@ async fn sync_failovers(user: &User, channel_id: i64, ids: &[i64]) -> laravel::R
     let now = fresh_timestamp().await?;
     let existing = ChannelFailover::query()
         .filter(ChannelFailover::channel_id.eq(channel_id))
+        .order_by(ChannelFailover::sort.asc())
+        .order_by(ChannelFailover::id.asc())
         .get()
         .await?;
+    // A changed list is the user's from here on, which the auto-merge doesn't clean up
+    let edited = !existing
+        .iter()
+        .map(|failover| failover.channel_failover_id)
+        .eq(ids.iter().copied());
     // The relationship repeater deletes the items taken out and saves the rest in order
     let kept: Vec<i64> = existing
         .iter()
@@ -1310,11 +1317,18 @@ async fn sync_failovers(user: &User, channel_id: i64, ids: &[i64]) -> laravel::R
             .iter()
             .find(|failover| failover.channel_failover_id == *failover_id)
         {
-            Some(failover) if failover.sort == Some(sort) => {}
+            Some(failover) if failover.sort == Some(sort) && !(edited && failover.auto_merge_playlist_id.is_some()) => {
+            }
             Some(failover) => {
+                let owner = failover.auto_merge_playlist_id.filter(|_| !edited);
                 ChannelFailover::query()
                     .filter(ChannelFailover::id.eq(failover.id))
-                    .update_values(db::Values::new().set("sort", sort).set("updated_at", now))
+                    .update_values(
+                        db::Values::new()
+                            .set("sort", sort)
+                            .set("auto_merge_playlist_id", owner)
+                            .set("updated_at", now),
+                    )
                     .await?;
             }
             None => {

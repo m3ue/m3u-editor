@@ -617,6 +617,7 @@ pub(super) async fn merge_channels(call: &Call<'_>, uuid: &str) -> laravel::Resu
 
     let options = Options {
         user_id,
+        auto_merge_playlist_id: None,
         playlists,
         playlist_id: effective_preferred,
         check_resolution,
