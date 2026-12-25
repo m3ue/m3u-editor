@@ -322,6 +322,10 @@ pub(crate) async fn channel_merge_done(
             notify_channel_merge(user_id, counts).await?;
         }
     }
+    if let Some(user_id) = user_id {
+        let timezone = crate::support::settings::GeneralSettings::load().await?.timezone();
+        crate::playlist::failover_review::notify(user_id, app_time::to_second(app_time::now(&timezone))).await?;
+    }
     if results.iter().any(|counts| counts.enabled_changed) {
         crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_observer").await?;
     }

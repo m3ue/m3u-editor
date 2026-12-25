@@ -5,6 +5,7 @@
 //! Provider is `migrate_provider`'s.
 
 pub(in crate::http::handlers::ui) mod dynamic_groups;
+pub(super) mod failover_review;
 pub(super) mod form;
 pub(super) mod migrate_provider;
 pub(crate) mod output;
@@ -354,6 +355,7 @@ fn offered_actions(playlist: &Playlist) -> Vec<&'static str> {
         ("migrate_provider", standard),
         ("sync_logs", standard),
         ("sync_runs", standard),
+        ("failover_review", !network),
         ("reset", standard),
         ("purge_series", playlist.xtream),
         ("delete", true),
@@ -530,6 +532,12 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
             Action::visit("sync_logs", "View Sync Logs", "/playlists/{key}/playlist-sync-statuses")
                 .icon(Icon::ScrollText),
             Action::visit("sync_runs", "View Sync Runs", "/playlists/{key}/sync-runs").icon(Icon::History),
+            Action::visit(
+                "failover_review",
+                "Review Failovers",
+                "/playlists/{key}/failover-review",
+            )
+            .icon(Icon::Layers),
         ],
     );
     let reset = Action::section(

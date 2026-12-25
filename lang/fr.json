@@ -115,6 +115,18 @@
     },
     ":count failed in the last 7 days": ":count échec(s) au cours des 7 derniers jours",
     ":count failover episode(s) deactivated.": ":count épisode(s) de secours désactivé(s).",
+    ":count failovers in \":source\" may now be different channels.": {
+        "one": ":count failover de \":source\" est peut-être devenu une autre chaîne.",
+        "other": ":count failovers de \":source\" sont peut-être devenus d'autres chaînes."
+    },
+    ":count failovers kept.": {
+        "one": ":count failover conservé.",
+        "other": ":count failovers conservés."
+    },
+    ":count failovers removed.": {
+        "one": ":count failover retiré.",
+        "other": ":count failovers retirés."
+    },
     ":count games": {
         "one": ":count match",
         "other": ":count matchs"
@@ -807,6 +819,7 @@
     "Auto-enrichment on request": "Enrichissement automatique à la demande",
     "Auto-lookup on metadata fetch": "Recherche automatique lors de la récupération des métadonnées",
     "Auto-lookup scope": "Portée de la recherche automatique",
+    "Auto-merge": "Fusion automatique",
     "Auto-reclassify Series categories to TMDB genres on sync": "Reclasser automatiquement les catégories de séries selon les genres TMDB lors de la synchronisation",
     "Auto-reclassify VOD groups to TMDB genres on sync": "Reclasser automatiquement les groupes VOD selon les genres TMDB lors de la synchronisation",
     "Auto-reclassify groups/categories to TMDB genres on sync": "Reclasser automatiquement les groupes/catégories selon les genres TMDB lors de la synchronisation",
@@ -2267,7 +2280,9 @@
     "Failover Source": "Source de basculement",
     "Failover Sources": "Sources de basculement",
     "Failover Status": "État du basculement",
+    "Failover source": "Source du failover",
     "Failovers": "Basculements",
+    "Failovers to review": "Failovers à vérifier",
     "Failures": "Échecs",
     "Fallback alias groups": "Groupes d'alias de repli",
     "Fallback match mode": "Mode de correspondance de repli",
@@ -3055,6 +3070,7 @@
     "MPAA rating classification.": "Classement MPAA.",
     "MPEG-TS (.ts) - fastest, direct segment join, no remuxing": "MPEG-TS (.ts) - le plus rapide, jonction directe des segments, sans remuxage",
     "MPEG-TS (AC-3 to AAC)": "MPEG-TS (AC-3 vers AAC)",
+    "Made by": "Créé par",
     "Main actors in the content.": "Principaux acteurs du contenu.",
     "Make log files viewable": "Rendre les fichiers journaux visibles",
     "Manage": "Gérer",
@@ -3529,6 +3545,7 @@
     "No episodes to cache yet. Run Fetch Provider Metadata first.": "Aucun épisode à mettre en cache pour le moment. Lancez d'abord \"Récupérer les métadonnées du fournisseur\".",
     "No error message recorded.": "Aucun message d'erreur enregistré.",
     "No failed jobs are available to retry": "Aucune tâche en échec à relancer",
+    "No failovers to review": "Aucun failover à vérifier",
     "No failures": "Aucun échec",
     "No file changes": "Aucune modification de fichier",
     "No filmography available.": "Aucune filmographie disponible.",
@@ -3622,6 +3639,7 @@
     "No series found": "Aucune série trouvée",
     "No settings profiles": "Aucun profil de paramètres",
     "No sources": "Aucune source",
+    "No stream ID": "Aucun ID de flux",
     "No stream file settings": "Aucun paramètre de fichier de flux",
     "No stream profiles": "Aucun profil de flux",
     "No streams are active.": "Aucun flux actif.",
@@ -3787,6 +3805,7 @@
     "Only series in these categories will be accessible. Leave empty to allow all series categories.": "Seules les séries de ces catégories seront accessibles. Laissez vide pour autoriser toutes les catégories de séries.",
     "Only shown if this title has embedded or sidecar subtitle tracks.": "Affiché uniquement si ce titre possède des pistes de sous-titres intégrées ou externes.",
     "Only the \"Available Streams\" setting (Output tab) will determine when 503 errors are returned. Enable this if you use stream pooling or if your provider allows more connections than reported.": "Seul le paramètre « Flux disponibles » (onglet Sortie) déterminera le moment où les erreurs 503 seront renvoyées. Activez cette option si vous utilisez le pooling de flux ou si votre fournisseur autorise plus de connexions que celles indiquées.",
+    "Only the failover link is removed. Both channels stay as they are.": "Seul le lien de failover est retiré. Les deux chaînes restent inchangées.",
     "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement playlist and the source playlist is left unchanged, so existing clients must be switched to the replacement playlist's URLs to use the new provider.": "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement playlist and the source playlist is left unchanged, so existing clients must be switched to the replacement playlist's URLs to use the new provider.",
     "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement source and the original source is left unchanged, so existing clients must be switched to the replacement source's URLs to use the new provider.": "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement source and the original source is left unchanged, so existing clients must be switched to the replacement source's URLs to use the new provider.",
     "Only these leagues are fetched and offered in M3U TV and AED profiles. Leave empty to use every league.": "Seules ces ligues sont récupérées et proposées dans M3U TV et les profils AED. Laissez vide pour utiliser toutes les ligues.",
@@ -4587,6 +4606,8 @@
     "Remove auth from Playlist?": "Supprimer l'authentification de la playlist ?",
     "Remove auth from selected Playlist?": "Supprimer l'authentification de la playlist sélectionnée ?",
     "Remove consecutive replacement characters": "Supprimer les caractères de remplacement consécutifs",
+    "Remove failover": "Retirer le failover",
+    "Remove failovers": "Retirer les failovers",
     "Remove filter": "Retirer le filtre",
     "Remove inactive streams and clients": "Supprimer les flux et les clients inactifs",
     "Remove movies that dynamic group caching added here, files included, once they leave every dynamic group.": "Supprimer les films ajoutés ici par la mise en cache des groupes dynamiques, fichiers compris, une fois qu'ils ont quitté tous les groupes dynamiques.",
@@ -4601,6 +4622,7 @@
     "Remove profile": "Remove profile",
     "Remove programme": "Retirer le programme",
     "Remove quality indicators": "Supprimer les indicateurs de qualité",
+    "Remove selected": "Retirer la sélection",
     "Remove specific words or symbols from folder and file names": "Supprimez des mots ou des symboles spécifiques des noms de dossiers et de fichiers",
     "Remove the AED profile from the selected channels. They will revert to standard dummy EPG.": "Remove the AED profile from the selected channels. They will revert to standard dummy EPG.",
     "Remove the installed web app? /m3u-tv/ stops working until it is installed again.": "Supprimer l'application web installée ? /m3u-tv/ ne fonctionnera plus jusqu'à sa réinstallation.",
@@ -4771,6 +4793,7 @@
     "Review #:id is ready - check Plugin Installs to approve it.": "La révision n° :id est prête - vérifiez les installations de plug-in pour l'approuver.",
     "Review #:id is ready - check Plugin Installs to scan and approve it.": "La révision #:id est prête - vérifiez les installations de plugin pour l'analyser et l'approuver.",
     "Review Candidates": "Examiner les candidats",
+    "Review Failovers": "Vérifier les failovers",
     "Review Notes": "Notes de révision",
     "Review Summary": "Résumé de l'examen",
     "Review and create your plugin": "Vérifiez et créez votre plugin",

@@ -1,4 +1,4 @@
-import { usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { useConnectionStatus, useEchoNotification } from '@laravel/echo-react';
 import { Bell, BellOff, CheckCheck, CircleAlert, CircleCheck, CircleX, Info, Trash2, X } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -16,7 +16,7 @@ import {
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { fetchJson } from '@/lib/http';
 import { __ } from '@/lib/i18n';
@@ -27,6 +27,7 @@ interface Item {
     title: string;
     body: string | null;
     status: 'success' | 'danger' | 'warning' | 'info' | null;
+    link: { label: string; url: string } | null;
     read: boolean;
     ago: string;
 }
@@ -54,13 +55,15 @@ interface Broadcast {
     title: string | null;
     body: string | null;
     status: Item['status'];
+    actions?: { label: string; url: string }[];
 }
 
 /** The toast a notification shows as it arrives (the panel's broadcast toast). */
-function show({ title, body, status }: Broadcast) {
+function show({ title, body, status, actions }: Broadcast) {
     const description = body ? body.replace(/<[^>]*>/g, '') : undefined;
     const send = status === 'danger' ? toast.error : status ? toast[status] : toast;
-    send(title ?? '', { description });
+    const link = actions?.[0];
+    send(title ?? '', { description, action: link && { label: link.label, onClick: () => router.visit(link.url) } });
 }
 
 /**
@@ -205,6 +208,13 @@ function Entry({ item, send }: { item: Item; send: Notifications['send'] }) {
             <div className="grid min-w-0 flex-1 gap-1 pr-6">
                 <p className="text-sm leading-snug font-medium">{item.title}</p>
                 {item.body && <p className="line-clamp-4 text-sm whitespace-pre-line text-muted-foreground">{item.body}</p>}
+                {item.link && (
+                    <SheetClose asChild>
+                        <Button size="sm" variant="outline" className="mt-1 w-fit" asChild>
+                            <Link href={item.link.url}>{item.link.label}</Link>
+                        </Button>
+                    </SheetClose>
+                )}
                 <p className="text-xs text-muted-foreground">{item.ago}</p>
             </div>
             {!item.read && <span className="absolute top-4 right-4 size-2 rounded-full bg-primary group-hover:hidden" />}

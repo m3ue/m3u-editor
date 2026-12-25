@@ -24,8 +24,16 @@ pub struct Item {
     body: Option<String>,
     /// `success`, `danger`, `warning` or `info`.
     status: Option<String>,
+    /// The page it opens.
+    link: Option<Link>,
     read: bool,
     ago: String,
+}
+
+#[derive(Serialize)]
+pub struct Link {
+    label: String,
+    url: String,
 }
 
 #[derive(Serialize)]
@@ -63,6 +71,16 @@ fn text(data: &Value, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// A notification's button to one of the app's pages (`Notification::link`).
+fn link(data: &Value) -> Option<Link> {
+    let action = data.get("actions")?.get(0)?;
+    let url = action.get("url")?.as_str()?;
+    (url.starts_with('/') && !url.starts_with("//")).then_some(Link {
+        label: text(action, "label")?,
+        url: url.to_owned(),
+    })
+}
+
 async fn feed(user: &User) -> laravel::Result<Feed> {
     let rows: Vec<Row> = owned(user)
         .select([
@@ -86,6 +104,7 @@ async fn feed(user: &User) -> laravel::Result<Feed> {
                 title: text(&row.data, "title").unwrap_or_default(),
                 body: text(&row.data, "body"),
                 status: row.data.get("status").and_then(Value::as_str).map(str::to_owned),
+                link: link(&row.data),
                 read: row.read_at.is_some(),
                 ago: row.created_at.map(|at| since(at, now, &timezone)).unwrap_or_default(),
                 id: row.id,

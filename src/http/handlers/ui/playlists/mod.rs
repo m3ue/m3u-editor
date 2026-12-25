@@ -73,6 +73,7 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/playlists/create", sources::form::create);
     route.post("/playlists", sources::form::store).precognitive();
     sources::syncs::routes(route);
+    sources::failover_review::routes(route);
     route.get("/playlists/{record}", sources::show);
     route.get("/playlists/{record}/streaming", sources::streaming);
     route.get("/playlists/{record}/edit", sources::form::edit);

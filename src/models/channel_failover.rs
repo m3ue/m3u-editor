@@ -16,6 +16,11 @@ pub struct ChannelFailover {
     /// edited by hand.
     #[default]
     pub origin_unknown: bool,
+    /// An auto-merge's regex pattern matched the channels.
+    #[default]
+    pub regex_matched: bool,
+    /// When its owner was last told it needs a review.
+    pub review_notified_at: Option<Timestamp>,
     pub metadata: Option<Value>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
