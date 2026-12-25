@@ -811,3 +811,185 @@ fn an_unmerge_of_an_unknown_kind_is_refused() {
     assert_eq!(options("episodes").unwrap().kind, Kind::Episodes);
     assert_eq!(options("channels").unwrap().kind, Kind::Channels);
 }
+
+#[laravel::test]
+async fn full_rebuild_removes_only_its_own_obsolete_live_links(_app: Application) -> laravel::Result<()> {
+    use app::playlist::channel_merge::{AutoMerge, merge};
+    use laravel::time::tz::TimeZone;
+    let alice = user("merge@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let other = playlist(&alice, "Other", Values::new()).await?;
+    let feed = || {
+        Values::new()
+            .set("enabled", true)
+            .set("can_merge", true)
+            .set("stream_id", "shared")
+    };
+    let a = channel(&alice, source, "One", feed()).await?;
+    let b = channel(&alice, source, "Two", feed()).await?;
+    let config = json!({"preferred_playlist_id": other, "force_complete_remerge":true,"new_channels_only":false});
+    let mut options = AutoMerge {
+        playlist_id: source,
+        user_id: alice.id,
+        config: &config,
+        deactivate_failover: true,
+    }
+    .channel_merge("live");
+    assert_eq!(options.playlist_id, other);
+    let links = || db::table("channel_failovers").filter(col("user_id").eq(alice.id));
+    merge(&options, &TimeZone::UTC).await?;
+    assert_eq!(links().value::<i64>("auto_merge_playlist_id").await?, Some(source));
+    let original = links().value::<i64>("id").await?;
+    merge(&options, &TimeZone::UTC).await?;
+    assert_eq!(links().value::<i64>("id").await?, original);
+
+    // A provider reused its raw ID. The next full merge puts both feeds under
+    // different primaries. The old link is now between two hidden backups.
+    let primary = |key: &str| feed().set("stream_id_custom", key.to_owned()).set("catchup", "7");
+    let first = channel(&alice, source, "First", primary("one")).await?;
+    let second = channel(&alice, source, "Second", primary("two")).await?;
+    for (id, key) in [(a, "one"), (b, "two")] {
+        db::table("channels")
+            .filter(col("id").eq(id))
+            .update(Values::new().set("stream_id_custom", key))
+            .await?;
+    }
+    let spare = channel(&alice, source, "Spare", feed().set("stream_id", "spare")).await?;
+    for (from, to, owner) in [(a, spare, None), (b, spare, Some(other))] {
+        insert(
+            "channel_failovers",
+            Values::new()
+                .set("channel_id", from)
+                .set("channel_failover_id", to)
+                .set("user_id", alice.id)
+                .set("auto_merge_playlist_id", owner)
+                .set("sort", 17),
+        )
+        .await?;
+    }
+    options.prefer_catchup_as_primary = true;
+    options.new_channels_only = Some(true);
+    merge(&options, &TimeZone::UTC).await?;
+    assert!(links().filter(col("id").eq(original.unwrap())).exists().await?);
+    options.new_channels_only = Some(false);
+    merge(&options, &TimeZone::UTC).await?;
+    assert!(!links().filter(col("id").eq(original.unwrap())).exists().await?);
+    assert_eq!(links().filter(col("sort").eq(17)).count().await?, 2);
+    for (from, to) in [(first, a), (second, b)] {
+        assert!(
+            links()
+                .filter(col("channel_id").eq(from) & col("channel_failover_id").eq(to))
+                .exists()
+                .await?
+        );
+        assert!(!column::<bool>(to, "enabled").await?);
+    }
+    assert_eq!(links().count().await?, 4);
+    Ok(())
+}
+
+#[laravel::test]
+async fn manually_reordering_a_live_chain_releases_automatic_ownership(app: Application) -> laravel::Result<()> {
+    use app::playlist::channel_merge::{AutoMerge, merge};
+    use laravel::time::tz::TimeZone;
+    let alice = user("order@example.com").await?;
+    let source = playlist(&alice, "Provider", Values::new()).await?;
+    let feed = || {
+        Values::new()
+            .set("enabled", true)
+            .set("can_merge", true)
+            .set("stream_id", "same")
+    };
+    let master = channel(&alice, source, "Primary", feed().set("catchup", "7")).await?;
+    let a = channel(&alice, source, "Backup A", feed()).await?;
+    let b = channel(&alice, source, "Backup B", feed()).await?;
+    let config = json!({"force_complete_remerge":true,"new_channels_only":false,"prefer_catchup_as_primary":true});
+    let options = AutoMerge {
+        playlist_id: source,
+        user_id: alice.id,
+        config: &config,
+        deactivate_failover: true,
+    }
+    .channel_merge("live");
+    merge(&options, &TimeZone::UTC).await?;
+    let links = || db::table("channel_failovers").filter(col("channel_id").eq(master));
+    let save = |x: i64, y: i64| {
+        app.put(format!("/channels/{master}"))
+            .acting_as(&alice)
+            .json(json!({"title_custom":"Primary HD","failovers":[x.to_string(),y.to_string()]}))
+    };
+    save(a, b).await.assert_redirect();
+    assert_eq!(
+        links().filter(col("auto_merge_playlist_id").eq(source)).count().await?,
+        2
+    );
+    save(b, a).await.assert_redirect();
+    assert_eq!(
+        links().filter(col("auto_merge_playlist_id").is_null()).count().await?,
+        2
+    );
+    merge(&options, &TimeZone::UTC).await?;
+    assert_eq!(
+        links().order_by("sort").pluck::<i64>("channel_failover_id").await?,
+        vec![b, a]
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_scrubber_rebuild_preserves_an_unresolved_chain_and_rotates_owned_links(
+    _app: Application,
+) -> laravel::Result<()> {
+    use app::playlist::channel_merge::{AutoMerge, merge};
+    use laravel::time::tz::TimeZone;
+    let alice = user("health@example.com").await?;
+    let source = playlist(&alice, "Source", Values::new()).await?;
+    let feed = || {
+        Values::new()
+            .set("enabled", true)
+            .set("can_merge", true)
+            .set("stream_id", "health")
+            .set("last_scrubber_live", true)
+    };
+    let a = channel(&alice, source, "Main", feed().set("catchup", "7")).await?;
+    let b = channel(&alice, source, "Backup", feed()).await?;
+    let config = json!({"force_complete_remerge":true,"new_channels_only":false,"scrubber_aware_master_selection":true,"prefer_catchup_as_primary":true});
+    let options = AutoMerge {
+        playlist_id: source,
+        user_id: alice.id,
+        config: &config,
+        deactivate_failover: true,
+    }
+    .channel_merge("live");
+    let links = || db::table("channel_failovers").filter(col("user_id").eq(alice.id));
+    merge(&options, &TimeZone::UTC).await?;
+    db::table("channels")
+        .filter(col("playlist_id").eq(source))
+        .update(Values::new().set("last_scrubber_live", false))
+        .await?;
+    merge(&options, &TimeZone::UTC).await?;
+    assert_eq!(links().value::<i64>("channel_id").await?, Some(a));
+    db::table("channels")
+        .filter(col("id").eq(b))
+        .update(Values::new().set("last_scrubber_live", true))
+        .await?;
+    merge(&options, &TimeZone::UTC).await?;
+    assert_eq!(links().count().await?, 1);
+    assert_eq!(links().value::<i64>("channel_id").await?, Some(b));
+    assert_eq!(links().value::<i64>("channel_failover_id").await?, Some(a));
+    // A manual link cannot be reversed on recovery. Leave both rows and
+    // channel flags alone when the desired primary conflicts with it.
+    links()
+        .update(Values::new().set("auto_merge_playlist_id", None::<i64>))
+        .await?;
+    db::table("channels")
+        .filter(col("id").eq(a))
+        .update(Values::new().set("last_scrubber_live", true))
+        .await?;
+    assert!(merge(&options, &TimeZone::UTC).await.is_err());
+    assert!(column::<bool>(b, "enabled").await?);
+    assert!(!column::<bool>(a, "enabled").await?);
+    assert_eq!(links().count().await?, 1);
+    assert_eq!(links().value::<i64>("channel_id").await?, Some(b));
+    Ok(())
+}

@@ -226,6 +226,15 @@ pub async fn add_failovers(ids: &[i64], master: &Channel, now: Timestamp) -> lar
                 .filter(db::col("channel_id").eq(master.id) & db::col("channel_failover_id").eq(id))
         };
         if link().exists().await? {
+            // Explicitly adding an existing backup pins it to this master.
+            link()
+                .filter(db::col("auto_merge_playlist_id").is_not_null())
+                .update(
+                    Values::new()
+                        .set("auto_merge_playlist_id", None::<i64>)
+                        .set("updated_at", now),
+                )
+                .await?;
             continue;
         }
         db::table("channel_failovers")

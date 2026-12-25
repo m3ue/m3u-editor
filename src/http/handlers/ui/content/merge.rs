@@ -503,6 +503,7 @@ pub async fn merge(user: &User, form: &MergeForm, content: Content, group: Optio
         .map(|item| json!({ "playlist_failover_id": item.playlist_failover_id }))
         .collect();
     let options = Options {
+        auto_merge_playlist_id: None,
         user_id: user.id,
         playlists,
         playlist_id: preferred.id,

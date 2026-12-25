@@ -6,6 +6,8 @@
 //! editor's merge actions build it and send its properties. This runs `handle()` and returns
 //! the counts for the editor's notification.
 
+pub(crate) mod links;
+
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -34,6 +36,10 @@ const DEFAULT_PRIORITY_ORDER: [&str; 6] = [
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
     pub user_id: i64,
+    /// The source whose settings started this job. The preferred playlist
+    /// can be different. Old jobs and ad hoc merges have no cleanup rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_merge_playlist_id: Option<i64>,
     /// Playlist ids, or `{playlist_failover_id}` objects, in priority order.
     #[serde(default)]
     pub playlists: Vec<Value>,
@@ -130,6 +136,7 @@ impl AutoMerge<'_> {
         };
         Options {
             user_id: self.user_id,
+            auto_merge_playlist_id: (content_type == "live").then_some(self.playlist_id),
             playlists,
             playlist_id,
             check_resolution: self.flag("check_resolution", false),
@@ -325,6 +332,7 @@ struct Merge<'a> {
     /// `enabled` changes made this run, which later reads of the same channel see.
     enabled: HashMap<i64, bool>,
     counts: Counts,
+    live: links::LivePlan,
 }
 
 pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Counts> {
@@ -358,6 +366,7 @@ pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
         probed: HashMap::new(),
         enabled: HashMap::new(),
         counts: Counts::default(),
+        live: links::LivePlan::default(),
     };
     merge.run().await?;
     Ok(merge.counts)
@@ -410,19 +419,26 @@ impl Merge<'_> {
         // Pass 1: the stream id (or TMDB id) merge key, in id order so new links get stable ids
         let tmdb = self.uses_tmdb();
         let mut query = self.optional_filters(self.channels(), exclude_existing, &existing_failover_ids, true);
-        if !tmdb {
+        if !tmdb && !self.full_live_rebuild() {
             query = query.filter(models::Channel::stream_id_custom.ne("") | models::Channel::stream_id.ne(""));
         }
         let mut groups: Vec<(String, Vec<Channel>)> = Vec::new();
         let mut index: HashMap<String, usize> = HashMap::new();
-        for model in query.order_by(models::Channel::id.asc()).get().await? {
-            let channel = Channel::from_model(model, true, tmdb);
-            let Some(key) = self.merge_key(&channel) else { continue };
-            let at = *index.entry(key.clone()).or_insert_with(|| {
-                groups.push((key, Vec::new()));
-                groups.len() - 1
-            });
-            groups[at].1.push(channel);
+        let mut pages = query.chunk_by_id(500);
+        while let Some(page) = pages.try_next().await? {
+            for model in page {
+                let channel = Channel::from_model(model, true, tmdb);
+                let key = self.merge_key(&channel);
+                if self.full_live_rebuild() {
+                    self.live.observe(&channel);
+                }
+                let Some(key) = key else { continue };
+                let at = *index.entry(key.clone()).or_insert_with(|| {
+                    groups.push((key, Vec::new()));
+                    groups.len() - 1
+                });
+                groups[at].1.push(channel);
+            }
         }
         self.process_groups(groups.into_iter().map(|(_, channels)| channels).collect())
             .await?;
@@ -455,7 +471,19 @@ impl Merge<'_> {
 
         // Pass 3: the playlist's regex patterns
         self.regex_merges().await?;
+        if self.options.content_type == "live" {
+            self.apply_live().await?;
+        }
         Ok(())
+    }
+
+    fn full_live_rebuild(&self) -> bool {
+        let options = self.options;
+        options.content_type == "live"
+            && options.auto_merge_playlist_id.is_some()
+            && options.force_complete_remerge
+            && options.new_channels_only != Some(true)
+            && options.group_id.is_none()
     }
 
     fn uses_tmdb(&self) -> bool {
@@ -585,11 +613,23 @@ impl Merge<'_> {
     async fn link_group(&mut self, group: Vec<Channel>, continue_sort: bool) -> laravel::Result<()> {
         let group: Vec<Channel> = group.into_iter().map(|channel| self.current(channel)).collect();
         let Some(master) = self.select_master(&group).await? else {
+            // A failed health check is not a request to discard the chain.
+            self.live.unresolved.extend(group.iter().map(|c| c.id));
             return Ok(());
         };
-        self.prepare_master(&master).await?;
+        let live = self.options.content_type == "live";
+        if live {
+            for channel in &group {
+                self.live.observe(channel);
+            }
+            if self.should_enable_master(&master) {
+                self.enabled.insert(master.id, true);
+            }
+        } else {
+            self.prepare_master(&master).await?;
+        }
 
-        let mut sort_order: i64 = if continue_sort {
+        let mut sort_order: i64 = if continue_sort && !live {
             let max: Option<i32> = models::ChannelFailover::query()
                 .filter(models::ChannelFailover::channel_id.eq(master.id))
                 .max(models::ChannelFailover::sort)
@@ -609,11 +649,22 @@ impl Merge<'_> {
         let failovers = self.sort_failovers(candidates).await?;
 
         for failover in failovers {
-            self.link(master.id, failover.id, sort_order).await?;
-            sort_order += 1;
+            if live {
+                let backups = self.live.desired.entry(master.id).or_default();
+                if !backups.contains(&failover.id) {
+                    backups.push(failover.id);
+                }
+            } else {
+                self.link(master.id, failover.id, sort_order).await?;
+                sort_order += 1;
+            }
 
             if self.options.deactivate_failover_channels && self.enabled_now(&failover) {
-                self.set_enabled(failover.id, false).await?;
+                if live {
+                    self.enabled.insert(failover.id, false);
+                } else {
+                    self.set_enabled(failover.id, false).await?;
+                }
                 self.counts.deactivated += 1;
             }
             self.counts.processed += 1;
