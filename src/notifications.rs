@@ -52,6 +52,8 @@ pub struct Notification {
     icon: Option<String>,
     color: Option<String>,
     persistent: bool,
+    /// A page it opens: the button's label, and the path.
+    link: Option<(String, String)>,
 }
 
 impl Notification {
@@ -100,6 +102,12 @@ impl Notification {
         self
     }
 
+    /// A button to one of the app's pages (`path`), in the toast and the bell's list.
+    pub fn link(mut self, label: impl Into<String>, path: impl Into<String>) -> Self {
+        self.link = Some((label.into(), path.into()));
+        self
+    }
+
     /// `->persistent()`: the toast stays until it's closed.
     pub fn persistent(mut self) -> Self {
         self.persistent = true;
@@ -109,8 +117,13 @@ impl Notification {
     /// `toArray()` without its `id`, with the given `duration`.
     fn message(&self, duration: Value) -> Value {
         let status = self.status.map(Status::name);
+        let actions: Vec<Value> = self
+            .link
+            .iter()
+            .map(|(label, url)| json!({"name": "open", "label": label, "url": url}))
+            .collect();
         json!({
-            "actions": [],
+            "actions": actions,
             "body": self.body,
             "color": self.color,
             "duration": duration,

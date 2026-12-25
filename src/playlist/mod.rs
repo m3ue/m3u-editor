@@ -9,6 +9,7 @@ pub mod channel_scrubber;
 pub mod channels;
 pub mod copy_attributes;
 pub mod duplicate;
+pub mod failover_review;
 pub mod find_replace;
 pub mod follow_ups;
 pub mod groups;

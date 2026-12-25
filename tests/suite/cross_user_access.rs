@@ -108,6 +108,23 @@ async fn seed(user: &User, prefix: &str) -> laravel::Result<Seed> {
     let vod_group = id(&seed, "vod_group");
     seed.insert("channel", insert("channels", channel("channel", false, group)).await?);
     seed.insert("vod", insert("channels", channel("vod", true, vod_group)).await?);
+    // Unlike stream ids, so the failover review lists the link
+    db::table("channels")
+        .filter(col("id").eq(id(&seed, "vod")))
+        .update(Values::new().set("stream_id", "reused"))
+        .await?;
+    seed.insert(
+        "failover_link",
+        insert(
+            "channel_failovers",
+            Values::new()
+                .set("user_id", uid)
+                .set("channel_id", id(&seed, "channel"))
+                .set("channel_failover_id", id(&seed, "vod"))
+                .set("origin_unknown", true),
+        )
+        .await?,
+    );
     seed.insert(
         "series",
         insert(
@@ -621,6 +638,7 @@ fn value(uri: &str, param: &str) -> Option<Result<&'static str, &'static str>> {
     Some(match param {
         "record" => Ok(section(uri)?),
         "run" if before.ends_with("/sync-runs/") => Ok("sync_run"),
+        "link" if before.ends_with("/failover-review/") => Ok("failover_link"),
         "status" => Ok("sync_status"),
         "log" if before.ends_with("/channel-scrubber-logs/") => Ok("scrubber_log"),
         "item" if before.ends_with("/processes/") => Ok("processable"),

@@ -660,7 +660,7 @@ impl Merge<'_> {
         let failovers = self.sort_failovers(candidates).await?;
 
         for failover in failovers {
-            self.link(master.id, failover.id, sort_order).await?;
+            self.link(master.id, failover.id, sort_order, continue_sort).await?;
             sort_order += 1;
 
             if self.options.deactivate_failover_channels && self.enabled_now(&failover) {
@@ -697,7 +697,7 @@ impl Merge<'_> {
     }
 
     /// `ChannelFailover::updateOrCreate()`: written only when `user_id` or `sort` changed.
-    async fn link(&mut self, master: i64, failover: i64, sort: i64) -> laravel::Result<()> {
+    async fn link(&mut self, master: i64, failover: i64, sort: i64, regex: bool) -> laravel::Result<()> {
         use models::ChannelFailover as Link;
         self.linked.insert((master, failover));
         let now = app_time::now(&self.timezone);
@@ -726,6 +726,12 @@ impl Merge<'_> {
                         )
                         .await?;
                 }
+                if regex && !link.regex_matched {
+                    Link::query()
+                        .filter(Link::id.eq(link.id))
+                        .update_values(Values::new().set("regex_matched", true))
+                        .await?;
+                }
                 if link.user_id != self.options.user_id || link.sort != Some(sort as i32) {
                     link.update()
                         .user_id(self.options.user_id)
@@ -741,6 +747,7 @@ impl Merge<'_> {
                     user_id: self.options.user_id,
                     sort: Some(sort as i32),
                     auto_merge_playlist_id: self.options.auto_merge_playlist_id,
+                    regex_matched: regex,
                     created_at: now,
                     updated_at: now,
                 })

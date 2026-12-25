@@ -1761,7 +1761,7 @@ export type PlaylistsShow = {
     viewer: PlaylistViewer;
 };
 
-/** A list of a source's runs or logs. */
+/** A list of a source's runs or logs, or its failovers to review. */
 export type PlaylistsSyncList = {
     title: string;
     breadcrumbs: Array<Crumb>;

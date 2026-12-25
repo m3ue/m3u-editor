@@ -5,7 +5,7 @@ import { DataTable } from '@/components/resource/data-table';
 import { PageHeader } from '@/layouts/app-layout';
 import { type PageProps } from '@/wayfinder/pages';
 
-/** A source's Sync Runs or Sync Logs. */
+/** A source's Sync Runs, Sync Logs or failovers to review. */
 export default function SyncList({ title, breadcrumbs, actions, table }: PageProps<'playlists/SyncList'>) {
     return (
         <>

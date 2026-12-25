@@ -33,14 +33,14 @@ pub(in crate::http::handlers::ui::playlists) fn routes(route: &mut Router) {
     route.delete("/playlists/{record}/playlist-sync-statuses/{status}", destroy_status);
 }
 
-/// A list of a source's runs or logs.
+/// A list of a source's runs or logs, or its failovers to review.
 #[derive(Page)]
 #[page("playlists/SyncList")]
 pub struct SyncList {
-    title: String,
-    breadcrumbs: Vec<Crumb>,
-    actions: Vec<Action>,
-    table: Table,
+    pub(super) title: String,
+    pub(super) breadcrumbs: Vec<Crumb>,
+    pub(super) actions: Vec<Action>,
+    pub(super) table: Table,
 }
 
 /// A run's page: its summary cards and phase timeline.
@@ -252,11 +252,11 @@ fn run_stats(run: &SyncRun, phases: &[TimelinePhase], format: &str, timezone: &T
 }
 
 /// The source the sync pages belong to, in their breadcrumbs.
-fn source_crumb(playlist: &Playlist) -> Crumb {
+pub(super) fn source_crumb(playlist: &Playlist) -> Crumb {
     Crumb::new(playlist.name.clone(), format!("/playlists/{}", playlist.id))
 }
 
-fn back_to_playlist(playlist: &Playlist) -> Action {
+pub(super) fn back_to_playlist(playlist: &Playlist) -> Action {
     Action::visit("back", "Back to Source", format!("/playlists/{}", playlist.id))
         .icon(Icon::ArrowLeft)
         .variant(Variant::Outline)
