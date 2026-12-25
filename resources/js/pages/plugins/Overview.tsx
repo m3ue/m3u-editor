@@ -20,7 +20,7 @@ function ItemList({ title, items, empty }: { title: string; items: PluginItem[];
                 {items.length === 0 ? (
                     <p className="text-sm text-muted-foreground">{empty}</p>
                 ) : (
-                    <ul className="divide-y rounded-xl border">
+                    <ul className="divide-y overflow-hidden rounded-xl border">
                         {items.map((item) => (
                             <li key={`${item.url} ${item.detail ?? ''}`}>
                                 <Link href={item.url} className="flex items-center gap-3 p-3 hover:bg-muted/50">

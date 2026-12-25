@@ -60,7 +60,7 @@ export function Permissions({ permissions, added = [] }: { permissions: PluginEn
                 {permissions.length === 0 ? (
                     <p className="text-sm text-muted-foreground">{__('This plugin asks for no permissions.')}</p>
                 ) : (
-                    <ul className="divide-y rounded-xl border">
+                    <ul className="divide-y overflow-hidden rounded-xl border">
                         {permissions.map((permission) => {
                             const Icon = PERMISSION_ICONS[permission.name] ?? KeyRound;
                             const sensitive = SENSITIVE.has(permission.name);
