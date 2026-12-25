@@ -319,3 +319,90 @@ async fn a_merge_tells_the_user_once_per_link(app: Application) -> laravel::Resu
     assert!(items.iter().any(|item| item["link"].is_null()));
     Ok(())
 }
+
+/// The review notifications sent.
+async fn notices() -> laravel::Result<Vec<Value>> {
+    let rows: Vec<Value> = db::table("notifications").order_by("id").pluck("data").await?;
+    Ok(rows
+        .into_iter()
+        .filter(|data| data["title"] == "Failovers to review")
+        .collect())
+}
+
+#[laravel::test]
+async fn merges_at_once_tell_the_user_once(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    for index in 0..10 {
+        let source = playlist(&alice, &format!("Provider {index}")).await?;
+        let main = channel(&alice, source, "Main", "main", Values::new()).await?;
+        let failover = channel(&alice, source, "Failover", "other", Values::new()).await?;
+        link(
+            &alice,
+            main,
+            failover,
+            Values::new().set("auto_merge_playlist_id", source),
+        )
+        .await?;
+    }
+    let now = laravel::time::Timestamp::now();
+    let notify = || app::playlist::failover_review::notify(alice.id, now);
+    let (a, b, c, d) = laravel::task::join!(notify(), notify(), notify(), notify());
+    for told in [a, b, c, d] {
+        told?;
+    }
+    let sent = notices().await?;
+    assert_eq!(sent.len(), 10, "{sent:?}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_notification_opens_the_tab_with_the_links(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Provider").await?;
+    let owned = || Values::new().set("auto_merge_playlist_id", source);
+    let film = channel(&alice, source, "Film", "1", Values::new().set("is_vod", true)).await?;
+    let sequel = channel(&alice, source, "Sequel", "2", Values::new().set("is_vod", true)).await?;
+    link(&alice, film, sequel, owned()).await?;
+    let notify = || app::playlist::failover_review::notify(alice.id, laravel::time::Timestamp::now());
+    notify().await?;
+    let page = format!("/playlists/{source}/failover-review");
+    let vod_tab = format!("{page}?activeTab=vod");
+    let sent = notices().await?;
+    assert_eq!(sent[0]["actions"][0]["url"], vod_tab);
+
+    db::table("notifications").delete().await?;
+    let main = channel(&alice, source, "Main", "main", Values::new()).await?;
+    let other = channel(&alice, source, "Other", "other", Values::new()).await?;
+    link(&alice, main, other, owned()).await?;
+    notify().await?;
+    assert_eq!(notices().await?[0]["actions"][0]["url"], page);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_full_merge_forgets_a_pattern_that_no_longer_matches(_app: Application) -> laravel::Result<()> {
+    use app::playlist::channel_merge::{AutoMerge, merge};
+
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Provider").await?;
+    for name in ["Sky A", "Sky B"] {
+        channel(&alice, source, name, "sky", Values::new()).await?;
+    }
+    let run = async |patterns: Value| {
+        let config = json!({"force_complete_remerge": true, "new_channels_only": false, "regex_patterns": patterns});
+        let options = AutoMerge {
+            playlist_id: source,
+            user_id: alice.id,
+            config: &config,
+            deactivate_failover: false,
+        }
+        .channel_merge("live");
+        merge(&options, &laravel::time::tz::TimeZone::UTC).await?;
+        db::table("channel_failovers").pluck::<bool>("regex_matched").await
+    };
+    // Matched by stream id and by the pattern, then by the stream id alone
+    assert_eq!(run(json!(["/^Sky/"])).await?, [true]);
+    assert_eq!(run(json!(["/^Sky/"])).await?, [true]);
+    assert_eq!(run(json!([])).await?, [false]);
+    Ok(())
+}

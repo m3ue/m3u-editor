@@ -329,8 +329,8 @@ struct Merge<'a> {
     probed: HashMap<i64, String>,
     /// `enabled` changes made this run, which later reads of the same channel see.
     enabled: HashMap<i64, bool>,
-    /// The (master, failover) links this run made or kept.
-    linked: HashSet<(i64, i64)>,
+    /// The (master, failover) links this run made or kept, and whether a regex pattern did.
+    linked: HashMap<(i64, i64), bool>,
     /// The channels of groups no master could be picked for, whose links stay as they are.
     unresolved: HashSet<i64>,
     counts: Counts,
@@ -366,7 +366,7 @@ pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
         priority_order: priority_order(options.weighted_config.as_ref()),
         probed: HashMap::new(),
         enabled: HashMap::new(),
-        linked: HashSet::new(),
+        linked: HashMap::new(),
         unresolved: HashSet::new(),
         counts: Counts::default(),
     };
@@ -470,7 +470,8 @@ impl Merge<'_> {
     }
 
     /// After a full auto-merge, the links it made on an earlier run and no longer makes (the
-    /// provider reused a stream id, say) go, so a channel doesn't fail over to another one.
+    /// provider reused a stream id, say) go, so a channel doesn't fail over to another one. Those
+    /// a regex pattern no longer matches are marked so.
     async fn remove_stale_links(&self) -> laravel::Result<()> {
         use models::ChannelFailover as Link;
         let options = self.options;
@@ -492,12 +493,26 @@ impl Merge<'_> {
             let stale: Vec<i64> = page
                 .iter()
                 .filter(|link| {
-                    !self.linked.contains(&(link.channel_id, link.channel_failover_id))
+                    !self.linked.contains_key(&(link.channel_id, link.channel_failover_id))
                         && !self.unresolved.contains(&link.channel_id)
                         && !self.unresolved.contains(&link.channel_failover_id)
                 })
                 .map(|link| link.id)
                 .collect();
+            // Links a pattern matched before, and only their stream ids do now
+            let unmatched: Vec<i64> = page
+                .iter()
+                .filter(|link| {
+                    link.regex_matched && self.linked.get(&(link.channel_id, link.channel_failover_id)) == Some(&false)
+                })
+                .map(|link| link.id)
+                .collect();
+            if !unmatched.is_empty() {
+                Link::query()
+                    .filter(Link::id.is_in(unmatched))
+                    .update_values(Values::new().set("regex_matched", false))
+                    .await?;
+            }
             if !stale.is_empty() {
                 Link::query()
                     .filter(Link::id.is_in(stale) & Link::auto_merge_playlist_id.eq(owner))
@@ -699,7 +714,7 @@ impl Merge<'_> {
     /// `ChannelFailover::updateOrCreate()`: written only when `user_id` or `sort` changed.
     async fn link(&mut self, master: i64, failover: i64, sort: i64, regex: bool) -> laravel::Result<()> {
         use models::ChannelFailover as Link;
-        self.linked.insert((master, failover));
+        *self.linked.entry((master, failover)).or_default() |= regex;
         let now = app_time::now(&self.timezone);
         let existing = Link::query()
             .filter(Link::channel_id.eq(master) & Link::channel_failover_id.eq(failover))

@@ -1,6 +1,10 @@
 //! The failover links a source's review lists: those an auto-merge made, or that are from before
 //! links had an owner, whose two channels it wouldn't match any more (the provider reused a
 //! stream id, say). Read as they are now, so each sync and merge changes what's listed.
+//!
+//! An Xtream row is keyed by the provider's id, which is also a VOD's stream id and that of a
+//! live channel with no EPG id. When the provider reuses one of those the row's title changes
+//! and its stream id doesn't, so its links still match, here and in a merge.
 
 use laravel::db::{self, Builder, Condition, Values};
 use laravel::lang;
@@ -16,6 +20,7 @@ fn mismatched() -> Condition {
     ChannelFailover::metadata.is_null()
         & ChannelFailover::regex_matched.eq(false)
         & (ChannelFailover::auto_merge_playlist_id.is_not_null() | ChannelFailover::origin_unknown.eq(true))
+        // Raw, as it compares two joined channels' trimmed and JSON values, which the builder can't
         & db::raw!(
             r"exists (
                 select 1 from channels m, channels b
@@ -85,16 +90,15 @@ pub async fn notify(user_id: i64, now: Timestamp) -> laravel::Result<()> {
         .get()
         .await?;
     for playlist in playlists {
-        let told = untold()
-            .filter(
-                ChannelFailover::channel_id.is_in(
-                    Channel::query()
-                        .filter(Channel::playlist_id.eq(playlist.id))
-                        .select_column(Channel::id),
-                ),
-            )
-            .update_values(Values::new().set("review_notified_at", now))
-            .await?;
+        let new = |vod| links(playlist.id, vod).filter(ChannelFailover::review_notified_at.is_null());
+        let mark = || Values::new().set("review_notified_at", now);
+        let live = new(false).update_values(mark()).await?;
+        let told = live + new(true).update_values(mark()).await?;
+        // Another merge finishing now told the user of them first
+        if told == 0 {
+            continue;
+        }
+        let page = format!("/playlists/{}/failover-review", playlist.id);
         Notification::warning()
             .title(lang::get!("Failovers to review"))
             .body(lang::choice!(
@@ -105,7 +109,11 @@ pub async fn notify(user_id: i64, now: Timestamp) -> laravel::Result<()> {
             ))
             .link(
                 lang::get!("Review Failovers"),
-                format!("/playlists/{}/failover-review", playlist.id),
+                if live == 0 {
+                    format!("{page}?activeTab=vod")
+                } else {
+                    page
+                },
             )
             .send_to(user_id)
             .await?;
