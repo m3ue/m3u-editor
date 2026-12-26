@@ -328,6 +328,52 @@ async fn sends_the_documented_requests_on_a_full_sync(_app: Application) -> lara
     Ok(())
 }
 
+/// SchedulesDirect's strict mode refuses a GET that has a body with a 403.
+#[laravel::test]
+async fn sends_every_get_without_a_body(_app: Application) -> laravel::Result<()> {
+    let fixture = account().await?;
+    let epg_id = sd_epg(&fixture, |values| values.set("sd_debug", true)).await?;
+    fixture
+        .world
+        .lock()
+        .unwrap()
+        .script("/status", 400, json!({ "code": 2055, "message": "Debug not enabled" }));
+
+    let mut client = Client::new(fresh(epg_id).await?, TimeZone::UTC);
+    client.max_lineups().await;
+    client.headends("USA", "10001").await.expect("the headends");
+    client.user_lineups().await.expect("the account's lineups");
+    sync(epg_id).await.expect("the sync");
+
+    // Code 2055 repeats the request without the debug header
+    let status = requests_to(&fixture, "GET", "/status");
+    assert_eq!(status[0].header("RouteTo"), Some("debug"));
+    assert_eq!(status[1].header("RouteTo"), None);
+
+    let gets: Vec<Request> = fixture
+        .http
+        .sent()
+        .into_iter()
+        .filter(|request| request.method().as_str() == "GET")
+        .collect();
+    let endpoints: Vec<&str> = gets.iter().map(|get| get.url().trim_start_matches(API)).collect();
+    assert_eq!(
+        endpoints,
+        [
+            "/status",
+            "/status",
+            "/headends?country=USA&postalcode=10001",
+            "/lineups",
+            "/status",
+            "/lineups/USA-A",
+        ]
+    );
+    for get in &gets {
+        assert!(get.body().is_empty(), "{} has a body", get.url());
+    }
+    Ok(())
+}
+
 #[laravel::test]
 async fn persists_the_token_expiry_from_token_expires_not_datetime(_app: Application) -> laravel::Result<()> {
     let fixture = account().await?;
