@@ -1098,3 +1098,108 @@ it('replaces a leftover from an interrupted sync and leaves only the guide file 
         ->toContain('Synthetic EP0000000001')
         ->not->toContain('half-written');
 });
+
+it('logs in again once and completes the sync when data endpoints reject an unexpired local token', function (int $code, string $responseCode) {
+    Storage::fake('local');
+    Bus::fake();
+
+    $rejectedToken = str_repeat('a', 32);
+    $userId = User::factory()->create()->id;
+    $epg = sdEpg(['user_id' => $userId, 'sd_token' => $rejectedToken, 'sd_token_expires_at' => now()->addHours(6)]);
+    $sibling = sdEpg(['user_id' => $userId, 'sd_token' => $rejectedToken, 'sd_token_expires_at' => now()->addHours(6)]);
+
+    $rejection = fn () => Http::response([
+        'response' => $responseCode,
+        'code' => $code,
+        'message' => 'Token rejected.',
+        'serverTime' => now()->timestamp,
+    ], 403);
+
+    fakeLineupSyncEndpoints([
+        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
+        'json.schedulesdirect.org/20141201/lineups/*' => fn (Request $request) => $request->header('token') === ['fresh-token']
+            ? Http::response([
+                'map' => [['stationID' => '12345', 'channel' => '1.1']],
+                'stations' => [['stationID' => '12345', 'name' => 'Test Channel', 'callsign' => 'TEST']],
+            ])
+            : $rejection(),
+        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
+        'json.schedulesdirect.org/20141201/programs' => fn (Request $request) => sdProgrammesFor($request),
+    ]);
+
+    (new SchedulesDirectService)->syncEpgData($epg);
+
+    $fresh = $epg->fresh();
+    expect($fresh->sd_token)->toBe('fresh-token')
+        ->and($fresh->sd_auth_blocked_code)->toBeNull()
+        ->and($fresh->sd_last_sync)->not->toBeNull()
+        ->and($sibling->fresh()->sd_token)->toBeNull()
+        ->and(sdTokenRequestCount())->toBe(1)
+        ->and(Storage::disk('local')->get($fresh->file_path))->toContain('Synthetic EP0000000001');
+})->with([
+    'unknown token reported as INVALID_USER (4003)' => [4003, 'INVALID_USER'],
+    'token missing (1004)' => [1004, 'TOKEN_MISSING'],
+    'token malformed (1010)' => [1010, 'TOKEN_INVALID'],
+]);
+
+it('re-authenticates once instead of skipping batches when /programs rejects the token with HTTP 403 code 4003', function () {
+    Storage::fake('local');
+    Bus::fake();
+
+    $epg = sdEpg(['sd_token' => 'rejected-token', 'sd_token_expires_at' => now()->addHours(6)]);
+
+    fakeLineupSyncEndpoints([
+        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
+        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
+        'json.schedulesdirect.org/20141201/programs' => fn (Request $request) => $request->header('token') === ['fresh-token']
+            ? sdProgrammesFor($request)
+            : Http::response(['response' => 'INVALID_USER', 'code' => 4003, 'message' => 'Invalid username or password.', 'serverTime' => now()->timestamp], 403),
+    ]);
+
+    (new SchedulesDirectService)->syncEpgData($epg);
+
+    expect(sdTokenRequestCount())->toBe(1)
+        ->and($epg->fresh()->sd_token)->toBe('fresh-token')
+        ->and(Storage::disk('local')->get($epg->file_path))->toContain('Synthetic EP0000000001');
+});
+
+it('re-authenticates once when /metadata/programs/ rejects the token with HTTP 403 code 4003', function () {
+    Storage::fake('local');
+    Bus::fake();
+
+    $epg = sdEpg(['sd_token' => 'rejected-token', 'sd_token_expires_at' => now()->addHours(6), 'sd_metadata' => ['enabled' => true]]);
+
+    fakeLineupSyncEndpoints([
+        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
+        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
+        'json.schedulesdirect.org/20141201/metadata/programs/' => fn (Request $request) => $request->header('token') === ['fresh-token']
+            ? Http::response([])
+            : Http::response(['response' => 'INVALID_USER', 'code' => 4003, 'message' => 'Invalid username or password.', 'serverTime' => now()->timestamp], 403),
+        'json.schedulesdirect.org/20141201/programs' => fn (Request $request) => sdProgrammesFor($request),
+    ]);
+
+    (new SchedulesDirectService)->syncEpgData($epg);
+
+    expect(sdTokenRequestCount())->toBe(1)
+        ->and($epg->fresh()->sd_token)->toBe('fresh-token')
+        ->and(Storage::disk('local')->get($epg->file_path))->toContain('Synthetic EP0000000001');
+});
+
+it('stops after one re-authentication when HTTP 403 code 4003 token rejections continue after login', function () {
+    Storage::fake('local');
+    Bus::fake();
+
+    $epg = sdEpg(['sd_token' => 'rejected-token', 'sd_token_expires_at' => now()->addHours(6)]);
+    Storage::disk('local')->put($epg->file_path, '<tv>previous guide</tv>');
+
+    fakeLineupSyncEndpoints([
+        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
+        'json.schedulesdirect.org/20141201/lineups/*' => Http::response(['response' => 'INVALID_USER', 'code' => 4003, 'message' => 'Invalid username or password.', 'serverTime' => now()->timestamp], 403),
+    ]);
+
+    expect(fn () => (new SchedulesDirectService)->syncEpgData($epg))
+        ->toThrow(SchedulesDirectTokenExpiredException::class);
+
+    expect(sdTokenRequestCount())->toBe(1)
+        ->and(Storage::disk('local')->get($epg->file_path))->toBe('<tv>previous guide</tv>');
+});

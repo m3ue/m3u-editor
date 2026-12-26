@@ -191,7 +191,12 @@ it('logs in once and retries when /image reports the token expired or missing', 
     expect($this->epg->fresh()->sd_token)->toBe('fresh-token');
     Http::assertSentCount(3);
     Http::assertSent(fn ($request) => str_contains($request->url(), '/image/retry.jpg') && $request->header('token') === ['fresh-token']);
-})->with(['token expired' => [4006], 'no token' => [1004]]);
+})->with([
+    'token expired' => [4006],
+    'no token' => [1004],
+    'token not recognized by provider' => [4003],
+    'malformed token format' => [1010],
+]);
 
 it('stops all image downloads for a day when the address is blocked (5004)', function (int $status, array $body) {
     Http::fake([

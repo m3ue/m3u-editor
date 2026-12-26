@@ -104,8 +104,9 @@ class SchedulesDirectImageProxyController extends Controller
             $response = $this->fetchImage($epg, $imageHash);
             $errorData = $this->errorBody($response);
 
-            // Expired (4006) or missing (1004) token: discard it, log in once and retry.
-            if (\in_array($errorData['code'] ?? null, [SchedulesDirectService::TOKEN_EXPIRED_CODE, SchedulesDirectService::NO_TOKEN_CODE], true)) {
+            // Expired (4006), missing (1004), malformed (1010) or unrecognized
+            // (4003) token: discard it, log in once and retry.
+            if ($this->schedulesDirectService->isTokenRejection($response->status(), $errorData)) {
                 $this->schedulesDirectService->forgetToken($epg->sd_token);
                 $epg->refresh();
                 $this->schedulesDirectService->authenticateFromEpg($epg);

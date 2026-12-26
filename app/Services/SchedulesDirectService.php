@@ -54,6 +54,9 @@ class SchedulesDirectService
     /** No token was sent with the request. */
     public const NO_TOKEN_CODE = 1004;
 
+    /** Token is malformed (not 32 characters); returned with HTTP 403. */
+    public const TOKEN_INVALID_CODE = 1010;
+
     // /image codes. Schedules Direct reuses the account and token codes on
     // /image (4001 account expired, 4006 token expired, 1004 no token), but these
     // are its own.
@@ -865,9 +868,10 @@ class SchedulesDirectService
     }
 
     /**
-     * Discard a token Schedules Direct reported as expired (4006) or missing,
-     * from every EPG that stored it (siblings share one token per account), so
-     * the next authentication requests a fresh one instead of reusing it.
+     * Discard a token Schedules Direct rejected (expired 4006, missing 1004,
+     * malformed 1010 or unknown 4003) from every EPG that stored it (siblings
+     * share one token per account), so the next authentication requests a fresh
+     * one instead of reusing it.
      */
     public function forgetToken(?string $token): void
     {
@@ -879,24 +883,57 @@ class SchedulesDirectService
     }
 
     /**
-     * Handle TOKEN_EXPIRED (4006) from any endpoint: discard the token everywhere
-     * it is stored and throw, so syncEpgData() logs in once and retries the sync.
+     * Whether a data or /image endpoint response rejected the token itself.
      *
-     * @param  array<string, mixed>  $body  the 4006 response body
+     * Schedules Direct reports an expired token (4006) on HTTP 403 or 200, and
+     * reports missing (1004), malformed (1010) or unknown tokens (4003 INVALID_USER)
+     * as HTTP 403 when the token lookup finds no account. Never use this for /token
+     * responses, where 4003 means invalid username or password. Non-403 1004 bodies
+     * are left alone: some endpoints return code 1004 as a generic bad request.
+     *
+     * @param  array<string, mixed>|null  $body
+     */
+    public function isTokenRejection(int $httpStatus, ?array $body): bool
+    {
+        $code = $body['code'] ?? null;
+        if (! is_numeric($code)) {
+            return false;
+        }
+
+        $code = (int) $code;
+        if ($code === self::TOKEN_EXPIRED_CODE) {
+            return true;
+        }
+
+        return $httpStatus === 403 && in_array($code, [
+            self::NO_TOKEN_CODE,
+            self::TOKEN_INVALID_CODE,
+            self::INVALID_USER_CODE,
+        ], true);
+    }
+
+    /**
+     * Handle a token rejection from any data endpoint: discard the token
+     * everywhere it is stored and throw, so syncEpgData() logs in once and
+     * retries the sync.
+     *
+     * @param  array<string, mixed>  $body  the error response body
      *
      * @throws SchedulesDirectTokenExpiredException always
      */
     private function throwTokenExpired(?string $token, array $body, string $endpoint): never
     {
         $storedExpiry = $this->currentEpg?->sd_token_expires_at;
+        $code = (int) ($body['code'] ?? self::TOKEN_EXPIRED_CODE);
 
         $this->forgetToken($token);
         if ($this->currentEpg && $this->currentEpg->sd_token === $token) {
             $this->currentEpg->forceFill(['sd_token' => null, 'sd_token_expires_at' => null])->syncOriginalAttributes(['sd_token', 'sd_token_expires_at']);
         }
 
-        Log::warning('SchedulesDirect token expired (4006); cleared stored token', [
+        Log::warning('SchedulesDirect token rejected; cleared stored token', [
             'endpoint' => $endpoint,
+            'sd_code' => $code,
             'epg_id' => $this->currentEpg?->id,
             'stored_expires_at' => $storedExpiry?->toIso8601String(),
             // A large gap between these means the local clock disagrees with SD's.
@@ -904,7 +941,7 @@ class SchedulesDirectService
             'local_time' => now()->getTimestamp(),
         ]);
 
-        throw new SchedulesDirectTokenExpiredException('SchedulesDirect token expired (Code: 4006)');
+        throw new SchedulesDirectTokenExpiredException("SchedulesDirect token expired or rejected (Code: {$code})");
     }
 
     /**
@@ -1450,8 +1487,8 @@ class SchedulesDirectService
                 $artworkData = $response->json();
             }
 
-            if (($artworkData['code'] ?? null) === self::TOKEN_EXPIRED_CODE) {
-                $this->throwTokenExpired($token, $artworkData, '/metadata/programs/');
+            if ($this->isTokenRejection($response->status(), is_array($artworkData) ? $artworkData : null)) {
+                $this->throwTokenExpired($token, is_array($artworkData) ? $artworkData : [], '/metadata/programs/');
             }
 
             if ($response->successful() && is_array($artworkData)) {
@@ -2263,7 +2300,7 @@ class SchedulesDirectService
                 $errorData = $this->sinkedErrorBody($response, $tempResponseFile);
             }
 
-            if (($errorData['code'] ?? null) === self::TOKEN_EXPIRED_CODE) {
+            if ($this->isTokenRejection($response->status(), $errorData)) {
                 $this->throwTokenExpired($token, $errorData, '/programs');
             }
 
@@ -2635,11 +2672,11 @@ class SchedulesDirectService
             $responseCode = $body['code'] ?? null;
         }
 
-        // Token expired mid-request (code 4006): discard the stored token so the
-        // next attempt re-authenticates, and let the caller perform exactly one
-        // controlled retry. Checked before the generic failure branch because
-        // Schedules Direct may return this on either an HTTP 4xx or a 200.
-        if ($responseCode === self::TOKEN_EXPIRED_CODE) {
+        // Token rejected (4006, or 1004/1010/4003 on HTTP 403): discard the stored
+        // token so the next attempt re-authenticates, and let the caller perform
+        // exactly one controlled retry. Checked before the generic failure branch
+        // because Schedules Direct may return 4006 on either an HTTP 4xx or a 200.
+        if ($this->isTokenRejection($response->status(), is_array($body) ? $body : null)) {
             $this->throwTokenExpired($token, is_array($body) ? $body : [], $endpoint);
         }
 
