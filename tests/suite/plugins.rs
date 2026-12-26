@@ -445,6 +445,9 @@ export function runAction(action, payload, ctx) {
     if (rest.length !== 2 || rest[0].enabled || rest[0].health.live !== false || rest[1].health.live !== null)
         throw new Error('Missing or unexpected health');
     if (first[0].fingerprint.length !== 64 || 'url' in first[0] || 'source_id' in first[0]) throw new Error('Unexpected identity fields');
+    let denied = false;
+    try { ctx.channels.get(payload.a, { with: ['holds'] }); } catch (e) { denied = e.message.includes('live_policy'); }
+    if (!denied) throw new Error('Hold reads need live_policy');
     try { ctx.channels.list({ ...page, playlist_id: payload.other }); } catch (e) { return ctx.success('denied'); }
     throw new Error('Foreign playlist');
 }
@@ -1084,5 +1087,497 @@ async fn a_schedule_must_name_a_declared_action(_app: Application) -> laravel::R
     assert_eq!(plugin.validation_status, "invalid");
     let errors = plugin.validation_errors.clone().unwrap_or_default().to_string();
     assert!(errors.contains("missing"), "{errors}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn live_selection_checks_scope_staleness_and_native_ranking(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    db::table("playlists")
+        .filter(col("id").eq(playlist))
+        .update(
+            Values::new()
+                .set(
+                    "auto_merge_config",
+                    json!({"prefer_catchup_as_primary":true,"merge_key":"tmdb_id","check_resolution":true}),
+                )
+                .set("auto_merge_deactivate_failover", true),
+        )
+        .await?;
+    let a = channel(&admin, playlist, "Main", None, false).await?;
+    let b = channel(&admin, playlist, "Catchup", None, false).await?;
+    let c = channel(&admin, playlist, "Regional", None, false).await?;
+    let vod = channel(&admin, playlist, "Movie", None, true).await?;
+    db::table("channels")
+        .filter(col("id").eq(b))
+        .update(Values::new().set("catchup", "7"))
+        .await?;
+    let manual = channel(&admin, playlist, "Manual", None, false).await?;
+    db::table("channels")
+        .filter(col("id").eq(manual))
+        .update(Values::new().set("can_merge", false))
+        .await?;
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("test-policy");
+    write_plugin(
+        &dir,
+        &manifest(
+            "test-policy",
+            &["db_read", "db_write", "live_policy", "hook_subscriptions", "queue_jobs"],
+        ),
+    );
+    std::fs::write(dir.join("plugin.js"), r#"
+export function runAction(action, payload, ctx) {
+    const service = { playlist_id: payload.playlist, channel: 101, stream_id: '101.test', candidates: [payload.a, payload.b], hold: [payload.c] };
+    if (payload.tie) {
+        const plan = ctx.channels.planLive({ ...service, candidates: [payload.a, payload.b, payload.c], hold: [] });
+        if (plan.primary !== payload.b || plan.failovers.join() !== [payload.a, payload.c].join())
+            throw new Error('A disabled backup displaced the active chain');
+        return ctx.success('stable');
+    }
+    if (payload.recover) {
+        const recovery = { ...service, candidates: [payload.a, payload.b, payload.c], hold: [] };
+        const plan = ctx.channels.planLive(recovery);
+        if (plan.primary !== payload.a) throw new Error('Unsorted recovery displaced the healthy backup');
+        if (!plan.failovers.includes(payload.c)) throw new Error('Recovery failed');
+        ctx.channels.applyLive(recovery, plan.revision);
+        return ctx.success('recovered');
+    }
+    for (const ids of [[payload.a, payload.a], [payload.vod], [payload.manual], []]) {
+        try { ctx.channels.planLive({ ...service, candidates: ids }); } catch (e) { continue; }
+        throw new Error('Invalid selection accepted');
+    }
+    const plan = ctx.channels.planLive(service);
+    if (plan.applied || plan.primary !== payload.b || plan.failovers.join() !== String(payload.a))
+        throw new Error('Native selection failed');
+    const result = ctx.channels.applyLive(service, plan.revision);
+    if (result.applied === ctx.dryRun) throw new Error('Incorrect apply mode');
+    if (ctx.dryRun) return ctx.success('preview');
+    const same = ctx.channels.planLive(service);
+    if (same.changed.length || same.links_changed) throw new Error('A second plan should be empty');
+    try { ctx.channels.applyLive(service, plan.revision); } catch (e) {
+        if (e.message.includes('changed')) return ctx.success('stale');
+    }
+    throw new Error('Old revision accepted');
+}
+"#).unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    for preview in [true, false] {
+        let id = manager::queue_run(
+            &plugin,
+            manager::Kind::Action("files".to_owned()),
+            json!({"playlist":playlist,"a":a,"b":b,"c":c,"vod":vod,"manual":manual}),
+            "manual",
+            preview,
+            Some(admin.id),
+        )
+        .await?;
+        manager::execute(id).await?;
+        let (status, summary, _) = run(id).await?;
+        assert_eq!(status, "completed", "{summary:?}");
+        assert_eq!(summary.as_deref(), Some(if preview { "preview" } else { "stale" }));
+        if preview {
+            assert_eq!(
+                db::table("channel_failovers")
+                    .filter(col("channel_id").eq(b))
+                    .count()
+                    .await?,
+                0
+            );
+            assert_eq!(
+                db::table("channels")
+                    .filter(col("id").eq(c))
+                    .value::<bool>("can_merge")
+                    .await?,
+                Some(true)
+            );
+        }
+    }
+    let selection = db::table("channels")
+        .filter(col("id").eq(c))
+        .select(["enabled", "can_merge"])
+        .first::<(bool, bool)>()
+        .await?;
+    assert_eq!(selection, Some((false, false)));
+    assert_eq!(
+        db::table("channel_failovers")
+            .filter(col("channel_id").eq(b))
+            .value::<i64>("channel_failover_id")
+            .await?,
+        Some(a)
+    );
+    // A former primary still has a saved link. Its chain must not outrank
+    // the currently enabled primary when catch-up and resolution are tied.
+    db::table("channels")
+        .filter(col("id").eq(a))
+        .update(Values::new().set("catchup", "7"))
+        .await?;
+    let stale = insert(
+        "channel_failovers",
+        Values::new()
+            .set("user_id", admin.id)
+            .set("channel_id", a)
+            .set("channel_failover_id", c)
+            .set("sort", 1),
+    )
+    .await?;
+    let preview = manager::queue_run(
+        &plugin,
+        manager::Kind::Action("files".to_owned()),
+        json!({"playlist":playlist,"a":a,"b":b,"c":c,"tie":true}),
+        "manual",
+        true,
+        Some(admin.id),
+    )
+    .await?;
+    manager::execute(preview).await?;
+    assert_eq!(run(preview).await?.1.as_deref(), Some("stable"));
+    db::table("channel_failovers")
+        .filter(col("id").eq(stale))
+        .delete()
+        .await?;
+    db::table("channels")
+        .filter(col("id").eq(a))
+        .update(Values::new().set("catchup", "0"))
+        .await?;
+    db::table("channels")
+        .filter(col("id").eq(b))
+        .update(Values::new().set("last_scrubber_live", false))
+        .await?;
+    let payload = json!({"playlist":playlist,"a":a,"b":b,"c":c,"recover":true});
+    // A pre-upgrade chain must allow a healthy backup to take over. An
+    // explicit manual link, API metadata or a regex match prevents reversal.
+    let incoming = || db::table("channel_failovers").filter(col("channel_id").eq(b) & col("channel_failover_id").eq(a));
+    assert_eq!(incoming().value::<i64>("auto_merge_playlist_id").await?, Some(playlist));
+    for (state, legacy, metadata, regex, result) in [
+        ("processing", true, None, false, "failed"),
+        ("completed", false, None, false, "failed"),
+        ("completed", true, Some(json!({"source":"api"})), false, "failed"),
+        ("completed", true, None, true, "failed"),
+        ("completed", true, None, false, "completed"),
+    ] {
+        incoming()
+            .update(
+                Values::new()
+                    .set("auto_merge_playlist_id", None::<i64>)
+                    .set("origin_unknown", legacy)
+                    .set("metadata", metadata)
+                    .set("regex_matched", regex),
+            )
+            .await?;
+        db::table("playlists")
+            .filter(col("id").eq(playlist))
+            .update(Values::new().set("status", state))
+            .await?;
+        let id = manager::queue_run(
+            &plugin,
+            manager::Kind::Action("files".to_owned()),
+            payload.clone(),
+            "manual",
+            false,
+            Some(admin.id),
+        )
+        .await?;
+        manager::execute(id).await?;
+        let (status, summary, _) = run(id).await?;
+        assert_eq!(status, result, "{summary:?}");
+        assert_eq!(incoming().exists().await?, result == "failed");
+        assert_eq!(
+            db::table("channels")
+                .filter(col("id").eq(b))
+                .value::<bool>("enabled")
+                .await?,
+            Some(result == "failed")
+        );
+        assert_eq!(
+            db::table("channels")
+                .filter(col("id").eq(c))
+                .value::<bool>("can_merge")
+                .await?,
+            Some(result == "completed")
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn live_apply_respects_legacy_links_manual_order_and_foreign_owners(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("owner@example.com", true).await?;
+    let source = |name: &str| {
+        Values::new()
+            .set("name", name.to_owned())
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id)
+            .set("auto_merge_deactivate_failover", true)
+            .set("auto_merge_config", json!({"prefer_catchup_as_primary":true}))
+    };
+    let playlist = insert("playlists", source("Live")).await?;
+    let other = insert("playlists", source("Other")).await?;
+    let primary = channel(&admin, playlist, "Primary", None, false).await?;
+    let a = channel(&admin, playlist, "A", None, false).await?;
+    let b = channel(&admin, playlist, "B", None, false).await?;
+    let c = channel(&admin, playlist, "C", None, false).await?;
+    db::table("channels")
+        .filter(col("id").eq(primary))
+        .update(Values::new().set("catchup", "7"))
+        .await?;
+    db::table("channels")
+        .filter(col("id").is_in([a, b, c]))
+        .update(Values::new().set("enabled", false))
+        .await?;
+    for (from, to, sort, owner) in [
+        (primary, b, 1, None),
+        (primary, a, 2, None),
+        (a, b, 4, None),
+        (b, c, 6, Some(other)),
+        (a, c, 3, Some(playlist)),
+    ] {
+        insert(
+            "channel_failovers",
+            Values::new()
+                .set("user_id", admin.id)
+                .set("channel_id", from)
+                .set("channel_failover_id", to)
+                .set("sort", sort)
+                .set("origin_unknown", from == a && to == b)
+                .set("auto_merge_playlist_id", owner),
+        )
+        .await?;
+    }
+    // Only the unknown link the selected primary would make is adopted.
+    let legacy = insert(
+        "channel_failovers",
+        Values::new()
+            .set("user_id", admin.id)
+            .set("channel_id", primary)
+            .set("channel_failover_id", c)
+            .set("sort", 3)
+            .set("origin_unknown", true),
+    )
+    .await?;
+    let protected = || async {
+        let rows = app::models::ChannelFailover::query()
+            .filter(col("id").ne(legacy))
+            .filter(col("auto_merge_playlist_id").is_null() | col("auto_merge_playlist_id").eq(other))
+            .order_by("id")
+            .get()
+            .await?;
+        Ok::<_, laravel::Error>(serde_json::to_value(rows).unwrap())
+    };
+    let initial = protected().await?;
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("test-ownership");
+    write_plugin(
+        &dir,
+        &manifest(
+            "test-ownership",
+            &["db_read", "db_write", "live_policy", "hook_subscriptions", "queue_jobs"],
+        ),
+    );
+    std::fs::write(
+        dir.join("plugin.js"),
+        r#"
+export function runAction(action, p, ctx) {
+    const service = { playlist_id: p.playlist, channel: 101, stream_id: '101.test', candidates: [p.primary, p.a, p.b, p.c] };
+    let refused = false;
+    try {
+        ctx.channels.planLive({ ...service, candidates: [p.primary, p.a, p.c], hold: [p.b] });
+    } catch (e) {
+        refused = e.message.includes('protected');
+    }
+    if (!refused) throw new Error('A hold would leave a protected link active');
+    const plan = ctx.channels.planLive(service);
+    if (!plan.links_changed || plan.primary !== p.primary || plan.failovers.join() !== [p.b, p.a, p.c].join())
+        throw new Error('Wrong planned order');
+    ctx.channels.applyLive(service, plan.revision);
+    if (!ctx.dryRun && ctx.channels.planLive(service).links_changed) throw new Error('Plan was not stable');
+    return ctx.success('ok');
+}
+"#,
+    )
+    .unwrap();
+    let plugin = manager::register(&dir, "local_dev").await?;
+    manager::trust(&plugin, admin.id, None)
+        .await
+        .map_err(laravel::Error::msg)?;
+    let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
+    for dry in [true, false] {
+        let id = manager::queue_run(
+            &plugin,
+            manager::Kind::Action("files".to_owned()),
+            json!({"playlist":playlist,"primary":primary,"a":a,"b":b,"c":c}),
+            "manual",
+            dry,
+            Some(admin.id),
+        )
+        .await?;
+        manager::execute(id).await?;
+        let (status, summary, _) = run(id).await?;
+        assert_eq!(status, "completed", "{summary:?}");
+        assert_eq!(protected().await?, initial);
+        assert_eq!(
+            db::table("channel_failovers")
+                .filter(col("id").eq(legacy))
+                .value::<bool>("origin_unknown")
+                .await?,
+            Some(dry)
+        );
+        let owned = db::table("channel_failovers")
+            .filter(col("auto_merge_playlist_id").eq(playlist))
+            .select(["channel_id", "channel_failover_id"])
+            .get::<(i64, i64)>()
+            .await?;
+        assert_eq!(owned, vec![(if dry { a } else { primary }, c)]);
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn explicit_merge_choices_take_back_plugin_holds(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com", true).await?;
+    let other = user("other@example.com", false).await?;
+    let playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", admin.id),
+    )
+    .await?;
+    let main = channel(&admin, playlist, "Main", None, false).await?;
+    let backup = channel(&admin, playlist, "Backup", None, false).await?;
+    let dir = tempfile::tempdir().unwrap();
+    let install = async |name: &str| -> laravel::Result<ExtensionPlugin> {
+        let folder = dir.path().join(name);
+        write_plugin(
+            &folder,
+            &manifest(
+                name,
+                &["db_read", "db_write", "live_policy", "hook_subscriptions", "queue_jobs"],
+            ),
+        );
+        std::fs::write(
+            folder.join("plugin.js"),
+            r#"
+export function runAction(action, p, ctx) {
+    const service = { playlist_id: p.playlist, channel: 101, stream_id: '101.test', candidates: [p.main] };
+    const release = { ...service, candidates: [p.main, p.backup] };
+    if (p.hold) {
+        const selection = { ...service, hold: [p.backup] };
+        ctx.channels.applyLive(selection, ctx.channels.planLive(selection).revision);
+    }
+    const options = { with: ['holds'] };
+    const page = ctx.channels.list({ ...options, playlist_id: p.playlist, after_id: p.main });
+    if ('held_by_this_plugin' in ctx.channels.get(p.backup) ||
+        ctx.channels.get(p.main, options).held_by_this_plugin !== false ||
+        ctx.channels.get(p.backup, options).held_by_this_plugin !== p.hold ||
+        page.length !== 1 || page[0].held_by_this_plugin !== p.hold)
+        throw new Error('Incorrect hold visibility');
+    if (p.hold) return ctx.success(ctx.channels.planLive(release).revision);
+    for (const attempt of [() => ctx.channels.planLive(release), () => ctx.channels.applyLive(release, p.revision)]) {
+        try { attempt(); } catch (e) { if (e.message.includes('Merge eligibility')) continue; throw e; }
+        throw new Error('Recovered a protected channel');
+    }
+    return ctx.success('protected');
+}
+"#,
+        )
+        .unwrap();
+        let plugin = manager::register(&folder, "local_dev").await?;
+        manager::trust(&plugin, admin.id, None)
+            .await
+            .map_err(laravel::Error::msg)?;
+        manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)
+    };
+    let owner = install("hold-owner").await?;
+    let observer = install("hold-observer").await?;
+    let check = async |plugin: &ExtensionPlugin, hold: bool, revision: &str| -> laravel::Result<String> {
+        let id = manager::queue_run(
+            plugin,
+            manager::Kind::Action("files".to_owned()),
+            json!({"main":main,"backup":backup,"playlist":playlist,"hold":hold,"revision":revision}),
+            "manual",
+            false,
+            Some(admin.id),
+        )
+        .await?;
+        manager::execute(id).await?;
+        let (status, summary, _) = run(id).await?;
+        assert_eq!(status, "completed", "{summary:?}");
+        Ok(summary.unwrap())
+    };
+    let held = || db::table("extension_plugin_channel_holds").filter(col("channel_id").eq(backup));
+    let row = || db::table("channels").filter(col("id").eq(backup));
+    let revision = check(&owner, true, "").await?;
+    assert_eq!(check(&observer, false, &revision).await?, "protected");
+    app.put(format!("/channels/{backup}/flags"))
+        .acting_as(&other)
+        .json(json!({"can_merge":false}))
+        .await
+        .assert_not_found();
+    // The edit form posts all of its switches even when only the title changed.
+    app.put(format!("/channels/{backup}"))
+        .acting_as(&admin)
+        .json(json!({"title_custom":"Local name","can_merge":false}))
+        .await
+        .assert_redirect();
+    assert!(held().exists().await?);
+    app.post("/channels/disable-merge")
+        .acting_as(&admin)
+        .json(json!({"keys":[backup.to_string()]}))
+        .await
+        .assert_redirect();
+    assert!(!held().exists().await?);
+    assert_eq!(check(&owner, false, &revision).await?, "protected");
+    assert_eq!(row().value::<bool>("can_merge").await?, Some(false));
+
+    for (path, choice) in [("/flags", false), ("", true), ("/flags", true)] {
+        app.post("/channels/enable-merge")
+            .acting_as(&admin)
+            .json(json!({"keys":[backup.to_string()]}))
+            .await
+            .assert_redirect();
+        let revision = check(&owner, true, "").await?;
+        app.put(format!("/channels/{backup}{path}"))
+            .acting_as(&admin)
+            .json(json!({"can_merge":choice}))
+            .await
+            .assert_redirect();
+        assert!(!held().exists().await?);
+        assert_eq!(row().value::<bool>("can_merge").await?, Some(choice));
+        if choice {
+            app.put(format!("/channels/{backup}/flags"))
+                .acting_as(&admin)
+                .json(json!({"can_merge":false}))
+                .await
+                .assert_redirect();
+        }
+        assert_eq!(check(&owner, false, &revision).await?, "protected");
+    }
+    app.post("/channels/enable-merge")
+        .acting_as(&admin)
+        .json(json!({"keys":[backup.to_string()]}))
+        .await
+        .assert_redirect();
+    check(&owner, true, "").await?;
+    drop(dir);
+    let error = app::plugins::installs::uninstall(&owner, true).await.unwrap_err();
+    assert!(error.to_string().contains("still holds live channels"), "{error}");
+    assert!(held().exists().await?);
     Ok(())
 }

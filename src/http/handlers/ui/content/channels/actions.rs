@@ -256,7 +256,7 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             .variant(Variant::Outline)
             .confirm(
                 "Disable Merge",
-                Some("Don't allow merging for selected channels when running \"Merge Same ID\" jobs."),
+                Some("Keep merging disabled for the selected channels. This also prevents a plugin from restoring merging on channels it has put on hold."),
                 "Disable now",
             ),
         Action::post("failover", "Add as failover", url("failover"))

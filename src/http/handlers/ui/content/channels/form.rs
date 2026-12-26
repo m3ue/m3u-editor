@@ -1368,10 +1368,12 @@ pub(in crate::http::handlers::ui::content) async fn update_kind(
     let channel = find(user, kind, id).await?;
     let changes = prepare(user, kind, Some(&channel), input).await?;
     if !changes.dirty.is_empty() {
-        Channel::query()
-            .filter(Channel::id.eq(channel.id))
-            .update_values(changes.values.set("updated_at", fresh_timestamp().await?))
-            .await?;
+        if kind == Kind::Live && changes.dirty.contains(&"can_merge") {
+            let values = changes.values.set("updated_at", fresh_timestamp().await?);
+            crate::playlist::channels::manual_merge(&[channel.id], values, None).await?;
+        } else {
+            super::save(&channel, changes.values).await?;
+        }
         if changes
             .dirty
             .iter()

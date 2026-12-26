@@ -2,7 +2,7 @@
 //! it's busy, and pages of channels with their saved health and failovers. Only what's saved is
 //! answered: reading never opens a stream or shows a provider's URL.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db::{self, col};
 use serde_json::{Map, Value, json};
@@ -100,6 +100,7 @@ impl Activity {
 struct With {
     health: bool,
     failovers: bool,
+    holds: bool,
 }
 
 impl With {
@@ -114,6 +115,7 @@ impl With {
             match name.as_str() {
                 Some("health") => with.health = true,
                 Some("failovers") => with.failovers = true,
+                Some("holds") => with.holds = true,
                 _ => return Err(format!("Channels can't be read with {name}.")),
             }
         }
@@ -121,7 +123,7 @@ impl With {
     }
 
     fn any(&self) -> bool {
-        self.health || self.failovers
+        self.health || self.failovers || self.holds
     }
 }
 
@@ -205,6 +207,22 @@ impl Host {
     }
 
     async fn channel_rows(&self, channels: Vec<Channel>, with: &With) -> Result<Vec<Value>, String> {
+        let held = if with.holds {
+            self.require("live_policy")?;
+            let plugin = db::table("extension_plugins")
+                .select(["id"])
+                .filter(col("plugin_id").eq(&self.plugin_id));
+            db::table("extension_plugin_channel_holds")
+                .filter(col("user_id").eq(self.user()?) & col("extension_plugin_id").is_in(plugin))
+                .filter(col("channel_id").is_in(channels.iter().map(|channel| channel.id)))
+                .pluck::<i64>("channel_id")
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .collect::<HashSet<_>>()
+        } else {
+            HashSet::new()
+        };
         let mut failovers = if with.failovers {
             self.failovers(&channels).await?
         } else {
@@ -219,6 +237,9 @@ impl Host {
                     .map(|column| ((*column).to_owned(), full.get(*column).cloned().unwrap_or(Value::Null)))
                     .collect();
                 row.insert("fingerprint".to_owned(), fingerprint(&channel).into());
+                if with.holds {
+                    row.insert("held_by_this_plugin".to_owned(), held.contains(&channel.id).into());
+                }
                 if with.health {
                     row.insert("health".to_owned(), health(&channel));
                 }

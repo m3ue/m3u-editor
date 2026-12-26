@@ -58,7 +58,7 @@ pub struct Host {
 pub(super) type Answer = Result<Value, String>;
 
 impl Host {
-    fn require(&self, permission: &str) -> Result<(), String> {
+    pub(super) fn require(&self, permission: &str) -> Result<(), String> {
         if self.permissions.iter().any(|held| held == permission) {
             Ok(())
         } else {
@@ -174,6 +174,14 @@ impl Host {
                     fields.insert("id".to_owned(), args.get("id").cloned().unwrap_or(Value::Null));
                 }
                 self.update_channels(vec![row]).await
+            }
+            "channels.planLive" | "channels.applyLive" => {
+                self.require("db_read")?;
+                self.require("live_policy")?;
+                if op == "channels.applyLive" {
+                    self.require("db_write")?;
+                }
+                self.live_policy(&args, op == "channels.applyLive").await
             }
             "channels.updateMany" => {
                 self.require("db_write")?;
