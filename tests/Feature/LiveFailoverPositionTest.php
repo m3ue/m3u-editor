@@ -3,6 +3,7 @@
 use App\Jobs\ResolveAioStreamsChannel;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
+use App\Models\CustomPlaylist;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Services\M3uProxyService;
@@ -105,6 +106,37 @@ it('treats a URL-less custom master as playing its first backup', function () {
     );
 
     expect($result['next_url'])->toBe('https://example.test/c.ts');
+});
+
+it('cools down the live source rather than its custom playlist', function (bool $hasOtherSource) {
+    enableFailConditions();
+    $primary = Channel::factory()->create(['is_custom' => false, 'is_vod' => false, 'url' => 'https://example.test/a.ts']);
+    $wrapper = CustomPlaylist::factory()->create(['user_id' => $primary->user_id]);
+    attachLiveBackups($primary, ['same' => $primary->playlist] + ($hasOtherSource ? ['other' => null] : []));
+    Redis::shouldReceive('hset')->once()->with('playlist_invalid', $primary->playlist->uuid, Mockery::any());
+    Redis::shouldReceive('hget')->with('playlist_invalid', Mockery::any())
+        ->andReturnUsing(fn ($key, $uuid) => $uuid === $primary->playlist->uuid ? now()->addMinute()->timestamp : null);
+
+    $result = app(M3uProxyService::class)->resolveFailoverUrl(
+        $primary->id, $wrapper->uuid, 'https://example.test/a.ts', 0, 429
+    );
+
+    expect($result['next_url'])->toBe($hasOtherSource ? 'https://example.test/other.ts' : null);
+})->with([true, false]);
+
+it('does not infer a live source from a mismatched custom playlist callback', function () {
+    enableFailConditions();
+    $primary = Channel::factory()->create(['is_custom' => false, 'is_vod' => false, 'url' => 'https://example.test/a.ts']);
+    $wrapper = CustomPlaylist::factory()->create(['user_id' => $primary->user_id]);
+    attachLiveBackups($primary, ['other' => null]);
+    Redis::shouldReceive('hset')->once()->with('playlist_invalid', $wrapper->uuid, Mockery::any());
+    Redis::shouldReceive('hget')->with('playlist_invalid', Mockery::any())->andReturn(null);
+
+    $result = app(M3uProxyService::class)->resolveFailoverUrl(
+        $primary->id, $wrapper->uuid, 'https://example.test/stale.ts', 0, 429
+    );
+
+    expect($result['next_url'])->toBe('https://example.test/other.ts');
 });
 
 it('cools down the original playlist when the primary fails on a profile URL', function () {
