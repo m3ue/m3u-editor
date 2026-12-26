@@ -13,7 +13,7 @@ use crate::models::{Channel, ChannelFailover, ChannelScrubber, Playlist, SyncRun
 
 /// The most channels one `channels.list` call answers, and the most with extras (`with`).
 const MAX_LIST: i64 = 5000;
-const MAX_LIST_WITH: i64 = 1000;
+pub(super) const MAX_LIST_WITH: i64 = 1000;
 
 /// The most failovers one page of channels may have between them.
 const MAX_FAILOVERS: usize = 10_000;
@@ -98,6 +98,7 @@ impl Activity {
 /// The extras a channel read asks for in `with`.
 #[derive(Default)]
 struct With {
+    revision: bool,
     health: bool,
     failovers: bool,
 }
@@ -112,6 +113,7 @@ impl With {
         };
         for name in names {
             match name.as_str() {
+                Some("revision") => with.revision = true,
                 Some("health") => with.health = true,
                 Some("failovers") => with.failovers = true,
                 _ => return Err(format!("Channels can't be read with {name}.")),
@@ -121,7 +123,7 @@ impl With {
     }
 
     fn any(&self) -> bool {
-        self.health || self.failovers
+        self.revision || self.health || self.failovers
     }
 }
 
@@ -210,15 +212,14 @@ impl Host {
         } else {
             HashMap::new()
         };
-        Ok(channels
+        channels
             .into_iter()
             .map(|channel| {
-                let full = serde_json::to_value(&channel).unwrap_or_default();
-                let mut row: Map<String, Value> = READABLE
-                    .iter()
-                    .map(|column| ((*column).to_owned(), full.get(*column).cloned().unwrap_or(Value::Null)))
-                    .collect();
-                row.insert("fingerprint".to_owned(), fingerprint(&channel).into());
+                let mut row = channel_fields(&channel)?;
+                if with.revision {
+                    let revision = revision(channel.user_id, &row);
+                    row.insert("revision".to_owned(), revision.into());
+                }
                 if with.health {
                     row.insert("health".to_owned(), health(&channel));
                 }
@@ -226,9 +227,9 @@ impl Host {
                     let ids = failovers.remove(&channel.id).unwrap_or_default();
                     row.insert("failover_ids".to_owned(), ids.into());
                 }
-                Value::Object(row)
+                Ok(Value::Object(row))
             })
-            .collect())
+            .collect()
     }
 
     /// The channels' failovers in the order they're tried.
@@ -259,6 +260,27 @@ impl Host {
         }
         Ok(failovers)
     }
+}
+
+fn channel_fields(channel: &Channel) -> Result<Map<String, Value>, String> {
+    let full = serde_json::to_value(channel).map_err(|_| "Cannot read channel metadata.")?;
+    let mut row: Map<String, Value> = READABLE
+        .iter()
+        .map(|column| ((*column).to_owned(), full.get(*column).cloned().unwrap_or(Value::Null)))
+        .collect();
+    row.insert("fingerprint".to_owned(), fingerprint(channel).into());
+    Ok(row)
+}
+
+// Use the same fields under the write lock as on read. Optional health and
+// failover data can change independently of the channel's own metadata.
+pub(super) fn channel_revision(channel: &Channel) -> laravel::Result<String> {
+    let fields = channel_fields(channel).map_err(laravel::Error::msg)?;
+    Ok(revision(channel.user_id, &fields))
+}
+
+fn revision(owner: Option<i64>, fields: &Map<String, Value>) -> String {
+    hex::encode(Sha256::digest(json!([owner, fields]).to_string().as_bytes()))
 }
 
 /// Changes when the provider puts another stream behind the channel (a reused stream ID),

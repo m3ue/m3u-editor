@@ -98,6 +98,16 @@ async fn guide_channel(user: i64, guide: i64, name: &str) -> laravel::Result<i64
 
 /// Runs `body` as a plugin's script for the user, which returns the run's result as JSON.
 async fn script(user: &User, body: &str, input: Value, kind: manager::Kind) -> laravel::Result<Value> {
+    run_script(user, body, input, kind, false).await
+}
+
+async fn run_script(
+    user: &User,
+    body: &str,
+    input: Value,
+    kind: manager::Kind,
+    dry_run: bool,
+) -> laravel::Result<Value> {
     let folder = tempfile::tempdir()?;
     let dir = folder.path().join("test-api");
     std::fs::create_dir_all(&dir)?;
@@ -127,7 +137,7 @@ async fn script(user: &User, body: &str, input: Value, kind: manager::Kind) -> l
         .await
         .map_err(laravel::Error::msg)?;
     let plugin = manager::set_enabled(&plugin, true).await.map_err(laravel::Error::msg)?;
-    let run = manager::queue_run(&plugin, kind, input, "manual", false, Some(user.id)).await?;
+    let run = manager::queue_run(&plugin, kind, input, "manual", dry_run, Some(user.id)).await?;
     manager::execute(run).await?;
     let (status, summary, result): (String, Option<String>, Value) = db::table("extension_plugin_runs")
         .filter(col("id").eq(run))
@@ -219,6 +229,117 @@ async fn plugins_list_only_their_users_records(_app: Application) -> laravel::Re
     let refused = format!("Playlist #{} isn't one of this user's playlists.", playlists[1]);
     assert_eq!(answer["denied"], json!([refused, refused]));
     assert_eq!(answer["unknown"], "Channels can't be read with \"url\".");
+    Ok(())
+}
+
+#[laravel::test]
+async fn guarded_channel_batches_reject_stale_or_incomplete_changes(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com").await?;
+    let playlist = named("playlists", admin.id, "Source").await?;
+    let first = channel(admin.id, playlist, "First", false).await?;
+    let second = channel(admin.id, playlist, "Second", false).await?;
+    let guide = named("epgs", admin.id, "Guide").await?;
+    let input = json!({
+        "playlist": playlist,
+        "group": group(admin.id, playlist, "News", "live").await?,
+        "guide": guide_channel(admin.id, guide, "First").await?,
+    });
+    let body = r#"
+        const options = { with: ['revision'] };
+        const [a, b] = ctx.channels.list({ ...options, playlist_id: input.playlist });
+        const read = id => ctx.channels.get(id, { with: ['health', 'revision'] });
+        const first = { id: a.id, if_revision: a.revision, group_id: input.group, epg_channel_id: input.guide };
+        const second = { id: b.id, if_revision: b.revision, name_custom: 'Scheduled' };
+        const batch = rows => attempt(() => ctx.channels.updateMany(rows));
+        const invalid = [
+            batch([first, { id: b.id, name_custom: 'Missing' }]),
+            batch([first, first]),
+            batch([first, { ...second, if_revision: null }]),
+            batch([first, { ...second, if_revision: a.revision }]),
+            batch([first, { ...second, if_revision: 'invalid' }]),
+            batch([first, { id: b.id, if_revision: b.revision }]),
+        ];
+        const saved = batch([second, first]);
+        return { invalid, saved, plain: 'revision' in ctx.channels.get(a.id),
+                 before: a.revision, after: read(a.id).revision, name: read(b.id).name_custom };
+    "#;
+    for dry_run in [true, false] {
+        let result = run_script(&admin, body, input.clone(), go(), dry_run).await?;
+        assert_eq!(result["plain"], false);
+        assert_eq!(result["before"].as_str().unwrap().len(), 64);
+        assert!(
+            result["invalid"].as_array().unwrap().iter().all(Value::is_string),
+            "{result}"
+        );
+        assert_eq!(result["saved"]["dry_run"], dry_run);
+        assert_eq!(result["saved"]["updated"], if dry_run { 0 } else { 2 });
+        assert_eq!(result["before"] == result["after"], dry_run);
+        assert_eq!(result["name"], if dry_run { Value::Null } else { json!("Scheduled") });
+    }
+    let result = script(
+        &admin,
+        r#"
+        const read = id => ctx.channels.get(id, { with: ['revision'] });
+        const a = read(input.first), b = read(input.second);
+        ctx.channels.update(b.id, { if_revision: b.revision, name_custom: 'Manual' });
+        const stale = attempt(() => ctx.channels.updateMany([
+            { id: a.id, if_revision: a.revision, epg_channel_id: null },
+            { id: b.id, if_revision: b.revision, name_custom: 'Scheduled' }
+        ]));
+        return { stale, unchanged: read(a.id).revision === a.revision, name: read(b.id).name_custom,
+                 sameStream: read(b.id).fingerprint === b.fingerprint };
+        "#,
+        json!({"first": first, "second": second}),
+        go(),
+    )
+    .await?;
+    assert_eq!(result["stale"], "Channel metadata changed. Read the channels again.");
+    assert_eq!(result["unchanged"], true);
+    assert_eq!(result["sameStream"], true);
+    assert_eq!(result["name"], "Manual");
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stale_channel_on_a_later_page_prevents_all_writes(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let admin = user("admin@example.com").await?;
+    let playlist = named("playlists", admin.id, "Source").await?;
+    let rows = (0..1001)
+        .map(|i| {
+            Values::new()
+                .set("user_id", admin.id)
+                .set("playlist_id", playlist)
+                .set("title", format!("Channel {i}"))
+                .set("name", format!("Channel {i}"))
+                .set("url", format!("http://127.0.0.1:9/{i}"))
+        })
+        .collect::<Vec<_>>();
+    db::table("channels").insert(rows).await?;
+    let result = script(
+        &admin,
+        r#"
+        const page = after_id => ctx.channels.list({ playlist_id: input.playlist, after_id, with: ['revision'] });
+        const rows = page(0);
+        rows.push(...page(rows[rows.length - 1].id));
+        ctx.channels.update(rows[1000].id, { title_custom: 'Edited' });
+        return { stale: attempt(() => ctx.channels.updateMany(
+            rows.map(row => ({ id: row.id, if_revision: row.revision, name_custom: 'Scheduled' }))
+        )) };
+        "#,
+        json!({"playlist": playlist}),
+        go(),
+    )
+    .await?;
+    assert_eq!(result["stale"], "Channel metadata changed. Read the channels again.");
+    assert_eq!(
+        db::table("channels")
+            .filter(col("name_custom").is_not_null())
+            .count()
+            .await?,
+        0
+    );
     Ok(())
 }
 
@@ -652,13 +773,13 @@ async fn tmdb_answers_without_showing_the_key(_app: Application) -> laravel::Res
 
 #[test]
 fn a_plugin_needs_this_api_or_an_earlier_minor() {
-    for version in ["2", "2.0.0", "v2.0", "2.1.0", "2.1.9"] {
+    for version in ["2", "2.0.0", "v2.0", "2.1.0", "2.1.9", "2.2.0"] {
         assert!(manifest::api_compatible(version), "{version}");
     }
-    for version in ["1.0.0", "2.2.0", "3.0.0", "", "latest"] {
+    for version in ["1.0.0", "2.3.0", "3.0.0", "", "latest"] {
         assert!(!manifest::api_compatible(version), "{version}");
     }
     // A later minor is still this API: it's listed with what's wrong, not retired as a PHP plugin is
-    assert!(manifest::same_api("2.2.0"));
+    assert!(manifest::same_api("2.3.0"));
     assert!(!manifest::same_api("1.0.0"));
 }

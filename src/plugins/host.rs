@@ -11,7 +11,8 @@ use laravel::numeric::Decimal;
 use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
-use crate::models::{EpgChannel, ExtensionPluginRun, Group, Playlist};
+use super::inventory::channel_revision;
+use crate::models::{Channel, EpgChannel, ExtensionPluginRun, Group, Playlist};
 use crate::playlist::channels::UPDATE_BATCH;
 
 /// The largest file a plugin may write (`ctx.files.write`).
@@ -383,6 +384,8 @@ impl Host {
     /// writes nothing.
     async fn update_channels(&self, rows: Vec<Value>) -> Answer {
         let user = self.user()?;
+        let guarded = rows.iter().any(|row| row.get("if_revision").is_some());
+        let mut revisions = HashMap::new();
         let mut changes = Vec::with_capacity(rows.len());
         // The guide channels and the groups the changes point at, checked once each
         let mut guide_channels = BTreeSet::new();
@@ -391,10 +394,19 @@ impl Host {
             let Some(id) = row.get("id").and_then(Value::as_i64) else {
                 return Err("Each channel change needs its [id].".to_owned());
             };
+            if guarded {
+                let revision = row["if_revision"]
+                    .as_str()
+                    .filter(|r| r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or("Each channel change needs a valid [if_revision].")?;
+                if revisions.insert(id, revision.to_owned()).is_some() {
+                    return Err("A guarded batch can change each channel only once.".to_owned());
+                }
+            }
             let mut values = Values::new();
             let mut any = false;
             for (column, value) in row.as_object().into_iter().flatten() {
-                if column == "id" {
+                if column == "id" || column == "if_revision" {
                     continue;
                 }
                 let Some((column, kind)) = WRITABLE.iter().find(|(name, _)| name == column) else {
@@ -428,6 +440,9 @@ impl Host {
                 };
                 any = true;
             }
+            if guarded && !any {
+                return Err("A guarded change needs at least one channel field.".to_owned());
+            }
             if any {
                 changes.push(Change {
                     id,
@@ -437,65 +452,109 @@ impl Host {
             }
         }
 
-        let ids: BTreeSet<i64> = changes.iter().map(|change| change.id).collect();
-        let mut channels: HashMap<i64, (Option<i64>, bool)> = HashMap::with_capacity(ids.len());
-        for chunk in ids.into_iter().collect::<Vec<_>>().chunks(UPDATE_BATCH) {
-            let owned: Vec<(i64, Option<i64>, Option<bool>)> = db::table("channels")
-                .filter(col("id").is_in(chunk.iter().copied()) & col("user_id").eq(user))
-                .select(["id", "playlist_id", "is_vod"])
-                .get()
-                .await
-                .map_err(|error| error.to_string())?;
-            channels.extend(
-                owned
-                    .into_iter()
-                    .map(|(id, playlist, vod)| (id, (playlist, vod.unwrap_or(false)))),
-            );
-        }
-        if changes.iter().any(|change| !channels.contains_key(&change.id)) {
-            return Err("Some of those channels aren't in this user's playlists.".to_owned());
-        }
-        self.check_guide_channels(user, guide_channels).await?;
-        self.move_to_groups(user, &moves, &channels, &mut changes).await?;
+        db::transaction(async |_| {
+            let channels = Self::channels_for_update(user, &changes, &revisions).await?;
+            self.check_guide_channels(user, guide_channels).await?;
+            self.move_to_groups(user, &moves, &channels, &mut changes).await?;
+            if self.dry_run {
+                return Ok(());
+            }
+
+            changes.sort_by_key(|change| change.id);
+            let now = laravel::now();
+            for change in &changes {
+                let updated = db::table("channels")
+                    .filter(col("id").eq(change.id) & col("user_id").eq(user))
+                    .update(change.values.clone().set("updated_at", now.clone()))
+                    .await?;
+                if updated != 1 {
+                    return Err(laravel::Error::msg("Channel unavailable. Read the channels again."));
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error: laravel::Error| error.to_string())?;
         if self.dry_run {
             return Ok(json!({"updated": 0, "dry_run": true}));
         }
-
         let updated = changes.len();
         let mapped: Vec<i64> = changes
             .iter()
             .filter(|change| change.maps)
             .map(|change| change.id)
             .collect();
-        // In id order, so two runs changing the same channels don't deadlock
-        changes.sort_by_key(|change| change.id);
-        let now = laravel::now();
-        db::transaction(async |_| {
-            for change in &changes {
-                db::table("channels")
-                    .filter(col("id").eq(change.id))
-                    .update(change.values.clone().set("updated_at", now.clone()))
-                    .await?;
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|error: laravel::Error| error.to_string())?;
         crate::playlist::output::epg::clear_cache_for_channel_ids(&mapped)
             .await
             .map_err(|error| error.to_string())?;
         Ok(json!({"updated": updated, "dry_run": false}))
     }
 
-    async fn check_guide_channels(&self, user: i64, ids: BTreeSet<i64>) -> Result<(), String> {
+    async fn channels_for_update(
+        user: i64,
+        changes: &[Change],
+        revisions: &HashMap<i64, String>,
+    ) -> laravel::Result<HashMap<i64, (Option<i64>, bool)>> {
+        let ids: BTreeSet<i64> = changes.iter().map(|change| change.id).collect();
+        let guarded = !revisions.is_empty();
+        let page = if guarded {
+            super::inventory::MAX_LIST_WITH as usize
+        } else {
+            UPDATE_BATCH
+        };
+        let mut channels = HashMap::with_capacity(ids.len());
+        for chunk in ids.into_iter().collect::<Vec<_>>().chunks(page) {
+            if guarded {
+                // Read in the same order as other writers. Keep all locks until
+                // every revision and reference in the batch has been checked.
+                let owned = Channel::query()
+                    .filter(Channel::id.is_in(chunk.iter().copied()) & Channel::user_id.eq(user))
+                    .filter(Channel::is_aio_failover_clone.eq(false))
+                    .order_by(Channel::id.asc())
+                    .lock_for_update()
+                    .get()
+                    .await?;
+                for channel in owned {
+                    if channel_revision(&channel)? != revisions[&channel.id] {
+                        return Err(laravel::Error::msg(
+                            "Channel metadata changed. Read the channels again.",
+                        ));
+                    }
+                    channels.insert(channel.id, (channel.playlist_id, channel.is_vod.unwrap_or(false)));
+                }
+            } else {
+                let owned: Vec<(i64, Option<i64>, Option<bool>)> = db::table("channels")
+                    .filter(col("id").is_in(chunk.iter().copied()) & col("user_id").eq(user))
+                    .select(["id", "playlist_id", "is_vod"])
+                    .get()
+                    .await?;
+                channels.extend(
+                    owned
+                        .into_iter()
+                        .map(|(id, playlist, vod)| (id, (playlist, vod.unwrap_or(false)))),
+                );
+            }
+        }
+        if changes.iter().any(|change| !channels.contains_key(&change.id)) {
+            return Err(laravel::Error::msg(
+                "Some of those channels aren't in this user's playlists.",
+            ));
+        }
+        Ok(channels)
+    }
+
+    async fn check_guide_channels(&self, user: i64, ids: BTreeSet<i64>) -> laravel::Result<()> {
         for chunk in ids.into_iter().collect::<Vec<_>>().chunks(UPDATE_BATCH) {
             let owned = EpgChannel::query()
                 .filter(EpgChannel::id.is_in(chunk.iter().copied()) & EpgChannel::user_id.eq(user))
-                .count()
-                .await
-                .map_err(|error| error.to_string())?;
-            if owned as usize != chunk.len() {
-                return Err("Some of those EPG channels aren't in this user's guides.".to_owned());
+                .order_by(EpgChannel::id.asc())
+                .shared_lock()
+                .pluck(EpgChannel::id)
+                .await?;
+            if owned.len() != chunk.len() {
+                return Err(laravel::Error::msg(
+                    "Some of those EPG channels aren't in this user's guides.",
+                ));
             }
         }
         Ok(())
@@ -509,16 +568,17 @@ impl Host {
         moves: &[(usize, i64)],
         channels: &HashMap<i64, (Option<i64>, bool)>,
         changes: &mut [Change],
-    ) -> Result<(), String> {
+    ) -> laravel::Result<()> {
         let ids: BTreeSet<i64> = moves.iter().map(|(_, group)| *group).collect();
         let mut groups = HashMap::with_capacity(ids.len());
         for chunk in ids.into_iter().collect::<Vec<_>>().chunks(UPDATE_BATCH) {
             let found = Group::query()
                 .filter(Group::id.is_in(chunk.iter().copied()) & Group::user_id.eq(user))
                 .filter(Group::deleted_at.is_null() & Group::is_merged.eq(false))
+                .order_by(Group::id.asc())
+                .shared_lock()
                 .get()
-                .await
-                .map_err(|error| error.to_string())?;
+                .await?;
             groups.extend(found.into_iter().map(|group| (group.id, group)));
         }
         for (index, group_id) in moves {
@@ -528,7 +588,10 @@ impl Host {
                 playlist.is_some() && group.playlist_id == playlist && (group.kind.as_deref() == Some("vod")) == vod
             });
             let Some(group) = group else {
-                return Err(format!("Channel #{} can't move to group #{group_id}.", change.id));
+                return Err(laravel::Error::msg(format!(
+                    "Channel #{} can't move to group #{group_id}.",
+                    change.id
+                )));
             };
             change.values = std::mem::take(&mut change.values)
                 .set("group_id", group.id)
