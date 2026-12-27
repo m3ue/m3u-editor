@@ -417,6 +417,7 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
         ),
         m3u_only(
             Field::file("uploads", "File", &[])
+                .large_upload()
                 .column_span_full()
                 .help("Upload the playlist file. This will be used to import groups and channels."),
         ),

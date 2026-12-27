@@ -1661,6 +1661,8 @@ pub enum Input {
     File {
         accept: Vec<String>,
         preview: Option<String>,
+        /// The largest file it takes, checked before the upload starts.
+        max_megabytes: Option<usize>,
     },
     /// A TMDB search (Filament's `TmdbSearchResults`): a query and year, searched through `url`
     /// (`?kind=&query=&year=`, answered with the results), whose picked result becomes the
@@ -2598,7 +2600,15 @@ impl Field {
 
     pub fn file(name: &str, label: &str, accept: &[&str]) -> Self {
         let accept = accept.iter().map(|kind| (*kind).to_owned()).collect();
-        Self::new(name, label, Input::File { accept, preview: None })
+        Self::new(
+            name,
+            label,
+            Input::File {
+                accept,
+                preview: None,
+                max_megabytes: None,
+            },
+        )
     }
 
     /// Draws a file field's stored file as an image, or `default` while there's none, and lets
@@ -2606,6 +2616,14 @@ impl Field {
     pub fn image_preview(mut self, default: &str) -> Self {
         if let Input::File { preview, .. } = &mut self.input {
             *preview = Some(default.to_owned());
+        }
+        self
+    }
+
+    /// Takes files up to `UPLOAD_MAX_MB`, for a route with the `uploads` limits.
+    pub fn large_upload(mut self) -> Self {
+        if let Input::File { max_megabytes, .. } = &mut self.input {
+            *max_megabytes = Some(crate::config::editor().upload_max_megabytes());
         }
         self
     }

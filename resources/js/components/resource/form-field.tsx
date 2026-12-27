@@ -878,7 +878,16 @@ export function FormField({
             )}
             {field.input.type === 'stream_picker' && <StreamPicker url={field.input.url} onChange={onChange} />}
             {field.input.type === 'tmdb_search' && <TmdbSearch kind={field.input.kind} url={field.input.url} value={value} onChange={onChange} />}
-            {field.input.type === 'file' && <FileUpload id={id} accept={field.input.accept} required={required} value={value} onChange={onChange} />}
+            {field.input.type === 'file' && (
+                <FileUpload
+                    id={id}
+                    accept={field.input.accept}
+                    maxMegabytes={field.input.max_megabytes}
+                    required={required}
+                    value={value}
+                    onChange={onChange}
+                />
+            )}
             {(field.input.type === 'date' || field.input.type === 'datetime') && (
                 <DatePicker
                     id={id}

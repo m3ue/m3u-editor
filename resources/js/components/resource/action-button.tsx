@@ -19,6 +19,7 @@ import {
 import { FieldGroup } from '@/components/ui/field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
+import { uploadErrors } from '@/lib/upload-errors';
 import { cn } from '@/lib/utils';
 import { type Action } from '@/wayfinder/pages';
 
@@ -226,7 +227,7 @@ export function ActionDialog({
             return;
         }
         form.transform((data) => payload(action.fields, data));
-        form.submit(action.method, url, { preserveScroll: true, forceFormData: uploads, onSuccess });
+        form.submit(action.method, url, { preserveScroll: true, forceFormData: uploads, onSuccess, ...(uploads ? uploadErrors : {}) });
     };
 
     return (

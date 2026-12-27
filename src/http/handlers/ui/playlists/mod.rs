@@ -16,10 +16,12 @@ mod view;
 mod viewers;
 
 use super::gate::{Section, gate};
+use super::uploads;
+use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
 /// The playlists' pages.
-pub(super) fn routes(route: &mut Router) {
+pub(super) fn routes(route: &mut Router, upload_limit: LimitUploads) {
     route.get("/playlists", sources::index);
     route.post("/playlists/process", sources::process_selected);
     route.post("/playlists/reset", sources::reset_selected);
@@ -71,13 +73,20 @@ pub(super) fn routes(route: &mut Router) {
         sources::migrate_provider::change_match,
     );
     route.get("/playlists/create", sources::form::create);
-    route.post("/playlists", sources::form::store).precognitive();
+    route
+        .post("/playlists", sources::form::store)
+        .middleware(upload_limit)
+        .middleware(uploads::timeout())
+        .precognitive();
     sources::syncs::routes(route);
     sources::failover_review::routes(route);
     route.get("/playlists/{record}", sources::show);
     route.get("/playlists/{record}/streaming", sources::streaming);
     route.get("/playlists/{record}/edit", sources::form::edit);
-    route.put("/playlists/{record}", sources::form::update);
+    route
+        .put("/playlists/{record}", sources::form::update)
+        .middleware(upload_limit)
+        .middleware(uploads::timeout());
     route.post("/playlists/{record}/test-xtream", sources::form::test_xtream);
     route.post(
         "/playlists/{record}/test-fallback-url",

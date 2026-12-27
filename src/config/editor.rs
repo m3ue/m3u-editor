@@ -156,6 +156,10 @@ pub struct Editor {
     #[env("BACKUP_ARCHIVE_PASSWORD")]
     pub backup_archive_password: Option<String>,
 
+    /// `UPLOAD_MAX_MB`: the largest playlist, EPG or backup file that can be uploaded.
+    #[env("UPLOAD_MAX_MB")]
+    pub upload_max_mb: Option<String>,
+
     /// `env('PG_CLIENT_VERSION')`: the PostgreSQL client tools' major version backups dump and
     /// restore with, when an external server is newer than the bundled client.
     #[env("PG_CLIENT_VERSION")]
@@ -833,6 +837,15 @@ impl Editor {
     /// `(int) env(..., $default)`.
     fn int_or(value: Option<&str>, default: i64) -> i64 {
         Self::env_value(value).map_or(default, crate::support::numbers::int)
+    }
+
+    /// The largest file upload in megabytes: 1024, as the PHP app's, when it's unset or below 1.
+    pub fn upload_max_megabytes(&self) -> usize {
+        const TERABYTE: i64 = 1024 * 1024;
+        match Self::int_or(self.upload_max_mb.as_deref(), 0) {
+            ..1 => 1024,
+            megabytes => megabytes.min(TERABYTE) as usize,
+        }
     }
 
     /// `config('proxy.allow_private_webhook_urls')`.

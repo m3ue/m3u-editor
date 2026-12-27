@@ -3,19 +3,20 @@
 mod backups;
 pub(crate) mod users;
 
-use laravel::http::middleware::{LimitUploads, Timeout};
+use super::uploads;
+use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
 /// The admins' pages.
-pub(super) fn routes(route: &mut Router) {
+pub(super) fn routes(route: &mut Router, upload_limit: LimitUploads) {
     route.get("/backups", backups::index);
     route.post("/backups", backups::store);
     route.delete("/backups", backups::destroy_selected);
     route.post("/backups/restore", backups::restore);
     route
         .post("/backups/upload", backups::upload)
-        .middleware(LimitUploads::megabytes(1024))
-        .middleware(Timeout::after(60.minutes()));
+        .middleware(upload_limit)
+        .middleware(uploads::timeout());
     route.get("/backups/{disk}/{path}/download", backups::download);
     route.delete("/backups/{disk}/{path}", backups::destroy);
     route.get("/users", users::index);

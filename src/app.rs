@@ -154,12 +154,13 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
-        .with_routing(|routing, _| {
+        .with_routing(|routing, config| {
+            let upload_limit = crate::http::handlers::ui::uploads::limit(config);
             // The container's health check (Docker's HEALTHCHECK, compose healthchecks)
             routing
                 .health("/up")
                 .routes(crate::http::routes)
-                .web(crate::http::handlers::ui::routes)
+                .web(move |route| crate::http::handlers::ui::routes(route, upload_limit))
                 .channels(crate::http::channels::routes);
         })
 }

@@ -26,8 +26,10 @@ mod proxy;
 pub mod resource;
 mod settings;
 mod tools;
+pub mod uploads;
 
 use laravel::auth::Authenticate;
+use laravel::http::middleware::LimitUploads;
 use laravel::inertia::{self, Props, RootPage};
 use laravel::prelude::*;
 use laravel::view::Html;
@@ -37,8 +39,8 @@ use serde::Serialize;
 use crate::models::User;
 
 /// The UI's routes, in the `web` group (session, CSRF, Inertia). Each domain module registers its
-/// own pages' routes.
-pub fn routes(route: &mut Router) {
+/// own pages' routes. `upload_limit` is for those that take large files ([`uploads::limit`]).
+pub fn routes(route: &mut Router, upload_limit: LimitUploads) {
     route.get("/auth/oidc/redirect", account::oidc::redirect);
     route.get("/auth/oidc/callback", account::oidc::callback);
     // The EPG viewer's playlist guide, for the session that may make it playable
@@ -58,13 +60,13 @@ pub fn routes(route: &mut Router) {
                     route.get("/dashboard/proxy", dashboard::proxy);
                     route.get("/live-status", live_status::show);
                     account::routes(route);
-                    admin::routes(route);
+                    admin::routes(route, upload_limit);
                     resource::routes(route);
                     content::routes(route);
                     tools::routes(route);
-                    epg::routes(route);
+                    epg::routes(route, upload_limit);
                     route.middleware(gate::gate(gate::Section::Dvr)).group(dvr::routes);
-                    playlists::routes(route);
+                    playlists::routes(route, upload_limit);
                     player::routes(route);
                     media::routes(route);
                     proxy::routes(route);

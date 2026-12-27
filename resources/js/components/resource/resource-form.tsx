@@ -21,6 +21,7 @@ import { FieldGroup } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
+import { uploadErrors } from '@/lib/upload-errors';
 import { cn } from '@/lib/utils';
 import { type ColumnSpan, type FieldAction, type Form, type FormTab } from '@/wayfinder/pages';
 
@@ -296,6 +297,7 @@ export function ResourceForm({
         }));
         state.submit(uploading ? 'post' : form.method, form.url, {
             preserveScroll: true,
+            ...(uploading ? uploadErrors : {}),
             ...(embedded ? { preserveState: true, headers: { 'X-Slide-Over': '1' }, onSuccess: () => onSaved?.() } : {}),
             onError: (failed) => {
                 const errored = form.tabs.filter((candidate) =>

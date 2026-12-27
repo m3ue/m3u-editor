@@ -353,3 +353,63 @@ async fn session_secure_cookie_decides_for_every_visitor(app: Application) -> la
     assert_eq!(secure_cookies(&app, false).await, [true, true]);
     Ok(())
 }
+
+fn two_megabyte_uploads_app() -> Application {
+    app_with(&[("UPLOAD_MAX_MB", "2")])
+}
+
+async fn upload(app: &Application, admin: &User, url: &str, field: &str, megabytes: usize) -> u16 {
+    let file = laravel::http::client::Attachment::from_data(vec![b'x'; megabytes * 1024 * 1024], "upload.txt");
+    app.post(url)
+        .acting_as(admin)
+        .from(url)
+        .attach(field, file)
+        .await
+        .status()
+        .as_u16()
+}
+
+/// `UPLOAD_MAX_MB` limits the playlist, EPG and backup files. What's under it reaches the form's
+/// own rules, which send this file back.
+#[laravel::test(app = two_megabyte_uploads_app)]
+async fn upload_max_mb_limits_the_large_uploads(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", false).await?;
+    for (url, field) in [
+        ("/playlists", "uploads"),
+        ("/epgs", "uploads"),
+        ("/backups/upload", "backup"),
+    ] {
+        assert_eq!(upload(&app, &admin, url, field, 2).await, 302, "{url}");
+        assert_eq!(upload(&app, &admin, url, field, 4).await, 413, "{url}");
+    }
+    app.get("/backups")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("table.header_actions.1.fields.0.input.max_megabytes", 2);
+    Ok(())
+}
+
+/// Without it they take files past the framework's own 16 MB.
+#[laravel::test]
+async fn large_uploads_are_not_held_to_the_default_form_limit(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", false).await?;
+    for (url, field) in [
+        ("/playlists", "uploads"),
+        ("/epgs", "uploads"),
+        ("/backups/upload", "backup"),
+    ] {
+        assert_eq!(upload(&app, &admin, url, field, 20).await, 302, "{url}");
+    }
+    // An edit's file is a POST with the method in the form: past the limit, to a record that isn't there
+    for url in ["/playlists/1", "/epgs/1"] {
+        let file = laravel::http::client::Attachment::from_data(vec![b'x'; 20 * 1024 * 1024], "upload.txt");
+        app.post(url)
+            .acting_as(&admin)
+            .attach("uploads", file)
+            .form([("_method", "PUT")])
+            .await
+            .assert_not_found();
+    }
+    Ok(())
+}

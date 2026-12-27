@@ -7,10 +7,12 @@ mod epgs;
 pub(super) mod maps;
 mod merged;
 
+use super::uploads;
+use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
 /// The guide's pages.
-pub(super) fn routes(route: &mut Router) {
+pub(super) fn routes(route: &mut Router, upload_limit: LimitUploads) {
     aed_profiles::routes(route);
     route.get("/epgs", epgs::index);
     route.post("/epgs/process", epgs::process_selected);
@@ -23,10 +25,16 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/epgs/{record}/reset", epgs::reset);
     route.post("/epgs/{record}/retry-sd-login", epgs::retry_sd_login);
     route.get("/epgs/create", epgs::form::create);
-    route.post("/epgs", epgs::form::store);
+    route
+        .post("/epgs", epgs::form::store)
+        .middleware(upload_limit)
+        .middleware(uploads::timeout());
     route.get("/epgs/{record}/edit", epgs::form::edit);
     route.get("/epgs/{record}", epgs::view::show);
-    route.put("/epgs/{record}", epgs::form::update);
+    route
+        .put("/epgs/{record}", epgs::form::update)
+        .middleware(upload_limit)
+        .middleware(uploads::timeout());
     route.post("/epgs/{record}/test-sd", epgs::form::test_sd);
     route.post("/epgs/{record}/browse-sd-lineups", epgs::form::browse_sd_lineups);
     route.get("/epgs/{record}/sd-countries", epgs::form::sd_countries);
