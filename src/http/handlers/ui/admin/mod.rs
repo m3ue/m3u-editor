@@ -14,7 +14,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/backups/restore", backups::restore);
     route
         .post("/backups/upload", backups::upload)
-        .middleware(LimitUploads::megabytes(1024))
+        .middleware(LimitUploads::megabytes(5120))
         .middleware(Timeout::after(60.minutes()));
     route.get("/backups/{disk}/{path}/download", backups::download);
     route.delete("/backups/{disk}/{path}", backups::destroy);

@@ -7163,5 +7163,12 @@
     "📁 Group Priority (from weights above)": "📁 Priorité de groupe (selon les poids ci-dessus)",
     "📋 Playlist Priority (from failover list order)": "📋 Priorité de playlist (selon l'ordre de la liste de secours)",
     "📋 Source Priority (from failover list order)": "📋 Priorité de source (selon l'ordre de la liste de secours)",
-    "📺 Resolution (requires stream analysis)": "📺 Résolution (nécessite l'analyse du flux)"
+    "📺 Resolution (requires stream analysis)": "📺 Résolution (nécessite l'analyse du flux)",
+    "Select the backup file you would like to upload (max 5 GB).": "Sélectionnez le fichier de sauvegarde que vous souhaitez téléverser (max 5 Go).",
+    "Upload failed": "Échec du téléversement",
+    "The file exceeds the server upload limit.": "Le fichier dépasse la limite de téléversement du serveur.",
+    "Request failed": "Échec de la requête",
+    "The server returned an unexpected error (:status). Please try again.": "Le serveur a renvoyé une erreur inattendue (:status). Veuillez réessayer.",
+    "The connection was reset while uploading. The file may exceed the server upload limit.": "La connexion a été réinitialisée pendant le téléversement. Le fichier dépasse peut-être la limite de téléversement du serveur.",
+    "The server could not be reached. Please try again.": "Impossible de joindre le serveur. Veuillez réessayer."
 }

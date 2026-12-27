@@ -120,7 +120,7 @@ pub async fn index(
                 )
                 .field(
                     Field::file("backup", "Backup file (.ZIP files only)", &[".zip", "application/zip"])
-                        .help("Select the backup file you would like to upload."),
+                        .help("Select the backup file you would like to upload (max 5 GB)."),
                 )
                 .rules_from::<UploadedBackup>(),
             Action::post("create", "Create Backup", "/backups")
@@ -185,8 +185,8 @@ pub async fn store(Valid(input): Valid<NewBackup>) -> laravel::Result<Redirect> 
 #[laravel::input]
 #[validate(authorize(BackupPolicy::manage))]
 pub struct UploadedBackup {
-    /// Livewire's upload limit (`max:1024000`, in kilobytes).
-    #[validate(required, extensions("zip"), max_kilobytes(1_024_000))]
+    /// Maximum backup upload size (~5 GB, in kilobytes).
+    #[validate(required, extensions("zip"), max_kilobytes(5_120_000))]
     backup: UploadedFile,
 }
 

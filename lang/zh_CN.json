@@ -7130,5 +7130,12 @@
     "📁 Group Priority (from weights above)": "📁 分组优先级（来自上方权重）",
     "📋 Playlist Priority (from failover list order)": "📋 播放列表优先级（按故障转移列表顺序）",
     "📋 Source Priority (from failover list order)": "📋 源优先级（按故障转移列表顺序）",
-    "📺 Resolution (requires stream analysis)": "📺 分辨率（需要流分析）"
+    "📺 Resolution (requires stream analysis)": "📺 分辨率（需要流分析）",
+    "Select the backup file you would like to upload (max 5 GB).": "选择您要上传的备份文件（最大 5 GB）。",
+    "Upload failed": "上传失败",
+    "The file exceeds the server upload limit.": "文件超出服务器上传限制。",
+    "Request failed": "请求失败",
+    "The server returned an unexpected error (:status). Please try again.": "服务器返回了意外错误（:status）。请重试。",
+    "The connection was reset while uploading. The file may exceed the server upload limit.": "上传时连接被重置。文件可能超出服务器上传限制。",
+    "The server could not be reached. Please try again.": "无法连接到服务器。请重试。"
 }

@@ -7022,5 +7022,12 @@
     "📁 Group Priority (from weights above)": "📁 Group Priority (from weights above)",
     "📋 Playlist Priority (from failover list order)": "📋 Playlist Priority (from failover list order)",
     "📋 Source Priority (from failover list order)": "📋 Source Priority (from failover list order)",
-    "📺 Resolution (requires stream analysis)": "📺 Resolution (requires stream analysis)"
+    "📺 Resolution (requires stream analysis)": "📺 Resolution (requires stream analysis)",
+    "Select the backup file you would like to upload (max 5 GB).": "Select the backup file you would like to upload (max 5 GB).",
+    "Upload failed": "Upload failed",
+    "The file exceeds the server upload limit.": "The file exceeds the server upload limit.",
+    "Request failed": "Request failed",
+    "The server returned an unexpected error (:status). Please try again.": "The server returned an unexpected error (:status). Please try again.",
+    "The connection was reset while uploading. The file may exceed the server upload limit.": "The connection was reset while uploading. The file may exceed the server upload limit.",
+    "The server could not be reached. Please try again.": "The server could not be reached. Please try again."
 }

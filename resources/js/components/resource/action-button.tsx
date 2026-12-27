@@ -1,6 +1,7 @@
 import { Link, router, useForm } from '@inertiajs/react';
 import { EllipsisVertical } from 'lucide-react';
 import { type ComponentProps, type FormEvent, Fragment, useState } from 'react';
+import { toast } from 'sonner';
 
 import { useIsMobile } from '@/hooks/use-mobile';
 
@@ -226,7 +227,33 @@ export function ActionDialog({
             return;
         }
         form.transform((data) => payload(action.fields, data));
-        form.submit(action.method, url, { preserveScroll: true, forceFormData: uploads, onSuccess });
+        form.submit(action.method, url, {
+            preserveScroll: true,
+            forceFormData: uploads,
+            onSuccess,
+            onHttpException: (response) => {
+                if (uploads && response.status === 413) {
+                    toast.error(__('Upload failed'), {
+                        description: __('The file exceeds the server upload limit.'),
+                    });
+                    return false;
+                }
+                toast.error(__('Request failed'), {
+                    description: __('The server returned an unexpected error (:status). Please try again.', {
+                        status: String(response.status),
+                    }),
+                });
+                return false;
+            },
+            onNetworkError: () => {
+                toast.error(uploads ? __('Upload failed') : __('Request failed'), {
+                    description: uploads
+                        ? __('The connection was reset while uploading. The file may exceed the server upload limit.')
+                        : __('The server could not be reached. Please try again.'),
+                });
+                return false;
+            },
+        });
     };
 
     return (
