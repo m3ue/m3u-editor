@@ -217,7 +217,7 @@ class ProcessEpgImport implements ShouldQueue
                         }
                     }
                     if ($shouldSync) {
-                        $service->syncEpgData($epg);
+                        $service->syncEpgData($epg, fn (): bool => $this->syncResetGuard()->wasResetSinceQueued());
                         $this->stopIfSyncReset();
                     }
 

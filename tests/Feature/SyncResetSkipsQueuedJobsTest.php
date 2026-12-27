@@ -318,7 +318,7 @@ it('marks the playlist failed when a download fails without a reset', function (
 function resetEpgSync(Epg $epg): void
 {
     SkipIfSyncReset::recordReset($epg);
-    Epg::withoutEvents(fn () => Epg::find($epg->id)->update(['status' => Status::Pending, 'processing' => false, 'progress' => 0]));
+    Epg::withoutEvents(fn () => Epg::find($epg->id)->update(['status' => Status::Pending, 'processing' => false, 'progress' => 0, 'sd_progress' => 0]));
 }
 
 /**
@@ -438,3 +438,64 @@ it('imports an EPG as before when the reset came before the sync was queued', fu
         ->and(Storage::disk('local')->files($epg->folder_path))->toBe([$epg->file_path])
         ->and(Storage::disk('local')->get($epg->file_path))->toBe(RESET_TEST_XMLTV);
 });
+
+it('stops a SchedulesDirect sync at the request the EPG is reset during', function (string $resetDuring, int $status, array $requested) {
+    $epg = epgToReset($this->user, [
+        'source_type' => EpgSourceType::SCHEDULES_DIRECT,
+        'sd_username' => 'person@example.com',
+        'sd_password' => 'secret',
+        'sd_token' => 'token',
+        'sd_token_expires_at' => now()->addHours(6),
+        'sd_lineup_ids' => ['USA-A'],
+        'sd_days_to_import' => 1,
+        'sd_progress' => 0,
+        'sd_station_ids' => ['before'],
+        'url' => null,
+    ]);
+    $today = now()->format('Y-m-d');
+    $paths = [];
+    Http::fake(function (Request $request) use ($epg, $today, $resetDuring, $status, &$paths) {
+        $paths[] = $path = str($request->url())->after('/20141201/')->toString();
+        if ($path === $resetDuring) {
+            resetEpgSync($epg);
+        }
+
+        return Http::response(match ($path) {
+            'status' => ['code' => 0, 'lineups' => []],
+            'lineups/USA-A' => [
+                'map' => [['stationID' => '1', 'channel' => '1']],
+                'stations' => [['stationID' => '1', 'name' => 'One']],
+            ],
+            'schedules/md5' => ['1' => [$today => ['code' => 0, 'md5' => 'schedule-md5']]],
+            'schedules' => [[
+                'stationID' => '1',
+                'programs' => [['programID' => 'EP0000000001', 'airDateTime' => "{$today}T00:00:00Z", 'duration' => 3600, 'md5' => 'program-md5']],
+                'metadata' => ['startDate' => $today, 'md5' => 'schedule-md5'],
+            ]],
+            'programs' => [['programID' => 'EP0000000001', 'md5' => 'program-md5', 'titles' => [['title120' => 'Show']]]],
+        }, $path === $resetDuring ? $status : 200);
+    });
+
+    (new ProcessEpgImport($epg, force: true))->handle(app(SchedulesDirectService::class));
+
+    expect($paths)->toBe($requested);
+    if ($resetDuring === 'never') {
+        expect((int) $epg->fresh()->sd_progress)->toBe(100)
+            ->and(Storage::disk('local')->get($epg->file_path))->toContain('Show');
+
+        return;
+    }
+
+    expectEpgLeftAsReset($epg);
+    expect((int) $epg->sd_progress)->toBe(0)
+        ->and($epg->sd_errors)->toBeNull()
+        ->and($epg->sd_last_sync)->toBeNull()
+        ->and($epg->sd_station_ids)->toBe($resetDuring === 'lineups/USA-A' ? ['before'] : ['1'])
+        ->and(Storage::disk('local')->exists("{$epg->file_path}.download"))->toBeFalse();
+})->with([
+    'lineup' => ['lineups/USA-A', 200, ['status', 'lineups/USA-A']],
+    'failed lineup' => ['lineups/USA-A', 400, ['status', 'lineups/USA-A']],
+    'schedules' => ['schedules', 200, ['status', 'lineups/USA-A', 'schedules/md5', 'schedules']],
+    'programs' => ['programs', 200, ['status', 'lineups/USA-A', 'schedules/md5', 'schedules', 'programs']],
+    'no reset' => ['never', 200, ['status', 'lineups/USA-A', 'schedules/md5', 'schedules', 'programs']],
+]);

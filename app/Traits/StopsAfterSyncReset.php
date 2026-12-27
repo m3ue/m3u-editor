@@ -2,9 +2,9 @@
 
 namespace App\Traits;
 
+use App\Exceptions\SyncResetException;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use Illuminate\Support\Facades\Log;
-use RuntimeException;
 
 /**
  * Lets a running import notice that the user reset its sync ("Reset status").
@@ -22,7 +22,7 @@ trait StopsAfterSyncReset
     private function stopIfSyncReset(): void
     {
         if ($this->syncResetGuard()->wasResetSinceQueued()) {
-            throw new RuntimeException('The sync was reset');
+            throw new SyncResetException;
         }
     }
 
