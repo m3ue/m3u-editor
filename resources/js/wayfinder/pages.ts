@@ -256,6 +256,11 @@ export type Credit = { tmdb_id: number, title: string, media_type: string, chara
 export type Crumb = { title: string, href: string, };
 
 /**
+ * The apps' cards, as the page has them.
+ */
+export type DashboardApps = { editor: EditorVersion | null, proxy: ProxyStatus | null, tv: TvVersion, };
+
+/**
  * The dashboard's charts: the last 90 days, a row a day, oldest first.
  */
 export type DashboardCharts = { 
@@ -1251,9 +1256,10 @@ export type Dashboard = {
     charts: DashboardCharts;
     /** `None` for users who don't see it; empty when all is well. */
     attention: Array<AttentionItem> | null;
-    editor: EditorVersion | null;
-    proxy: ProxyStatus | null;
-    tv: TvVersion;
+    /** The apps with the newest versions already known, so the page never waits for GitHub. */
+    apps: DashboardApps;
+    /** The same, once the versions that weren't known have been looked up. */
+    checked_apps?: DashboardApps;
 };
 
 /** A page the UI doesn't have yet. */

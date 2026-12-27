@@ -50,8 +50,9 @@ const attentionIcons: Record<string, LucideIcon> = {
 };
 
 /** The dashboard: a greeting with what needs a look, the user's content at a glance, the apps' versions, and their activity. */
-export default function Dashboard({ stats, charts, attention, editor, proxy, tv }: PageProps<'Dashboard'>) {
+export default function Dashboard({ stats, charts, attention, apps, checked_apps }: PageProps<'Dashboard'>) {
     const { user } = usePage().props;
+    const { editor, proxy, tv } = checked_apps ?? apps;
 
     return (
         <>

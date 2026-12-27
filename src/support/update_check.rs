@@ -73,35 +73,61 @@ pub async fn remote_version() -> String {
     remote
 }
 
-/// `getRemoteVersion()`: the cached latest version, fetched when it isn't cached.
-pub async fn cached_remote_version() -> String {
-    match php_cache::get(CACHE_KEY).await {
-        Some(Value::String(remote)) => remote,
-        _ => remote_version().await,
+/// The apps the dashboard shows the newest version of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum App {
+    Editor,
+    Proxy,
+    Tv,
+}
+
+impl App {
+    fn cache_key(self) -> &'static str {
+        match self {
+            App::Editor => CACHE_KEY,
+            App::Proxy => "app.proxyRemoteVersion",
+            // `VersionServiceProvider::$tvCacheKey`
+            App::Tv => "app.tvRemoteVersion",
+        }
+    }
+
+    /// The newest version, if it's cached: empty when the last check couldn't read it.
+    pub async fn cached_version(self) -> Option<String> {
+        match php_cache::get(self.cache_key()).await {
+            Some(Value::String(remote)) => Some(remote),
+            _ => None,
+        }
+    }
+
+    /// The newest version, fetched when it isn't cached. A failure is cached too, so a server
+    /// that can't reach GitHub doesn't wait out the timeout on every check.
+    pub async fn latest_version(self) -> String {
+        if let Some(remote) = self.cached_version().await {
+            return remote;
+        }
+        let remote = match self {
+            App::Editor => remote_version().await,
+            App::Proxy => remote_proxy_version().await.unwrap_or_default(),
+            App::Tv => remote_tv_version().await.unwrap_or_default(),
+        };
+        php_cache::put(self.cache_key(), &Value::String(remote.clone()), 5 * 60).await;
+        remote
     }
 }
 
-/// `VersionServiceProvider::$tvCacheKey`.
-const TV_CACHE_KEY: &str = "app.tvRemoteVersion";
+/// A file from the project's repositories on GitHub, `None` when it can't be read.
+async fn github_file(path: &str) -> Option<String> {
+    let url = format!("https://raw.githubusercontent.com/{path}");
+    let response = client::get(url).timeout(10.seconds()).send().await.ok()?;
+    (response.status().as_u16() == 200).then(|| String::from_utf8_lossy(response.bytes()).into_owned())
+}
 
-/// `getRemoteTvVersion()`: the M3U TV app's version, from its `pubspec.yaml` on GitHub, cached
-/// for five minutes. Empty when it can't be read.
-pub async fn remote_tv_version() -> String {
-    if let Some(Value::String(remote)) = php_cache::get(TV_CACHE_KEY).await {
-        return remote;
-    }
-    let repository = version::editor().tv_repo.clone();
-    let url = format!("https://raw.githubusercontent.com/{repository}/refs/heads/master/flutter_client/pubspec.yaml");
-    let Ok(response) = client::get(url).timeout(10.seconds()).send().await else {
-        return String::new();
-    };
-    if response.status().as_u16() != 200 {
-        return String::new();
-    }
-    let body = String::from_utf8_lossy(response.bytes());
+/// `getRemoteTvVersion()`: the M3U TV app's version, from its `pubspec.yaml`.
+async fn remote_tv_version() -> Option<String> {
+    let repository = &version::editor().tv_repo;
+    let body = github_file(&format!("{repository}/refs/heads/master/flutter_client/pubspec.yaml")).await?;
     // `/^version:\s*([0-9]+\.[0-9]+\.[0-9]+)/m`
-    let remote = body
-        .lines()
+    body.lines()
         .find_map(|line| line.strip_prefix("version:"))
         .map(|rest| {
             let rest = rest.trim_start();
@@ -110,43 +136,22 @@ pub async fn remote_tv_version() -> String {
                 .unwrap_or(rest.len());
             rest[..end].to_owned()
         })
-        .filter(|remote| remote.split('.').filter(|part| !part.is_empty()).count() >= 3);
-    let Some(remote) = remote else {
-        return String::new();
-    };
-    php_cache::put(TV_CACHE_KEY, &Value::String(remote.clone()), 5 * 60).await;
-    remote
+        .filter(|remote| remote.split('.').filter(|part| !part.is_empty()).count() >= 3)
 }
 
-/// The m3u-proxy's latest version: `VERSION` in its `src/config.py` on GitHub, cached for five
-/// minutes. Empty when it can't be read.
-pub async fn remote_proxy_version() -> String {
-    const PROXY_CACHE_KEY: &str = "app.proxyRemoteVersion";
-    if let Some(Value::String(remote)) = php_cache::get(PROXY_CACHE_KEY).await {
-        return remote;
-    }
+/// The m3u-proxy's latest version: `VERSION` in its `src/config.py`.
+async fn remote_proxy_version() -> Option<String> {
     // The proxy's dev and experimental builds follow the editor's
     let branch = match version::branch(&version::base_path()).as_deref() {
         Some(branch @ ("dev" | "experimental")) => branch.to_owned(),
         _ => "master".to_owned(),
     };
-    let url = format!("https://raw.githubusercontent.com/m3ue/m3u-proxy/refs/heads/{branch}/src/config.py");
-    let Ok(response) = client::get(url).timeout(10.seconds()).send().await else {
-        return String::new();
-    };
-    if response.status().as_u16() != 200 {
-        return String::new();
-    }
-    let body = String::from_utf8_lossy(response.bytes());
+    let body = github_file(&format!("m3ue/m3u-proxy/refs/heads/{branch}/src/config.py")).await?;
     // `VERSION = "0.5.3"`
-    let Some(remote) = body.lines().find_map(|line| {
+    body.lines().find_map(|line| {
         let value = line.strip_prefix("VERSION")?.trim_start().strip_prefix('=')?.trim();
         Some(value.trim_matches(|c| c == '"' || c == '\'').to_owned())
-    }) else {
-        return String::new();
-    };
-    php_cache::put(PROXY_CACHE_KEY, &Value::String(remote.clone()), 5 * 60).await;
-    remote
+    })
 }
 
 /// `storage_path(VersionServiceProvider::$releasesFile)`.

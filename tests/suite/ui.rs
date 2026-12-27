@@ -183,14 +183,20 @@ async fn the_dashboard_counts_the_user_s_own_records(app: Application) -> larave
         .equals("stats.0.value", 2)
         .equals("stats.0.url", "/playlists")
         .equals("stats.1.value", 0)
-        .equals("tv.latest", "1.4.2")
-        .equals("tv.settings_url", serde_json::Value::Null)
+        .equals("apps.tv.latest", "")
+        .equals("apps.tv.settings_url", serde_json::Value::Null)
         // Only admins see the status and the editor's version
         .equals("attention", serde_json::Value::Null)
-        .equals("editor", serde_json::Value::Null)
+        .equals("apps.editor", serde_json::Value::Null)
         .equals("user.email", "taylor@example.com")
         .equals("locale", "en")
-        .missing("user.password");
+        .missing("user.password")
+        // The versions GitHub has come after the page
+        .missing("checked_apps")
+        .load_deferred_props()
+        .await
+        .equals("checked_apps.tv.latest", "1.4.2")
+        .equals("checked_apps.editor", serde_json::Value::Null);
 
     // An admin's: an auto-sync source that hasn't synced needs a look
     db::table("users")
@@ -213,9 +219,11 @@ async fn the_dashboard_counts_the_user_s_own_records(app: Application) -> larave
         .has_count("attention", 1)
         .equals("attention.0.key", "stale")
         .equals("attention.0.label", "2 auto-sync sources have not synced in 48h+")
-        .equals("editor.latest", "9.9.9")
-        .equals("editor.update_available", true)
-        .equals("tv.settings_url", "/settings/tv-app");
+        .equals("apps.tv.settings_url", "/settings/tv-app")
+        .load_deferred_props()
+        .await
+        .equals("checked_apps.editor.latest", "9.9.9")
+        .equals("checked_apps.editor.update_available", true);
     Ok(())
 }
 

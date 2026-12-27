@@ -1,7 +1,7 @@
 //! `app:update-check`: the published version for the build's branch, and the recent releases
 //! (up to 15 of each kind) saved for the release logs page.
 
-use app::support::update_check::{self, fetch_releases, releases_path, stored_releases};
+use app::support::update_check::{self, App, fetch_releases, releases_path, stored_releases};
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -78,5 +78,19 @@ async fn keeps_the_saved_releases_when_github_fails() -> laravel::Result<()> {
 
     assert_eq!(releases, vec![json!({"tag_name": "0.1.0"})]);
     assert_eq!(update_check::remote_version().await, "");
+    Ok(())
+}
+
+/// A server that can't reach GitHub waits for it once, not on every page.
+#[laravel::test]
+async fn a_failed_version_check_is_remembered(_app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("*", client::response().status(500));
+    for app in [App::Editor, App::Proxy, App::Tv] {
+        assert_eq!(app.cached_version().await, None);
+        assert_eq!(app.latest_version().await, "");
+        assert_eq!(app.latest_version().await, "");
+        assert_eq!(app.cached_version().await.as_deref(), Some(""));
+    }
+    http.assert_sent_count(3);
     Ok(())
 }
