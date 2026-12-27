@@ -21,6 +21,11 @@ pub(crate) fn scheme_and_host(request: &Request) -> String {
     origin(|name| request.header(name), authority.as_deref())
 }
 
+/// Whether the visitor connects over HTTPS (`$request->isSecure()`).
+pub(crate) fn is_https(request: &Request) -> bool {
+    detects_https(&|name: &str| request.header(name))
+}
+
 /// [`root_url`] from the request's headers; `authority` stands in for the `Host` header when
 /// there's none (HTTP/2).
 fn root<'a>(header: impl Fn(&str) -> Option<&'a str>, authority: Option<&str>) -> String {

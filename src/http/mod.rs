@@ -27,7 +27,8 @@ pub fn routes(router: &mut Router) {
 /// stack (`->use([AutoLoginMiddleware::class])`), so it has no CORS, input trimming, empty
 /// strings to null, or trusted proxies, and no host check. Only the container's own Caddy is
 /// trusted here, so a request's address is the client's, as PHP-FPM's `REMOTE_ADDR` was. Every
-/// response gets Symfony's `Cache-Control`.
+/// response gets Symfony's `Cache-Control`, and cookies that are HTTPS-only by how the visitor
+/// connects.
 pub fn middleware(middleware: &mut MiddlewareConfig) {
     middleware.remove::<SecurityHeaders>();
     middleware.remove::<HandleCors>();
@@ -36,4 +37,5 @@ pub fn middleware(middleware: &mut MiddlewareConfig) {
     middleware.trust_hosts(["*"]);
     middleware.trust_proxies(["127.0.0.1", "::1"]);
     middleware.append(self::middleware::cache_control::SymfonyCacheControl);
+    middleware.append(self::middleware::secure_cookies::SecureCookies);
 }

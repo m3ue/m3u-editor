@@ -301,3 +301,55 @@ async fn oidc_without_auto_create_turns_strangers_away(app: Application) -> lara
     drop(social);
     Ok(())
 }
+
+fn https_app_url_app() -> Application {
+    app_with(&[("APP_URL", "https://tv.example.com")])
+}
+
+fn http_app_url_app() -> Application {
+    app_with(&[("APP_URL", "http://10.0.0.5:36400")])
+}
+
+fn secure_cookie_app() -> Application {
+    app_with(&[("APP_URL", "http://10.0.0.5:36400"), ("SESSION_SECURE_COOKIE", "true")])
+}
+
+/// Whether each cookie the sign-in page sets is HTTPS-only.
+async fn secure_cookies(app: &Application, https: bool) -> Vec<bool> {
+    let mut request = app.get("/login");
+    if https {
+        request = request.header("X-Forwarded-Proto", "https");
+    }
+    let response = request.await;
+    response.assert_ok();
+    let secure: Vec<bool> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|cookie| cookie.to_str().unwrap().split("; ").any(|part| part == "Secure"))
+        .collect();
+    assert_eq!(secure.len(), 2, "the session and the CSRF token");
+    secure
+}
+
+/// A browser drops an HTTPS-only cookie it's sent over plain HTTP, so signing in at the
+/// container's own address would be a CSRF token mismatch.
+#[laravel::test(app = https_app_url_app)]
+async fn cookies_are_https_only_for_https_visitors_with_an_https_app_url(app: Application) -> laravel::Result<()> {
+    assert_eq!(secure_cookies(&app, false).await, [false, false]);
+    assert_eq!(secure_cookies(&app, true).await, [true, true]);
+    Ok(())
+}
+
+#[laravel::test(app = http_app_url_app)]
+async fn cookies_are_https_only_for_https_visitors_with_an_http_app_url(app: Application) -> laravel::Result<()> {
+    assert_eq!(secure_cookies(&app, false).await, [false, false]);
+    assert_eq!(secure_cookies(&app, true).await, [true, true]);
+    Ok(())
+}
+
+#[laravel::test(app = secure_cookie_app)]
+async fn session_secure_cookie_decides_for_every_visitor(app: Application) -> laravel::Result<()> {
+    assert_eq!(secure_cookies(&app, false).await, [true, true]);
+    Ok(())
+}

@@ -61,8 +61,9 @@ const NOT_VARIABLES: &[&str] = &[
 ];
 
 /// Read by the framework rather than the app's own code, so the scan below can't find them: the
-/// OIDC sign-in's client (`laravel::auth::social`, `{PROVIDER}_CLIENT_ID` and `_SECRET`).
-const READ_BY_THE_FRAMEWORK: &[&str] = &["OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"];
+/// OIDC sign-in's client (`laravel::auth::social`, `{PROVIDER}_CLIENT_ID` and `_SECRET`), and
+/// whether cookies are HTTPS-only.
+const READ_BY_THE_FRAMEWORK: &[&str] = &["OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "SESSION_SECURE_COOKIE"];
 
 #[test]
 fn every_variable_the_app_reads_reaches_it_in_the_container() {
