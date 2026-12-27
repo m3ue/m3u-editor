@@ -888,6 +888,15 @@ class ProcessM3uImport implements ShouldQueue
                     ->timeout(config('dev.playlist_download_timeout', 900))
                     ->throw()->get($url->toString()));
 
+                // The download can run for minutes; a reset during it must stop the import before anything is written
+                if ($this->queuedAt !== null && $this->syncResetGuard()->wasResetSinceQueued()) {
+                    Log::info('ProcessM3uImport: Playlist was reset during download, skipping import', [
+                        'playlist_id' => $playlistId,
+                    ]);
+
+                    return;
+                }
+
                 if ($response->ok()) {
                     // Remove previous saved files
                     Storage::disk('local')->deleteDirectory($playlist->folder_path);

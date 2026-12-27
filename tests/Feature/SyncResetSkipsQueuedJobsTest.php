@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Services\SyncPipelineService;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Pipeline;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
@@ -153,4 +154,29 @@ it('skips the previous run of an EPG map once it is restarted', function () {
 
     expect(syncResetGuardLetsJobRun($previousRun))->toBeFalse();
     Bus::assertDispatched(MapPlaylistChannelsToEpg::class, fn (MapPlaylistChannelsToEpg $job) => syncResetGuardLetsJobRun($job));
+});
+
+it('reset during M3U download skips import', function () {
+    Bus::fake();
+    $playlist = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create([
+        'url' => 'http://stream.invalid/playlist.m3u',
+        'xtream' => false,
+        'import_prefs' => [],
+        'auto_sort' => false,
+    ]));
+    $queuedImport = new ProcessM3uImport($playlist, force: true, isNew: true);
+
+    Http::fake(function () use ($playlist) {
+        // The user resets the playlist while the provider is still sending the body
+        SkipIfSyncReset::recordReset($playlist);
+
+        return Http::response("#EXTM3U\n#EXTINF:-1 tvg-id=\"qa.orchard\" group-title=\"East\",Orchard Radio\nhttp://stream.invalid/live/orchard.ts\n");
+    });
+
+    $queuedImport->handle();
+
+    expect($playlist->fresh()->progress)->toBe(0)
+        ->and($playlist->groups()->count())->toBe(0)
+        ->and($playlist->channels()->count())->toBe(0);
+    Bus::assertNothingDispatched();
 });

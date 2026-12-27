@@ -63,11 +63,21 @@ class SkipIfSyncReset
         return $jobs;
     }
 
-    public function handle(object $job, Closure $next): mixed
+    /**
+     * Whether the user reset the model after this sync was queued. Jobs call
+     * this again after slow work, such as a provider download, so a reset that
+     * landed during that work still stops them before they write anything.
+     */
+    public function wasResetSinceQueued(): bool
     {
         $resetAt = Cache::get(self::cacheKey($this->modelClass, $this->modelId));
 
-        if (is_numeric($resetAt) && (float) $resetAt > $this->queuedAt) {
+        return is_numeric($resetAt) && (float) $resetAt > $this->queuedAt;
+    }
+
+    public function handle(object $job, Closure $next): mixed
+    {
+        if ($this->wasResetSinceQueued()) {
             Log::info('Skipping sync job: its sync was reset after it was queued', [
                 'job' => $job::class,
                 'model' => class_basename($this->modelClass),
