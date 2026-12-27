@@ -36,6 +36,13 @@ class Playlist extends Model
     use ShortUrlTrait;
 
     /**
+     * Raw provider data, kept out of the form state Filament sends to the browser.
+     *
+     * @var list<string>
+     */
+    protected $hidden = ['xtream_status'];
+
+    /**
      * The attributes that should be cast to native types.
      *
      * @var array

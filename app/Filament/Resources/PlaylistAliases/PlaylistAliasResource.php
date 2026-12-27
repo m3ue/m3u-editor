@@ -607,7 +607,7 @@ class PlaylistAliasResource extends Resource implements CopilotResource
                                                                 ])->withRequestSettings(
                                                                     $get('../../user_agent'),
                                                                     Playlist::find($get('../../playlist_id'))?->disable_ssl_verification,
-                                                                );
+                                                                )->forOwner(auth()->user());
 
                                                                 $result = $xtream->userInfo(timeout: 10);
 

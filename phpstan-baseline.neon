@@ -9543,31 +9543,13 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 4
-			path: app/Models/PlaylistProfile.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$xtream\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Models/PlaylistProfile.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$xtream_config\.$#'
-			identifier: property.notFound
-			count: 2
+			count: 3
 			path: app/Models/PlaylistProfile.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
 			identifier: method.notFound
 			count: 2
-			path: app/Models/PlaylistProfile.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:primaryProfile\(\)\.$#'
-			identifier: method.notFound
-			count: 1
 			path: app/Models/PlaylistProfile.php
 
 		-
@@ -12097,12 +12079,6 @@ parameters:
 			path: app/Services/PluginScaffoldService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$disable_ssl_verification\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/ProfileService.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$effective_max_streams\.$#'
 			identifier: property.notFound
 			count: 5
@@ -12169,12 +12145,6 @@ parameters:
 			path: app/Services/ProfileService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user_agent\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/ProfileService.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$username\.$#'
 			identifier: property.notFound
 			count: 3
@@ -12237,12 +12207,6 @@ parameters:
 		-
 			message: '#^Parameter \#3 \$callback of static method Illuminate\\Cache\\Repository\:\:remember\(\) contains unresolvable type\.$#'
 			identifier: argument.unresolvableType
-			count: 1
-			path: app/Services/ProfileService.php
-
-		-
-			message: '#^Parameter \$playlist of static method App\\Services\\XtreamService\:\:make\(\) expects App\\Models\\Playlist\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Services/ProfileService.php
 
@@ -12314,12 +12278,6 @@ parameters:
 
 		-
 			message: '#^Parameter \#2 \$profiles of method App\\Services\\ProviderProfileRedirectService\:\:recordAssignment\(\) expects Illuminate\\Support\\Collection\<int, App\\Models\\PlaylistProfile\>, Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/ProviderProfileRedirectService.php
-
-		-
-			message: '#^Parameter \$playlist of static method App\\Services\\XtreamService\:\:make\(\) expects App\\Models\\Playlist\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Services/ProviderProfileRedirectService.php

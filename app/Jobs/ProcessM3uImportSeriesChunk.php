@@ -6,6 +6,7 @@ use App\Enums\Status;
 use App\Models\Category;
 use App\Models\Playlist;
 use App\Models\Series;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
@@ -107,8 +108,9 @@ class ProcessM3uImportSeriesChunk implements ShouldQueue
 
         // Get the series streams for this category with provider throttling
         $seriesStreamsUrl = "$baseUrl/player_api.php?username=$user&password=$password&action=get_series&category_id={$sourceCategoryId}";
+        $guardOptions = PrivateNetworkGuard::sourceRequestOptions($seriesStreamsUrl, $playlist->user);
         $seriesStreamsResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
-            ->withOptions(['verify' => $verify])
+            ->withOptions(['verify' => $verify, ...$guardOptions])
             ->timeout(60) // set timeout to 1 minute
             ->throw()->get($seriesStreamsUrl));
 

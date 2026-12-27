@@ -301,7 +301,7 @@ class PrivateNetworkGuard
     }
 
     /**
-     * Whether playlist and EPG source downloads for this owner may reach
+     * Whether playlist, Xtream and EPG source requests for this owner may reach
      * private or reserved addresses. Admins' sources always can, for servers
      * on the local network; everyone else's only when
      * ALLOW_PRIVATE_SOURCE_URLS is set.
@@ -312,7 +312,7 @@ class PrivateNetworkGuard
     }
 
     /**
-     * HTTP client options for downloading a playlist or EPG source. Unless
+     * HTTP client options for fetching a playlist, Xtream or EPG source. Unless
      * the owner may reach private addresses, the URL, every redirect hop and
      * the connected IP are held to the private-address rules: the response is
      * readable by the owner, so an internal one would leak (GHSA-qx63-c4gw-jr24).

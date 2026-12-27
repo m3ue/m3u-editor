@@ -929,7 +929,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                             'url' => $url,
                                             'username' => $username,
                                             'password' => $password,
-                                        ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'));
+                                        ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'))->forOwner(auth()->user());
 
                                         $result = $xtream->userInfo(timeout: 10);
 
@@ -1053,7 +1053,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                                     'url' => $url,
                                                     'username' => $username,
                                                     'password' => $password,
-                                                ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'));
+                                                ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'))->forOwner(auth()->user());
 
                                                 $result = $xtream->userInfo(timeout: 10);
 
@@ -1412,7 +1412,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                             ];
                                         }
 
-                                        $result = ProfileService::testCredentials($xtreamConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                        $result = ProfileService::testCredentials($xtreamConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
 
                                         if ($result['valid']) {
                                             // If the primary profile exists, only update max_streams when not manually set
@@ -1573,7 +1573,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                         'password' => $password,
                                     ];
 
-                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
 
                                     if ($result['valid']) {
                                         $currentMax = $allItems[$itemKey]['max_streams'] ?? null;
@@ -1620,7 +1620,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                         'username' => $data['username'],
                                         'password' => $data['password'],
                                     ];
-                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
                                     if ($result['valid'] && $result['max_connections'] > 1) {
                                         $data['max_streams'] = $result['max_connections'];
                                     }
@@ -1658,7 +1658,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                         'username' => $data['username'],
                                         'password' => $data['password'],
                                     ];
-                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
                                     if ($result['valid'] && $result['max_connections'] > 1) {
                                         $data['max_streams'] = $result['max_connections'];
                                     }

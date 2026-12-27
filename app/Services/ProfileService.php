@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Jobs\RefreshPlaylistProfiles;
 use App\Models\Playlist;
 use App\Models\PlaylistProfile;
+use App\Models\User;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -818,6 +819,7 @@ class ProfileService
             $xtreamConfig,
             $profile->playlist?->user_agent,
             $profile->playlist?->disable_ssl_verification,
+            $profile->playlist?->user,
         );
     }
 
@@ -830,8 +832,9 @@ class ProfileService
      * @param  array  $xtreamConfig  Array with 'url', 'username', 'password' keys
      * @param  string|null  $userAgent  User agent of the playlist the credentials belong to
      * @param  bool|null  $disableSslVerification  SSL setting of the playlist the credentials belong to
+     * @param  User|null  $owner  Whose source this is; without one, private addresses are refused
      */
-    public static function testCredentials(array $xtreamConfig, ?string $userAgent = null, ?bool $disableSslVerification = null): array
+    public static function testCredentials(array $xtreamConfig, ?string $userAgent = null, ?bool $disableSslVerification = null, ?User $owner = null): array
     {
         try {
             if (empty($xtreamConfig['url']) || empty($xtreamConfig['username']) || empty($xtreamConfig['password'])) {
@@ -842,7 +845,8 @@ class ProfileService
             }
 
             $xtream = XtreamService::make(xtream_config: $xtreamConfig)
-                ->withRequestSettings($userAgent, $disableSslVerification);
+                ->withRequestSettings($userAgent, $disableSslVerification)
+                ->forOwner($owner);
 
             $userInfo = $xtream->userInfo(timeout: 5);
 
@@ -893,7 +897,7 @@ class ProfileService
             'password' => $config['password'] ?? '',
         ];
 
-        $testResult = static::testCredentials($xtreamConfig, $playlist->user_agent, $playlist->disable_ssl_verification);
+        $testResult = static::testCredentials($xtreamConfig, $playlist->user_agent, $playlist->disable_ssl_verification, $playlist->user);
         $maxStreams = $testResult['valid'] ? $testResult['max_connections'] : 1;
 
         $profile = PlaylistProfile::create([

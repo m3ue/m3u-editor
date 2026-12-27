@@ -52,6 +52,8 @@ class PlaylistProfile extends Model
 
     /**
      * Get the playlist that owns this profile.
+     *
+     * @return BelongsTo<Playlist, $this>
      */
     public function playlist(): BelongsTo
     {

@@ -16,7 +16,7 @@ return [
     // network. Disabled by default (SSRF protection).
     'allow_private_stream_checks' => env('ALLOW_PRIVATE_STREAM_CHECKS', false),
 
-    // Let every user's M3U playlist and EPG URLs point to private/reserved IP addresses.
+    // Let every user's M3U playlist, Xtream and EPG URLs point to private/reserved IP addresses.
     // Admins' sources always can, for servers on the local network.
     // Disabled by default (SSRF protection).
     'allow_private_source_urls' => env('ALLOW_PRIVATE_SOURCE_URLS', false),

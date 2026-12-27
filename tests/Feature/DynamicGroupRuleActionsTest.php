@@ -349,8 +349,11 @@ it('loads only the playlist columns the listing needs, so serializing a row neve
     $record->toArray();
     Bus::assertNotDispatched(UpdateXtreamStats::class);
 
-    // The full row is what queues it.
-    $this->playlist->fresh()->toArray();
+    // Reading the status is what queues it; serializing skips it, as it is hidden.
+    $playlist = $this->playlist->fresh();
+    expect($playlist->toArray())->not->toHaveKey('xtream_status');
+    Bus::assertNotDispatched(UpdateXtreamStats::class);
+    $playlist->xtream_status;
     Bus::assertDispatched(UpdateXtreamStats::class);
 });
 

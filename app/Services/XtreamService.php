@@ -4,12 +4,16 @@ namespace App\Services;
 
 use App\Exceptions\XtreamRateLimitedException;
 use App\Models\Playlist;
+use App\Models\User;
+use App\Support\PrivateNetworkGuard;
 use Carbon\CarbonImmutable;
 use Exception;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 /**
  * Service to interact with Xtream Codes API for IPTV services.
@@ -41,6 +45,8 @@ class XtreamService
     protected ?string $userAgent = null;
 
     protected ?bool $disableSslVerification = null;
+
+    protected ?User $owner = null;
 
     /**
      * @var string[] Alternative server URLs for failover.
@@ -127,6 +133,18 @@ class XtreamService
         return $this;
     }
 
+    /**
+     * Set whose source this is, for callers that only have raw credentials.
+     * Defaults to the playlist's owner. Without an owner, private addresses
+     * are refused (see PrivateNetworkGuard::sourceRequestOptions()).
+     */
+    public function forOwner(?User $owner): self
+    {
+        $this->owner = $owner;
+
+        return $this;
+    }
+
     protected function call(string $url, int $timeout = 60 * 15)
     {
         if (! ($this->playlist || $this->xtream_config)) {
@@ -201,16 +219,19 @@ class XtreamService
      * Attempt to call a URL with retries.
      *
      * @return array|null Response JSON on success, null on failure.
+     *
+     * @throws InvalidArgumentException When the owner may not reach the URL or a redirect from it.
      */
     protected function attemptCall(string $url, int $timeout, string $userAgent, bool $verify): ?array
     {
         $attempts = 0;
         $response = null;
+        $guardOptions = PrivateNetworkGuard::sourceRequestOptions($url, $this->owner ?? $this->playlist?->user);
 
         do {
             try {
                 $response = Http::timeout($timeout)
-                    ->withOptions(['verify' => $verify])
+                    ->withOptions(['verify' => $verify, ...$guardOptions])
                     ->withHeaders(['User-Agent' => $userAgent])
                     ->get($url);
 
@@ -223,7 +244,7 @@ class XtreamService
                     // through the retry budget on a host that just refused us.
                     throw new XtreamRateLimitedException($this->beginRateLimitCooldown());
                 }
-            } catch (XtreamRateLimitedException $e) {
+            } catch (XtreamRateLimitedException|InvalidArgumentException $e) {
                 throw $e;
             } catch (Exception $e) {
                 // Connection error — continue retrying
@@ -295,12 +316,18 @@ class XtreamService
         return $this->call(url: $url, timeout: 5)['user_info'] ?? []; // set short timeout
     }
 
+    /**
+     * The account and server status. Anything else in the response is dropped,
+     * since callers store it and show it to the owner.
+     *
+     * @return array{user_info?: mixed, server_info?: mixed}
+     */
     public function userInfo($timeout = 5): array
     {
         $url = $this->server
             ."/player_api.php?username={$this->user}&password={$this->pass}";
 
-        return $this->call(url: $url, timeout: $timeout) ?? []; // set short timeout
+        return Arr::only($this->call(url: $url, timeout: $timeout) ?? [], ['user_info', 'server_info']); // set short timeout
     }
 
     public function getLiveCategories(): array
