@@ -19,6 +19,7 @@ use super::sql::Cell;
 use super::xtream::{Failure, set_progress};
 use super::{ChannelRow, Format, Kind, StagedChunk, collision, staging};
 use crate::models::{Group, SourceGroup};
+use crate::playlist::sync_reset;
 use crate::support::{app_time, json, json::Key, network_guard, numbers, strings};
 
 /// The playlist file: downloaded from the provider, or read from disk.
@@ -73,6 +74,9 @@ pub struct Options {
     pub timezone: Option<String>,
     #[serde(default)]
     pub throttle: Throttle,
+    /// When the import was queued (`microtime(true)`): a reset since then stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_at: Option<f64>,
 }
 
 fn default_true() -> bool {
@@ -94,6 +98,8 @@ pub enum Outcome {
         max_hit: bool,
         parse_errors: Vec<String>,
     },
+    /// The sync was reset meanwhile, so nothing more was written.
+    Reset,
 }
 
 /// The M3U import's failures: an unreadable file, an exception, or a PHP `Error` the job
@@ -203,6 +209,11 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
                     return Err(Failure::from(failed).into());
                 }
             };
+            // Before the saved file is replaced: a sync started since the reset may be using it
+            if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+                let _ = tokio::fs::remove_file(&download).await;
+                return Ok(Outcome::Reset);
+            }
             let checked = download.clone();
             let playlist = status == 200
                 && laravel::task::spawn_blocking(move || m3u_parser::is_playlist(&checked))
@@ -247,6 +258,9 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
         Source::Missing => None,
     };
 
+    if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+        return Ok(Outcome::Reset);
+    }
     set_progress(options.playlist_id, "progress", 5.0, &timezone).await?;
     let Some(file) = file else {
         return Err(M3uFailure::InvalidFile);
@@ -261,6 +275,9 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
         })??;
     let filter = group_filter(options);
 
+    if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+        return Ok(Outcome::Reset);
+    }
     set_progress(options.playlist_id, "progress", 15.0, &timezone).await?;
     import_channels(options, &timezone, &filter, built, parse_errors).await
 }

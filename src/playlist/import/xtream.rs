@@ -21,6 +21,7 @@ use super::series::SeriesCategory;
 use super::sql::{self, Cell};
 use super::{ChannelRow, Kind, StagedChunk, staging};
 use crate::models::{Category, Channel, Group, SourceCategory, SourceGroup};
+use crate::playlist::sync_reset;
 use crate::support::{app_time, json, json::Key, network_guard, numbers, strings};
 
 /// What the editor's `ProcessM3uImport` knows when it hands the Xtream import over: the
@@ -90,6 +91,9 @@ pub struct Options {
     pub timezone: Option<String>,
     #[serde(default)]
     pub throttle: Throttle,
+    /// When the import was queued (`microtime(true)`): a reset since then stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_at: Option<f64>,
 }
 
 fn default_output() -> String {
@@ -131,6 +135,8 @@ pub enum Outcome {
         series_categories: Vec<SeriesCategory>,
         previous_series_batch_no: Option<String>,
     },
+    /// The sync was reset meanwhile, so nothing more was written.
+    Reset,
 }
 
 /// A failure the editor reports like `ProcessM3uImport` does: `sendError()` for a provider
@@ -248,11 +254,19 @@ pub struct Imported {
 /// still go back to the editor.
 pub async fn stage(options: &Options) -> (Result<Outcome, Failure>, Deferred) {
     let mut deferred = Deferred::default();
-    let result = run(options, &mut deferred).await;
+    let mut temporary_files = Vec::new();
+    let result = run(options, &mut deferred, &mut temporary_files).await;
+    for file in temporary_files {
+        let _ = tokio::fs::remove_file(file).await;
+    }
     (result, deferred)
 }
 
-async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Failure> {
+async fn run(
+    options: &Options,
+    deferred: &mut Deferred,
+    temporary_files: &mut Vec<PathBuf>,
+) -> Result<Outcome, Failure> {
     let timezone = app_time::timezone(options.timezone.as_deref());
     let provider = Provider {
         user_agent: options.user_agent.clone(),
@@ -306,7 +320,6 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
     // Live categories and streams
     let mut live_categories = Categories::new(Vec::new());
     let mut live_streams: Vec<PathBuf> = Vec::new();
-    let mut temporary_files: Vec<PathBuf> = Vec::new();
     if live_enabled {
         let response = provider.get(&api("get_live_categories"), 60 * 5).await?;
         if response.status().as_u16() != 200 {
@@ -318,6 +331,10 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         }
         live_categories = Categories::new(listed(provider::json(&response)));
 
+        // Before the file goes: a sync started since the reset may be downloading to it
+        if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+            return Ok(Outcome::Reset);
+        }
         let live_file = options.folder.join("live_streams.json");
         let _ = tokio::fs::remove_file(&live_file).await;
         if !preprocessing_live {
@@ -352,6 +369,9 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
                 }
                 live_streams.push(live_file);
             }
+            if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+                return Ok(Outcome::Reset);
+            }
             set_progress(options.playlist_id, "progress", 5.0, &timezone).await?;
         }
     }
@@ -370,6 +390,9 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         }
         vod_categories = Categories::new(listed(provider::json(&response)));
 
+        if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+            return Ok(Outcome::Reset);
+        }
         let vod_file = options.folder.join("vod_streams.json");
         let _ = tokio::fs::remove_file(&vod_file).await;
         if !preprocessing_vod {
@@ -404,6 +427,9 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
                 }
                 vod_streams.push(vod_file);
             }
+            if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+                return Ok(Outcome::Reset);
+            }
             set_progress(options.playlist_id, "vod_progress", 5.0, &timezone).await?;
         }
     }
@@ -428,7 +454,10 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         None
     };
 
-    let result = import_collections(
+    if sync_reset::import_was_reset(options.playlist_id, options.queued_at).await? {
+        return Ok(Outcome::Reset);
+    }
+    import_collections(
         options,
         &timezone,
         &url_rules,
@@ -448,12 +477,7 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         },
         deferred,
     )
-    .await;
-
-    for file in temporary_files {
-        let _ = tokio::fs::remove_file(file).await;
-    }
-    result
+    .await
 }
 
 struct Collections {
@@ -611,6 +635,10 @@ async fn import_collections(
             };
             // The row builder borrows this loop's state, so the file is read in place...
             tokio::task::block_in_place(|| provider::for_each_item(&file, &mut on_item))?;
+        }
+        if sync_reset::import_was_reset(playlist_id, options.queued_at).await? {
+            let _ = std::fs::remove_file(&stage_file);
+            return Ok(Outcome::Reset);
         }
         let progress_column = if kind == Kind::Live { "progress" } else { "vod_progress" };
         set_progress(playlist_id, progress_column, 10.0, timezone).await?;

@@ -412,7 +412,8 @@ async fn queue_staging(job: &Start, playlist: &Playlist, sync_run_id: i64) -> la
     };
     if playlist.xtream {
         let queued = async {
-            let options = xtream_options(playlist).await?;
+            let mut options = xtream_options(playlist).await?;
+            options.queued_at = context.queued_at;
             ImportXtreamPlaylist { options, context }.dispatch().await?;
             laravel::Result::<()>::Ok(())
         };
@@ -422,7 +423,8 @@ async fn queue_staging(job: &Start, playlist: &Playlist, sync_run_id: i64) -> la
         }
     } else {
         let queued = async {
-            let options = m3u_options(playlist).await?;
+            let mut options = m3u_options(playlist).await?;
+            options.queued_at = context.queued_at;
             ImportM3uPlaylist { options, context }.dispatch().await?;
             laravel::Result::<()>::Ok(())
         };
@@ -570,6 +572,7 @@ async fn xtream_options(playlist: &Playlist) -> laravel::Result<xtream::Options>
         folder: storage::local_disk().join(playlist.folder_path()),
         timezone: Some(settings.timezone_name()),
         throttle: xtream_connection::provider_throttle(&settings),
+        queued_at: None,
     })
 }
 
@@ -612,6 +615,7 @@ async fn m3u_options(playlist: &Playlist) -> laravel::Result<m3u::Options> {
         auto_sort_groups: playlist.auto_sort_groups,
         timezone: Some(settings.timezone_name()),
         throttle: xtream_connection::provider_throttle(&settings),
+        queued_at: None,
     })
 }
 
@@ -738,6 +742,7 @@ pub async fn staged(
 
     let mut context = context;
     let (stage_file, live_chunks, vod_chunks) = match outcome {
+        Staged::Xtream(xtream::Outcome::Reset) | Staged::M3u(m3u::Outcome::Reset) => return Ok(()),
         Staged::Xtream(xtream::Outcome::Preprocessed {
             live_enabled,
             vod_enabled,
@@ -1425,6 +1430,11 @@ pub async fn failed(
     };
     let staged = format!("{}/rust-import-{batch_no}.jsonl", playlist.folder_path());
     let _ = laravel::storage::disk("local")?.delete(&staged).await;
+    // The reset already ended the run, and left the playlist ready for the next sync
+    if sync_reset::import_was_reset(playlist_id, context.queued_at).await? {
+        tracing::info!(playlist_id, "Ignoring a failed playlist import: its sync was reset");
+        return Ok(());
+    }
     super::deferred::apply(playlist_id, deferred).await?;
 
     // Every failure ends the import's run (only `reportM3uException()` and the chain's did), so

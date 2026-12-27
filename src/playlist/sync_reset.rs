@@ -36,6 +36,15 @@ pub async fn was_reset(model: &str, id: i64, queued_at: f64) -> laravel::Result<
         .is_some_and(|reset_at| reset_at > queued_at))
 }
 
+/// Whether the import queued at `queued_at` lost its playlist to a reset. One without a time
+/// (the console's) can't be.
+pub async fn import_was_reset(playlist_id: i64, queued_at: Option<f64>) -> laravel::Result<bool> {
+    match queued_at {
+        Some(queued_at) => was_reset("Playlist", playlist_id, queued_at).await,
+        None => Ok(false),
+    }
+}
+
 /// The real clock as `microtime(true)`, as resets are recorded: work queued after a reset
 /// stamps its `queued_at` with it, so it's never older than the reset.
 pub fn now() -> f64 {

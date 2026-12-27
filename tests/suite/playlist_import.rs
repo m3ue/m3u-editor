@@ -8,7 +8,8 @@ use app::jobs::{
     BackupBeforePlaylistImport, CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries,
     ImportXtreamPlaylist, ProcessPlaylistImport, SendChatAlert, SyncCompleted,
 };
-use app::models::{SyncRun, SyncRunPhase as Phase};
+use app::models::{Playlist, SyncRun, SyncRunPhase as Phase};
+use app::playlist::actions;
 use app::playlist::import::editor::{self, Context, Failure, Staged, Start};
 use app::playlist::import::series::SeriesCategory;
 use app::playlist::import::{complete, deferred, m3u, series, xtream};
@@ -1913,6 +1914,108 @@ async fn a_response_that_isnt_a_playlist_fails_the_import(_app: Application) -> 
     // A plain list of URLs is still a playlist
     let _http = client::fake().with("*", "http://203.0.113.10/1.ts\n");
     assert!(m3u::stage(&options).await.is_ok());
+    Ok(())
+}
+
+/// A download that arrived after "Reset status" still added its groups and moved the
+/// playlist's progress on (#1990), and one that failed marked the playlist failed.
+#[laravel::test]
+async fn a_download_that_ends_after_a_reset_changes_nothing(_app: Application) -> laravel::Result<()> {
+    let _broadcast = broadcast::fake();
+    let _disk = laravel::storage::fake("local")?;
+    let fixture = fixture().await?;
+    let m3u = fixture
+        .playlist(Values::new().set("url", "http://203.0.113.10/list.m3u"))
+        .await?;
+    // The chunk imports the staging queued
+    let import = async |playlist_id: i64, reset: bool, answer: u16| -> laravel::Result<usize> {
+        let queue = queue::fake();
+        editor::start(&Start {
+            playlist_id,
+            force: true,
+            is_new: false,
+            sync_run_id: None,
+            queued_at: sync_reset::now(),
+        })
+        .await?;
+        let m3u = queue.pushed::<ImportM3uPlaylist>().first().map(|pushed| {
+            let job = pushed.job();
+            (job.options.clone(), job.context.clone())
+        });
+        let xtream = queue.pushed::<ImportXtreamPlaylist>().first().map(|pushed| {
+            let job = pushed.job();
+            (job.options.clone(), job.context.clone())
+        });
+        drop(queue);
+        if reset {
+            let playlist = Playlist::find(playlist_id).await?.or_abort(404)?;
+            actions::reset(&playlist, laravel::time::Timestamp::now()).await?;
+        }
+
+        let queue = queue::fake().only::<ImportPlaylistChunks>();
+        let _http = client::fake()
+            .with(
+                "*list.m3u",
+                client::response()
+                    .status(answer)
+                    .body("#EXTM3U\n#EXTINF:-1 group-title=\"East\",Orchard\nhttp://203.0.113.10/1.ts\n"),
+            )
+            .with(
+                "*categories",
+                client::response()
+                    .status(answer)
+                    .json(json!([{"category_id": "1", "category_name": "East"}])),
+            )
+            .with(
+                "*",
+                client::response().json(json!([{"name": "Orchard", "stream_id": 1, "category_id": "1"}])),
+            );
+        if let Some((options, context)) = m3u {
+            ImportM3uPlaylist { options, context }.dispatch_sync().await?;
+        }
+        if let Some((options, context)) = xtream {
+            ImportXtreamPlaylist { options, context }.dispatch_sync().await?;
+        }
+        Ok(queue.pushed::<ImportPlaylistChunks>().len())
+    };
+
+    let mut playlists = vec![("m3u", m3u)];
+    for content in ["live", "vod", "series"] {
+        let config = json!({
+            "url": "http://203.0.113.10",
+            "username": "a",
+            "password": "b",
+            "import_options": [content],
+        });
+        let values = Values::new().set("xtream", true).set("xtream_config", Json(config));
+        playlists.push((content, fixture.playlist(values).await?));
+    }
+    for (kind, playlist_id) in playlists {
+        for answer in [200, 404] {
+            assert_eq!(import(playlist_id, true, answer).await?, 0, "{kind} {answer}");
+            assert_eq!(status(playlist_id).await?, "pending", "{kind} {answer}");
+            for progress in ["progress", "vod_progress"] {
+                let progress = column::<f64>("playlists", playlist_id, progress).await?;
+                assert_eq!(progress, 0.0, "{kind} {answer}");
+            }
+            for table in ["groups", "source_groups", "categories", "source_categories"] {
+                let rows = db::table(table)
+                    .filter(col("playlist_id").eq(playlist_id))
+                    .count()
+                    .await?;
+                assert_eq!(rows, 0, "{table}: {kind} {answer}");
+            }
+        }
+    }
+    assert!(fixture.titles().await?.is_empty());
+
+    // The reset doesn't hold the next sync back
+    assert_eq!(import(m3u, false, 200).await?, 1);
+    let groups: Vec<String> = db::table("groups")
+        .filter(col("playlist_id").eq(m3u))
+        .pluck("name")
+        .await?;
+    assert_eq!(groups, ["East"]);
     Ok(())
 }
 
