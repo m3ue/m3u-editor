@@ -177,9 +177,9 @@ impl Lines {
     }
 }
 
-/// Whether a downloaded file could be a playlist. The parser takes any line that isn't a tag for
-/// a channel's path, so a provider's error page would replace every channel with its lines
-/// (#1984). Refused: markup and JSON, and text with neither a tag nor a URL. An empty file passes,
+/// Whether a downloaded or local file could be a playlist. The parser takes any line that isn't a tag for
+/// a channel's path, so a provider's error page or a wrong upload would replace every channel with
+/// its lines (#1984, #1988). Refused: markup and JSON, and text with neither a tag nor a URL. An empty file passes,
 /// as the import then leaves the channels alone.
 pub fn is_playlist(path: &Path) -> std::io::Result<bool> {
     let mut lines = Lines {

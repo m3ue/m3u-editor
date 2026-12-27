@@ -230,7 +230,20 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
                 None
             }
         }
-        Source::File { path } => Some(path.clone()),
+        Source::File { path } => {
+            // A file that can't be read goes on to the parser, whose error says why
+            let checked = path.clone();
+            let playlist = laravel::task::spawn_blocking(move || m3u_parser::is_playlist(&checked).unwrap_or(true))
+                .await
+                .map_err(|error| error.to_string())?;
+            if !playlist {
+                tracing::warn!(
+                    playlist_id = options.playlist_id,
+                    "The source's file isn't a playlist, keeping the last import"
+                );
+            }
+            playlist.then(|| path.clone())
+        }
         Source::Missing => None,
     };
 

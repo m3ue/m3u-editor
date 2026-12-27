@@ -1915,3 +1915,37 @@ async fn a_response_that_isnt_a_playlist_fails_the_import(_app: Application) -> 
     assert!(m3u::stage(&options).await.is_ok());
     Ok(())
 }
+
+/// An upload that isn't a playlist did the same (#1988).
+#[laravel::test]
+async fn a_file_that_isnt_a_playlist_fails_the_import(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let disk = laravel::storage::fake("local")?;
+    let fixture = fixture().await?;
+    let playlist_id = fixture
+        .playlist(Values::new().set("uploads", "uploads/list.m3u"))
+        .await?;
+    disk.put("uploads/list.m3u", "#EXTM3U\n").await?;
+    editor::start(&Start {
+        playlist_id,
+        force: true,
+        is_new: true,
+        sync_run_id: None,
+        queued_at: 0.0,
+    })
+    .await?;
+    let mut options = queue.pushed::<ImportM3uPlaylist>()[0].job().options.clone();
+
+    let file = std::env::temp_dir().join(format!("{}.m3u", laravel::str::uuid()));
+    options.source = m3u::Source::File { path: file.clone() };
+
+    for body in ["This plain text is not an M3U playlist.\nNo entries.\n", "not M3U"] {
+        std::fs::write(&file, body)?;
+        let failure = m3u::stage(&options).await.err();
+        assert!(matches!(failure, Some(m3u::M3uFailure::InvalidFile)), "{body}");
+    }
+    std::fs::write(&file, "#EXTM3U\n#EXTINF:-1,News\nhttp://203.0.113.10/1.ts\n")?;
+    assert!(m3u::stage(&options).await.is_ok());
+    std::fs::remove_file(file)?;
+    Ok(())
+}
