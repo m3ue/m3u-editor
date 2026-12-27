@@ -323,11 +323,11 @@ export function VideoPlayer({
 
     // The stream details and tracks close with the controls they open from
     useEffect(() => {
-        if (hidden) {
+        if (hidden || error) {
             setDetailsOpen(false);
             setTracksOpen(false);
         }
-    }, [hidden]);
+    }, [hidden, error]);
 
     // Offered when there's a choice: a second audio track, or any subtitles
     const pickable = !!tracks && (tracks.audio.length > 1 || tracks.subtitles.length > 0);
@@ -358,7 +358,7 @@ export function VideoPlayer({
             )}
 
             {error && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 p-4 text-center text-sm text-white">
+                <div className="absolute inset-0 flex flex-col items-center justify-center-safe gap-3 overflow-y-auto bg-black/80 p-4 text-center text-sm text-white">
                     <TriangleAlert className="size-6 text-amber-400" />
                     <p className="max-w-xs">{error}</p>
                     <Button size="sm" variant="secondary" onClick={() => setAttempt((count) => count + 1)}>
@@ -380,7 +380,7 @@ export function VideoPlayer({
                 </div>
             )}
 
-            {commercial && (
+            {commercial && !error && (
                 <Button
                     size="sm"
                     variant="secondary"
@@ -401,6 +401,8 @@ export function VideoPlayer({
                 className={cn(
                     'absolute inset-x-2 bottom-2 flex flex-col gap-1.5 rounded-lg border bg-background/85 px-2 py-1.5 shadow-lg backdrop-blur transition-all duration-300',
                     hidden && 'pointer-events-none translate-y-2 opacity-0',
+                    // In a small player they'd cover the Retry button
+                    error && 'invisible',
                 )}
             >
                 {seekable && (
