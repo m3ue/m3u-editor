@@ -114,6 +114,21 @@ impl Kind {
     }
 }
 
+/// Why a sync failed altogether: it had movies or series to write, and synced none of them.
+pub fn total_failure(kind: Kind, errors: &[SyncError], blocked: &Blocked) -> Option<String> {
+    if blocked.others_synced {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    if !errors.is_empty() {
+        reasons.push(kind.errors_body(errors));
+    }
+    if blocked.count > 0 {
+        reasons.push(kind.blocked_body(blocked));
+    }
+    (!reasons.is_empty()).then(|| reasons.join(". "))
+}
+
 async fn owner(playlist_id: i64) -> laravel::Result<Option<i64>> {
     Ok(db::table("playlists")
         .select(["user_id"])
@@ -141,7 +156,8 @@ pub async fn failed(kind: Kind, playlist_id: i64, message: &str, context: &Conte
 
 /// `finishSync()` for a run the worker completed. `errors` are the movies or series that couldn't
 /// be written, the movies notified together and each series as PHP's catch did; `blocked` the
-/// movies or series whose sync location couldn't be created, notified together.
+/// movies or series whose sync location couldn't be created, notified together. A run that synced
+/// nothing (`total_failure()`) fails its job instead.
 pub async fn completed(
     kind: Kind,
     playlist_id: i64,
@@ -152,11 +168,7 @@ pub async fn completed(
     let owner_id = owner(playlist_id).await?;
 
     if let Some(user_id) = existing_user(owner_id).await? {
-        let title = if blocked.others_synced {
-            "STRM File Sync Incomplete"
-        } else {
-            "STRM File Sync Failed"
-        };
+        let title = "STRM File Sync Incomplete";
         if kind == Kind::Vod && !errors.is_empty() {
             Notification::danger()
                 .title(title)

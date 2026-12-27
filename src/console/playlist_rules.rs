@@ -4,6 +4,7 @@ use laravel::console::{Console, command};
 use serde_json::{Value, json};
 
 use crate::playlist::rules::{self, EnableRule, FindReplaceRule};
+use crate::playlist::strm_finish::{Kind, total_failure};
 use crate::support::app_time;
 
 /// Run a playlist's find & replace rules now, without queueing (for local testing). The rules
@@ -113,7 +114,8 @@ pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Resu
 pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::playlist::strm_sync::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let counts = crate::playlist::strm_sync::sync_vod(&options, &app_time::timezone(None)).await?;
-    strm_outcome(json!(counts), &counts.blocked, &counts.errors, console)
+    let failure = total_failure(Kind::Vod, &counts.errors, &counts.blocked);
+    strm_outcome(json!(counts), failure, console)
 }
 
 /// Sync a playlist's series STRM files now, without queueing or callbacks (for local
@@ -122,32 +124,17 @@ pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::
 pub async fn sync_series_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::playlist::strm_sync::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let counts = crate::playlist::strm_sync::sync_series(&options, &app_time::timezone(None)).await?;
-    strm_outcome(json!(counts), &counts.blocked, &counts.errors, console)
+    let failure = total_failure(Kind::Series, &counts.errors, &counts.blocked);
+    strm_outcome(json!(counts), failure, console)
 }
 
 /// The sync's counts, and an error (so a nonzero exit) when no file could be written.
-fn strm_outcome(
-    counts: Value,
-    blocked: &crate::playlist::strm_sync::Blocked,
-    errors: &[crate::playlist::strm_sync::SyncError],
-    console: &mut Console,
-) -> laravel::Result<()> {
+fn strm_outcome(counts: Value, failure: Option<String>, console: &mut Console) -> laravel::Result<()> {
     console.success(counts.to_string());
-    if blocked.is_total() {
-        return Err(laravel::Error::msg(format!(
-            "No files were synced: {} could not be created.",
-            Vec::from_iter(blocked.locations.iter().map(String::as_str)).join(", ")
-        )));
+    match failure {
+        Some(reason) => Err(laravel::Error::msg(format!("No files were synced. {reason}"))),
+        None => Ok(()),
     }
-    if let Some(error) = errors.first()
-        && !blocked.others_synced
-    {
-        return Err(laravel::Error::msg(format!(
-            "No files were synced: {} ({}).",
-            error.name, error.message
-        )));
-    }
-    Ok(())
 }
 
 /// Fetch a playlist's VOD metadata now, without queueing or callbacks (for local testing).
@@ -1111,7 +1098,7 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
 /// data}`): `StrmFilesSynced` or `PlaylistRulesRun`.
 async fn finish_run(finished: &Value) -> laravel::Result<()> {
     use crate::jobs::run_playlist_rules as rules;
-    use crate::playlist::strm_finish::{self, Context, Kind};
+    use crate::playlist::strm_finish::{self, Context};
 
     let data = &finished["data"];
     let playlist_id = data["playlist_id"].as_i64().unwrap_or_default();

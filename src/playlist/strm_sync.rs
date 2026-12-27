@@ -81,11 +81,6 @@ impl Blocked {
             }
         }
     }
-
-    /// Everything that should have been written was blocked.
-    pub fn is_total(&self) -> bool {
-        self.count > 0 && !self.others_synced
-    }
 }
 
 /// What a movie's or series' sync did.

@@ -30,6 +30,9 @@ impl SyncVodStrm {
                     orphans = counts.orphans_removed,
                     "synced VOD STRM files"
                 );
+                if let Some(reason) = strm_finish::total_failure(Kind::Vod, &counts.errors, &counts.blocked) {
+                    return Err(laravel::Error::msg(reason));
+                }
                 strm_finish::completed(
                     Kind::Vod,
                     playlist_id,
@@ -79,6 +82,9 @@ impl SyncSeriesStrm {
                     orphans = counts.orphans_removed,
                     "synced series STRM files"
                 );
+                if let Some(reason) = strm_finish::total_failure(Kind::Series, &counts.errors, &counts.blocked) {
+                    return Err(laravel::Error::msg(reason));
+                }
                 strm_finish::completed(
                     Kind::Series,
                     playlist_id,
