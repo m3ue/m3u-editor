@@ -1,5 +1,10 @@
 <?php
 
+// The largest file upload in megabytes. nginx and PHP are held to the same value in the
+// container (start-container).
+$uploadMaxMegabytes = (int) env('UPLOAD_MAX_MB', 1024);
+$uploadMaxMegabytes = $uploadMaxMegabytes < 1 ? 1024 : min($uploadMaxMegabytes, 1024 * 1024);
+
 return [
 
     /*
@@ -65,7 +70,11 @@ return [
 
     'temporary_file_upload' => [
         'disk' => null,        // Example: 'local', 's3'              | Default: 'default'
-        'rules' => ['max:1024000'],       // Example: ['file', 'mimes:png,jpg']  | Default: ['required', 'file', 'max:12288'] (12MB)
+        // The rule counts 1024-byte kilobytes; 1000 of them per megabyte leaves room under PHP's
+        // post_max_size for the rest of the request.
+        'rules' => ['max:'.($uploadMaxMegabytes * 1000)],       // Example: ['file', 'mimes:png,jpg']  | Default: ['required', 'file', 'max:12288'] (12MB)
+        // The same size for FileUpload::maxSize(), whose browser check counts 1000-byte kilobytes.
+        'field_max_size' => $uploadMaxMegabytes * 1024,
         'directory' => null,   // Example: 'tmp'                      | Default: 'livewire-tmp'
         'middleware' => null,  // Example: 'throttle:5,1'             | Default: 'throttle:60,1'
         'preview_mimes' => [   // Supported file types for temporary pre-signed file URLs...
@@ -73,7 +82,7 @@ return [
             'mov', 'avi', 'wmv', 'mp3', 'm4a',
             'jpg', 'jpeg', 'mpga', 'webp', 'wma',
         ],
-        'max_upload_time' => 5, // Max duration (in minutes) before an upload is invalidated...
+        'max_upload_time' => 60, // Max duration (in minutes) before an upload is invalidated...
         'cleanup' => true, // Should cleanup temporary uploads older than 24 hrs...
     ],
 

@@ -19,12 +19,6 @@ parameters:
 			path: app/Console/Commands/CheckSubscriptionExpirations.php
 
 		-
-			message: '#^Parameter \#2 \$owner of method App\\Services\\SubscriptionExpiryService\:\:notifyIfDue\(\) expects App\\Models\\User\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Console/Commands/CheckSubscriptionExpirations.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 4
@@ -7237,12 +7231,6 @@ parameters:
 			path: app/Jobs/PostProcessDvrRecording.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Jobs/ProbeChannelStreams.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>probe_timeout" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -7265,12 +7253,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Jobs/ProbeChannelStreamsChunk.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Jobs/ProbeStreams.php
 
 		-
 			message: '#^Empty array passed to foreach\.$#'
@@ -7301,12 +7283,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Jobs/ProbeStreamsChunk.php
-
-		-
-			message: '#^Parameter \#1 \$user of method App\\Jobs\\ProbeStreamsComplete\:\:notify\(\) expects App\\Models\\User, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProbeStreamsComplete.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
@@ -7607,12 +7583,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Jobs/ProcessVodChannelsChunk.php
-
-		-
-			message: '#^Parameter \$user of job class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null in App\\Jobs\\FetchTmdbIds\:\:dispatch\(\), Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessVodChannelsComplete.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$cache_prefetch_episodes\.$#'
@@ -8138,18 +8108,6 @@ parameters:
 
 		-
 			message: '#^Parameter \#1 \$postProcess of class App\\Jobs\\RunPostProcess constructor expects App\\Models\\PostProcess, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Listeners/SyncListener.php
-
-		-
-			message: '#^Parameter \$user of class App\\Jobs\\MergeChannels constructor expects App\\Models\\User, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Listeners/SyncListener.php
-
-		-
-			message: '#^Parameter \$user of class App\\Jobs\\MergeEpisodes constructor expects App\\Models\\User, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Listeners/SyncListener.php
@@ -9421,12 +9379,6 @@ parameters:
 			path: app/Models/Playlist.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/Playlist.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$priority\.$#'
 			identifier: property.notFound
 			count: 1
@@ -9436,12 +9388,6 @@ parameters:
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$xtream_config\.$#'
 			identifier: property.notFound
 			count: 2
-			path: app/Models/Playlist.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:canUseProxy\(\)\.$#'
-			identifier: method.notFound
-			count: 1
 			path: app/Models/Playlist.php
 
 		-
@@ -9597,31 +9543,13 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 4
-			path: app/Models/PlaylistProfile.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$xtream\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Models/PlaylistProfile.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$xtream_config\.$#'
-			identifier: property.notFound
-			count: 2
+			count: 3
 			path: app/Models/PlaylistProfile.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
 			identifier: method.notFound
 			count: 2
-			path: app/Models/PlaylistProfile.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:primaryProfile\(\)\.$#'
-			identifier: method.notFound
-			count: 1
 			path: app/Models/PlaylistProfile.php
 
 		-
@@ -12151,12 +12079,6 @@ parameters:
 			path: app/Services/PluginScaffoldService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$disable_ssl_verification\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/ProfileService.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$effective_max_streams\.$#'
 			identifier: property.notFound
 			count: 5
@@ -12223,12 +12145,6 @@ parameters:
 			path: app/Services/ProfileService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user_agent\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/ProfileService.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$username\.$#'
 			identifier: property.notFound
 			count: 3
@@ -12291,12 +12207,6 @@ parameters:
 		-
 			message: '#^Parameter \#3 \$callback of static method Illuminate\\Cache\\Repository\:\:remember\(\) contains unresolvable type\.$#'
 			identifier: argument.unresolvableType
-			count: 1
-			path: app/Services/ProfileService.php
-
-		-
-			message: '#^Parameter \$playlist of static method App\\Services\\XtreamService\:\:make\(\) expects App\\Models\\Playlist\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Services/ProfileService.php
 
@@ -12368,12 +12278,6 @@ parameters:
 
 		-
 			message: '#^Parameter \#2 \$profiles of method App\\Services\\ProviderProfileRedirectService\:\:recordAssignment\(\) expects Illuminate\\Support\\Collection\<int, App\\Models\\PlaylistProfile\>, Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/ProviderProfileRedirectService.php
-
-		-
-			message: '#^Parameter \$playlist of static method App\\Services\\XtreamService\:\:make\(\) expects App\\Models\\Playlist\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Services/ProviderProfileRedirectService.php
@@ -12670,12 +12574,6 @@ parameters:
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Relations\\HasMany\:\:linkedAsFailover\(\)\.$#'
 			identifier: method.notFound
 			count: 1
-			path: app/Services/SyncPipelineService.php
-
-		-
-			message: '#^Parameter \$user of job class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null in App\\Jobs\\FetchTmdbIds\:\:dispatch\(\), Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 2
 			path: app/Services/SyncPipelineService.php
 
 		-

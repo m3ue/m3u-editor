@@ -48,7 +48,8 @@ afterEach(function () {
 
 describe('M3U reimport', function () {
     it('resets the new flag on existing channels before processing', function () {
-        $user = User::factory()->create();
+        // Local playlist paths are an admin-only source (GHSA-5wjc-mxfx-h27x).
+        $user = User::factory()->admin()->create();
 
         $this->tempM3uPath = sys_get_temp_dir().'/playlist_reimport_'.uniqid().'.m3u';
         file_put_contents($this->tempM3uPath, implode("\n", [
@@ -82,7 +83,7 @@ describe('M3U reimport', function () {
     });
 
     it('only resets the new flag for channels belonging to the reimported playlist', function () {
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
 
         $this->tempM3uPath = sys_get_temp_dir().'/playlist_reimport_'.uniqid().'.m3u';
         file_put_contents($this->tempM3uPath, implode("\n", [
@@ -120,7 +121,7 @@ describe('M3U reimport', function () {
 
 describe('M3U group auto sort', function () {
     beforeEach(function () {
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->admin()->create();
         $this->tempM3uPath = sys_get_temp_dir().'/playlist_group_sort_'.uniqid().'.m3u';
         file_put_contents($this->tempM3uPath, implode("\n", [
             '#EXTM3U',
@@ -188,7 +189,7 @@ describe('M3U group auto sort', function () {
 
 describe('Xtream reimport', function () {
     it('resets the new flag on existing channels before processing', function () {
-        $user = User::factory()->create();
+        $user = User::factory()->admin()->create();
 
         $playlist = Playlist::withoutEvents(fn () => Playlist::factory()->for($user)->create([
             'xtream' => true,

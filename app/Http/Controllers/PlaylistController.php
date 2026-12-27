@@ -7,6 +7,8 @@ use App\Facades\PlaylistFacade;
 use App\Jobs\MergeChannels;
 use App\Jobs\ProcessM3uImport;
 use App\Models\Playlist;
+use App\Rules\CheckIfUrlOrLocalPath;
+use App\Rules\UrlIsAllowed;
 use App\Services\M3uProxyService;
 use App\Services\SyncPipelineService;
 use Dedoc\Scramble\Attributes\Group;
@@ -88,7 +90,15 @@ class PlaylistController extends Controller
         }
 
         $validated = $request->validate([
-            'url' => 'required|url|max:4000',
+            'url' => [
+                'bail',
+                'required',
+                'url',
+                'max:4000',
+                // The url rule accepts file://host/path, a local file (GHSA-5wjc-mxfx-h27x)
+                new CheckIfUrlOrLocalPath(urlOnly: ! $user->isAdmin()),
+                new UrlIsAllowed,
+            ],
             'username' => 'sometimes|nullable|string|max:255',
             'password' => 'sometimes|nullable|string|max:255',
             'resync' => 'sometimes|boolean',

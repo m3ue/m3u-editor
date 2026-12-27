@@ -85,7 +85,8 @@ class UpdateXtreamStats implements ShouldBeUnique, ShouldQueue
             [$userAgent, $disableSslVerification] = $this->resolveRequestSettings($playlist);
 
             $xtream = XtreamService::make(xtream_config: $config)
-                ->withRequestSettings($userAgent, $disableSslVerification);
+                ->withRequestSettings($userAgent, $disableSslVerification)
+                ->forOwner($playlist->user);
 
             return $xtream->userInfo(timeout: 3) ?: [];
         } catch (\Exception $e) {

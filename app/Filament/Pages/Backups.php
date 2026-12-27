@@ -90,6 +90,7 @@ class Backups extends BaseBackups
                             ->required()
                             ->label(__('Backup file (.ZIP files only)'))
                             ->helperText(__('Select the backup file you would like to upload.'))
+                            ->maxSize(fn (): int => config('livewire.temporary_file_upload.field_max_size'))
                             ->preserveFilenames()
                             ->moveFiles()
                             ->disk('local')

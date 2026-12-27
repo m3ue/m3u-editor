@@ -23,13 +23,16 @@ use App\Services\SyncPipelineService;
 use App\Services\XtreamHealthService;
 use App\Settings\GeneralSettings;
 use App\Support\ChannelNumber;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
+use App\Traits\StopsAfterSyncReset;
 use Carbon\Carbon;
 use Exception;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Enumerable;
 use Illuminate\Support\Facades\Bus;
@@ -51,6 +54,7 @@ class ProcessM3uImport implements ShouldQueue
 {
     use ProviderRequestDelay;
     use Queueable;
+    use StopsAfterSyncReset;
 
     // Don't retry the job on failure
     public $tries = 1;
@@ -324,6 +328,10 @@ class ProcessM3uImport implements ShouldQueue
      */
     private function sendError($message, $error): void
     {
+        if ($this->ignoresFailureAfterReset()) {
+            return;
+        }
+
         // Log the exception
         logger()->error("Error processing \"{$this->playlist->name}\": $error");
 
@@ -421,6 +429,7 @@ class ProcessM3uImport implements ShouldQueue
 
             // Resolve the working base URL (with fallback support)
             $baseUrl = $this->resolveWorkingXtreamUrl($playlist);
+            $requestOptions = ['verify' => $verify, ...PrivateNetworkGuard::sourceRequestOptions($baseUrl, $playlist->user)];
 
             // Setup the category and stream URLs
             $userInfo = "$baseUrl/player_api.php?username=$user&password=$password";
@@ -446,13 +455,14 @@ class ProcessM3uImport implements ShouldQueue
 
             // Get the user info with provider throttling
             $userInfoResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
-                ->withOptions(['verify' => $verify])
+                ->withOptions($requestOptions)
                 ->timeout(30)
                 ->throw()->get($userInfo));
             if ($userInfoResponse->ok()) {
                 $userInfo = $userInfoResponse->json();
                 $update = [
-                    'xtream_status' => $userInfo,
+                    // Only what is used: the owner can read this back
+                    'xtream_status' => Arr::only((array) $userInfo, ['user_info', 'server_info']),
                 ];
                 if (! $playlist->server_timezone) {
                     $update['server_timezone'] = $userInfo['server_info']['timezone'] ?? null;
@@ -463,7 +473,7 @@ class ProcessM3uImport implements ShouldQueue
             // If including Live streams, get the categories and streams
             if ($liveStreamsEnabled) {
                 $categoriesResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
-                    ->withOptions(['verify' => $verify])
+                    ->withOptions($requestOptions)
                     ->timeout(60 * 5) // set timeout to five minutes
                     ->throw()->get($liveCategories));
                 if (! $categoriesResponse->ok()) {
@@ -474,6 +484,9 @@ class ProcessM3uImport implements ShouldQueue
                     return;
                 }
                 $liveCategories = collect($categoriesResponse->json());
+
+                // Before the file is replaced: a sync started since the reset may be using it
+                $this->stopIfSyncReset();
 
                 // Get the live streams and save to a file
                 $liveFp = Storage::disk('local')->path("{$playlist->folder_path}/live_streams.json");
@@ -491,7 +504,7 @@ class ProcessM3uImport implements ShouldQueue
                     if ($this->importViaCategory) {
                         // Build a single-pass generator: fetch each category and yield items directly,
                         // avoiding the need to write and then re-read an intermediate merged file.
-                        $liveStreams = (function () use ($liveCategories, $liveStreamsUrl, $userAgent, $verify) {
+                        $liveStreams = (function () use ($liveCategories, $liveStreamsUrl, $userAgent, $requestOptions) {
                             foreach ($liveCategories as $category) {
                                 $categoryId = $category['category_id'];
                                 $categoryName = $category['category_name'];
@@ -502,7 +515,7 @@ class ProcessM3uImport implements ShouldQueue
                                 try {
                                     $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                                         ->sink($tempFp)
-                                        ->withOptions(['verify' => $verify])
+                                        ->withOptions($requestOptions)
                                         ->timeout(60) // set timeout to one minute per category
                                         ->throw()->get("$liveStreamsUrl&category_id=$categoryId"));
                                     foreach (Items::fromFile($tempFp) as $item) {
@@ -516,7 +529,7 @@ class ProcessM3uImport implements ShouldQueue
                     } else {
                         $liveResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                             ->sink($liveFp) // Save the response to a file for later processing
-                            ->withOptions(['verify' => $verify])
+                            ->withOptions($requestOptions)
                             ->timeout(60 * 5) // set timeout to five minutes
                             ->throw()->get($liveStreamsUrl));
                         if (! $liveResponse->ok()) {
@@ -527,6 +540,7 @@ class ProcessM3uImport implements ShouldQueue
                             return;
                         }
                     }
+                    $this->stopIfSyncReset();
                     $playlist->update(attributes: ['progress' => 5]);
                 } else {
                     $liveFp = null; // we'll fetch the streams later after we determine what groups to include
@@ -536,7 +550,7 @@ class ProcessM3uImport implements ShouldQueue
             // If including VOD, get the categories and streams
             if ($vodStreamsEnabled) {
                 $vodCategoriesResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
-                    ->withOptions(['verify' => $verify])
+                    ->withOptions($requestOptions)
                     ->timeout(60) // set timeout to one minute
                     ->throw()->get($vodCategories));
                 if (! $vodCategoriesResponse->ok()) {
@@ -547,6 +561,9 @@ class ProcessM3uImport implements ShouldQueue
                     return;
                 }
                 $vodCategories = collect($vodCategoriesResponse->json());
+
+                // Before the file is replaced: a sync started since the reset may be using it
+                $this->stopIfSyncReset();
 
                 // Get the VOD streams and save to a file
                 $vodFp = Storage::disk('local')->path("{$playlist->folder_path}/vod_streams.json");
@@ -564,7 +581,7 @@ class ProcessM3uImport implements ShouldQueue
                     if ($this->importViaCategory) {
                         // Build a single-pass generator: fetch each category and yield items directly,
                         // avoiding the need to write and then re-read an intermediate merged file.
-                        $vodStreams = (function () use ($vodCategories, $vodStreamsUrl, $userAgent, $verify) {
+                        $vodStreams = (function () use ($vodCategories, $vodStreamsUrl, $userAgent, $requestOptions) {
                             foreach ($vodCategories as $category) {
                                 $categoryId = $category['category_id'];
                                 $categoryName = $category['category_name'];
@@ -575,7 +592,7 @@ class ProcessM3uImport implements ShouldQueue
                                 try {
                                     $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                                         ->sink($tempFp)
-                                        ->withOptions(['verify' => $verify])
+                                        ->withOptions($requestOptions)
                                         ->timeout(60) // set timeout to one minute per category
                                         ->throw()->get("$vodStreamsUrl&category_id=$categoryId"));
                                     foreach (Items::fromFile($tempFp) as $item) {
@@ -589,7 +606,7 @@ class ProcessM3uImport implements ShouldQueue
                     } else {
                         $vodResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                             ->sink($vodFp) // Save the response to a file for later processing
-                            ->withOptions(['verify' => $verify])
+                            ->withOptions($requestOptions)
                             ->timeout(60 * 5)
                             ->throw()->get($vodStreamsUrl));
                         if (! $vodResponse->ok()) {
@@ -600,6 +617,7 @@ class ProcessM3uImport implements ShouldQueue
                             return;
                         }
                     }
+                    $this->stopIfSyncReset();
                     $playlist->update(attributes: ['vod_progress' => 5]);
                 } else {
                     $vodFp = null; // we'll fetch the streams later after we determine what groups to include
@@ -609,7 +627,7 @@ class ProcessM3uImport implements ShouldQueue
             // If including Series streams, get the categories and streams
             if ($seriesStreamsEnabled) {
                 $seriesCategoriesResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
-                    ->withOptions(['verify' => $verify])
+                    ->withOptions($requestOptions)
                     ->timeout(60) // set timeout to one minute
                     ->throw()->get($seriesCategories));
                 if (! $seriesCategoriesResponse->ok()) {
@@ -743,6 +761,7 @@ class ProcessM3uImport implements ShouldQueue
                         }
                         yield $channel;
                     }
+                    $this->stopIfSyncReset();
                     $this->playlist->update(['progress' => 10]);
                 });
             }
@@ -803,10 +822,12 @@ class ProcessM3uImport implements ShouldQueue
                         }
                         yield $channel;
                     }
+                    $this->stopIfSyncReset();
                     $this->playlist->update(['vod_progress' => 10]);
                 });
             }
 
+            $this->stopIfSyncReset();
             $this->processXtreamChannelCollections(
                 liveCollection: $liveCollection,
                 vodCollection: $vodCollection,
@@ -821,6 +842,10 @@ class ProcessM3uImport implements ShouldQueue
                 vodGroups: $vodGroups,
             );
         } catch (Exception $e) {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             // Log the exception
             logger()->error("Error processing \"{$this->playlist->name}\": {$e->getMessage()}");
 
@@ -883,10 +908,14 @@ class ProcessM3uImport implements ShouldQueue
                 // We need to grab the file contents first and set to temp file
                 $verify = ! $playlist->disable_ssl_verification;
                 $userAgent = empty($playlist->user_agent) ? $this->userAgent : $playlist->user_agent;
+                $guardOptions = PrivateNetworkGuard::sourceRequestOptions($url->toString(), $playlist->user);
                 $response = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
-                    ->withOptions(['verify' => $verify])
+                    ->withOptions(['verify' => $verify, ...$guardOptions])
                     ->timeout(config('dev.playlist_download_timeout', 900))
                     ->throw()->get($url->toString()));
+
+                // Before the file is replaced: a sync started since the reset may be using it
+                $this->stopIfSyncReset();
 
                 if ($response->ok()) {
                     // Remove previous saved files
@@ -907,11 +936,12 @@ class ProcessM3uImport implements ShouldQueue
                     // Get the contents and the path
                     $filePath = Storage::disk('local')->path($playlist->uploads);
                 } elseif ($playlist->url) {
-                    $filePath = $playlist->url;
+                    $filePath = $playlist->readableLocalPath();
                 }
             }
 
             // Update progress
+            $this->stopIfSyncReset();
             $playlist->update(['progress' => 5]); // set to 5% to start
 
             // If file path is set, we can process the file
@@ -1169,6 +1199,9 @@ class ProcessM3uImport implements ShouldQueue
                             yield $channel;
                         }
                     }
+
+                    // The whole file is read before the first group is created
+                    $this->stopIfSyncReset();
                 });
                 $this->processChannelCollection($collection, $playlist, $batchNo, $userId, $start);
             } else {
@@ -1208,6 +1241,10 @@ class ProcessM3uImport implements ShouldQueue
                 return;
             }
         } catch (Exception $e) {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             // Log the exception
             logger()->error("Error processing \"{$this->playlist->name}\": {$e->getMessage()}");
 
@@ -1656,10 +1693,16 @@ class ProcessM3uImport implements ShouldQueue
         // job (including parsed channel collections) into the chain's catch handler
         // and OOM the worker during closure serialization.
         $syncRunId = $this->syncRunId;
-        Bus::chain($this->syncResetGuard()->guard($jobs))
+        $syncResetGuard = $this->syncResetGuard();
+        Bus::chain($syncResetGuard->guard($jobs))
             ->onConnection('redis') // force to use redis connection
             ->onQueue('import')
-            ->catch(function (Throwable $e) use ($playlist, $syncRunId) {
+            ->catch(function (Throwable $e) use ($playlist, $syncRunId, $syncResetGuard) {
+                // The reset already ended the run, and left the playlist ready for the next sync
+                if ($syncResetGuard->wasResetSinceQueued()) {
+                    return;
+                }
+
                 $error = "Error processing \"{$playlist->name}\": {$e->getMessage()}";
                 Log::error($error);
 
@@ -2550,10 +2593,16 @@ class ProcessM3uImport implements ShouldQueue
         // NOTE: see comment on the other Bus::chain catch — capture scalars only,
         // never $this, or closure serialization will OOM the worker.
         $syncRunId = $this->syncRunId;
-        Bus::chain($this->syncResetGuard()->guard($jobs))
+        $syncResetGuard = $this->syncResetGuard();
+        Bus::chain($syncResetGuard->guard($jobs))
             ->onConnection('redis') // force to use redis connection
             ->onQueue('import')
-            ->catch(function (Throwable $e) use ($playlist, $syncRunId) {
+            ->catch(function (Throwable $e) use ($playlist, $syncRunId, $syncResetGuard) {
+                // The reset already ended the run, and left the playlist ready for the next sync
+                if ($syncResetGuard->wasResetSinceQueued()) {
+                    return;
+                }
+
                 $error = "Error processing \"{$playlist->name}\": {$e->getMessage()}";
                 Log::error($error);
 
@@ -2838,6 +2887,10 @@ class ProcessM3uImport implements ShouldQueue
     public function failed(Throwable $exception): void
     {
         try {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             /** @var GeneralSettings $settings */
             $settings = app(GeneralSettings::class);
 

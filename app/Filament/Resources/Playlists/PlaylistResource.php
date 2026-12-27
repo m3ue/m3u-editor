@@ -924,12 +924,22 @@ class PlaylistResource extends Resource implements CopilotResource
                                         return;
                                     }
 
+                                    if ($refusal = UrlIsAllowed::refusal($url)) {
+                                        Notification::make()
+                                            ->title(__('Connection Failed'))
+                                            ->body($refusal)
+                                            ->danger()
+                                            ->send();
+
+                                        return;
+                                    }
+
                                     try {
                                         $xtream = XtreamService::make(xtream_config: [
                                             'url' => $url,
                                             'username' => $username,
                                             'password' => $password,
-                                        ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'));
+                                        ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'))->forOwner(auth()->user());
 
                                         $result = $xtream->userInfo(timeout: 10);
 
@@ -1048,12 +1058,22 @@ class PlaylistResource extends Resource implements CopilotResource
                                                 return;
                                             }
 
+                                            if ($refusal = UrlIsAllowed::refusal($url)) {
+                                                Notification::make()
+                                                    ->title(__('Connection Failed'))
+                                                    ->body($refusal)
+                                                    ->danger()
+                                                    ->send();
+
+                                                return;
+                                            }
+
                                             try {
                                                 $xtream = XtreamService::make(xtream_config: [
                                                     'url' => $url,
                                                     'username' => $username,
                                                     'password' => $password,
-                                                ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'));
+                                                ])->withRequestSettings($get('user_agent'), $get('disable_ssl_verification'))->forOwner(auth()->user());
 
                                                 $result = $xtream->userInfo(timeout: 10);
 
@@ -1175,6 +1195,7 @@ class PlaylistResource extends Resource implements CopilotResource
                         ->disk('local')
                         ->directory('playlist')
                         ->helperText(__('Upload the playlist file. This will be used to import groups and channels.'))
+                        ->maxSize(fn (): int => config('livewire.temporary_file_upload.field_max_size'))
                         ->rules(['file'])
                         ->requiredWithout('url')
                         ->hidden(fn (Get $get): bool => (bool) $get('xtream')),
@@ -1399,6 +1420,16 @@ class PlaylistResource extends Resource implements CopilotResource
                                                 return;
                                             }
 
+                                            if ($refusal = UrlIsAllowed::refusal($url)) {
+                                                Notification::make()
+                                                    ->title(__('Primary Account Test Failed'))
+                                                    ->body($refusal)
+                                                    ->danger()
+                                                    ->send();
+
+                                                return;
+                                            }
+
                                             $xtreamConfig = [
                                                 'url' => $url,
                                                 'username' => $username,
@@ -1412,7 +1443,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                             ];
                                         }
 
-                                        $result = ProfileService::testCredentials($xtreamConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                        $result = ProfileService::testCredentials($xtreamConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
 
                                         if ($result['valid']) {
                                             // If the primary profile exists, only update max_streams when not manually set
@@ -1566,6 +1597,16 @@ class PlaylistResource extends Resource implements CopilotResource
                                         return;
                                     }
 
+                                    if (! empty($profileData['url']) && ($refusal = UrlIsAllowed::refusal($url))) {
+                                        Notification::make()
+                                            ->title(__('Profile Test Failed'))
+                                            ->body($refusal)
+                                            ->danger()
+                                            ->send();
+
+                                        return;
+                                    }
+
                                     // Build xtream config for testing
                                     $testConfig = [
                                         'url' => $url,
@@ -1573,7 +1614,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                         'password' => $password,
                                     ];
 
-                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
 
                                     if ($result['valid']) {
                                         $currentMax = $allItems[$itemKey]['max_streams'] ?? null;
@@ -1620,7 +1661,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                         'username' => $data['username'],
                                         'password' => $data['password'],
                                     ];
-                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
                                     if ($result['valid'] && $result['max_connections'] > 1) {
                                         $data['max_streams'] = $result['max_connections'];
                                     }
@@ -1658,7 +1699,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                         'username' => $data['username'],
                                         'password' => $data['password'],
                                     ];
-                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'));
+                                    $result = ProfileService::testCredentials($testConfig, $get('user_agent'), $get('disable_ssl_verification'), auth()->user());
                                     if ($result['valid'] && $result['max_connections'] > 1) {
                                         $data['max_streams'] = $result['max_connections'];
                                     }

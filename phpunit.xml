@@ -20,6 +20,8 @@
     <php>
         <ini name="memory_limit" value="512M"/>
         <env name="APP_ENV" value="testing"/>
+        <!-- Fixture hosts such as provider.test resolve to 127.0.0.1 under Herd/Valet. Tests of the guard switch this off. -->
+        <env name="ALLOW_PRIVATE_SOURCE_URLS" value="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array"/>

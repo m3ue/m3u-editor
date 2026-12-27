@@ -1456,7 +1456,7 @@ class SeriesResource extends Resource implements CopilotResource
                                     'url' => $xtremeUrl,
                                     'username' => $xtreamUser,
                                     'password' => $xtreamPass,
-                                ])->withRequestSettings($sourcePlaylist?->user_agent, $sourcePlaylist?->disable_ssl_verification);
+                                ])->withRequestSettings($sourcePlaylist?->user_agent, $sourcePlaylist?->disable_ssl_verification)->forOwner($sourcePlaylist?->user);
                                 $userInfo = $xtream->authenticate();
                                 if (! ($userInfo['auth'] ?? false)) {
                                     return [];
@@ -1547,7 +1547,7 @@ class SeriesResource extends Resource implements CopilotResource
                                     'url' => $xtremeUrl,
                                     'username' => $xtreamUser,
                                     'password' => $xtreamPass,
-                                ])->withRequestSettings($sourcePlaylist?->user_agent, $sourcePlaylist?->disable_ssl_verification);
+                                ])->withRequestSettings($sourcePlaylist?->user_agent, $sourcePlaylist?->disable_ssl_verification)->forOwner($sourcePlaylist?->user);
                                 $userInfo = $xtream->authenticate();
                                 if (! ($userInfo['auth'] ?? false)) {
                                     return [];

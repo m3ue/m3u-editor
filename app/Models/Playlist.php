@@ -36,6 +36,13 @@ class Playlist extends Model
     use ShortUrlTrait;
 
     /**
+     * Raw provider data, kept out of the form state Filament sends to the browser.
+     *
+     * @var list<string>
+     */
+    protected $hidden = ['xtream_status'];
+
+    /**
      * The attributes that should be cast to native types.
      *
      * @var array
@@ -271,9 +278,27 @@ class Playlist extends Model
         ]);
     }
 
+    /**
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * The server file path this playlist's url names, when it may be read.
+     * Only admin-owned playlists may read one: imported lines become channel
+     * URLs, so for anyone else it would expose files such as .env
+     * (GHSA-5wjc-mxfx-h27x).
+     */
+    public function readableLocalPath(): ?string
+    {
+        if (! $this->url || str_starts_with($this->url, 'http')) {
+            return null;
+        }
+
+        return $this->user?->isAdmin() ? $this->url : null;
     }
 
     /**

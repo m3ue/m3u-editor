@@ -174,9 +174,9 @@ class EpgCacheService
         } elseif ($epg->uploads && Storage::disk('local')->exists($epg->uploads)) {
             $filePath = Storage::disk('local')->path($epg->uploads);
         } elseif ($epg->url) {
-            $filePath = $epg->url;
+            $filePath = $epg->readableLocalPath();
         }
-        if (! file_exists($filePath)) {
+        if (! $filePath || ! file_exists($filePath)) {
             Log::error("EPG file not found: {$filePath}");
 
             return false;

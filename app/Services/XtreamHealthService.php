@@ -3,24 +3,27 @@
 namespace App\Services;
 
 use App\Models\Playlist;
+use App\Models\User;
+use App\Support\PrivateNetworkGuard;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class XtreamHealthService
 {
     /**
-     * Check if a single Xtream API URL is reachable.
+     * Check if a single Xtream API URL is reachable. Private addresses are
+     * refused unless $owner may use them as a source.
      *
      * @return array{reachable: bool, response_time_ms: int, error: ?string}
      */
-    public static function checkUrl(string $url, string $username, string $password, int $timeout = 5, bool $verify = true, ?string $userAgent = null): array
+    public static function checkUrl(string $url, string $username, string $password, int $timeout = 5, bool $verify = true, ?string $userAgent = null, ?User $owner = null): array
     {
         $start = microtime(true);
 
         try {
             $normalizedUrl = rtrim($url, '/');
             $response = Http::timeout($timeout)
-                ->withOptions(['verify' => $verify])
+                ->withOptions(['verify' => $verify, ...PrivateNetworkGuard::sourceRequestOptions($normalizedUrl, $owner)])
                 ->withUserAgent($userAgent ?: XtreamService::DEFAULT_USER_AGENT)
                 ->get("{$normalizedUrl}/player_api.php", [
                     'username' => $username,
@@ -78,7 +81,7 @@ class XtreamHealthService
         $results = [];
 
         foreach ($urls as $url) {
-            $check = self::checkUrl($url, $username, $password, verify: $verify, userAgent: $playlist->user_agent);
+            $check = self::checkUrl($url, $username, $password, verify: $verify, userAgent: $playlist->user_agent, owner: $playlist->user);
             $results[] = array_merge($check, [
                 'url' => $url,
                 'is_primary' => $url === $primaryUrl,
@@ -109,7 +112,7 @@ class XtreamHealthService
         $verify = ! ($playlist->disable_ssl_verification ?? false);
 
         foreach ($urls as $url) {
-            $result = self::checkUrl($url, $username, $password, verify: $verify, userAgent: $playlist->user_agent);
+            $result = self::checkUrl($url, $username, $password, verify: $verify, userAgent: $playlist->user_agent, owner: $playlist->user);
             if ($result['reachable']) {
                 Log::info("Xtream health check: {$url} is reachable ({$result['response_time_ms']}ms)", [
                     'playlist_id' => $playlist->id,

@@ -458,6 +458,8 @@ describe('groups added by a sync', function () {
     });
 
     it('flags the groups an M3U sync created and clears last sync\'s flags', function () {
+        // Local playlist paths are an admin-only source (GHSA-5wjc-mxfx-h27x).
+        $this->user->forceFill(['is_admin' => true])->save();
         $this->tempM3uPath = sys_get_temp_dir().'/playlist_group_move_'.uniqid().'.m3u';
         file_put_contents($this->tempM3uPath, implode("\n", [
             '#EXTM3U',

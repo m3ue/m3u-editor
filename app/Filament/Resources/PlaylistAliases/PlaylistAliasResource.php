@@ -599,6 +599,16 @@ class PlaylistAliasResource extends Resource implements CopilotResource
                                                                 return;
                                                             }
 
+                                                            if ($refusal = UrlIsAllowed::refusal($url)) {
+                                                                Notification::make()
+                                                                    ->title(__('Connection Failed'))
+                                                                    ->body($refusal)
+                                                                    ->danger()
+                                                                    ->send();
+
+                                                                return;
+                                                            }
+
                                                             try {
                                                                 $xtream = XtreamService::make(xtream_config: [
                                                                     'url' => $url,
@@ -607,7 +617,7 @@ class PlaylistAliasResource extends Resource implements CopilotResource
                                                                 ])->withRequestSettings(
                                                                     $get('../../user_agent'),
                                                                     Playlist::find($get('../../playlist_id'))?->disable_ssl_verification,
-                                                                );
+                                                                )->forOwner(auth()->user());
 
                                                                 $result = $xtream->userInfo(timeout: 10);
 

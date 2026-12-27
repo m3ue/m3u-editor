@@ -240,6 +240,8 @@ it('imports tvg-chno sub-channels instead of truncating them', function () {
     DB::purge('jobs');
     (require database_path('migrations/2025_02_13_215803_create_jobs_table.php'))->up();
 
+    // Local playlist paths are an admin-only source (GHSA-5wjc-mxfx-h27x).
+    $this->user->forceFill(['is_admin' => true])->save();
     $m3uPath = sys_get_temp_dir().'/playlist_subchannels_'.uniqid().'.m3u';
     file_put_contents($m3uPath, implode("\n", [
         '#EXTM3U',

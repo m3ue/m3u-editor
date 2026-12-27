@@ -6,6 +6,7 @@ use App\Exceptions\SchedulesDirectAuthBlockedException;
 use App\Exceptions\SchedulesDirectRateLimitException;
 use App\Exceptions\SchedulesDirectServerException;
 use App\Exceptions\SchedulesDirectTokenExpiredException;
+use App\Exceptions\SyncResetException;
 use App\Facades\ProxyFacade;
 use App\Models\Epg;
 use Carbon\Carbon;
@@ -1780,10 +1781,15 @@ class SchedulesDirectService
      * If the provider reports TOKEN_EXPIRED (4006) mid-sync, the stored token has
      * already been cleared; we re-authenticate exactly once and retry the sync.
      *
+     * @param  (Closure(): bool)|null  $wasReset  whether the user reset the EPG since the sync was queued, which stops it
+     *
      * @throws SchedulesDirectRateLimitException when a 4009 login-limit cooldown is active
+     * @throws SyncResetException when $wasReset says so
      */
-    public function syncEpgData(Epg $epg): void
+    public function syncEpgData(Epg $epg, ?Closure $wasReset = null): void
     {
+        $wasReset ??= fn (): bool => false;
+
         // Set the current EPG for debug header tracking
         $this->setCurrentEpg($epg);
 
@@ -1797,7 +1803,7 @@ class SchedulesDirectService
 
         while (true) {
             try {
-                $this->performEpgSync($epg);
+                $this->performEpgSync($epg, $wasReset);
                 $this->clearBackoff($epg);
 
                 return;
@@ -1810,6 +1816,8 @@ class SchedulesDirectService
                     throw $e;
                 }
 
+                $this->stopIfReset($wasReset);
+
                 $reauthAttempted = true;
                 Log::warning('SchedulesDirect token expired mid-sync (4006); re-authenticating once', [
                     'epg_id' => $epg->id,
@@ -1820,7 +1828,23 @@ class SchedulesDirectService
         }
     }
 
-    private function performEpgSync(Epg $epg): void
+    /**
+     * Stop the sync if the user reset the EPG. Called after waiting on the
+     * provider, before the result is written.
+     *
+     * @param  Closure(): bool  $wasReset
+     */
+    private function stopIfReset(Closure $wasReset): void
+    {
+        if ($wasReset()) {
+            throw new SyncResetException;
+        }
+    }
+
+    /**
+     * @param  Closure(): bool  $wasReset
+     */
+    private function performEpgSync(Epg $epg, Closure $wasReset): void
     {
         $cache = null;
         try {
@@ -1836,6 +1860,8 @@ class SchedulesDirectService
 
             // Set the metadata fetching flag
             self::$FETCH_PROGRAM_ARTWORK = $epg->sd_metadata['enabled'] ?? false;
+
+            $this->stopIfReset($wasReset);
 
             // Reset EPG SD sync status
             $epg->update([
@@ -1883,6 +1909,8 @@ class SchedulesDirectService
                     $stations[$station['stationID']] ??= $station;
                 }
             }
+            $this->stopIfReset($wasReset);
+
             if (count($lineupErrors) === count($epg->sd_lineup_ids)) {
                 throw new Exception(implode(' ', array_column($lineupErrors, 'message')));
             }
@@ -1916,7 +1944,7 @@ class SchedulesDirectService
             }
 
             // Stream process schedules and build XMLTV on the fly
-            $xmlFilePath = $this->streamProcessToXMLTV($epg, $cache, $lineupData, $stationIds, $dates);
+            $xmlFilePath = $this->streamProcessToXMLTV($epg, $cache, $lineupData, $stationIds, $dates, $wasReset);
 
             // Update EPG record
             $epg->update([
@@ -1938,6 +1966,11 @@ class SchedulesDirectService
             // can back off; recording it every 16 minutes would just be noise.
             throw $e;
         } catch (Exception $e) {
+            // The reset left the EPG ready for the next sync, so record nothing on it
+            if ($wasReset()) {
+                throw $e;
+            }
+
             $errors = $epg->sd_errors ?? [];
             $errors[] = [
                 'timestamp' => now()->toISOString(),
@@ -1958,13 +1991,16 @@ class SchedulesDirectService
     /**
      * Stream process data directly to XMLTV file to minimize memory usage
      * Optimized version that processes schedules and programs in a single pass
+     *
+     * @param  Closure(): bool  $wasReset
      */
     private function streamProcessToXMLTV(
         Epg $epg,
         SchedulesDirectCacheStore $cache,
         array $lineupData,
         array $stationIds,
-        array $dates
+        array $dates,
+        Closure $wasReset
     ): string {
         // Write next to the current guide file and only replace it once complete,
         // like the URL import's download, so a failed sync keeps serving the last
@@ -1995,11 +2031,14 @@ class SchedulesDirectService
             $this->writeXMLTVHeader($file, $lineupData, ['stations' => $stationArtworkCache]);
 
             // Single-pass processing; program artwork is fetched alongside programs
-            $this->runStreamSchedulesToXMLTV($file, $epg, $cache, $stationIds, $dates);
+            $this->runStreamSchedulesToXMLTV($file, $epg, $cache, $stationIds, $dates, $wasReset);
 
             // Write XML footer
             fwrite($file, "</tv>\n");
+            $this->stopIfReset($wasReset);
             $completed = true;
+        } catch (SyncResetException $e) {
+            throw $e;
         } catch (SchedulesDirectTokenExpiredException $e) {
             // Expected once a day when the token lapses: syncEpgData() logs in
             // again and retries, and the retry logs its own error if it fails too.
@@ -2018,7 +2057,9 @@ class SchedulesDirectService
             if (! $completed) {
                 $disk->delete($downloadPath);
             }
-            $epg->update(['sd_progress' => 100]);
+            if (! $wasReset()) {
+                $epg->update(['sd_progress' => 100]);
+            }
         }
 
         if (! $disk->move($downloadPath, $epg->file_path)) {
@@ -2083,7 +2124,8 @@ class SchedulesDirectService
         Epg $epg,
         SchedulesDirectCacheStore $cache,
         array $stationIds,
-        array $dates
+        array $dates,
+        Closure $wasReset
     ): void {
         @ini_set('max_execution_time', 0);
 
@@ -2111,6 +2153,8 @@ class SchedulesDirectService
         // on stations in different sub-chunks is never requested twice.
         $requestedProgramIds = [];
         foreach ($this->processScheduleChunks($epg, $cache, $stationIds, $dates) as $scheduleChunk) {
+            $this->stopIfReset($wasReset);
+
             $subChunkSize = max(1, (int) ceil(count($scheduleChunk) / self::PROGRESS_STEPS_PER_BATCH));
             foreach (array_chunk($scheduleChunk, $subChunkSize) as $scheduleSubChunk) {
                 $progressStep++;
@@ -2163,6 +2207,7 @@ class SchedulesDirectService
                 }
 
                 // Update progress
+                $this->stopIfReset($wasReset);
                 $progress = min(100, (int) (($progressStep / $totalProgressSteps) * 100));
                 $epg->update(['sd_progress' => $progress]);
 
