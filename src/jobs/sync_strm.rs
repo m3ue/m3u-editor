@@ -37,7 +37,14 @@ impl SyncVodStrm {
                     orphans = counts.orphans_removed,
                     "synced VOD STRM files"
                 );
-                strm_finish::completed(Kind::Vod, playlist_id, &[], &Context::from_value(&self.context)).await
+                strm_finish::completed(
+                    Kind::Vod,
+                    playlist_id,
+                    &[],
+                    &counts.blocked,
+                    &Context::from_value(&self.context),
+                )
+                .await
             }
             Err(message) => strm_finish::failed(playlist_id, &message, &Context::from_value(&self.context)).await,
         }
@@ -88,6 +95,7 @@ impl SyncSeriesStrm {
                     Kind::Series,
                     playlist_id,
                     &counts.errors,
+                    &counts.blocked,
                     &Context::from_value(&self.context),
                 )
                 .await

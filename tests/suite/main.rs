@@ -128,6 +128,7 @@ mod stream_check_guard;
 mod stream_file_settings;
 mod stream_monitor;
 mod stream_profiles;
+mod strm_sync;
 mod sync_history;
 mod system_health;
 mod table_preferences;

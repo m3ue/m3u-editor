@@ -6,7 +6,7 @@
 //! the legacy General Settings, and the proxy URL prefix built from the playlist's owner and
 //! internal password. It refreshes media servers, notifies and completes the phase afterwards.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -57,9 +57,51 @@ pub struct VodOptions {
     pub channel_ids: Option<Vec<i64>>,
 }
 
+/// The movies or series whose sync location doesn't exist and couldn't be created, so nothing of
+/// theirs was written (#1985).
+#[derive(Debug, Default, Serialize)]
+pub struct Blocked {
+    #[serde(rename = "blocked")]
+    pub count: usize,
+    #[serde(rename = "blocked_locations")]
+    pub locations: BTreeSet<String>,
+    /// Whether any other movie or series was synced.
+    #[serde(skip)]
+    pub others_synced: bool,
+}
+
+impl Blocked {
+    fn add(&mut self, written: Written) {
+        match written {
+            Written::Synced => self.others_synced = true,
+            Written::Skipped => {}
+            Written::Blocked(location) => {
+                self.count += 1;
+                self.locations.insert(location);
+            }
+        }
+    }
+
+    /// Everything that should have been written was blocked.
+    pub fn is_total(&self) -> bool {
+        self.count > 0 && !self.others_synced
+    }
+}
+
+/// What a movie's or series' sync did.
+enum Written {
+    Synced,
+    /// Its files are off, or it has none.
+    Skipped,
+    /// Its sync location, which couldn't be created.
+    Blocked(String),
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct VodCounts {
     pub total: usize,
+    #[serde(flatten)]
+    pub blocked: Blocked,
     pub sync_locations: usize,
     pub orphans_removed: usize,
 }
@@ -431,7 +473,7 @@ pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
     counts.total = ids.len();
 
     for chunk in ids.chunks(25) {
-        sync.chunk(chunk).await?;
+        sync.chunk(chunk, &mut counts.blocked).await?;
     }
 
     // `performGlobalCleanup()`
@@ -498,7 +540,7 @@ impl VodSync<'_> {
     }
 
     /// `processBatch()` for 25 channels (`syncChannels()` with the cleanup deferred).
-    async fn chunk(&self, ids: &[i64]) -> laravel::Result<()> {
+    async fn chunk(&self, ids: &[i64], blocked: &mut Blocked) -> laravel::Result<()> {
         // `whereIn()->get()`: no ORDER BY, as PHP reads them
         let channels: Vec<Channel> = models::Channel::query()
             .filter(models::Channel::id.is_in(ids.iter().copied()) & models::Channel::is_aio_failover_clone.eq(false))
@@ -565,15 +607,17 @@ impl VodSync<'_> {
                 let location = key(settings, "sync_location").map(json::to_string).unwrap_or_default();
                 cache.get(location.trim_end_matches('/'))
             });
-            self.channel(
-                channel,
-                group,
-                settings,
-                *setting,
-                location_cache,
-                media_urls.get(&channel.id),
-            )
-            .await?;
+            let written = self
+                .channel(
+                    channel,
+                    group,
+                    settings,
+                    *setting,
+                    location_cache,
+                    media_urls.get(&channel.id),
+                )
+                .await?;
+            blocked.add(written);
         }
         Ok(())
     }
@@ -617,10 +661,10 @@ impl VodSync<'_> {
         setting: Option<Setting<'_>>,
         mapping_cache: Option<Option<&HashMap<i64, Mapping>>>,
         media_url: Option<&Option<String>>,
-    ) -> laravel::Result<()> {
+    ) -> laravel::Result<Written> {
         let settings_json = settings;
         if !truthy(key(settings_json, "enabled")) {
-            return Ok(());
+            return Ok(Written::Skipped);
         }
 
         let title_raw = channel
@@ -639,7 +683,7 @@ impl VodSync<'_> {
                     "Error sync .strm files for VOD channel \"{}\": Sync location \"{path}\" does not exist.",
                     channel.title.as_deref().unwrap_or("")
                 );
-                return Ok(());
+                return Ok(Written::Blocked(sync_location));
             }
             let restored = restore_for_sync_location(&sync_location).await?;
             tracing::info!(
@@ -833,7 +877,7 @@ impl VodSync<'_> {
                 None => {
                     // PHP's syncFileWithCache() takes a string and fails the batch here
                     tracing::warn!(channel_id = channel.id, "STRM Sync: VOD channel has no URL, skipping");
-                    return Ok(());
+                    return Ok(Written::Synced);
                 }
             }
         } else {
@@ -877,7 +921,7 @@ impl VodSync<'_> {
                 write_nfo(&nfo_path, &nfo, &mut mapping, self.timezone).await?;
             }
         }
-        Ok(())
+        Ok(Written::Synced)
     }
 }
 
@@ -2047,6 +2091,8 @@ pub struct SeriesError {
 #[derive(Debug, Default, Serialize)]
 pub struct SeriesCounts {
     pub total: usize,
+    #[serde(flatten)]
+    pub blocked: Blocked,
     pub sync_locations: usize,
     pub orphans_removed: usize,
     pub errors: Vec<SeriesError>,
@@ -2117,7 +2163,7 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
 
     let sync = SeriesSync { options, timezone };
     for chunk in ids.chunks(10) {
-        sync.chunk(chunk, &mut counts.errors).await?;
+        sync.chunk(chunk, &mut counts).await?;
     }
 
     let only = options.series_ids.as_deref().map(|ids| ("series_id", ids));
@@ -2227,7 +2273,7 @@ impl SeriesSync<'_> {
         (Value::Object(settings), None)
     }
 
-    async fn chunk(&self, ids: &[i64], errors: &mut Vec<SeriesError>) -> laravel::Result<()> {
+    async fn chunk(&self, ids: &[i64], counts: &mut SeriesCounts) -> laravel::Result<()> {
         let series: Vec<SeriesRow> = models::Series::query()
             .filter(models::Series::id.is_in(ids.iter().copied()))
             .get()
@@ -2272,12 +2318,15 @@ impl SeriesSync<'_> {
             let category = series.category_id.and_then(|id| categories.get(&id));
             let series_episodes = episodes.get(&series.id).map(Vec::as_slice).unwrap_or_default();
             // `catch (\Exception $e)`: notified, and the next series goes on
-            if let Err(error) = self.series(series, category, series_episodes, &media_urls).await {
-                tracing::error!(series_id = series.id, %error, "STRM Sync: Exception during fetchMetadataForSeries");
-                errors.push(SeriesError {
-                    series_name: series.name.clone().unwrap_or_default(),
-                    message: error.to_string(),
-                });
+            match self.series(series, category, series_episodes, &media_urls).await {
+                Ok(written) => counts.blocked.add(written),
+                Err(error) => {
+                    tracing::error!(series_id = series.id, %error, "STRM Sync: Exception during fetchMetadataForSeries");
+                    counts.errors.push(SeriesError {
+                        series_name: series.name.clone().unwrap_or_default(),
+                        message: error.to_string(),
+                    });
+                }
             }
         }
         Ok(())
@@ -2320,13 +2369,13 @@ impl SeriesSync<'_> {
         category: Option<&Group>,
         episodes: &[EpisodeRow],
         media_urls: &HashMap<i64, Option<String>>,
-    ) -> laravel::Result<()> {
+    ) -> laravel::Result<Written> {
         if !series.enabled {
-            return Ok(());
+            return Ok(Written::Skipped);
         }
         let (settings, _) = self.resolve_settings(series, category);
         if !truthy(key(&settings, "enabled")) || episodes.is_empty() {
-            return Ok(());
+            return Ok(Written::Skipped);
         }
 
         let sync_location = key(&settings, "sync_location")
@@ -2340,7 +2389,7 @@ impl SeriesSync<'_> {
                 tracing::error!(
                     "Error sync .strm files for series \"{series_name}\": Sync location \"{sync_location}\" does not exist."
                 );
-                return Ok(());
+                return Ok(Written::Blocked(sync_location));
             }
             let restored = restore_for_sync_location(&sync_location).await?;
             tracing::info!(
@@ -2472,7 +2521,7 @@ impl SeriesSync<'_> {
                 series_id = series.id,
                 "STRM Sync: Series has no associated playlist user, skipping episode URL generation"
             );
-            return Ok(());
+            return Ok(Written::Synced);
         };
 
         // Trash Guide naming: series, then category, then global setting (no legacy)
@@ -2584,7 +2633,7 @@ impl SeriesSync<'_> {
                 write_nfo(&replace_strm_extension(&file_path), &nfo, &mut mapping, self.timezone).await?;
             }
         }
-        Ok(())
+        Ok(Written::Synced)
     }
 }
 

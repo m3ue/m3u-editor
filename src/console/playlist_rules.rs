@@ -113,8 +113,7 @@ pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Resu
 pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::playlist::strm_sync::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let counts = crate::playlist::strm_sync::sync_vod(&options, &app_time::timezone(None)).await?;
-    console.success(json!(counts).to_string());
-    Ok(())
+    strm_outcome(json!(counts), &counts.blocked, console)
 }
 
 /// Sync a playlist's series STRM files now, without queueing or callbacks (for local
@@ -123,7 +122,22 @@ pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::
 pub async fn sync_series_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::playlist::strm_sync::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let counts = crate::playlist::strm_sync::sync_series(&options, &app_time::timezone(None)).await?;
-    console.success(json!(counts).to_string());
+    strm_outcome(json!(counts), &counts.blocked, console)
+}
+
+/// The sync's counts, and an error (so a nonzero exit) when no file could be written.
+fn strm_outcome(
+    counts: Value,
+    blocked: &crate::playlist::strm_sync::Blocked,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    console.success(counts.to_string());
+    if blocked.is_total() {
+        return Err(laravel::Error::msg(format!(
+            "No files were synced: {} could not be created.",
+            Vec::from_iter(blocked.locations.iter().map(String::as_str)).join(", ")
+        )));
+    }
     Ok(())
 }
 
@@ -1108,7 +1122,7 @@ async fn finish_run(finished: &Value) -> laravel::Result<()> {
             };
             let errors: Vec<crate::playlist::strm_sync::SeriesError> =
                 serde_json::from_value(result["errors"].clone()).unwrap_or_default();
-            strm_finish::completed(kind, playlist_id, &errors, &context).await
+            strm_finish::completed(kind, playlist_id, &errors, &Default::default(), &context).await
         }
         (Some("PlaylistRulesRun"), Some("find_replace")) => {
             let find_replace: Option<crate::playlist::rules::FindReplaceCounts> =

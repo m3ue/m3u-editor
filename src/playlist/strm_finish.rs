@@ -11,7 +11,7 @@ use crate::jobs::ProbeVodStreams;
 use crate::jobs::{CompleteSyncPhase, RefreshMediaServerLibrary};
 use crate::models::SyncRunPhase;
 use crate::notifications::{Notification, existing_user};
-use crate::playlist::strm_sync::SeriesError;
+use crate::playlist::strm_sync::{Blocked, SeriesError};
 use crate::playlist::sync_pipeline;
 use crate::post_process;
 use crate::support::settings::GeneralSettings;
@@ -67,6 +67,20 @@ impl Kind {
             Self::Series => "All series STRM files have been synced.",
         }
     }
+
+    fn blocked_body(self, blocked: &Blocked) -> String {
+        let (one, many) = match self {
+            Self::Vod => ("movie", "movies"),
+            Self::Series => ("series", "series"),
+        };
+        let locations: Vec<&str> = blocked.locations.iter().map(String::as_str).collect();
+        format!(
+            "Files for {} {} weren't written, because these sync locations don't exist and couldn't be created: {}",
+            blocked.count,
+            if blocked.count == 1 { one } else { many },
+            locations.join(", ")
+        )
+    }
 }
 
 /// A failed sync is logged and its phase completed, so the sync moves on.
@@ -79,8 +93,15 @@ pub async fn failed(playlist_id: i64, message: &str, context: &Context) -> larav
 }
 
 /// `finishSync()` for a run the worker completed. `errors` are the series the series sync
-/// couldn't write, each notified as PHP's catch did.
-pub async fn completed(kind: Kind, playlist_id: i64, errors: &[SeriesError], context: &Context) -> laravel::Result<()> {
+/// couldn't write, each notified as PHP's catch did; `blocked` the movies or series whose sync
+/// location couldn't be created, notified together.
+pub async fn completed(
+    kind: Kind,
+    playlist_id: i64,
+    errors: &[SeriesError],
+    blocked: &Blocked,
+    context: &Context,
+) -> laravel::Result<()> {
     let owner_id: Option<i64> = db::table("playlists")
         .select(["user_id"])
         .filter(col("id").eq(playlist_id))
@@ -93,6 +114,18 @@ pub async fn completed(kind: Kind, playlist_id: i64, errors: &[SeriesError], con
             Notification::danger()
                 .title(format!("Error sync .strm files for series \"{}\"", error.series_name))
                 .body(format!("Error: {}", error.message))
+                .send_to(user_id)
+                .await?;
+        }
+        if blocked.count > 0 {
+            let title = if blocked.is_total() {
+                "STRM File Sync Failed"
+            } else {
+                "STRM File Sync Incomplete"
+            };
+            Notification::danger()
+                .title(title)
+                .body(kind.blocked_body(blocked))
                 .send_to(user_id)
                 .await?;
         }
@@ -109,6 +142,7 @@ pub async fn completed(kind: Kind, playlist_id: i64, errors: &[SeriesError], con
     refresh_media_servers(kind, owner_id, scoped_playlist, selected, context.notify()).await?;
 
     if context.notify()
+        && blocked.count == 0
         && let Some(user_id) = existing_user(owner_id).await?
     {
         Notification::success()
