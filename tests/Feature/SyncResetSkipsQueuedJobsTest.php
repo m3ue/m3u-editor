@@ -12,14 +12,18 @@ use App\Jobs\ProcessEpgImport;
 use App\Jobs\ProcessM3uImport;
 use App\Models\Epg;
 use App\Models\EpgMap;
+use App\Models\Job;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\SyncPipelineService;
 use Filament\Actions\Testing\TestAction;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Pipeline;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\Support\RecordsSyncStepJob;
 
@@ -153,4 +157,135 @@ it('skips the previous run of an EPG map once it is restarted', function () {
 
     expect(syncResetGuardLetsJobRun($previousRun))->toBeFalse();
     Bus::assertDispatched(MapPlaylistChannelsToEpg::class, fn (MapPlaylistChannelsToEpg $job) => syncResetGuardLetsJobRun($job));
+});
+
+/**
+ * Import $playlist from a faked provider. With $resetDuring, the user resets it
+ * while the first request whose URL contains that text is being answered (#1990).
+ */
+function importWithResetDuring(Playlist $playlist, ?string $resetDuring, int $status = 200): void
+{
+    Http::preventStrayRequests();
+    Http::fake(function (Request $request) use ($playlist, $resetDuring, $status) {
+        $isResetRequest = $resetDuring !== null && str_contains($request->url(), $resetDuring);
+        if ($isResetRequest) {
+            app(SyncPipelineService::class)->cancelActiveRuns($playlist);
+            Playlist::withoutEvents(fn () => Playlist::find($playlist->id)->update(['status' => Status::Pending, 'progress' => 0, 'vod_progress' => 0]));
+        }
+
+        return Http::response(match (true) {
+            str_contains($request->url(), 'list.m3u') => "#EXTM3U\n#EXTINF:-1 tvg-id=\"qa.orchard\" group-title=\"East\",Orchard Radio\nhttp://203.0.113.10/live/orchard.ts\n",
+            str_contains($request->url(), '_categories') => [['category_id' => '1', 'category_name' => 'East']],
+            str_contains($request->url(), '_streams') => [['name' => 'Orchard', 'stream_id' => 1, 'category_id' => '1']],
+            default => ['user_info' => ['auth' => 1], 'server_info' => []],
+        }, $isResetRequest ? $status : 200);
+    });
+
+    (new ProcessM3uImport($playlist, force: true))->handle();
+}
+
+/**
+ * @param  array<string, mixed>  $attributes
+ */
+function playlistToReset(User $user, array $attributes): Playlist
+{
+    return Playlist::withoutEvents(fn () => Playlist::factory()->for($user)->create([
+        'xtream' => false,
+        'import_prefs' => [],
+        'progress' => 0,
+        'vod_progress' => 0,
+        'errors' => null,
+        ...$attributes,
+    ]))->fresh();
+}
+
+/**
+ * @param  list<string>  $importOptions
+ * @return array<string, mixed>
+ */
+function xtreamSourceToReset(array $importOptions): array
+{
+    return [
+        'xtream' => true,
+        'xtream_config' => [
+            'url' => 'http://203.0.113.10',
+            'username' => 'a',
+            'password' => 'b',
+            'import_options' => $importOptions,
+        ],
+    ];
+}
+
+dataset('downloads to reset', [
+    'm3u' => [['url' => 'http://203.0.113.10/list.m3u'], 'list.m3u'],
+    'xtream live categories' => [fn (): array => xtreamSourceToReset(['live']), 'get_live_categories'],
+    'xtream live streams' => [fn (): array => xtreamSourceToReset(['live']), 'get_live_streams'],
+    'xtream vod categories' => [fn (): array => xtreamSourceToReset(['vod']), 'get_vod_categories'],
+    'xtream vod streams' => [fn (): array => xtreamSourceToReset(['vod']), 'get_vod_streams'],
+    'xtream series categories' => [fn (): array => xtreamSourceToReset(['series']), 'get_series_categories'],
+]);
+
+it('changes nothing when a download ends after a reset', function (array $source, string $resetDuring, int $status) {
+    Bus::fake();
+    Storage::fake('local');
+    $playlist = playlistToReset($this->user, $source);
+    Storage::disk('local')->put($playlist->file_path, 'saved by the next sync');
+
+    importWithResetDuring($playlist, $resetDuring, $status);
+
+    $playlist->refresh();
+    expect($playlist->status)->toBe(Status::Pending)
+        ->and((int) $playlist->progress)->toBe(0)
+        ->and((int) $playlist->vod_progress)->toBe(0)
+        ->and($playlist->errors)->toBeNull()
+        ->and($playlist->groups()->count())->toBe(0)
+        ->and($playlist->sourceGroups()->count())->toBe(0)
+        ->and($playlist->categories()->count())->toBe(0)
+        ->and(Job::count())->toBe(0)
+        ->and($this->user->notifications()->count())->toBe(0)
+        ->and(Storage::disk('local')->get($playlist->file_path))->toBe('saved by the next sync');
+    Bus::assertNothingDispatched();
+})->with('downloads to reset')->with(['answered' => 200, 'failed' => 404]);
+
+it('adds no groups when a category download ends after a reset', function (string $type) {
+    Bus::fake();
+    Storage::fake('local');
+    $playlist = playlistToReset($this->user, [
+        ...xtreamSourceToReset([$type]),
+        'import_prefs' => ['import_via_category' => true],
+    ]);
+
+    importWithResetDuring($playlist, "get_{$type}_streams");
+
+    $playlist->refresh();
+    expect($playlist->status)->toBe(Status::Pending)
+        ->and((int) $playlist->progress)->toBeLessThan(10)
+        ->and((int) $playlist->vod_progress)->toBeLessThan(10)
+        ->and($playlist->groups()->count())->toBe(0);
+    Bus::assertNothingDispatched();
+})->with(['live', 'vod']);
+
+it('imports as before when the reset came before the sync was queued', function (array $source) {
+    Bus::fake();
+    Storage::fake('local');
+    $playlist = playlistToReset($this->user, $source);
+    SkipIfSyncReset::recordReset($playlist);
+
+    importWithResetDuring($playlist, null);
+
+    expect($playlist->groups()->pluck('name')->all())->toBe(['East']);
+})->with([
+    'm3u' => [['url' => 'http://203.0.113.10/list.m3u']],
+    'xtream' => [fn (): array => xtreamSourceToReset(['live'])],
+]);
+
+it('marks the playlist failed when a download fails without a reset', function () {
+    Bus::fake();
+    Storage::fake('local');
+    $playlist = playlistToReset($this->user, ['url' => 'http://203.0.113.10/list.m3u']);
+    Http::fake(['*' => Http::response('', 404)]);
+
+    (new ProcessM3uImport($playlist, force: true))->handle();
+
+    expect($playlist->fresh()->status)->toBe(Status::Failed);
 });

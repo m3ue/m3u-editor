@@ -47,6 +47,7 @@ use M3uParser\Tag\ExtGrp;
 use M3uParser\Tag\ExtInf;
 use M3uParser\Tag\ExtVlcOpt;
 use M3uParser\Tag\KodiDrop;
+use RuntimeException;
 use Throwable;
 
 class ProcessM3uImport implements ShouldQueue
@@ -218,6 +219,35 @@ class ProcessM3uImport implements ShouldQueue
     }
 
     /**
+     * End the import if the user reset the playlist since it was queued. Called
+     * after downloading or parsing, before the result is written. The import's
+     * catch block sees the reset and ends quietly.
+     */
+    private function stopIfSyncReset(): void
+    {
+        if ($this->syncResetGuard()->wasResetSinceQueued()) {
+            throw new RuntimeException('The sync was reset');
+        }
+    }
+
+    /**
+     * Whether a failure should go unreported because the user reset the playlist
+     * meanwhile: the reset already ended the run and readied it for the next sync.
+     */
+    private function ignoresFailureAfterReset(): bool
+    {
+        if (! $this->syncResetGuard()->wasResetSinceQueued()) {
+            return false;
+        }
+
+        Log::info('ProcessM3uImport: Playlist was reset during the import, stopping', [
+            'playlist_id' => $this->playlist->id,
+        ]);
+
+        return true;
+    }
+
+    /**
      * Execute the job.
      */
     public function handle(): void
@@ -326,6 +356,10 @@ class ProcessM3uImport implements ShouldQueue
      */
     private function sendError($message, $error): void
     {
+        if ($this->ignoresFailureAfterReset()) {
+            return;
+        }
+
         // Log the exception
         logger()->error("Error processing \"{$this->playlist->name}\": $error");
 
@@ -479,6 +513,9 @@ class ProcessM3uImport implements ShouldQueue
                 }
                 $liveCategories = collect($categoriesResponse->json());
 
+                // Before the file is replaced: a sync started since the reset may be using it
+                $this->stopIfSyncReset();
+
                 // Get the live streams and save to a file
                 $liveFp = Storage::disk('local')->path("{$playlist->folder_path}/live_streams.json");
 
@@ -531,6 +568,7 @@ class ProcessM3uImport implements ShouldQueue
                             return;
                         }
                     }
+                    $this->stopIfSyncReset();
                     $playlist->update(attributes: ['progress' => 5]);
                 } else {
                     $liveFp = null; // we'll fetch the streams later after we determine what groups to include
@@ -551,6 +589,9 @@ class ProcessM3uImport implements ShouldQueue
                     return;
                 }
                 $vodCategories = collect($vodCategoriesResponse->json());
+
+                // Before the file is replaced: a sync started since the reset may be using it
+                $this->stopIfSyncReset();
 
                 // Get the VOD streams and save to a file
                 $vodFp = Storage::disk('local')->path("{$playlist->folder_path}/vod_streams.json");
@@ -604,6 +645,7 @@ class ProcessM3uImport implements ShouldQueue
                             return;
                         }
                     }
+                    $this->stopIfSyncReset();
                     $playlist->update(attributes: ['vod_progress' => 5]);
                 } else {
                     $vodFp = null; // we'll fetch the streams later after we determine what groups to include
@@ -747,6 +789,7 @@ class ProcessM3uImport implements ShouldQueue
                         }
                         yield $channel;
                     }
+                    $this->stopIfSyncReset();
                     $this->playlist->update(['progress' => 10]);
                 });
             }
@@ -807,10 +850,12 @@ class ProcessM3uImport implements ShouldQueue
                         }
                         yield $channel;
                     }
+                    $this->stopIfSyncReset();
                     $this->playlist->update(['vod_progress' => 10]);
                 });
             }
 
+            $this->stopIfSyncReset();
             $this->processXtreamChannelCollections(
                 liveCollection: $liveCollection,
                 vodCollection: $vodCollection,
@@ -825,6 +870,10 @@ class ProcessM3uImport implements ShouldQueue
                 vodGroups: $vodGroups,
             );
         } catch (Exception $e) {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             // Log the exception
             logger()->error("Error processing \"{$this->playlist->name}\": {$e->getMessage()}");
 
@@ -893,6 +942,9 @@ class ProcessM3uImport implements ShouldQueue
                     ->timeout(config('dev.playlist_download_timeout', 900))
                     ->throw()->get($url->toString()));
 
+                // Before the file is replaced: a sync started since the reset may be using it
+                $this->stopIfSyncReset();
+
                 if ($response->ok()) {
                     // Remove previous saved files
                     Storage::disk('local')->deleteDirectory($playlist->folder_path);
@@ -917,6 +969,7 @@ class ProcessM3uImport implements ShouldQueue
             }
 
             // Update progress
+            $this->stopIfSyncReset();
             $playlist->update(['progress' => 5]); // set to 5% to start
 
             // If file path is set, we can process the file
@@ -1174,6 +1227,9 @@ class ProcessM3uImport implements ShouldQueue
                             yield $channel;
                         }
                     }
+
+                    // The whole file is read before the first group is created
+                    $this->stopIfSyncReset();
                 });
                 $this->processChannelCollection($collection, $playlist, $batchNo, $userId, $start);
             } else {
@@ -1213,6 +1269,10 @@ class ProcessM3uImport implements ShouldQueue
                 return;
             }
         } catch (Exception $e) {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             // Log the exception
             logger()->error("Error processing \"{$this->playlist->name}\": {$e->getMessage()}");
 
@@ -1661,10 +1721,16 @@ class ProcessM3uImport implements ShouldQueue
         // job (including parsed channel collections) into the chain's catch handler
         // and OOM the worker during closure serialization.
         $syncRunId = $this->syncRunId;
-        Bus::chain($this->syncResetGuard()->guard($jobs))
+        $syncResetGuard = $this->syncResetGuard();
+        Bus::chain($syncResetGuard->guard($jobs))
             ->onConnection('redis') // force to use redis connection
             ->onQueue('import')
-            ->catch(function (Throwable $e) use ($playlist, $syncRunId) {
+            ->catch(function (Throwable $e) use ($playlist, $syncRunId, $syncResetGuard) {
+                // The reset already ended the run, and left the playlist ready for the next sync
+                if ($syncResetGuard->wasResetSinceQueued()) {
+                    return;
+                }
+
                 $error = "Error processing \"{$playlist->name}\": {$e->getMessage()}";
                 Log::error($error);
 
@@ -2555,10 +2621,16 @@ class ProcessM3uImport implements ShouldQueue
         // NOTE: see comment on the other Bus::chain catch — capture scalars only,
         // never $this, or closure serialization will OOM the worker.
         $syncRunId = $this->syncRunId;
-        Bus::chain($this->syncResetGuard()->guard($jobs))
+        $syncResetGuard = $this->syncResetGuard();
+        Bus::chain($syncResetGuard->guard($jobs))
             ->onConnection('redis') // force to use redis connection
             ->onQueue('import')
-            ->catch(function (Throwable $e) use ($playlist, $syncRunId) {
+            ->catch(function (Throwable $e) use ($playlist, $syncRunId, $syncResetGuard) {
+                // The reset already ended the run, and left the playlist ready for the next sync
+                if ($syncResetGuard->wasResetSinceQueued()) {
+                    return;
+                }
+
                 $error = "Error processing \"{$playlist->name}\": {$e->getMessage()}";
                 Log::error($error);
 
@@ -2843,6 +2915,10 @@ class ProcessM3uImport implements ShouldQueue
     public function failed(Throwable $exception): void
     {
         try {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             /** @var GeneralSettings $settings */
             $settings = app(GeneralSettings::class);
 
