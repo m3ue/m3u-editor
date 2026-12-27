@@ -306,8 +306,8 @@
             "hash": "tree-v2:6f013d251808abbe250faa2a847f14d89804ba137fc7e085495311bc6ebc1822"
         },
         "nesbot/carbon": {
-            "version": "3.15.2",
-            "hash": "tree-v2:a09bebffca7e9d03540f43f4031a21b9ac851997a5c350449b9e862035979d21"
+            "version": "3.17.0",
+            "hash": "tree-v2:a67096a2d1f259c188b858dfd77f8b9a0468abc7411f09961ca4118daa735740"
         },
         "nette/php-generator": {
             "version": "v4.2.5",
@@ -370,8 +370,8 @@
             "hash": "tree-v2:7ce444855f6785c785d74adb3ea9199aa04a16c728af509af9aff2400a77ba1c"
         },
         "predis/predis": {
-            "version": "v3.8.1",
-            "hash": "tree-v2:b9beb699736594f665bf89b19bf639659b7fb3308680ba2c880bca73bfe97584"
+            "version": "v3.8.2",
+            "hash": "tree-v2:eb5fff52b05366773083d23075feba9d33a26ed6ffff251b1318961fc001b2a6"
         },
         "psr/cache": {
             "version": "3.0.0",

@@ -2568,8 +2568,11 @@ class SchedulesDirectService
         ]);
         try {
             $startTime = microtime(true);
-            if ($method === 'GET' && ! empty($data)) {
-                $url .= '?'.http_build_query($data);
+            // SchedulesDirect refuses a GET that has a body, even an empty JSON array
+            if ($method === 'GET') {
+                if (! empty($data)) {
+                    $url .= '?'.http_build_query($data);
+                }
                 $response = $request->get($url);
             } elseif ($method === 'POST') {
                 $response = $request->post($url, $data);
@@ -2621,7 +2624,7 @@ class SchedulesDirectService
                     'allow_redirects' => ['strict' => true],
                 ]);
 
-            if ($method === 'GET' && ! empty($data)) {
+            if ($method === 'GET') {
                 $response = $request->get($url);
             } elseif ($method === 'POST') {
                 $response = $request->post($url, $data);

@@ -63,7 +63,9 @@ return [
             'guzzlehttp/guzzle',
             // updated alongside guzzlehttp/guzzle 7.12.1
             'guzzlehttp/psr7',
-            // v3.8.1 was the security patch for GHSA-wv76-v8xg-gx83 (quadratic RESP3 set parsing DoS)
+            // v3.8.1 was the security patch for GHSA-wv76-v8xg-gx83 (quadratic RESP3 set parsing DoS),
+            // v3.8.2 for GHSA-wq5p-q267-q2qv (string options called as functions) and
+            // GHSA-694h-p8j6-pw4j (TLS settings dropped on discovered nodes)
             'predis/predis',
             // v4.2.5 was the security patch for GHSA-mp5c-9gfw-hcpj (untrusted input printed as code)
             'nette/php-generator',
@@ -94,7 +96,8 @@ return [
             // v4.4.8 was the security patch for GHSA-mhf7-xp6r-6qrc (Authorize
             // bypass via reordered parameter keys and #[Json] execution order)
             'livewire/livewire',
-            // transitive deps of laravel/framework, bumped alongside it
+            // transitive deps of laravel/framework, bumped alongside it. nesbot/carbon 3.17.0 was
+            // the security patch for GHSA-5cvh-686p-h46c and GHSA-3hfg-7jjg-93f8 (quadratic parsing DoS)
             'nesbot/carbon',
             'symfony/http-foundation',
             'symfony/http-kernel',
