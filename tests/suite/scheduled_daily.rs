@@ -102,10 +102,10 @@ async fn expired_logos_and_their_orphaned_metadata_are_cleared(_app: Application
     let directory = disk.join(app::media::logo_cache::CACHE_DIRECTORY);
     std::fs::create_dir_all(&directory).unwrap();
     let name = |suffix: &str| format!("logo_test_{}{suffix}", std::process::id());
-    let write = |file: &str, days_old: u64| {
+    let write = |file: &str, hours_old: u64| {
         let path = directory.join(file);
         std::fs::write(&path, b"x").unwrap();
-        let written = std::time::SystemTime::now() - std::time::Duration::from_secs(days_old * 86_400);
+        let written = std::time::SystemTime::now() - std::time::Duration::from_secs(hours_old * 3_600);
         std::fs::File::options()
             .write(true)
             .open(&path)
@@ -114,12 +114,13 @@ async fn expired_logos_and_their_orphaned_metadata_are_cleared(_app: Application
             .unwrap();
         path
     };
-    // One original gone with its metadata; another kept by its fresh size copy
-    let old = write(&name("a.png"), 40);
-    let old_meta = write(&name("a.meta.json"), 40);
-    let stale = write(&name("b.png"), 40);
-    let fresh_copy = write(&name("b@w200.webp"), 1);
-    let kept_meta = write(&name("b.meta.json"), 40);
+    // One original gone with its metadata; another kept by its fresh size copy. Logos expire
+    // at 30 days, not once day 31 is reached (#1993)
+    let old = write(&name("a.png"), 30 * 24 + 1);
+    let old_meta = write(&name("a.meta.json"), 30 * 24 + 1);
+    let stale = write(&name("b.png"), 40 * 24);
+    let fresh_copy = write(&name("b@w200.webp"), 30 * 24 - 1);
+    let kept_meta = write(&name("b.meta.json"), 40 * 24);
 
     let cleared = app::media::logo_cache::clear_expired(&GeneralSettings::default());
     let exists = [&old, &old_meta, &stale, &fresh_copy, &kept_meta].map(|path| path.exists());

@@ -198,7 +198,7 @@ pub fn clear_expired(settings: &GeneralSettings) -> usize {
     if settings.bool("logo_cache_permanent", false) {
         return 0;
     }
-    let expiry_days = crate::config::editor().logo_cache_expiry_days();
+    let expiry_seconds = crate::config::editor().logo_cache_expiry_days() as f64 * 86_400.0;
     let directory = disk().join(CACHE_DIRECTORY);
     let Ok(entries) = std::fs::read_dir(&directory) else {
         return 0;
@@ -217,14 +217,13 @@ pub fn clear_expired(settings: &GeneralSettings) -> usize {
             metadata_files.push((path, name));
             continue;
         }
-        // `diffInDays()`: whole days since it was last written
-        let age_days = entry
+        let age = entry
             .metadata()
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| now.duration_since(modified).ok())
-            .map_or(0, |age| (age.as_secs() / 86_400) as i64);
-        if age_days > expiry_days {
+            .map_or(0.0, |age| age.as_secs_f64());
+        if age > expiry_seconds {
             if std::fs::remove_file(&path).is_ok() {
                 cleared += 1;
             }
