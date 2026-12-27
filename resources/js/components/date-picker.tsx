@@ -66,6 +66,8 @@ export function DatePicker({
     const [timeText, setTimeText] = useState(clock);
     const earliest = min ? parseDay(min) : undefined;
     const latest = max ? parseDay(max) : undefined;
+    // Without an end month, the year dropdown stops at the end of the current year
+    const lastYear = Math.max(new Date().getFullYear(), selected?.getFullYear() ?? 0, earliest?.getFullYear() ?? 0) + 10;
 
     const pickDay = (date: Date | undefined) => {
         if (!date) {
@@ -127,7 +129,7 @@ export function DatePicker({
                     selected={selected}
                     defaultMonth={selected ?? earliest}
                     startMonth={earliest}
-                    endMonth={latest}
+                    endMonth={latest ?? new Date(lastYear, 11)}
                     disabled={[...(earliest ? [{ before: earliest }] : []), ...(latest ? [{ after: latest }] : [])]}
                     onSelect={pickDay}
                 />
