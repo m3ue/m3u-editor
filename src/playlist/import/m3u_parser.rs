@@ -177,6 +177,32 @@ impl Lines {
     }
 }
 
+/// Whether a downloaded file could be a playlist. The parser takes any line that isn't a tag for
+/// a channel's path, so a provider's error page would replace every channel with its lines
+/// (#1984). Refused: markup and JSON, and text with neither a tag nor a URL. An empty file passes,
+/// as the import then leaves the channels alone.
+pub fn is_playlist(path: &Path) -> std::io::Result<bool> {
+    let mut lines = Lines {
+        reader: BufReader::with_capacity(1 << 16, File::open(path)?),
+        max: 65535,
+    };
+    let mut empty = true;
+    while let Some(line) = lines.next()? {
+        let line = trim(line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&line));
+        if line.is_empty() {
+            continue;
+        }
+        if empty && matches!(line[0], b'<' | b'{' | b'[') {
+            return Ok(false);
+        }
+        empty = false;
+        if starts_with_ignore_case(line, b"#EXT") || line.windows(3).any(|window| window == b"://") {
+            return Ok(true);
+        }
+    }
+    Ok(empty)
+}
+
 /// `$parser->parseFile($path, max_length: $maxLength)`, fully consumed.
 pub fn parse_file(path: &Path, max_length: usize) -> Result<Parsed, String> {
     let file = File::open(path).map_err(|error| {

@@ -193,11 +193,26 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
                     .await
                     .map_err(|error| error.to_string())?;
             }
-            let status = provider
-                .download(url, &download, *timeout_seconds)
-                .await
-                .map_err(Failure::from)?;
-            if status == 200 {
+            let status = match provider.download(url, &download, *timeout_seconds).await {
+                Ok(status) => status,
+                Err(failed) => {
+                    let _ = tokio::fs::remove_file(&download).await;
+                    return Err(Failure::from(failed).into());
+                }
+            };
+            let checked = download.clone();
+            let playlist = status == 200
+                && laravel::task::spawn_blocking(move || m3u_parser::is_playlist(&checked))
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map_err(|error| error.to_string())?;
+            if status == 200 && !playlist {
+                tracing::warn!(
+                    playlist_id = options.playlist_id,
+                    "The provider answered with something other than a playlist, keeping the last import"
+                );
+            }
+            if playlist {
                 // Remove previously saved files, then keep the download as the playlist file
                 let _ = tokio::fs::remove_dir_all(&options.folder).await;
                 tokio::fs::create_dir_all(&options.folder)

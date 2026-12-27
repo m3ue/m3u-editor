@@ -1826,3 +1826,46 @@ async fn new_groups_join_the_bouquets_that_auto_include_them(_app: Application) 
     );
     Ok(())
 }
+
+/// A provider's error page became the playlist's only channel, removing the others (#1984).
+#[laravel::test]
+async fn a_response_that_isnt_a_playlist_fails_the_import(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let _disk = laravel::storage::fake("local")?;
+    let fixture = fixture().await?;
+    let playlist_id = fixture
+        .playlist(Values::new().set("url", "http://203.0.113.10/list.m3u"))
+        .await?;
+    editor::start(&Start {
+        playlist_id,
+        force: true,
+        is_new: true,
+        sync_run_id: None,
+        queued_at: 0.0,
+    })
+    .await?;
+    let options = queue.pushed::<ImportM3uPlaylist>()[0].job().options.clone();
+    let playlist = "#EXTM3U\n#EXTINF:-1 tvg-id=\"1\",News\nhttp://203.0.113.10/1.ts\n";
+    {
+        let _http = client::fake().with("*", playlist);
+        assert!(m3u::stage(&options).await.is_ok());
+        assert_eq!(std::fs::read_to_string(&options.file)?, playlist);
+    }
+
+    for body in [
+        "<!doctype html><html><body>See http://status.example.test</body></html>\n",
+        "\u{feff}\n  <html>\n",
+        r#"{"error": "http://provider.example.test is offline"}"#,
+        "Feed temporarily offline\n",
+    ] {
+        let _http = client::fake().with("*", body);
+        let failure = m3u::stage(&options).await.err();
+        assert!(matches!(failure, Some(m3u::M3uFailure::InvalidFile)), "{body}");
+        // The last good file stays
+        assert_eq!(std::fs::read_to_string(&options.file)?, playlist);
+    }
+    // A plain list of URLs is still a playlist
+    let _http = client::fake().with("*", "http://203.0.113.10/1.ts\n");
+    assert!(m3u::stage(&options).await.is_ok());
+    Ok(())
+}
