@@ -427,6 +427,15 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
         .update(values.set("updated_at", now))
         .await?;
 
+    crate::playlist::output::epg::clear_cache_for_output_change(
+        "playlists",
+        "playlist_id",
+        before.id,
+        &changed,
+        &after.id_channel_by,
+        after.force_channel_numbering,
+    )
+    .await?;
     // `Playlist::updated`: auto-generated EPG map names follow a rename
     if changed.contains(&"name") {
         let maps = EpgMap::query().filter(EpgMap::playlist_id.eq(before.id)).get().await?;

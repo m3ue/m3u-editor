@@ -1126,6 +1126,41 @@ async fn clear_with_dependents(sources: &[i64], customs: &[i64]) -> laravel::Res
     .await
 }
 
+/// Clears a saved playlist's cached guide, and those of the aliases that inherit its output, when
+/// a column in `changed` alters the guide's channel ids or its generated programmes (#1983).
+/// Forced numbering (or the number sort while it's on) only alters number-based ids, as in
+/// `EpgCacheService::clearIfTvgIdsRenumbered()`.
+pub async fn clear_cache_for_output_change(
+    table: &str,
+    owner_column: &str,
+    id: i64,
+    changed: &[&str],
+    id_channel_by: &str,
+    force_channel_numbering: bool,
+) -> laravel::Result<()> {
+    const GUIDE_COLUMNS: [&str; 8] = [
+        "id_channel_by",
+        "auto_channel_increment",
+        "channel_start",
+        "dummy_epg",
+        "dummy_epg_category",
+        "dummy_epg_length",
+        "dummy_epg_days",
+        "dummy_epg_fallback_order",
+    ];
+    let renumbered = id_channel_by == "number"
+        && (changed.contains(&"force_channel_numbering")
+            || (force_channel_numbering && changed.contains(&"sort_by_channel_number")));
+    if !renumbered && !changed.iter().any(|column| GUIDE_COLUMNS.contains(column)) {
+        return Ok(());
+    }
+    let aliases: Vec<i64> = db::table("playlist_aliases")
+        .filter(col(owner_column).eq(id))
+        .pluck("id")
+        .await?;
+    bulk_delete_cache_files(&[(table, &[id]), ("playlist_aliases", &aliases)]).await
+}
+
 /// `EpgCacheService::clearForCustomPlaylistId()`: the custom playlist's cached EPG files and
 /// its aliases'.
 pub async fn clear_cache_for_custom_playlist_id(custom_playlist_id: i64) -> laravel::Result<()> {

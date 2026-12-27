@@ -854,31 +854,16 @@ pub(crate) async fn save(
                 .await?;
         }
     }
-    clear_if_tvg_ids_renumbered(kind, &after, &changed).await?;
+    crate::playlist::output::epg::clear_cache_for_output_change(
+        kind.table(),
+        kind.owner_column(),
+        after.id,
+        &changed,
+        &after.id_channel_by,
+        after.force_channel_numbering,
+    )
+    .await?;
     Ok(after)
-}
-
-/// `EpgCacheService::clearIfTvgIdsRenumbered()`: number-based tvg-ids follow the output
-/// numbering, so toggling the forced numbering (or the number sort while it's on) clears the
-/// playlist's and its aliases' cached guides.
-async fn clear_if_tvg_ids_renumbered(kind: Kind, playlist: &CombinedPlaylist, changed: &[&str]) -> laravel::Result<()> {
-    if playlist.id_channel_by != "number" {
-        return Ok(());
-    }
-    let renumbered = changed.contains(&"force_channel_numbering")
-        || (playlist.force_channel_numbering && changed.contains(&"sort_by_channel_number"));
-    if !renumbered {
-        return Ok(());
-    }
-    let aliases: Vec<i64> = db::table("playlist_aliases")
-        .filter(col(kind.owner_column()).eq(playlist.id))
-        .pluck("id")
-        .await?;
-    crate::playlist::output::epg::bulk_delete_cache_files(&[
-        (kind.table(), &[playlist.id]),
-        ("playlist_aliases", &aliases),
-    ])
-    .await
 }
 
 /// `create($data)`: every saved column inserted, with the model's `creating` hook (the owner and

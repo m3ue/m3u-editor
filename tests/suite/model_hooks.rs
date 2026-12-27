@@ -284,3 +284,72 @@ async fn a_deleted_match_profile_lets_go_of_its_titles(app: Application) -> lara
     );
     Ok(())
 }
+
+/// The guide kept the ids and programmes of the output settings it was built with (#1983).
+#[laravel::test]
+async fn a_playlists_new_output_settings_clear_its_guides(_app: Application) -> laravel::Result<()> {
+    use app::playlist::output::epg::{cache_path, clear_cache_for_output_change};
+
+    let disk = laravel::storage::fake("local")?;
+    let alice = user("alice@example.com").await?;
+    let (playlist, uuid, _, _) = news(&alice).await?;
+    let alias_uuid = laravel::str::uuid().to_string();
+    insert(
+        "playlist_aliases",
+        Values::new()
+            .set("name", "Alias")
+            .set("uuid", alias_uuid.clone())
+            .set("user_id", alice.id)
+            .set("playlist_id", playlist),
+    )
+    .await?;
+    let mut guides = Vec::new();
+    for uuid in [&uuid, &alias_uuid] {
+        let output = app::playlist::output::resolve(uuid).await?.or_abort(404)?;
+        guides.extend([false, true].map(|compressed| cache_path(&output, compressed)));
+    }
+    let cached = async || -> laravel::Result<usize> {
+        let mut count = 0;
+        for guide in &guides {
+            count += usize::from(disk.exists(guide).await?);
+        }
+        Ok(count)
+    };
+    let fill = async || -> laravel::Result<()> {
+        for guide in &guides {
+            disk.put(guide, "<tv/>").await?;
+        }
+        Ok(())
+    };
+
+    // Saved through the model's hooks, as the source form does
+    for (data, kept) in [
+        (json!({"name": "Renamed"}), 4),
+        (json!({"id_channel_by": "channel_id"}), 0),
+        (json!({"dummy_epg": true}), 0),
+    ] {
+        fill().await?;
+        let before = app::models::Playlist::query().find(playlist).await?.or_abort(404)?;
+        let mut after = before.clone();
+        if let Some(name) = data["name"].as_str() {
+            after.name = name.to_owned();
+        }
+        if let Some(by) = data["id_channel_by"].as_str() {
+            after.id_channel_by = by.to_owned();
+        }
+        if data["dummy_epg"] == true {
+            after.dummy_epg = true;
+        }
+        app::playlist::actions::save(&before, &after, None, laravel::time::Timestamp::now()).await?;
+        assert_eq!(cached().await?, kept, "{data}");
+    }
+
+    // Forced numbering only alters number-based ids
+    for (id_channel_by, kept) in [("channel_id", 4), ("number", 0)] {
+        fill().await?;
+        let changed = ["force_channel_numbering"];
+        clear_cache_for_output_change("playlists", "playlist_id", playlist, &changed, id_channel_by, true).await?;
+        assert_eq!(cached().await?, kept, "{id_channel_by}");
+    }
+    Ok(())
+}
