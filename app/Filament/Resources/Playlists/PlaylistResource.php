@@ -924,6 +924,16 @@ class PlaylistResource extends Resource implements CopilotResource
                                         return;
                                     }
 
+                                    if ($refusal = UrlIsAllowed::refusal($url)) {
+                                        Notification::make()
+                                            ->title(__('Connection Failed'))
+                                            ->body($refusal)
+                                            ->danger()
+                                            ->send();
+
+                                        return;
+                                    }
+
                                     try {
                                         $xtream = XtreamService::make(xtream_config: [
                                             'url' => $url,
@@ -1043,6 +1053,16 @@ class PlaylistResource extends Resource implements CopilotResource
                                                     ->title(__('Missing Credentials'))
                                                     ->body(__('Save the playlist with Xtream credentials before testing a fallback URL.'))
                                                     ->warning()
+                                                    ->send();
+
+                                                return;
+                                            }
+
+                                            if ($refusal = UrlIsAllowed::refusal($url)) {
+                                                Notification::make()
+                                                    ->title(__('Connection Failed'))
+                                                    ->body($refusal)
+                                                    ->danger()
                                                     ->send();
 
                                                 return;
@@ -1399,6 +1419,16 @@ class PlaylistResource extends Resource implements CopilotResource
                                                 return;
                                             }
 
+                                            if ($refusal = UrlIsAllowed::refusal($url)) {
+                                                Notification::make()
+                                                    ->title(__('Primary Account Test Failed'))
+                                                    ->body($refusal)
+                                                    ->danger()
+                                                    ->send();
+
+                                                return;
+                                            }
+
                                             $xtreamConfig = [
                                                 'url' => $url,
                                                 'username' => $username,
@@ -1560,6 +1590,16 @@ class PlaylistResource extends Resource implements CopilotResource
                                         Notification::make()
                                             ->title(__('Missing URL'))
                                             ->body(__('Please provide a provider URL or configure the playlist Xtream URL.'))
+                                            ->danger()
+                                            ->send();
+
+                                        return;
+                                    }
+
+                                    if (! empty($profileData['url']) && ($refusal = UrlIsAllowed::refusal($url))) {
+                                        Notification::make()
+                                            ->title(__('Profile Test Failed'))
+                                            ->body($refusal)
                                             ->danger()
                                             ->send();
 

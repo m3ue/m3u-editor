@@ -599,6 +599,16 @@ class PlaylistAliasResource extends Resource implements CopilotResource
                                                                 return;
                                                             }
 
+                                                            if ($refusal = UrlIsAllowed::refusal($url)) {
+                                                                Notification::make()
+                                                                    ->title(__('Connection Failed'))
+                                                                    ->body($refusal)
+                                                                    ->danger()
+                                                                    ->send();
+
+                                                                return;
+                                                            }
+
                                                             try {
                                                                 $xtream = XtreamService::make(xtream_config: [
                                                                     'url' => $url,
