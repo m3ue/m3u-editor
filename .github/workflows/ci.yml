@@ -131,11 +131,11 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     needs: [lint]
-    # The official images from Amazon ECR Public's mirror: Docker Hub rate-limits the anonymous
-    # pulls GitHub's shared runners make, which failed the job before a test ran
+    # The official images from Google's Docker Hub mirror: Docker Hub and Amazon ECR Public both
+    # limit the anonymous pulls GitHub's shared runners make, which failed the job before a test ran
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:17-alpine
+        image: mirror.gcr.io/library/postgres:17-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: root
@@ -148,7 +148,7 @@ jobs:
         ports:
           - 5433:5432
       redis:
-        image: public.ecr.aws/docker/library/redis:alpine
+        image: mirror.gcr.io/library/redis:alpine
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
