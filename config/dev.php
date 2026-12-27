@@ -2,9 +2,9 @@
 
 return [
     'author' => 'Shaun Parkison',
-    'version' => '0.14.14',
-    'dev_version' => '0.14.14-dev',
-    'experimental_version' => '0.14.14-exp',
+    'version' => '0.14.15',
+    'dev_version' => '0.14.15-dev',
+    'experimental_version' => '0.14.15-exp',
     'repo' => 'm3ue/m3u-editor',
     'docs_url' => 'https://m3ue.sparkison.dev',
     'donate' => 'https://buymeacoffee.com/shparkison',
