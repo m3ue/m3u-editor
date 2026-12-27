@@ -275,7 +275,8 @@ export function VideoPlayer({
                         : failure.code === failure.MEDIA_ERR_DECODE
                           ? __('Decode error')
                           : failure.code === failure.MEDIA_ERR_SRC_NOT_SUPPORTED
-                            ? __('Format not supported')
+                            ? // Browsers also report a source that failed to load (a 503) this way
+                              __("This stream couldn't be loaded. The source may be unavailable, or this browser may not support its format.")
                             : __('Playback failed'),
                 );
             },
