@@ -135,7 +135,7 @@ impl StartEpgCache {
             )
             .await?;
 
-        let Some(file) = source_file_path(&epg) else {
+        let Some(file) = source_file_path(&epg).await? else {
             return mark_failed(&epg, &timezone).await;
         };
 
@@ -190,7 +190,7 @@ async fn building(epg_id: i64, timezone: &str) -> laravel::Result<bool> {
 
 /// `EpgCacheService::sourceFilePath()`: the downloaded XMLTV (SchedulesDirect, or a URL),
 /// else the upload, else a local path in the URL; `None` (logged) when it isn't there.
-fn source_file_path(epg: &Epg) -> Option<PathBuf> {
+async fn source_file_path(epg: &Epg) -> laravel::Result<Option<PathBuf>> {
     let url = epg.url.as_deref().filter(|url| !strings::falsy(url));
     let upload = epg.upload_path().filter(|upload| !strings::falsy(upload));
     let path =
@@ -202,16 +202,16 @@ fn source_file_path(epg: &Epg) -> Option<PathBuf> {
         {
             Some(upload)
         } else {
-            url.map(PathBuf::from)
+            epg.readable_local_path().await?
         };
-    match path {
+    Ok(match path {
         Some(path) if path.exists() => Some(path),
         path => {
             let shown = path.map(|path| path.display().to_string()).unwrap_or_default();
             tracing::error!("EPG file not found: {shown}");
             None
         }
-    }
+    })
 }
 
 /// `GenerateEpgCache::cacheFailed()`, as the editor's `EpgCacheGenerationFailed` ran it for a

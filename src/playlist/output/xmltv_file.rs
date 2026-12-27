@@ -53,6 +53,14 @@ pub(super) async fn locate(epg: &EpgFile, playlist_name: &str, disk: &Path) -> l
     {
         Some(disk.join(uploads))
     } else if let Some(url) = url {
+        // An unprivileged owner's path stays unread, as in `Epg::readable_local_path()`
+        if !crate::models::User::reads_local_paths(epg.user_id).await? {
+            tracing::warn!(
+                "Local EPG path skipped for EPG \"{}\": its owner isn't an admin",
+                epg.name
+            );
+            return Ok(None);
+        }
         Some(PathBuf::from(url))
     } else if epg.is_schedules_direct {
         let path = local(&epg.file_path);

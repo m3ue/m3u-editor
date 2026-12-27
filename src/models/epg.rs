@@ -78,6 +78,19 @@ impl Epg {
         }
     }
 
+    /// `readableLocalPath()`: the file a local path in `url` names, when its owner may read one
+    /// (`User::reads_local_paths()`).
+    pub async fn readable_local_path(&self) -> laravel::Result<Option<std::path::PathBuf>> {
+        let url = self
+            .url
+            .as_deref()
+            .filter(|url| !crate::support::strings::falsy(url) && !url.starts_with("http"));
+        match url {
+            Some(url) if super::User::reads_local_paths(self.user_id).await? => Ok(Some(url.into())),
+            _ => Ok(None),
+        }
+    }
+
     /// `isSchedulesDirectDisabled()`: a SchedulesDirect EPG while `SCHEDULES_DIRECT_ENABLED` is off.
     pub fn is_schedules_direct_disabled(&self) -> bool {
         self.source_type.as_deref() == Some("schedules_direct") && !crate::config::schedules_direct_enabled()

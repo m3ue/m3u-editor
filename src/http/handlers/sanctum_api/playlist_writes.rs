@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Call, forbidden, not_found};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
+use crate::http::handlers::ui::resource::rules::UrlIsAllowed;
 use crate::http::input::Input;
 use crate::http::middleware::throttle::throttle;
 use crate::http::response::php_json;
@@ -161,7 +162,7 @@ async fn owned_playlist(call: &Call<'_>, uuid: &str, what: &str) -> laravel::Res
 #[laravel::input]
 #[validate(anyone)]
 pub(super) struct UpdatePlaylist {
-    #[validate(required, url, max_length(4000))]
+    #[validate(required, url, max_length(4000), UrlIsAllowed)]
     url: String,
     #[validate(max_length(255))]
     #[serde(default)]
@@ -184,6 +185,10 @@ pub(super) async fn update(call: &Call<'_>, uuid: &str) -> laravel::Result<Respo
         Ok(input) => input,
         Err(response) => return Ok(response),
     };
+    // The `url` rule takes `file://` too, which would read a file on the server
+    if !(input.url.starts_with("http://") || input.url.starts_with("https://")) {
+        return Ok(invalid("url", "Must be a valid URL"));
+    }
     let url = input.url.trim_end_matches('/').to_owned();
     let xtream = playlist.source_type.as_deref() == Some("xtream");
     let mut values = db::Values::new();

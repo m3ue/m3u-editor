@@ -79,16 +79,16 @@ async fn state(fixture: &Fixture) -> laravel::Result<(String, f64, bool, Option<
 #[laravel::test]
 async fn downloads_the_guide_and_queues_its_channel_import(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<ImportEpgChannels>();
-    let http = client::fake().with("guide.example.test/*", GUIDE);
+    let http = client::fake().with("203.0.113.10/*", GUIDE);
     let fixture = epg(
         user().await?,
-        Values::new().set("url", "http://guide.example.test/my guide.xml"),
+        Values::new().set("url", "http://203.0.113.10/my guide.xml"),
     )
     .await?;
 
     ProcessEpgImport::new(fixture.epg_id, false).dispatch_sync().await?;
 
-    http.assert_sent(|request| request.url() == "http://guide.example.test/my%20guide.xml");
+    http.assert_sent(|request| request.url() == "http://203.0.113.10/my%20guide.xml");
     assert_eq!(state(&fixture).await?, ("processing".into(), 10.0, true, None));
     let pushed = queue.pushed::<ImportEpgChannels>();
     assert_eq!(pushed.len(), 1);
@@ -107,12 +107,8 @@ async fn fails_the_import_and_drops_a_refused_download(_app: Application) -> lar
     let _broadcasts = broadcast::fake();
     let _hooks = plugin_hooks::fake().await?;
     let queue = queue::fake().except::<ProcessEpgImport>();
-    let _http = client::fake().with("guide.example.test/*", 404);
-    let fixture = epg(
-        user().await?,
-        Values::new().set("url", "http://guide.example.test/guide.xml"),
-    )
-    .await?;
+    let _http = client::fake().with("203.0.113.10/*", 404);
+    let fixture = epg(user().await?, Values::new().set("url", "http://203.0.113.10/guide.xml")).await?;
 
     ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
 
@@ -123,6 +119,93 @@ async fn fails_the_import_and_drops_a_refused_download(_app: Application) -> lar
     queue.assert_not_pushed::<ImportEpgChannels>();
 
     let _ = std::fs::remove_dir_all(guide_dir(&fixture));
+    Ok(())
+}
+
+/// GHSA-qx63-c4gw-jr24: a user's guide URL read the server's own network back to them.
+#[laravel::test]
+async fn a_users_guide_downloads_only_from_public_addresses(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake().await?;
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let http = client::fake().with("*", GUIDE);
+
+    for url in [
+        "http://127.0.0.1:6379/guide.xml",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/guide.xml",
+    ] {
+        let fixture = epg(user().await?, Values::new().set("url", url)).await?;
+        ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
+        let (status, _, _, errors) = state(&fixture).await?;
+        assert_eq!(status, "failed", "{url}");
+        assert!(
+            errors.is_some_and(
+                |errors| errors.contains("private/reserved IP") && errors.contains("ALLOW_PRIVATE_SOURCE_URLS")
+            ),
+            "{url}"
+        );
+        let _ = std::fs::remove_dir_all(guide_dir(&fixture));
+    }
+    http.assert_nothing_sent();
+    queue.assert_not_pushed::<ImportEpgChannels>();
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_users_guide_cant_redirect_to_a_private_address(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake().await?;
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let http = client::fake()
+        .with(
+            "203.0.113.10/private.xml",
+            client::response()
+                .status(302)
+                .header("Location", "http://127.0.0.1/guide.xml"),
+        )
+        .with(
+            "203.0.113.10/moved.xml",
+            client::response().status(302).header("Location", "/guide.xml"),
+        )
+        .with("*", GUIDE);
+
+    let refused = epg(
+        user().await?,
+        Values::new().set("url", "http://203.0.113.10/private.xml"),
+    )
+    .await?;
+    ProcessEpgImport::new(refused.epg_id, true).dispatch_sync().await?;
+    assert_eq!(state(&refused).await?.0, "failed");
+    http.assert_sent_count(1);
+    queue.assert_not_pushed::<ImportEpgChannels>();
+
+    let moved = epg(user().await?, Values::new().set("url", "http://203.0.113.10/moved.xml")).await?;
+    ProcessEpgImport::new(moved.epg_id, true).dispatch_sync().await?;
+    let pushed = queue.pushed::<ImportEpgChannels>();
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(std::fs::read_to_string(&pushed[0].job().file)?, GUIDE);
+    http.assert_sent(|request| request.url() == "http://203.0.113.10/guide.xml");
+
+    let _ = std::fs::remove_dir_all(guide_dir(&refused));
+    std::fs::remove_dir_all(guide_dir(&moved))?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admins_guide_downloads_from_the_local_network(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ImportEpgChannels>();
+    let _http = client::fake().with("192.168.1.20:34400/*", GUIDE);
+    let fixture = epg(
+        admin().await?,
+        Values::new().set("url", "http://192.168.1.20:34400/xmltv/threadfin.xml"),
+    )
+    .await?;
+
+    ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
+
+    assert_eq!(queue.pushed::<ImportEpgChannels>().len(), 1);
+    std::fs::remove_dir_all(guide_dir(&fixture))?;
     Ok(())
 }
 
@@ -201,6 +284,36 @@ async fn leaves_other_imports_on_the_main_queue(app: Application) -> laravel::Re
         .assert_succeeded();
 
     queue.assert_not_pushed::<ProcessEpgImport>();
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_merged_guide_reads_only_an_admins_local_sources(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake().await?;
+    let _queue = queue::fake().except::<ProcessEpgImport>();
+    let file = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
+    std::fs::write(&file, GUIDE)?;
+    let path = file.display().to_string();
+
+    // A built guide goes on to its cache
+    for (owner, status) in [(user().await?, "failed"), (admin().await?, "processing")] {
+        let merged = epg(owner, Values::new().set("is_merged", true)).await?;
+        let source = epg(owner, Values::new().set("url", path.as_str())).await?;
+        db::table("merged_epg_epg")
+            .insert(
+                Values::new()
+                    .set("merged_epg_id", merged.epg_id)
+                    .set("epg_id", source.epg_id)
+                    .set("sort_order", 0),
+            )
+            .await?;
+        ProcessEpgImport::new(merged.epg_id, true).dispatch_sync().await?;
+        assert_eq!(state(&merged).await?.0, status);
+        assert_eq!(guide_dir(&merged).join("epg.xml").exists(), status == "processing");
+        let _ = std::fs::remove_dir_all(guide_dir(&merged));
+    }
+    std::fs::remove_file(file)?;
     Ok(())
 }
 

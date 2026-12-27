@@ -15,7 +15,7 @@ use crate::playlist::import::provider::Provider;
 use crate::playlist::sync_listener::{self, Synced};
 use crate::playlist::{sync_reset, xtream_connection};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, numbers, storage, strings};
+use crate::support::{app_time, network_guard, numbers, storage, strings};
 
 /// `ProcessEpgImport::$userAgent`: the default when the EPG sets none.
 const USER_AGENT: &str =
@@ -152,6 +152,7 @@ impl ProcessEpgImport {
                         .unwrap_or_else(|| USER_AGENT.into()),
                     verify_tls: !epg.disable_ssl_verification,
                     throttle: xtream_connection::provider_throttle(&GeneralSettings::load().await?),
+                    reach_private: network_guard::sources_reach_private(epg.user_id).await?,
                 };
                 let status = provider
                     .download(
@@ -170,12 +171,9 @@ impl ProcessEpgImport {
                     .filter(|upload| !strings::falsy(upload))
                     .map(|upload| storage::local_disk().join(upload))
                     .filter(|path| path.exists());
-                match (upload, url) {
-                    (Some(upload), _) => Some(upload),
-                    (None, Some(url)) if crate::models::User::reads_local_paths(epg.user_id).await? => {
-                        Some(PathBuf::from(url))
-                    }
-                    _ => None,
+                match upload {
+                    Some(upload) => Some(upload),
+                    None => epg.readable_local_path().await?,
                 }
             }
         };
@@ -364,7 +362,7 @@ async fn merged(epg: &Epg, started_at: f64, timezone: &laravel::time::tz::TimeZo
     let mut paths = Vec::new();
     for id in &sources {
         if let Some(source) = Epg::find(*id).await?
-            && let Some(path) = source_file_path(&source)
+            && let Some(path) = source_file_path(&source).await?
         {
             paths.push(path);
         }
@@ -465,14 +463,14 @@ async fn build_merged_file(epg: &Epg, sources: Vec<PathBuf>) -> laravel::Result<
 
 /// `resolveEpgSourceFilePath()`: a source EPG's guide file (its download, else its upload,
 /// else a local path in its URL), when it exists.
-fn source_file_path(source: &Epg) -> Option<PathBuf> {
+async fn source_file_path(source: &Epg) -> laravel::Result<Option<PathBuf>> {
     let url = source.url.as_deref().filter(|url| !strings::falsy(url));
     if source.is_merged.unwrap_or(false)
         || source.source_type.as_deref() == Some("schedules_direct")
         || url.is_some_and(|url| url.starts_with("http"))
     {
         let path = storage::local_disk().join(source.file_path());
-        return path.exists().then_some(path);
+        return Ok(path.exists().then_some(path));
     }
     if let Some(upload) = source
         .upload_path()
@@ -480,9 +478,9 @@ fn source_file_path(source: &Epg) -> Option<PathBuf> {
         .map(|upload| storage::local_disk().join(upload))
         .filter(|path| path.exists())
     {
-        return Some(upload);
+        return Ok(Some(upload));
     }
-    url.map(PathBuf::from).filter(|path| path.exists())
+    Ok(source.readable_local_path().await?.filter(|path| path.exists()))
 }
 
 async fn set_progress(epg_id: i64, progress: i64, timezone: &laravel::time::tz::TimeZone) -> laravel::Result<()> {

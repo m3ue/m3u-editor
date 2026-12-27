@@ -17,7 +17,7 @@ use super::sql;
 use crate::models::{Category, Playlist, Series};
 use crate::playlist::sync_reset;
 use crate::support::php_url as url;
-use crate::support::{app_time, json, json::Key, strings};
+use crate::support::{app_time, json, json::Key, network_guard, strings};
 
 /// TMDB's image host: a cover there may be a manual TMDB match, so it is never replaced.
 const TMDB_IMAGE_HOST: &str = "image.tmdb.org";
@@ -98,6 +98,9 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
         user_agent: options.user_agent.clone(),
         verify_tls: options.verify_tls,
         throttle: options.throttle.clone(),
+        reach_private: network_guard::sources_reach_private(options.user_id)
+            .await
+            .map_err(|error| error.to_string())?,
     };
 
     let count = options.categories.len();

@@ -9,6 +9,7 @@ use laravel::testing::prelude::*;
 
 fn provider(limit: i64) -> Provider {
     Provider {
+        reach_private: true,
         user_agent: "Test".into(),
         verify_tls: true,
         throttle: Throttle {

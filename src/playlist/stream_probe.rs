@@ -354,6 +354,7 @@ fn throttle_provider(throttle: &Throttle) -> Provider {
         user_agent: String::new(),
         verify_tls: true,
         throttle: throttle.clone(),
+        reach_private: false,
     }
 }
 

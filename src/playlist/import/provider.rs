@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
+use crate::support::network_guard;
+
 /// The General Settings that throttle provider requests, read by the editor at hand-off.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Throttle {
@@ -50,7 +52,13 @@ pub struct Provider {
     pub user_agent: String,
     pub verify_tls: bool,
     pub throttle: Throttle,
+    /// Whether `get()` and `download()` may reach private addresses
+    /// (`network_guard::sources_reach_private()`). Otherwise each redirect is checked too.
+    pub reach_private: bool,
 }
+
+/// The redirects a guarded request follows, as many as the client's own.
+const MAX_REDIRECTS: usize = 10;
 
 /// A failed provider request, with the message PHP's exception would carry.
 #[derive(Debug)]
@@ -70,10 +78,13 @@ impl Provider {
     pub async fn get(&self, url: &str, timeout_seconds: i64) -> Result<Response, RequestFailed> {
         self.throttled(url, || async {
             let response = self
-                .request(url, timeout_seconds)
-                .send()
-                .await
-                .map_err(connection_failed)?;
+                .follow(url, timeout_seconds, client::PendingRequest::send, |response| {
+                    response
+                        .header("Location")
+                        .filter(|_| response.redirect())
+                        .map(str::to_owned)
+                })
+                .await?;
             ensure_successful(response)
         })
         .await
@@ -84,10 +95,13 @@ impl Provider {
     pub async fn download(&self, url: &str, path: &Path, timeout_seconds: i64) -> Result<u16, RequestFailed> {
         self.throttled(url, || async {
             let response = self
-                .request(url, timeout_seconds)
-                .stream()
-                .await
-                .map_err(connection_failed)?;
+                .follow(url, timeout_seconds, client::PendingRequest::stream, |response| {
+                    response
+                        .header("Location")
+                        .filter(|_| response.redirect())
+                        .map(str::to_owned)
+                })
+                .await?;
             let status = response.status().as_u16();
             let mut file = tokio::fs::File::create(path).await.map_err(io_failed)?;
             let mut body = Vec::new();
@@ -108,6 +122,43 @@ impl Provider {
             }
         })
         .await
+    }
+
+    /// The response at the end of `url`'s redirects. Unless the source may reach private
+    /// addresses, each hop is checked, and pinned to the address that passed.
+    async fn follow<R, F, Fut>(
+        &self,
+        url: &str,
+        timeout_seconds: i64,
+        send: F,
+        location: fn(&R) -> Option<String>,
+    ) -> Result<R, RequestFailed>
+    where
+        F: Fn(client::PendingRequest) -> Fut,
+        Fut: Future<Output = Result<R, Error>>,
+    {
+        if self.reach_private {
+            return send(self.request(url, timeout_seconds))
+                .await
+                .map_err(connection_failed);
+        }
+        let mut current = url.to_owned();
+        for _ in 0..=MAX_REDIRECTS {
+            let (host, address) = network_guard::pin_source(&current).await.map_err(refused)?;
+            let request = self
+                .request(&current, timeout_seconds)
+                .configure_transport(move |transport| {
+                    transport
+                        .redirect(reqwest::redirect::Policy::none())
+                        .resolve(&host, address)
+                });
+            let response = send(request).await.map_err(connection_failed)?;
+            let Some(location) = location(&response).filter(|location| !location.is_empty()) else {
+                return Ok(response);
+            };
+            current = next_hop(&current, &location).map_err(refused)?;
+        }
+        Err(refused(format!("Will not follow more than {MAX_REDIRECTS} redirects")))
     }
 
     fn request(&self, url: &str, timeout_seconds: i64) -> client::PendingRequest {
@@ -259,6 +310,21 @@ fn body_summary(body: &[u8], truncate_at: usize) -> Option<String> {
     Some(summary)
 }
 
+/// Where a redirect leads. The URL's own login is kept on the same origin, as the client does.
+fn next_hop(current: &str, location: &str) -> Result<String, String> {
+    let from = Url::parse(current).map_err(|error| error.to_string())?;
+    let mut next = from.join(location).map_err(|error| error.to_string())?;
+    if next.origin() == from.origin() && next.username().is_empty() && next.password().is_none() {
+        let _ = next.set_username(from.username());
+        let _ = next.set_password(from.password());
+    }
+    Ok(next.to_string())
+}
+
+fn refused(message: String) -> RequestFailed {
+    RequestFailed { message, status: None }
+}
+
 fn connection_failed(error: Error) -> RequestFailed {
     match error {
         Error::Status(response) => status_failed(response.status().as_u16(), response.bytes()),
@@ -397,6 +463,14 @@ mod tests {
             assert_eq!(super::counter_key(Some(url)), expected, "{url}");
         }
         assert_ne!(super::counter_key(Some("https://other.test/guide.xml")), expected);
+    }
+
+    #[test]
+    fn a_redirect_keeps_the_login_on_its_own_origin_only() {
+        let hop = |location| super::next_hop("http://me:secret@provider.test/a/list.m3u", location).unwrap();
+        assert_eq!(hop("b.m3u"), "http://me:secret@provider.test/a/b.m3u");
+        assert_eq!(hop("https://provider.test/b"), "https://provider.test/b");
+        assert_eq!(hop("http://other.test/b"), "http://other.test/b");
     }
 
     #[test]

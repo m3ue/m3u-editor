@@ -309,3 +309,70 @@ async fn only_an_admins_local_path_downloads(app: Application) -> laravel::Resul
     std::fs::remove_file(secret)?;
     Ok(())
 }
+
+#[laravel::test]
+async fn a_generated_guide_reads_only_an_admins_local_path(app: Application) -> laravel::Result<()> {
+    let file = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
+    std::fs::write(
+        &file,
+        r#"<tv><channel id="news"><display-name>News</display-name></channel><programme channel="news" start="20260101000000 +0000" stop="20260101010000 +0000"><title>Local Bulletin</title></programme></tv>"#,
+    )?;
+    let taylor = user("taylor@example.com").await?;
+    let guide = epg(
+        &taylor,
+        "Local Guide",
+        Values::new().set("url", file.display().to_string()),
+    )
+    .await?;
+    let epg_channel: i64 = db::table("epg_channels")
+        .insert_get_id(
+            Values::new()
+                .set("name", "News")
+                .set("channel_id", "news")
+                .set("epg_id", guide)
+                .set("user_id", taylor.id),
+            "id",
+        )
+        .await?;
+
+    for is_admin in [false, true] {
+        db::table("users")
+            .filter(col("id").eq(taylor.id))
+            .update(Values::new().set("is_admin", is_admin))
+            .await?;
+        // A playlist each, as a generated guide is kept
+        let uuid = laravel::str::uuid().to_string();
+        let playlist: i64 = db::table("playlists")
+            .insert_get_id(
+                Values::new()
+                    .set("name", "News")
+                    .set("uuid", uuid.clone())
+                    .set("user_id", taylor.id)
+                    .set("url", "https://example.com/list.m3u")
+                    .set("sync_interval", "0 0 * * *"),
+                "id",
+            )
+            .await?;
+        db::table("channels")
+            .insert(
+                Values::new()
+                    .set("title", "News")
+                    .set("name", "News")
+                    .set("url", "https://example.com/news.ts")
+                    .set("enabled", true)
+                    .set("user_id", taylor.id)
+                    .set("playlist_id", playlist)
+                    .set("epg_channel_id", epg_channel),
+            )
+            .await?;
+        let response = app.get(format!("/{uuid}/epg.xml")).await;
+        response.assert_ok();
+        if is_admin {
+            response.assert_see("Local Bulletin");
+        } else {
+            response.assert_dont_see("Local Bulletin");
+        }
+    }
+    std::fs::remove_file(file)?;
+    Ok(())
+}

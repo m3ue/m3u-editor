@@ -43,6 +43,8 @@ pg() { "${PG_BIN:+$PG_BIN/}$1" "${@:2}"; }
 # pushed outside the fakes never reaches the real queues: check_parity_queue() reports and clears it
 PARITY_REDIS_DB=${PARITY_REDIS_DB:-12}
 export PARITY_REDIS_DB
+# The provider is on 127.0.0.1, which a non-admin's sources can't reach otherwise
+export ALLOW_PRIVATE_SOURCE_URLS=true
 
 # The parity ffprobe (bin/ffprobe) answers from each URL's id, on both sides
 php_on() { PATH="$HERE/bin:$PATH" DB_DATABASE=$1 REDIS_DB="$PARITY_REDIS_DB" REDIS_CACHE_DB="$PARITY_REDIS_DB" "$PHP" "$LIB/$2" "${@:3}"; }

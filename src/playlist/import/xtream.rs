@@ -21,7 +21,7 @@ use super::series::SeriesCategory;
 use super::sql::{self, Cell};
 use super::{ChannelRow, Kind, StagedChunk, staging};
 use crate::models::{Category, Channel, Group, SourceCategory, SourceGroup};
-use crate::support::{app_time, json, json::Key, numbers, strings};
+use crate::support::{app_time, json, json::Key, network_guard, numbers, strings};
 
 /// What the editor's `ProcessM3uImport` knows when it hands the Xtream import over: the
 /// playlist's settings, and the snapshots its constructor took.
@@ -258,6 +258,9 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         user_agent: options.user_agent.clone(),
         verify_tls: options.verify_tls,
         throttle: options.throttle.clone(),
+        reach_private: network_guard::sources_reach_private(options.user_id)
+            .await
+            .map_err(|error| error.to_string())?,
     };
     let url_rules = UrlRules::new(options.url_rules.clone());
 

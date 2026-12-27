@@ -242,6 +242,7 @@ impl<'a> Download<'a> {
             user_agent: self.options.user_agent.clone(),
             verify_tls: true,
             throttle: self.options.throttle.clone(),
+            reach_private: false,
         };
 
         provider

@@ -19,7 +19,7 @@ use super::sql::Cell;
 use super::xtream::{Failure, set_progress};
 use super::{ChannelRow, Format, Kind, StagedChunk, collision, staging};
 use crate::models::{Group, SourceGroup};
-use crate::support::{app_time, json, json::Key, numbers, strings};
+use crate::support::{app_time, json, json::Key, network_guard, numbers, strings};
 
 /// The playlist file: downloaded from the provider, or read from disk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,6 +182,9 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
                 user_agent: options.user_agent.clone(),
                 verify_tls: options.verify_tls,
                 throttle: options.throttle.clone(),
+                reach_private: network_guard::sources_reach_private(options.user_id)
+                    .await
+                    .map_err(|error| error.to_string())?,
             };
             let download = options.folder.with_extension("rust-download");
             // Storage::put() creates the directories (the first playlist has none yet)

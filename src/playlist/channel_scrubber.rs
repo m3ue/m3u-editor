@@ -455,6 +455,7 @@ pub async fn scrub(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
             user_agent: String::new(),
             verify_tls: true,
             throttle: options.throttle.clone(),
+            reach_private: false,
         },
         dead: AtomicU64::new(0),
         disabled: AtomicU64::new(0),

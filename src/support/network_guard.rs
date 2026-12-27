@@ -78,12 +78,17 @@ async fn verdict(url: &str, exempt: &[IpAddr]) -> Verdict {
         return Verdict::Public(ip);
     }
 
-    // gethostbyname(): the first IPv4 address
-    let ip = tokio::net::lookup_host((bare_host, 0))
+    // gethostbyname(): the first IPv4 address, else (which PHP doesn't do) the first IPv6 one, so
+    // an IPv6-only host is reached, and held to the guard, too
+    let addresses: Vec<IpAddr> = tokio::net::lookup_host((bare_host, 0))
         .await
-        .ok()
-        .and_then(|mut addresses| addresses.find(|address| address.is_ipv4()))
-        .map(|address| address.ip());
+        .map(|addresses| addresses.map(|address| address.ip()).collect())
+        .unwrap_or_default();
+    let ip = addresses
+        .iter()
+        .find(|ip| ip.is_ipv4())
+        .or_else(|| addresses.first())
+        .copied();
     let Some(ip) = ip else {
         return Verdict::Unresolved(format!("Could not resolve URL host: {host}"));
     };
@@ -213,6 +218,41 @@ pub async fn stream_checks_reach_private(owner: Option<i64>) -> bool {
         .ok()
         .flatten()
         .is_some_and(|user| user.is_admin)
+}
+
+/// Whether an owner's EPG and playlist sources may be downloaded from private and reserved
+/// addresses: an admin's may, as Threadfin and tuners on the local network need, and other users'
+/// only with `ALLOW_PRIVATE_SOURCE_URLS` on. Otherwise an import reads the server's own network
+/// back to its owner (GHSA-qx63-c4gw-jr24).
+pub async fn sources_reach_private(owner: i64) -> laravel::Result<bool> {
+    if crate::config::editor().private_source_urls_allowed() {
+        return Ok(true);
+    }
+    Ok(crate::models::User::query()
+        .find(owner)
+        .await?
+        .is_some_and(|user| user.is_admin))
+}
+
+/// A source download's hop held to the guard: the host, and the address that passed to pin it to.
+pub async fn pin_source(url: &str) -> Result<(String, std::net::SocketAddr), String> {
+    let ip = match verdict(url, &[]).await {
+        Verdict::Public(ip) => ip,
+        Verdict::Unresolved(message) => return Err(message),
+        Verdict::Refused(message) => {
+            return Err(format!(
+                "{message} Only an admin's sources may use private addresses, unless ALLOW_PRIVATE_SOURCE_URLS is on."
+            ));
+        }
+    };
+    let parsed = Url::parse(url).map_err(|error| error.to_string())?;
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_matches(['[', ']'])
+        .to_owned();
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    Ok((host, std::net::SocketAddr::new(ip, port)))
 }
 
 /// A stream check's URL: the guard's refusal when the check must stay public and the URL

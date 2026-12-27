@@ -15,6 +15,7 @@ use app::playlist::import::{complete, deferred, m3u, xtream};
 use app::playlist::sync_pipeline::{self, Started};
 use app::playlist::sync_reset;
 use laravel::db::{self, Json, Values, col};
+use laravel::http::client;
 use laravel::testing::prelude::*;
 use laravel::{broadcast, queue};
 use serde_json::{Value, json};
@@ -880,6 +881,54 @@ async fn only_an_admins_local_path_is_read(_app: Application) -> laravel::Result
     );
 
     std::fs::remove_file(file)?;
+    Ok(())
+}
+
+/// GHSA-qx63-c4gw-jr24: every line of what a playlist URL answered became a channel's URL.
+#[laravel::test]
+async fn only_an_admins_sources_reach_private_addresses(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let _disk = laravel::storage::fake("local")?;
+    let http = client::fake().with("*", "secret\n");
+    let fixture = fixture().await?;
+    let m3u = fixture
+        .playlist(Values::new().set("url", "http://127.0.0.1:8080/list.m3u"))
+        .await?;
+    let xtream = fixture
+        .playlist(Values::new().set("xtream", true).set(
+            "xtream_config",
+            Json(json!({"url": "http://127.0.0.1:8080", "username": "a", "password": "b", "import_options": ["live"]})),
+        ))
+        .await?;
+    for playlist_id in [m3u, xtream] {
+        editor::start(&Start {
+            playlist_id,
+            force: true,
+            is_new: false,
+            sync_run_id: None,
+            queued_at: 0.0,
+        })
+        .await?;
+    }
+    let m3u = queue.pushed::<ImportM3uPlaylist>()[0].job().options.clone();
+    let xtream = queue.pushed::<ImportXtreamPlaylist>()[0].job().options.clone();
+
+    let refused = m3u::stage(&m3u).await.err().map(|failure| format!("{failure:?}"));
+    assert!(refused.is_some_and(|message| message.contains("private/reserved IP")));
+    let refused = xtream::stage(&xtream)
+        .await
+        .0
+        .err()
+        .map(|failure| format!("{failure:?}"));
+    assert!(refused.is_some_and(|message| message.contains("private/reserved IP")));
+    http.assert_nothing_sent();
+
+    db::table("users")
+        .filter(col("id").eq(fixture.user_id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    let _ = m3u::stage(&m3u).await;
+    http.assert_sent(|request| request.url() == "http://127.0.0.1:8080/list.m3u");
     Ok(())
 }
 

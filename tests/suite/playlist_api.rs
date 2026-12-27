@@ -171,6 +171,60 @@ async fn a_playlist_source_updates_with_a_token(app: Application) -> laravel::Re
     Ok(())
 }
 
+/// GHSA-5wjc-mxfx-h27x: `file://` passed as a URL, so a sync read a file on the server.
+#[laravel::test]
+async fn a_playlist_source_takes_only_allowed_web_addresses(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProcessPlaylistImport>();
+    let alice = user("alice@example.com").await?;
+    let token = bearer(&alice).await?;
+    let (id, uuid) = playlist(
+        &alice,
+        "M3U",
+        Values::new().set("url", "https://old.example.com/list.m3u"),
+    )
+    .await?;
+
+    for url in [
+        "file://localhost/etc/passwd",
+        "/etc/passwd",
+        "ftp://example.com/list.m3u",
+    ] {
+        app.patch(format!("/playlist/{uuid}"))
+            .header("Authorization", token.clone())
+            .json(json!({ "url": url, "resync": true }))
+            .await
+            .assert_status(422);
+    }
+    let url: Option<String> = db::table("playlists").filter(col("id").eq(id)).value("url").await?;
+    assert_eq!(url.as_deref(), Some("https://old.example.com/list.m3u"));
+    queue.assert_not_pushed::<ProcessPlaylistImport>();
+
+    // The form's allowed URLs apply too
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq("allowed_urls"))
+        .delete()
+        .await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "allowed_urls")
+                .set("payload", json!(["https://*.example.com*"])),
+        )
+        .await?;
+    for (url, status) in [
+        ("https://other.test/list.m3u", 422),
+        ("https://new.example.com/list.m3u", 200),
+    ] {
+        app.patch(format!("/playlist/{uuid}"))
+            .header("Authorization", token.clone())
+            .json(json!({ "url": url }))
+            .await
+            .assert_status(status);
+    }
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_playlist_merge_queues_with_its_overrides(app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<MergePlaylistChannels>();

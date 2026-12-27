@@ -20,7 +20,9 @@ async fn fixture(attributes: Values) -> laravel::Result<Fixture> {
             Values::new()
                 .set("name", "owner")
                 .set("email", laravel::str::uuid().to_string() + "@example.test")
-                .set("password", "secret"),
+                .set("password", "secret")
+                // Only an admin's EPG may name a local file
+                .set("is_admin", true),
             "id",
         )
         .await?;
@@ -96,6 +98,29 @@ async fn queues_the_build_with_the_cache_cleared(_app: Application) -> laravel::
             .as_f64()
             .is_some_and(|started| started > 0.0)
     );
+    std::fs::remove_file(file)?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_users_local_path_is_never_cached(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<GenerateEpgCache>();
+    let file = xmltv(&laravel::str::uuid().to_string())?;
+    let fixture = fixture(Values::new().set("url", file.as_str())).await?;
+    db::table("users")
+        .filter(col("id").eq(fixture.user_id))
+        .update(Values::new().set("is_admin", false))
+        .await?;
+
+    StartEpgCache {
+        uuid: fixture.uuid.clone(),
+        notify: true,
+    }
+    .dispatch_sync()
+    .await?;
+
+    assert_eq!(state(&fixture).await?.0, "failed");
+    queue.assert_not_pushed::<GenerateEpgCache>();
     std::fs::remove_file(file)?;
     Ok(())
 }

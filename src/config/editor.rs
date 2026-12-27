@@ -454,6 +454,11 @@ pub struct Editor {
     #[env("ALLOW_PRIVATE_STREAM_CHECKS")]
     pub allow_private_stream_checks: Option<String>,
 
+    /// `ALLOW_PRIVATE_SOURCE_URLS`: every user's EPG and playlist sources may be downloaded from
+    /// private addresses, not only admins'.
+    #[env("ALLOW_PRIVATE_SOURCE_URLS")]
+    pub allow_private_source_urls: Option<String>,
+
     /// `env('HORIZON_QUEUE_MAX_PROCESSES')`: the editor's default queue pool, which sizes the
     /// stream probes' batches.
     #[env("HORIZON_QUEUE_MAX_PROCESSES")]
@@ -833,6 +838,13 @@ impl Editor {
     /// `config('proxy.allow_private_webhook_urls')`.
     pub fn private_webhook_urls_allowed(&self) -> bool {
         self.allow_private_webhook_urls
+            .as_deref()
+            .is_some_and(crate::xtream::features::php_env_truthy)
+    }
+
+    /// Whether a non-admin's EPG and playlist sources may be on private addresses too.
+    pub fn private_source_urls_allowed(&self) -> bool {
+        self.allow_private_source_urls
             .as_deref()
             .is_some_and(crate::xtream::features::php_env_truthy)
     }

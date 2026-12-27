@@ -124,6 +124,7 @@ impl Session {
                 user_agent: String::new(),
                 verify_tls: true,
                 throttle,
+                reach_private: false,
             },
             rate_limited: AtomicBool::new(rate_limited),
             cancelled: AtomicBool::new(false),

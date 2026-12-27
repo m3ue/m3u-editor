@@ -598,6 +598,7 @@ async fn the_scrubber_uses_the_custom_streams_host(_app: Application) -> laravel
     let timezone = laravel::time::tz::TimeZone::UTC;
     let (mut options, _) = channel_scrubber::start(id, &timezone).await?.expect("scrubber started");
     let imports = Provider {
+        reach_private: true,
         user_agent: "Test".into(),
         verify_tls: true,
         throttle: Throttle {
