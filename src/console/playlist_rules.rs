@@ -113,7 +113,7 @@ pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Resu
 pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::playlist::strm_sync::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let counts = crate::playlist::strm_sync::sync_vod(&options, &app_time::timezone(None)).await?;
-    strm_outcome(json!(counts), &counts.blocked, console)
+    strm_outcome(json!(counts), &counts.blocked, &counts.errors, console)
 }
 
 /// Sync a playlist's series STRM files now, without queueing or callbacks (for local
@@ -122,13 +122,14 @@ pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::
 pub async fn sync_series_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::playlist::strm_sync::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let counts = crate::playlist::strm_sync::sync_series(&options, &app_time::timezone(None)).await?;
-    strm_outcome(json!(counts), &counts.blocked, console)
+    strm_outcome(json!(counts), &counts.blocked, &counts.errors, console)
 }
 
 /// The sync's counts, and an error (so a nonzero exit) when no file could be written.
 fn strm_outcome(
     counts: Value,
     blocked: &crate::playlist::strm_sync::Blocked,
+    errors: &[crate::playlist::strm_sync::SyncError],
     console: &mut Console,
 ) -> laravel::Result<()> {
     console.success(counts.to_string());
@@ -136,6 +137,14 @@ fn strm_outcome(
         return Err(laravel::Error::msg(format!(
             "No files were synced: {} could not be created.",
             Vec::from_iter(blocked.locations.iter().map(String::as_str)).join(", ")
+        )));
+    }
+    if let Some(error) = errors.first()
+        && !blocked.others_synced
+    {
+        return Err(laravel::Error::msg(format!(
+            "No files were synced: {} ({}).",
+            error.name, error.message
         )));
     }
     Ok(())
@@ -1111,16 +1120,21 @@ async fn finish_run(finished: &Value) -> laravel::Result<()> {
     match (finished["callback"].as_str(), data["kind"].as_str()) {
         (Some("StrmFilesSynced"), kind) => {
             let context = Context::from_value(context);
-            if data["stage"] == "failed" {
-                return strm_finish::failed(playlist_id, result["message"].as_str().unwrap_or_default(), &context)
-                    .await;
-            }
             let kind = if kind == Some("series") {
                 Kind::Series
             } else {
                 Kind::Vod
             };
-            let errors: Vec<crate::playlist::strm_sync::SeriesError> =
+            if data["stage"] == "failed" {
+                return strm_finish::failed(
+                    kind,
+                    playlist_id,
+                    result["message"].as_str().unwrap_or_default(),
+                    &context,
+                )
+                .await;
+            }
+            let errors: Vec<crate::playlist::strm_sync::SyncError> =
                 serde_json::from_value(result["errors"].clone()).unwrap_or_default();
             strm_finish::completed(kind, playlist_id, &errors, &Default::default(), &context).await
         }

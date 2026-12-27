@@ -104,6 +104,9 @@ pub struct VodCounts {
     pub blocked: Blocked,
     pub sync_locations: usize,
     pub orphans_removed: usize,
+    /// The movies whose files couldn't be written (#1987).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<SyncError>,
 }
 
 /// One `strm_file_mappings` row.
@@ -473,7 +476,7 @@ pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
     counts.total = ids.len();
 
     for chunk in ids.chunks(25) {
-        sync.chunk(chunk, &mut counts.blocked).await?;
+        sync.chunk(chunk, &mut counts).await?;
     }
 
     // `performGlobalCleanup()`
@@ -540,7 +543,7 @@ impl VodSync<'_> {
     }
 
     /// `processBatch()` for 25 channels (`syncChannels()` with the cleanup deferred).
-    async fn chunk(&self, ids: &[i64], blocked: &mut Blocked) -> laravel::Result<()> {
+    async fn chunk(&self, ids: &[i64], counts: &mut VodCounts) -> laravel::Result<()> {
         // `whereIn()->get()`: no ORDER BY, as PHP reads them
         let channels: Vec<Channel> = models::Channel::query()
             .filter(models::Channel::id.is_in(ids.iter().copied()) & models::Channel::is_aio_failover_clone.eq(false))
@@ -616,8 +619,22 @@ impl VodSync<'_> {
                     location_cache,
                     media_urls.get(&channel.id),
                 )
-                .await?;
-            blocked.add(written);
+                .await;
+            // One movie's failure doesn't end the others' sync
+            match written {
+                Ok(written) => counts.blocked.add(written),
+                Err(error) => {
+                    tracing::error!(channel_id = channel.id, %error, "STRM Sync: a movie's files couldn't be written");
+                    counts.errors.push(SyncError {
+                        name: channel
+                            .title_custom
+                            .clone()
+                            .or_else(|| channel.title.clone())
+                            .unwrap_or_default(),
+                        message: error.to_string(),
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -2083,8 +2100,9 @@ pub struct SeriesOptions {
 
 /// A series that failed to sync, for the editor's error notification.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct SeriesError {
-    pub series_name: String,
+pub struct SyncError {
+    #[serde(rename = "series_name")]
+    pub name: String,
     pub message: String,
 }
 
@@ -2095,7 +2113,7 @@ pub struct SeriesCounts {
     pub blocked: Blocked,
     pub sync_locations: usize,
     pub orphans_removed: usize,
-    pub errors: Vec<SeriesError>,
+    pub errors: Vec<SyncError>,
 }
 
 struct SeriesRow {
@@ -2322,8 +2340,8 @@ impl SeriesSync<'_> {
                 Ok(written) => counts.blocked.add(written),
                 Err(error) => {
                     tracing::error!(series_id = series.id, %error, "STRM Sync: Exception during fetchMetadataForSeries");
-                    counts.errors.push(SeriesError {
-                        series_name: series.name.clone().unwrap_or_default(),
+                    counts.errors.push(SyncError {
+                        name: series.name.clone().unwrap_or_default(),
                         message: error.to_string(),
                     });
                 }

@@ -22,14 +22,7 @@ impl SyncVodStrm {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
-        let result = async {
-            strm_sync::sync_vod(&self.options, &timezone)
-                .await
-                .map_err(|error| error.to_string())
-        }
-        .await;
-
-        match result {
+        match strm_sync::sync_vod(&self.options, &timezone).await {
             Ok(counts) => {
                 tracing::info!(
                     playlist_id,
@@ -40,18 +33,20 @@ impl SyncVodStrm {
                 strm_finish::completed(
                     Kind::Vod,
                     playlist_id,
-                    &[],
+                    &counts.errors,
                     &counts.blocked,
                     &Context::from_value(&self.context),
                 )
                 .await
             }
-            Err(message) => strm_finish::failed(playlist_id, &message, &Context::from_value(&self.context)).await,
+            // `failed()` below tells the owner and completes the phase
+            Err(error) => Err(error),
         }
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         strm_finish::failed(
+            Kind::Vod,
             self.options.playlist_id,
             &error.to_string(),
             &Context::from_value(&self.context),
@@ -76,14 +71,7 @@ impl SyncSeriesStrm {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
-        let result = async {
-            strm_sync::sync_series(&self.options, &timezone)
-                .await
-                .map_err(|error| error.to_string())
-        }
-        .await;
-
-        match result {
+        match strm_sync::sync_series(&self.options, &timezone).await {
             Ok(counts) => {
                 tracing::info!(
                     playlist_id,
@@ -100,12 +88,14 @@ impl SyncSeriesStrm {
                 )
                 .await
             }
-            Err(message) => strm_finish::failed(playlist_id, &message, &Context::from_value(&self.context)).await,
+            // `failed()` below tells the owner and completes the phase
+            Err(error) => Err(error),
         }
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         strm_finish::failed(
+            Kind::Series,
             self.options.playlist_id,
             &error.to_string(),
             &Context::from_value(&self.context),

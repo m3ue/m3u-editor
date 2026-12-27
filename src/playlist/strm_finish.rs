@@ -11,7 +11,7 @@ use crate::jobs::ProbeVodStreams;
 use crate::jobs::{CompleteSyncPhase, RefreshMediaServerLibrary};
 use crate::models::SyncRunPhase;
 use crate::notifications::{Notification, existing_user};
-use crate::playlist::strm_sync::{Blocked, SeriesError};
+use crate::playlist::strm_sync::{Blocked, SyncError};
 use crate::playlist::sync_pipeline;
 use crate::post_process;
 use crate::support::settings::GeneralSettings;
@@ -61,6 +61,14 @@ impl Kind {
         }
     }
 
+    fn failed_body(self, message: &str) -> String {
+        let files = match self {
+            Self::Vod => "VOD",
+            Self::Series => "series",
+        };
+        format!("The {files} STRM files weren't all synced: {message}")
+    }
+
     fn completed_body(self) -> &'static str {
         match self {
             Self::Vod => "All VOD STRM files have been synced.",
@@ -68,61 +76,102 @@ impl Kind {
         }
     }
 
-    fn blocked_body(self, blocked: &Blocked) -> String {
-        let (one, many) = match self {
-            Self::Vod => ("movie", "movies"),
-            Self::Series => ("series", "series"),
+    /// "1 movie", "2 movies".
+    fn count(self, count: usize) -> String {
+        match self {
+            Self::Vod if count == 1 => format!("{count} movie"),
+            Self::Vod => format!("{count} movies"),
+            Self::Series => format!("{count} series"),
+        }
+    }
+
+    /// Up to five of the items that failed, each with its error.
+    fn errors_body(self, errors: &[SyncError]) -> String {
+        const NAMED: usize = 5;
+        let named: Vec<String> = errors
+            .iter()
+            .take(NAMED)
+            .map(|error| format!("{} ({})", error.name, error.message))
+            .collect();
+        let more = match errors.len().saturating_sub(NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
         };
+        format!(
+            "Files for {} couldn't be written: {}{more}",
+            self.count(errors.len()),
+            named.join(", ")
+        )
+    }
+
+    fn blocked_body(self, blocked: &Blocked) -> String {
         let locations: Vec<&str> = blocked.locations.iter().map(String::as_str).collect();
         format!(
-            "Files for {} {} weren't written, because these sync locations don't exist and couldn't be created: {}",
-            blocked.count,
-            if blocked.count == 1 { one } else { many },
+            "Files for {} weren't written, because these sync locations don't exist and couldn't be created: {}",
+            self.count(blocked.count),
             locations.join(", ")
         )
     }
 }
 
-/// A failed sync is logged and its phase completed, so the sync moves on.
-pub async fn failed(playlist_id: i64, message: &str, context: &Context) -> laravel::Result<()> {
-    tracing::error!(playlist_id, error = message, "STRM Sync: Rust worker sync failed");
-    if let Some((run_id, phase)) = context.pipeline() {
-        complete_phase(run_id, phase).await?;
-    }
-    Ok(())
-}
-
-/// `finishSync()` for a run the worker completed. `errors` are the series the series sync
-/// couldn't write, each notified as PHP's catch did; `blocked` the movies or series whose sync
-/// location couldn't be created, notified together.
-pub async fn completed(
-    kind: Kind,
-    playlist_id: i64,
-    errors: &[SeriesError],
-    blocked: &Blocked,
-    context: &Context,
-) -> laravel::Result<()> {
-    let owner_id: Option<i64> = db::table("playlists")
+async fn owner(playlist_id: i64) -> laravel::Result<Option<i64>> {
+    Ok(db::table("playlists")
         .select(["user_id"])
         .filter(col("id").eq(playlist_id))
         .first::<(i64,)>()
         .await?
-        .map(|(user_id,)| user_id);
+        .map(|(user_id,)| user_id))
+}
+
+/// A failed sync is logged, its phase completed, so the sync moves on, and its owner told.
+pub async fn failed(kind: Kind, playlist_id: i64, message: &str, context: &Context) -> laravel::Result<()> {
+    tracing::error!(playlist_id, error = message, "STRM Sync: Rust worker sync failed");
+    if let Some((run_id, phase)) = context.pipeline() {
+        complete_phase(run_id, phase).await?;
+    }
+    if let Some(user_id) = existing_user(owner(playlist_id).await?).await? {
+        Notification::danger()
+            .title("STRM File Sync Failed")
+            .body(kind.failed_body(message))
+            .send_to(user_id)
+            .await?;
+    }
+    Ok(())
+}
+
+/// `finishSync()` for a run the worker completed. `errors` are the movies or series that couldn't
+/// be written, the movies notified together and each series as PHP's catch did; `blocked` the
+/// movies or series whose sync location couldn't be created, notified together.
+pub async fn completed(
+    kind: Kind,
+    playlist_id: i64,
+    errors: &[SyncError],
+    blocked: &Blocked,
+    context: &Context,
+) -> laravel::Result<()> {
+    let owner_id = owner(playlist_id).await?;
 
     if let Some(user_id) = existing_user(owner_id).await? {
-        for error in errors {
+        let title = if blocked.others_synced {
+            "STRM File Sync Incomplete"
+        } else {
+            "STRM File Sync Failed"
+        };
+        if kind == Kind::Vod && !errors.is_empty() {
             Notification::danger()
-                .title(format!("Error sync .strm files for series \"{}\"", error.series_name))
+                .title(title)
+                .body(kind.errors_body(errors))
+                .send_to(user_id)
+                .await?;
+        }
+        for error in errors.iter().filter(|_| kind == Kind::Series) {
+            Notification::danger()
+                .title(format!("Error sync .strm files for series \"{}\"", error.name))
                 .body(format!("Error: {}", error.message))
                 .send_to(user_id)
                 .await?;
         }
         if blocked.count > 0 {
-            let title = if blocked.is_total() {
-                "STRM File Sync Failed"
-            } else {
-                "STRM File Sync Incomplete"
-            };
             Notification::danger()
                 .title(title)
                 .body(kind.blocked_body(blocked))
@@ -143,6 +192,7 @@ pub async fn completed(
 
     if context.notify()
         && blocked.count == 0
+        && errors.is_empty()
         && let Some(user_id) = existing_user(owner_id).await?
     {
         Notification::success()
