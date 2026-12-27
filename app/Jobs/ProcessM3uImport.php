@@ -23,6 +23,7 @@ use App\Services\SyncPipelineService;
 use App\Services\XtreamHealthService;
 use App\Settings\GeneralSettings;
 use App\Support\ChannelNumber;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
 use Carbon\Carbon;
 use Exception;
@@ -883,8 +884,9 @@ class ProcessM3uImport implements ShouldQueue
                 // We need to grab the file contents first and set to temp file
                 $verify = ! $playlist->disable_ssl_verification;
                 $userAgent = empty($playlist->user_agent) ? $this->userAgent : $playlist->user_agent;
+                $guardOptions = PrivateNetworkGuard::sourceRequestOptions($url->toString(), $playlist->user);
                 $response = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
-                    ->withOptions(['verify' => $verify])
+                    ->withOptions(['verify' => $verify, ...$guardOptions])
                     ->timeout(config('dev.playlist_download_timeout', 900))
                     ->throw()->get($url->toString()));
 
@@ -907,7 +909,7 @@ class ProcessM3uImport implements ShouldQueue
                     // Get the contents and the path
                     $filePath = Storage::disk('local')->path($playlist->uploads);
                 } elseif ($playlist->url) {
-                    $filePath = $playlist->url;
+                    $filePath = $playlist->readableLocalPath();
                 }
             }
 

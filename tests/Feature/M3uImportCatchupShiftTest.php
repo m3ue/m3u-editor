@@ -76,7 +76,8 @@ function importedChannelPayloadRow(User $user, string $extinfAttributes, string 
 }
 
 it('reads the SIPTV timeshift attribute (days) into shift as hours', function () {
-    $user = User::factory()->create();
+    // Local playlist paths are an admin-only source (GHSA-5wjc-mxfx-h27x).
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRow($user, 'catchup="append" timeshift="4"');
 
@@ -84,7 +85,7 @@ it('reads the SIPTV timeshift attribute (days) into shift as hours', function ()
 });
 
 it('does not treat tvg-shift (the EPG offset) as a catch-up window', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRow($user, 'catchup="append" tvg-shift="3"');
 
@@ -93,7 +94,7 @@ it('does not treat tvg-shift (the EPG offset) as a catch-up window', function ()
 });
 
 it('converts catchup-days (days) to hours', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRow($user, 'catchup="append" catchup-days="7"');
 
@@ -101,7 +102,7 @@ it('converts catchup-days (days) to hours', function () {
 });
 
 it('converts tvg-rec (days) to hours when catchup-days is absent', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRow($user, 'catchup="append" tvg-rec="2"');
 
@@ -109,7 +110,7 @@ it('converts tvg-rec (days) to hours when catchup-days is absent', function () {
 });
 
 it('prefers catchup-days over tvg-rec and timeshift when multiple are present', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRow($user, 'catchup="append" timeshift="5" tvg-rec="9" catchup-days="3"');
 

@@ -42,7 +42,8 @@ afterEach(function () {
 });
 
 it('keeps duplicate-title channels that span 50-item chunk boundaries', function () {
-    $user = User::factory()->create();
+    // Local playlist paths are an admin-only source (GHSA-5wjc-mxfx-h27x).
+    $user = User::factory()->admin()->create();
 
     // 120 channels in one group; every 40th shares the title "Dup" so the
     // duplicates land in chunks 1, 2 and 3 respectively.
@@ -81,7 +82,7 @@ it('keeps duplicate-title channels that span 50-item chunk boundaries', function
 });
 
 it('keeps every channel row and source id stable when a multi-chunk playlist is reimported', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     // 120 channels across two groups, with "Dup" titles in every 50-item chunk
     $writePlaylist = function (array $urlOverrides = [], int $count = 120) {
@@ -136,7 +137,7 @@ it('keeps every channel row and source id stable when a multi-chunk playlist is 
 });
 
 it('does not swap which existing row a duplicate-named entry\'s URL/config lands on when the feed reorders them (issue #1664)', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $writePlaylist = function (bool $reversed) {
         $entries = [
@@ -197,7 +198,7 @@ it('does not swap which existing row a duplicate-named entry\'s URL/config lands
 });
 
 it('keeps duplicate-named rows created by the previous hashing on the first reimport', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
     $this->tempM3uPath = sys_get_temp_dir().'/playlist_upgrade_dupes_'.uniqid().'.m3u';
     file_put_contents($this->tempM3uPath, implode("\n", [
         '#EXTM3U',

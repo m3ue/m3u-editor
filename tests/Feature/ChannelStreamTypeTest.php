@@ -83,7 +83,8 @@ it('resolves the M3U tvg-type from the override, then the provider, then live/mo
 // ---------------------------------------------------------------------------
 
 it('stores the M3U tvg-type attribute as the provider stream_type', function () {
-    $user = User::factory()->create();
+    // Local playlist paths are an admin-only source (GHSA-5wjc-mxfx-h27x).
+    $user = User::factory()->admin()->create();
 
     $this->tempM3uPath = sys_get_temp_dir().'/playlist_stream_type_'.uniqid().'.m3u';
     file_put_contents($this->tempM3uPath, implode("\n", [

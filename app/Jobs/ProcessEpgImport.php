@@ -12,6 +12,7 @@ use App\Models\Epg;
 use App\Models\EpgChannel;
 use App\Models\Job;
 use App\Services\SchedulesDirectService;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -250,9 +251,10 @@ class ProcessEpgImport implements ShouldQueue
                 // never overwrites the last good guide data (and its cache stays valid).
                 $downloadPath = "{$epg->file_path}.download";
                 Storage::disk('local')->delete($downloadPath);
+                $guardOptions = PrivateNetworkGuard::sourceRequestOptions($url->toString(), $epg->user);
                 $response = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
                     ->sink(Storage::disk('local')->path($downloadPath))
-                    ->withOptions(['verify' => $verify])
+                    ->withOptions(['verify' => $verify, ...$guardOptions])
                     ->timeout(config('dev.epg_download_timeout', 900)) // set timeout based on config
                     ->throw()->get($url->toString()));
 

@@ -71,7 +71,8 @@ function importedChannelPayloadRowForUrl(User $user, string $streamUrl, ?array $
 }
 
 it('does not modify the URL when no rules are set (null default)', function () {
-    $user = User::factory()->create();
+    // Local playlist paths are an admin-only source (GHSA-5wjc-mxfx-h27x).
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRowForUrl($user, 'https://example.test:80/stream/1', null);
 
@@ -79,7 +80,7 @@ it('does not modify the URL when no rules are set (null default)', function () {
 });
 
 it('does not modify the URL when rules are an empty array', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRowForUrl($user, 'https://example.test:80/stream/1', []);
 
@@ -87,7 +88,7 @@ it('does not modify the URL when rules are an empty array', function () {
 });
 
 it('does not modify the URL when the only rule is disabled', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRowForUrl($user, 'https://example.test:80/stream/1', [
         [
@@ -103,7 +104,7 @@ it('does not modify the URL when the only rule is disabled', function () {
 });
 
 it('applies a plain string find & replace rule to the provider URL', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRowForUrl($user, 'https://example.test:80/stream/1', [
         [
@@ -119,7 +120,7 @@ it('applies a plain string find & replace rule to the provider URL', function ()
 });
 
 it('applies a regex find & replace rule to the provider URL', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRowForUrl($user, 'https://example.test:80/stream/1', [
         [
@@ -135,7 +136,7 @@ it('applies a regex find & replace rule to the provider URL', function () {
 });
 
 it('applies multiple rules in order', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRowForUrl($user, 'https://example.test:80/stream/1', [
         [
@@ -158,7 +159,7 @@ it('applies multiple rules in order', function () {
 });
 
 it('leaves the URL unchanged when the find string is not present', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->admin()->create();
 
     $row = importedChannelPayloadRowForUrl($user, 'http://example.test/stream/1', [
         [
