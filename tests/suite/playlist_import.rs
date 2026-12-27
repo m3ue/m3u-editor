@@ -11,7 +11,7 @@ use app::jobs::{
 use app::models::{SyncRun, SyncRunPhase as Phase};
 use app::playlist::import::editor::{self, Context, Failure, Staged, Start};
 use app::playlist::import::series::SeriesCategory;
-use app::playlist::import::{complete, deferred, m3u, xtream};
+use app::playlist::import::{complete, deferred, m3u, series, xtream};
 use app::playlist::sync_pipeline::{self, Started};
 use app::playlist::sync_reset;
 use laravel::db::{self, Json, Values, col};
@@ -1947,5 +1947,76 @@ async fn a_file_that_isnt_a_playlist_fails_the_import(_app: Application) -> lara
     std::fs::write(&file, "#EXTM3U\n#EXTINF:-1,News\nhttp://203.0.113.10/1.ts\n")?;
     assert!(m3u::stage(&options).await.is_ok());
     std::fs::remove_file(file)?;
+    Ok(())
+}
+
+/// The category a series moved to lists it, so the empty one it left doesn't keep it (#1989).
+/// A series no category lists stays: an empty listing may be a provider's blip.
+#[laravel::test]
+async fn a_series_moves_out_of_a_category_left_empty(_app: Application) -> laravel::Result<()> {
+    let fixture = fixture().await?;
+    let playlist_id = fixture.playlist(Values::new().set("xtream", true)).await?;
+    let user_id: i64 = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value("user_id")
+        .await?
+        .or_abort(404)?;
+    let sync = async |batch: &str, listings: [Value; 3]| -> laravel::Result<()> {
+        let [first, second, third] = listings;
+        let _http = client::fake()
+            .with("*category_id=1", client::response().json(first))
+            .with("*category_id=2", client::response().json(second))
+            .with("*category_id=3", client::response().json(third));
+        let options: series::Options = serde_json::from_value(json!({
+            "playlist_id": playlist_id,
+            "user_id": user_id,
+            "batch_no": batch,
+            "base_url": "http://203.0.113.10",
+            "username": "user",
+            "password": "pass",
+            "user_agent": "test",
+            "categories": [
+                {"category_id": 1, "category_name": "North", "auto_enable": true},
+                {"category_id": 2, "category_name": "South", "auto_enable": true},
+                {"category_id": 3, "category_name": "East", "auto_enable": true},
+            ],
+        }))?;
+        assert!(matches!(
+            series::import(&options).await,
+            Ok(series::Finished::Imported { .. })
+        ));
+        Ok(())
+    };
+    let show = |id: i64| json!({"series_id": id, "name": format!("Show {id}")});
+    // id, provider's id, provider's category, category name, batch
+    type Row = (i64, i64, i32, String, String);
+    let rows = async || -> laravel::Result<Vec<Row>> {
+        db::table("series")
+            .join("categories", col("categories.id").eq(col("series.category_id")))
+            .filter(col("series.playlist_id").eq(playlist_id))
+            .order_by(col("series.source_series_id").asc())
+            .select([
+                "series.id",
+                "series.source_series_id",
+                "series.source_category_id",
+                "categories.name",
+                "series.import_batch_no",
+            ])
+            .get()
+            .await
+    };
+
+    sync("one", [json!([show(51), show(54)]), json!([show(52)]), json!([])]).await?;
+    let before = rows().await?;
+    assert_eq!(before.len(), 3);
+
+    sync("two", [json!([]), json!([show(51)]), json!([show(53)])]).await?;
+    let after = rows().await?;
+    let of = |id: i64| after.iter().find(|row| row.1 == id).cloned();
+    assert_eq!(of(51), Some((before[0].0, 51, 2, "South".into(), "two".into())));
+    // Listed nowhere, in a category that came back empty
+    assert_eq!(of(54), Some((before[2].0, 54, 1, "North".into(), "two".into())));
+    // Gone from a category that lists others: the cleanup's to remove
+    assert_eq!(of(52).map(|row| row.4), Some("one".into()));
     Ok(())
 }

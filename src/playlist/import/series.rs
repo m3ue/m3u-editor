@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, Json, Values, values};
+use laravel::db::{self, Builder, Json, Values, values};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
@@ -105,6 +105,7 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
 
     let count = options.categories.len();
     let (mut inserted, mut updated) = (0, 0);
+    let mut empty: Vec<Option<i32>> = Vec::new();
     for (index, category) in options.categories.iter().enumerate() {
         if let Some(queued_at) = options.queued_at
             && sync_reset::was_reset("Playlist", options.playlist_id, queued_at).await?
@@ -128,6 +129,9 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
         let counts = import_category(options, &provider, category, &timezone).await?;
         inserted += counts.0;
         updated += counts.1;
+        if !counts.2 {
+            empty.push(sql::integer(&category.category_id, "integer")?);
+        }
 
         // Progress scales to 99 across the categories; the last one finishes at 100
         let last = index == count - 1;
@@ -147,6 +151,10 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
             .filter(Playlist::id.eq(options.playlist_id))
             .update_values(changes)
             .await?;
+    }
+    // Only now, so a series an empty category had can move to the one that lists it (#1989)
+    for source_category_id in empty {
+        keep_unlisted(options, source_category_id, &timezone).await?;
     }
 
     Ok(Finished::Imported { inserted, updated })
@@ -198,13 +206,13 @@ fn refreshed_cover(stored: Option<&str>, provider: Option<&Value>) -> Option<Str
     }
 }
 
-/// One category: returns (inserted, updated) counts.
+/// One category: returns the (inserted, updated) counts, and whether it listed any series.
 async fn import_category(
     options: &Options,
     provider: &Provider,
     category: &SeriesCategory,
     timezone: &TimeZone,
-) -> Result<(usize, usize), Failed> {
+) -> Result<(usize, usize, bool), Failed> {
     let category_id = json::to_string(&category.category_id);
     let url = format!(
         "{}/player_api.php?username={}&password={}&action=get_series&category_id={category_id}",
@@ -243,14 +251,7 @@ async fn import_category(
     };
 
     let source_category_id: Option<i32> = sql::integer(&category.category_id, "integer")?;
-    let in_category = || {
-        let category = match source_category_id {
-            Some(id) => Series::source_category_id.eq(id),
-            None => Series::source_category_id.is_null(),
-        };
-        Series::query()
-            .filter(Series::playlist_id.eq(options.playlist_id) & Series::playlist_id.is_not_null() & category)
-    };
+    let in_category = || category_series(options.playlist_id, source_category_id);
 
     // source_series_id => (last_modified, cover)
     let mut existing: HashMap<Key, (Option<Timestamp>, Option<String>)> = HashMap::new();
@@ -359,8 +360,8 @@ async fn import_category(
         inserted += flush(options, category, buffer, buffer_ids, timezone).await?;
     }
 
-    stamp_listed(options, source_category_id, &listed_existing, listed_any, timezone).await?;
-    Ok((inserted, updated))
+    stamp_listed(options, source_category_id, &listed_existing, timezone).await?;
+    Ok((inserted, updated, listed_any))
 }
 
 /// `flushInsertBuffer()`: the category, adopted series, then the inserts, in one transaction
@@ -474,45 +475,44 @@ async fn insert_buffer(
     Ok(db::table("series").insert_or_ignore(rows).await? as usize)
 }
 
+/// The series of a playlist's category, by the provider's ID for it.
+fn category_series(playlist_id: i64, source_category_id: Option<i32>) -> Builder<Series> {
+    let by_category = match source_category_id {
+        Some(id) => Series::source_category_id.eq(id),
+        None => Series::source_category_id.is_null(),
+    };
+    Series::query().filter(Series::playlist_id.eq(playlist_id) & Series::playlist_id.is_not_null() & by_category)
+}
+
+/// `stampListedSeries()` for a category that listed none, taken for a provider blip: it keeps the
+/// series that no other category listed.
+async fn keep_unlisted(options: &Options, source_category_id: Option<i32>, timezone: &TimeZone) -> laravel::Result<()> {
+    let kept = update!(category_series(options.playlist_id, source_category_id) {
+        import_batch_no: Some(options.batch_no.clone()),
+        updated_at: Some(app_time::now(timezone)),
+    })
+    .await?;
+    if kept > 0 {
+        tracing::warn!(
+            playlist_id = options.playlist_id,
+            ?source_category_id,
+            kept,
+            "category returned no series, keeping its existing series"
+        );
+    }
+    Ok(())
+}
+
 /// `stampListedSeries()`
 async fn stamp_listed(
     options: &Options,
     source_category_id: Option<i32>,
     listed: &[i64],
-    listed_any: bool,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
-    let by_category = match source_category_id {
-        Some(id) => Series::source_category_id.eq(id),
-        None => Series::source_category_id.is_null(),
-    };
-    let in_category = || {
-        Series::query().filter(
-            Series::playlist_id.eq(options.playlist_id) & Series::playlist_id.is_not_null() & by_category.clone(),
-        )
-    };
     let now = app_time::now(timezone);
-
-    if !listed_any {
-        // An empty listing is treated as a provider blip: the category keeps its series
-        let kept = update!(in_category() {
-            import_batch_no: Some(options.batch_no.clone()),
-            updated_at: Some(now),
-        })
-        .await?;
-        if kept > 0 {
-            tracing::warn!(
-                playlist_id = options.playlist_id,
-                ?source_category_id,
-                kept,
-                "category returned no series, keeping its existing series"
-            );
-        }
-        return Ok(());
-    }
-
     for ids in listed.chunks(500) {
-        update!(in_category().filter(Series::source_series_id.is_in(ids.iter().copied())) {
+        update!(category_series(options.playlist_id, source_category_id).filter(Series::source_series_id.is_in(ids.iter().copied())) {
             import_batch_no: Some(options.batch_no.clone()),
             updated_at: Some(now),
         })
