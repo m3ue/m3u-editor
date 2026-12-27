@@ -4,13 +4,17 @@
 
 use std::path::PathBuf;
 
+use app::epg::actions;
 use app::jobs::{ImportEpgChannels, ProcessEpgImport, StartEpgCache};
+use app::models::Epg;
 use app::playlist::sync_reset;
 use app::support::{plugin_hooks, storage};
 use laravel::db::{self, Values, col};
 use laravel::http::client;
 use laravel::testing::prelude::*;
 use laravel::{broadcast, queue};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 const GUIDE: &str = r#"<tv><channel id="news"><display-name>News</display-name></channel><programme channel="news" start="20260101000000 +0000"><title>Bulletin</title></programme></tv>"#;
 
@@ -67,6 +71,11 @@ fn guide_dir(fixture: &Fixture) -> PathBuf {
     storage::local_disk().join(format!("epg/{}", fixture.uuid))
 }
 
+async fn reset(fixture: &Fixture) -> laravel::Result<()> {
+    let epg = Epg::find(fixture.epg_id).await?.or_abort(404)?;
+    actions::reset(&epg, laravel::time::Timestamp::now()).await
+}
+
 async fn state(fixture: &Fixture) -> laravel::Result<(String, f64, bool, Option<String>)> {
     Ok(db::table("epgs")
         .select(["status", "progress", "processing", "errors"])
@@ -93,10 +102,11 @@ async fn downloads_the_guide_and_queues_its_channel_import(_app: Application) ->
     let pushed = queue.pushed::<ImportEpgChannels>();
     assert_eq!(pushed.len(), 1);
     let import = pushed[0].job();
-    let download = format!("epg/{}/epg.xml.download", fixture.uuid);
-    assert_eq!(import.file, storage::local_disk().join(&download));
+    let download = import.context["download_path"].as_str().unwrap_or_default();
+    assert!(download.starts_with(&format!("epg/{}/epg.xml.", fixture.uuid)));
+    assert!(download.ends_with(".download"));
+    assert_eq!(import.file, storage::local_disk().join(download));
     assert_eq!(std::fs::read_to_string(&import.file)?, GUIDE);
-    assert_eq!(import.context["download_path"], json!(download));
 
     std::fs::remove_dir_all(guide_dir(&fixture))?;
     Ok(())
@@ -115,7 +125,7 @@ async fn fails_the_import_and_drops_a_refused_download(_app: Application) -> lar
     let (status, progress, processing, errors) = state(&fixture).await?;
     assert_eq!((status.as_str(), progress, processing), ("failed", 100.0, false));
     assert!(errors.is_some_and(|errors| errors.contains("404")));
-    assert!(!guide_dir(&fixture).join("epg.xml.download").exists());
+    assert_eq!(std::fs::read_dir(guide_dir(&fixture))?.count(), 0);
     queue.assert_not_pushed::<ImportEpgChannels>();
 
     let _ = std::fs::remove_dir_all(guide_dir(&fixture));
@@ -463,5 +473,105 @@ async fn fails_without_a_readable_xmltv_file_and_keeps_the_channels(app: Applica
     app.assert_database_has("epg_channels", json!({ "id": channel_id }))
         .await;
     queue.assert_not_pushed::<ImportEpgChannels>();
+    Ok(())
+}
+
+/// "Reset status" while the provider is still sending the guide.
+#[laravel::test]
+async fn a_reset_during_the_download_stops_the_import(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let _broadcasts = broadcast::fake();
+    let user_id = admin().await?;
+    let answers = [
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{GUIDE}", GUIDE.len()),
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_owned(),
+    ];
+    for answer in answers {
+        let provider = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/guide.xml", provider.local_addr()?);
+        let fixture = epg(
+            user_id,
+            Values::new().set("url", url).set("auto_resync_on_failure", true),
+        )
+        .await?;
+        std::fs::create_dir_all(guide_dir(&fixture))?;
+        // The next import's, which this one leaves alone
+        let next = guide_dir(&fixture).join("epg.xml.next.download");
+        std::fs::write(&next, GUIDE)?;
+
+        let respond = async {
+            let (mut socket, _) = provider.accept().await?;
+            let _ = socket.read(&mut [0; 4096]).await?;
+            reset(&fixture).await?;
+            socket.write_all(answer.as_bytes()).await?;
+            laravel::Result::<()>::Ok(())
+        };
+        let import = ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync();
+        let (responded, imported) = tokio::join!(respond, import);
+        responded?;
+        imported?;
+
+        assert_eq!(state(&fixture).await?, ("pending".into(), 0.0, false, None));
+        assert_eq!(std::fs::read_dir(guide_dir(&fixture))?.count(), 1);
+        assert!(next.exists());
+        std::fs::remove_dir_all(guide_dir(&fixture))?;
+    }
+    queue.assert_not_pushed::<ImportEpgChannels>();
+    let notified = db::table("notifications")
+        .filter(col("notifiable_id").eq(user_id))
+        .count()
+        .await?;
+    assert_eq!(notified, 0);
+    Ok(())
+}
+
+/// A source that's a pipe holds the merge until the EPG is reset.
+#[cfg(unix)]
+#[laravel::test]
+async fn a_reset_during_a_merge_keeps_the_guide(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake().await?;
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let user_id = admin().await?;
+    let pipe = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status()?.success());
+    let merged = epg(user_id, Values::new().set("is_merged", true)).await?;
+    let source = epg(user_id, Values::new().set("url", pipe.display().to_string())).await?;
+    db::table("merged_epg_epg")
+        .insert(
+            Values::new()
+                .set("merged_epg_id", merged.epg_id)
+                .set("epg_id", source.epg_id)
+                .set("sort_order", 0),
+        )
+        .await?;
+    std::fs::create_dir_all(guide_dir(&merged))?;
+    std::fs::write(guide_dir(&merged).join("epg.xml"), "last guide")?;
+
+    let feed = async {
+        // Opens once the merge reads it
+        let mut source = tokio::fs::OpenOptions::new().write(true).open(&pipe).await?;
+        reset(&merged).await?;
+        source.write_all(GUIDE.as_bytes()).await?;
+        source.flush().await?;
+        laravel::Result::<()>::Ok(())
+    };
+    let import = ProcessEpgImport::new(merged.epg_id, true).dispatch_sync();
+    let (fed, imported) =
+        tokio::time::timeout(std::time::Duration::from_secs(20), async { tokio::join!(feed, import) })
+            .await
+            .expect("the merge reads its source once");
+    fed?;
+    imported?;
+
+    assert_eq!(state(&merged).await?, ("pending".into(), 0.0, false, None));
+    assert_eq!(
+        std::fs::read_to_string(guide_dir(&merged).join("epg.xml"))?,
+        "last guide"
+    );
+    assert_eq!(std::fs::read_dir(guide_dir(&merged))?.count(), 1);
+    queue.assert_not_pushed::<StartEpgCache>();
+    std::fs::remove_dir_all(guide_dir(&merged))?;
+    std::fs::remove_file(pipe)?;
     Ok(())
 }

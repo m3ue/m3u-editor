@@ -6,9 +6,11 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
+use app::epg::actions;
 use app::epg::schedules_direct::{CACHE_FILE, Client, Reason, SdError};
 use app::jobs::{ImportEpgChannels, ProcessEpgImport};
 use app::models::Epg;
+use app::support::php_cache::CacheLock;
 use app::support::{app_time, hash, storage};
 use laravel::db::{self, Values, col};
 use laravel::http::client::{self, FakeHandler, HttpFake, Request};
@@ -18,6 +20,7 @@ use laravel::time::tz::TimeZone;
 use laravel::time::{Timestamp, ToSpan};
 use laravel::{broadcast, queue};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const API: &str = "https://json.schedulesdirect.org/20141201";
 
@@ -953,5 +956,62 @@ async fn the_job_syncs_then_queues_the_channel_import(app: Application) -> larav
             && job.file == storage::local_disk().join(epg.file_path())
             && job.context["download_path"] == json!(null)
     });
+    Ok(())
+}
+
+/// "Reset status" while a sync whose token expired waits to log in again, which then works or
+/// fails. The test holds the account's login lock, so the sync can't get ahead of the reset.
+#[laravel::test]
+async fn a_reset_mid_sync_keeps_the_guide_and_the_progress(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake().only::<ImportEpgChannels>();
+    for login in [200, 500] {
+        let fixture = account().await?;
+        let epg_id = sd_epg(&fixture, |values| values.set("auto_resync_on_failure", true)).await?;
+        let path = storage::local_disk().join(fresh(epg_id).await?.file_path());
+        std::fs::create_dir_all(path.parent().expect("the EPG's folder"))?;
+        std::fs::write(&path, "last guide")?;
+        {
+            let mut world = fixture.world.lock().unwrap();
+            world.script("/programs", 403, json!({ "code": 4006, "message": "Token expired" }));
+            if login == 500 {
+                for _ in 0..2 {
+                    world.script("/token", 500, json!({ "code": 3000, "message": "Down" }));
+                }
+            }
+        }
+        let name = format!("sd-auth:{}", hex::encode(Sha256::digest(&fixture.username)));
+        let lock = CacheLock::try_acquire(&name, 30).await.expect("the login lock");
+
+        let reset = async {
+            // The interrupted guide's last progress, before the sync waits for the lock
+            while fresh(epg_id).await?.sd_progress != 100.0 {
+                laravel::task::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            actions::reset(&fresh(epg_id).await?, Timestamp::now()).await?;
+            lock.release().await;
+            laravel::Result::<()>::Ok(())
+        };
+        let job = ProcessEpgImport {
+            schedules_direct_queue: true,
+            ..ProcessEpgImport::new(epg_id, true)
+        };
+        let (reset, ran) = tokio::join!(reset, job.dispatch_sync());
+        reset?;
+        ran?;
+
+        let epg = fresh(epg_id).await?;
+        assert_eq!(epg.status, "pending", "login: {login}");
+        assert_eq!((epg.progress, epg.sd_progress), (0.0, 0.0), "login: {login}");
+        assert_eq!(guide(&epg).as_deref(), Some("last guide"), "login: {login}");
+        let titles: Vec<String> = db::table("notifications")
+            .select([db::raw!("data::json->>'title'").alias("title")])
+            .filter(col("notifiable_id").eq(fixture.user_id))
+            .pluck("title")
+            .await?;
+        assert_eq!(titles, ["Starting SchedulesDirect Data Sync"], "login: {login}");
+        std::fs::remove_dir_all(path.parent().expect("the EPG's folder"))?;
+    }
+    queue.assert_not_pushed::<ImportEpgChannels>();
     Ok(())
 }

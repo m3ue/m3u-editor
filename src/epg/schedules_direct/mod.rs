@@ -34,6 +34,8 @@ pub enum SdError {
     RateLimited(RateLimit),
     /// `SchedulesDirectAuthBlockedException`: a permanent login rejection.
     AuthBlocked { message: String, code: i64 },
+    /// The sync was reset meanwhile, so it stopped without replacing the guide.
+    Reset,
     /// Any other `Exception`, with its code.
     Failed { message: String, code: i64 },
 }
@@ -62,6 +64,7 @@ impl fmt::Display for SdError {
             Self::Server(message) | Self::AuthBlocked { message, .. } | Self::Failed { message, .. } => {
                 formatter.write_str(message)
             }
+            Self::Reset => formatter.write_str("The sync was reset"),
             Self::RateLimited(limit) => formatter.write_str(&limit.message),
         }
     }

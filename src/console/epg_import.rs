@@ -23,8 +23,9 @@ pub async fn import(
 ) -> laravel::Result<()> {
     let timezone = app_time::timezone(timezone.as_deref());
     let started_at = laravel::time::Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
-    let imported = match epg::import::import(epg_id, file, &timezone).await {
-        Ok(imported) => imported,
+    let imported = match epg::import::import(epg_id, file, None, &timezone).await {
+        Ok(Some(imported)) => imported,
+        Ok(None) => return Ok(()),
         Err(error) => {
             let (_queue, _broadcasts, _hooks) = (queue::fake(), broadcast::fake(), plugin_hooks::fake().await?);
             epg::import::fail_import(epg_id, &error.to_string(), &timezone).await?;

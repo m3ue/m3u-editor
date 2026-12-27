@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{RateLimit, Reason, SdError};
 use crate::models::Epg;
+use crate::playlist::sync_reset;
 use crate::support::json::{int, is_numeric, to_string, truthy};
 use crate::support::php_cache::CacheLock;
 use crate::support::{app_time, hash};
@@ -65,6 +66,8 @@ pub struct Client {
     pub(super) epg: Epg,
     pub(super) timezone: TimeZone,
     user_agent: String,
+    /// When the sync was queued (`microtime(true)`): a reset since then stops it.
+    queued_at: Option<f64>,
 }
 
 impl Client {
@@ -73,7 +76,28 @@ impl Client {
             epg,
             timezone,
             user_agent: user_agent(),
+            queued_at: None,
         }
+    }
+
+    /// Stops the sync once the EPG is reset after `queued_at` (`microtime(true)`).
+    pub fn queued_at(mut self, queued_at: f64) -> Self {
+        self.queued_at = Some(queued_at);
+        self
+    }
+
+    pub(super) async fn was_reset(&self) -> Result<bool, SdError> {
+        match self.queued_at {
+            Some(queued_at) => Ok(sync_reset::was_reset("Epg", self.epg.id, queued_at).await?),
+            None => Ok(false),
+        }
+    }
+
+    pub(super) async fn stop_if_reset(&self) -> Result<(), SdError> {
+        if self.was_reset().await? {
+            return Err(SdError::Reset);
+        }
+        Ok(())
     }
 
     pub(super) fn url(endpoint: &str) -> String {

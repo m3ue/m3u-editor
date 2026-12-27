@@ -89,8 +89,11 @@ impl Client {
     /// `performEpgSync()`.
     async fn perform_sync(&mut self) -> Result<(), SdError> {
         match self.perform_sync_steps().await {
-            Err(error @ (SdError::TokenExpired | SdError::RateLimited(_))) => Err(error),
+            Err(error @ (SdError::TokenExpired | SdError::RateLimited(_) | SdError::Reset)) => Err(error),
             Err(error) => {
+                if self.was_reset().await? {
+                    return Err(error);
+                }
                 let mut errors = match self.epg.sd_errors.clone() {
                     Some(Value::Array(errors)) => errors,
                     _ => Vec::new(),
@@ -121,6 +124,7 @@ impl Client {
             .and_then(|metadata| metadata.get("enabled"))
             .is_some_and(truthy);
 
+        self.stop_if_reset().await?;
         self.update(
             Values::new()
                 .set("sd_errors", None::<Value>)
@@ -203,6 +207,7 @@ impl Client {
             .iter()
             .filter_map(|mapping| mapping.get("stationID").filter(|id| !id.is_null()).cloned())
             .collect();
+        self.stop_if_reset().await?;
         self.update(Values::new().set("sd_station_ids", Value::Array(station_values.clone())))
             .await?;
         let station_ids: Vec<String> = station_values.iter().map(to_string).collect();
@@ -350,15 +355,18 @@ impl Client {
             (Err(error), _) => Err(error),
             (Ok(()), Err(error)) => Err(error.into()),
         };
+        let completed = self.stop_if_reset().await.and(completed);
         if let Err(error) = &completed
-            && !matches!(error, SdError::TokenExpired)
+            && !matches!(error, SdError::TokenExpired | SdError::Reset)
         {
             tracing::error!(epg_id = self.epg.id, error = %error, "Failed to stream process to XMLTV");
         }
         if completed.is_err() {
             disk.delete(&download).await?;
         }
-        self.update(Values::new().set("sd_progress", 100)).await?;
+        if !matches!(completed, Err(SdError::Reset)) {
+            self.update(Values::new().set("sd_progress", 100)).await?;
+        }
         completed?;
 
         let guide = storage::local_disk().join(self.epg.file_path());
@@ -416,6 +424,7 @@ impl Client {
             };
             let size = schedules.len().div_ceil(PROGRESS_STEPS_PER_BATCH).max(1);
             for sub_chunk in schedules.chunks(size) {
+                self.stop_if_reset().await?;
                 step += 1;
                 // The MD5 each schedule lists for its programs, and each program's airings
                 let mut md5s: Vec<(String, String)> = Vec::new();
@@ -474,6 +483,7 @@ impl Client {
                     }
                 }
 
+                self.stop_if_reset().await?;
                 let progress = (step as f64 / total_steps as f64 * 100.0) as i64;
                 self.update(Values::new().set("sd_progress", progress.min(100))).await?;
             }

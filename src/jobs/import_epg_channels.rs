@@ -29,7 +29,12 @@ pub struct ImportEpgChannels {
 impl ImportEpgChannels {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let imported = import::import(self.epg_id, Some(self.file.clone()), &timezone).await?;
+        let queued_at = self.context.get("queued_at").and_then(Value::as_f64).unwrap_or(0.0);
+        let download = self.context.get("download_path").and_then(Value::as_str);
+        let Some(imported) = import::import(self.epg_id, Some(self.file.clone()), Some(queued_at), &timezone).await?
+        else {
+            return self.skip(download).await;
+        };
 
         tracing::info!(
             epg_id = imported.epg_id,
@@ -43,8 +48,6 @@ impl ImportEpgChannels {
 
         // The editor's `EpgChannelsImported`: like the chain's `SkipIfSyncReset`, a reset after
         // queueing drops the rest
-        let queued_at = self.context.get("queued_at").and_then(Value::as_f64).unwrap_or(0.0);
-        let download = self.context.get("download_path").and_then(Value::as_str);
         let Some(epg) = Epg::find(self.epg_id).await? else {
             return self.skip(download).await;
         };

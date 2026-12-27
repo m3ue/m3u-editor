@@ -200,6 +200,7 @@ async fn drops_the_completion_after_a_reset(app: Application) -> laravel::Result
     let download = format!("epg/{}/epg.xml.download", fixture.uuid);
     local.put(&download, "new guide").await?;
     let queued_at = laravel::time::Timestamp::now().as_second() as f64 - 5.0;
+    channel(&fixture, "previous").await?;
     sync_reset::record_reset("Epg", fixture.epg_id).await?;
     let file = guide()?;
 
@@ -216,6 +217,12 @@ async fn drops_the_completion_after_a_reset(app: Application) -> laravel::Result
     local.assert_missing(&format!("epg/{}/epg.xml", fixture.uuid)).await;
     assert!(titles(&fixture).await?.is_empty());
     queue.assert_not_pushed::<StartEpgCache>();
+    // Its channels stay, and so do the mappings to them
+    let channels: Vec<String> = db::table("epg_channels")
+        .filter(col("epg_id").eq(fixture.epg_id))
+        .pluck("name")
+        .await?;
+    assert_eq!(channels, ["Old"]);
 
     std::fs::remove_file(file)?;
     Ok(())
@@ -232,7 +239,7 @@ async fn refuses_a_first_guide_that_isnt_xmltv(_app: Application) -> laravel::Re
 
     // A 200 with a body that isn't XMLTV fails even with no channels to keep (#1908)
     let not_xmltv = file("not XMLTV")?;
-    let error = import::import(fixture.epg_id, Some(not_xmltv.clone()), &TimeZone::UTC)
+    let error = import::import(fixture.epg_id, Some(not_xmltv.clone()), None, &TimeZone::UTC)
         .await
         .expect_err("not XMLTV");
     assert!(error.to_string().contains("isn't valid XMLTV"), "{error}");
@@ -241,8 +248,8 @@ async fn refuses_a_first_guide_that_isnt_xmltv(_app: Application) -> laravel::Re
 
     // A well-formed guide without channels still imports
     let empty = file(r#"<?xml version="1.0"?><tv generator-info-name="empty"></tv>"#)?;
-    let imported = import::import(fixture.epg_id, Some(empty.clone()), &TimeZone::UTC).await?;
-    assert_eq!(imported.channels, 0);
+    let imported = import::import(fixture.epg_id, Some(empty.clone()), None, &TimeZone::UTC).await?;
+    assert_eq!(imported.map(|imported| imported.channels), Some(0));
     std::fs::remove_file(empty)?;
     Ok(())
 }

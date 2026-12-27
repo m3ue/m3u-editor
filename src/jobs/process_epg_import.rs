@@ -41,7 +41,7 @@ pub struct ProcessEpgImport {
 impl ProcessEpgImport {
     async fn handle(self) -> laravel::Result<()> {
         // `SkipIfSyncReset`
-        if sync_reset::was_reset("Epg", self.epg_id, self.queued_at).await? {
+        if self.was_reset().await? {
             return Ok(());
         }
         let Some(epg) = Epg::find(self.epg_id).await? else {
@@ -102,7 +102,7 @@ impl ProcessEpgImport {
         let started_at = microtime();
 
         if epg.is_merged.unwrap_or(false) {
-            return merged(&epg, started_at, &timezone).await;
+            return self.merged(&epg, started_at, &timezone).await;
         }
         if schedules_direct {
             return self.schedules_direct(&epg, started_at, &timezone_name).await;
@@ -116,6 +116,10 @@ impl ProcessEpgImport {
             storage_disk()?.delete(&download).await?;
         }
         if let Err(error) = imported {
+            // The reset left the EPG ready for the next sync
+            if self.was_reset().await? {
+                return Ok(());
+            }
             import::fail_import(epg.id, &error.to_string(), &timezone).await?;
         }
         Ok(())
@@ -123,6 +127,15 @@ impl ProcessEpgImport {
 }
 
 impl ProcessEpgImport {
+    /// Whether the EPG was reset since this import was queued.
+    async fn was_reset(&self) -> laravel::Result<bool> {
+        let reset = sync_reset::was_reset("Epg", self.epg_id, self.queued_at).await?;
+        if reset {
+            tracing::info!(epg_id = self.epg_id, "Skipping EPG import: its sync was reset");
+        }
+        Ok(reset)
+    }
+
     /// The XMLTV file resolved and its channel import queued. `download` holds a URL download
     /// until the import takes it over.
     async fn import(
@@ -139,9 +152,10 @@ impl ProcessEpgImport {
                 let disk = storage_disk()?;
                 disk.make_directory(&epg.folder_path()).await?;
                 // Downloaded next to the guide file, which it only replaces once the import has
-                // found channels in it, so a bad download never overwrites the last good guide
-                let path = format!("{}.download", epg.file_path());
-                disk.delete(&path).await?;
+                // found channels in it, so a bad download never overwrites the last good guide.
+                // A file per import, so one that was reset can't delete the next one's
+                remove_stale_downloads(&storage::local_disk().join(epg.folder_path()));
+                let path = format!("{}.{}.download", epg.file_path(), str::uuid7());
                 let absolute = storage::local_disk().join(&path);
                 *download = Some(path.clone());
                 let provider = Provider {
@@ -178,6 +192,9 @@ impl ProcessEpgImport {
             }
         };
 
+        if self.was_reset().await? {
+            return Ok(());
+        }
         set_progress(epg.id, 5, &timezone).await?;
         let Some(file) = file else {
             return Err(laravel::Error::msg(
@@ -207,8 +224,12 @@ impl ProcessEpgImport {
     async fn schedules_direct(&self, epg: &Epg, started_at: f64, timezone_name: &str) -> laravel::Result<()> {
         let timezone = app_time::timezone(Some(timezone_name));
         let synced = self.sync_schedules_direct(epg, started_at, timezone_name).await;
+        // The account's own cooldowns are already recorded
+        if synced.is_err() && self.was_reset().await? {
+            return Ok(());
+        }
         match synced {
-            Ok(()) => Ok(()),
+            Ok(()) | Err(SdError::Reset) => Ok(()),
             Err(SdError::RateLimited(limit)) => {
                 tracing::warn!(
                     "SchedulesDirect paused for \"{}\" ({}); cooldown until {}",
@@ -271,8 +292,12 @@ impl ProcessEpgImport {
                 .is_ok_and(|modified| modified.elapsed().map_or(true, |age| age.as_secs() < 600));
         if !recent {
             schedules_direct::Client::new(epg.clone(), timezone.clone())
+                .queued_at(self.queued_at)
                 .sync()
                 .await?;
+        }
+        if self.was_reset().await? {
+            return Err(SdError::Reset);
         }
 
         let completed_in = numbers::round(microtime() - started_at, 2);
@@ -346,119 +371,141 @@ async fn fail_schedules_direct(
     sync_listener::completed(Synced::Epg, epg.id, None).await
 }
 
-/// `ProcessEpgImport::processMergedEpg()`: the guide rebuilt from the sources, then the EPG
-/// synced (no channels of its own; its maps read the sources'), or failed keeping the old guide.
-async fn merged(epg: &Epg, started_at: f64, timezone: &laravel::time::tz::TimeZone) -> laravel::Result<()> {
-    let sources: Vec<i64> = db::table("merged_epg_epg")
-        .join("epgs", col("epgs.id").eq(col("merged_epg_epg.epg_id")))
-        .filter(
-            col("merged_epg_epg.merged_epg_id").eq(epg.id)
-                & col("epgs.id").ne(epg.id)
-                & col("epgs.is_merged").eq(false),
-        )
-        .order_by("merged_epg_epg.sort_order")
-        .pluck("epgs.id")
-        .await?;
-    let mut paths = Vec::new();
-    for id in &sources {
-        if let Some(source) = Epg::find(*id).await?
-            && let Some(path) = source_file_path(&source).await?
-        {
-            paths.push(path);
-        }
-    }
-
-    let built = if sources.is_empty() {
-        None
-    } else {
-        build_merged_file(epg, paths).await?
-    };
-    let now = app_time::to_second(app_time::now(timezone));
-    let Some(built) = built else {
-        let error = if sources.is_empty() {
-            "Invalid merged EPG configuration. Please ensure you selected at least 2 valid source EPGs and try again."
-        } else {
-            "Unable to build merged EPG. Ensure the selected sources have readable, valid XMLTV files and try again. The existing merged guide was kept."
-        };
-        let title = format!("Error processing \"{}\"", epg.name);
-        Notification::danger()
-            .title(&title)
-            .body(error)
-            .send_to(epg.user_id)
+impl ProcessEpgImport {
+    /// `ProcessEpgImport::processMergedEpg()`: the guide rebuilt from the sources, then the EPG
+    /// synced (no channels of its own; its maps read the sources'), or failed keeping the old guide.
+    async fn merged(&self, epg: &Epg, started_at: f64, timezone: &laravel::time::tz::TimeZone) -> laravel::Result<()> {
+        let sources: Vec<i64> = db::table("merged_epg_epg")
+            .join("epgs", col("epgs.id").eq(col("merged_epg_epg.epg_id")))
+            .filter(
+                col("merged_epg_epg.merged_epg_id").eq(epg.id)
+                    & col("epgs.id").ne(epg.id)
+                    & col("epgs.is_merged").eq(false),
+            )
+            .order_by("merged_epg_epg.sort_order")
+            .pluck("epgs.id")
             .await?;
+        let mut paths = Vec::new();
+        for id in &sources {
+            if let Some(source) = Epg::find(*id).await?
+                && let Some(path) = source_file_path(&source).await?
+            {
+                paths.push(path);
+            }
+        }
+
+        let built = if sources.is_empty() {
+            None
+        } else {
+            self.build_merged_file(epg, paths).await?
+        };
+        if self.was_reset().await? {
+            return Ok(());
+        }
+        let now = app_time::to_second(app_time::now(timezone));
+        let Some(built) = built else {
+            let error = if sources.is_empty() {
+                "Invalid merged EPG configuration. Please ensure you selected at least 2 valid source EPGs and try again."
+            } else {
+                "Unable to build merged EPG. Ensure the selected sources have readable, valid XMLTV files and try again. The existing merged guide was kept."
+            };
+            let title = format!("Error processing \"{}\"", epg.name);
+            Notification::danger()
+                .title(&title)
+                .body(error)
+                .send_to(epg.user_id)
+                .await?;
+            Epg::query()
+                .filter(Epg::id.eq(epg.id))
+                .update_values(
+                    Values::new()
+                        .set("status", "failed")
+                        .set("synced", now)
+                        .set("errors", error)
+                        .set("progress", 100)
+                        .set("processing", false)
+                        .set("processing_started_at", None::<Timestamp>)
+                        .set("processing_phase", None::<String>)
+                        .set("updated_at", now),
+                )
+                .await?;
+            return sync_listener::completed(Synced::Epg, epg.id, None).await;
+        };
+
+        EpgChannel::query()
+            .filter(EpgChannel::epg_id.eq(epg.id))
+            .delete()
+            .await?;
+        let completed_in = microtime() - started_at;
         Epg::query()
             .filter(Epg::id.eq(epg.id))
             .update_values(
                 Values::new()
-                    .set("status", "failed")
+                    .set("status", "completed")
                     .set("synced", now)
-                    .set("errors", error)
+                    .set("errors", None::<String>)
                     .set("progress", 100)
                     .set("processing", false)
                     .set("processing_started_at", None::<Timestamp>)
                     .set("processing_phase", None::<String>)
+                    .set("sync_time", completed_in)
+                    .set("channel_count", built.channel_count as i64)
+                    .set("programme_count", built.programme_count as i64)
                     .set("updated_at", now),
             )
             .await?;
-        return sync_listener::completed(Synced::Epg, epg.id, None).await;
-    };
+        Notification::success()
+            .title("EPG Synced")
+            .body(format!(
+                "\"{}\" has been synced successfully. Import completed in {} seconds.",
+                epg.name,
+                numbers::float_to_string(numbers::round(completed_in, 2))
+            ))
+            .send_to(epg.user_id)
+            .await?;
 
-    EpgChannel::query()
-        .filter(EpgChannel::epg_id.eq(epg.id))
-        .delete()
-        .await?;
-    let completed_in = microtime() - started_at;
-    Epg::query()
-        .filter(Epg::id.eq(epg.id))
-        .update_values(
-            Values::new()
-                .set("status", "completed")
-                .set("synced", now)
-                .set("errors", None::<String>)
-                .set("progress", 100)
-                .set("processing", false)
-                .set("processing_started_at", None::<Timestamp>)
-                .set("processing_phase", None::<String>)
-                .set("sync_time", completed_in)
-                .set("channel_count", built.channel_count as i64)
-                .set("programme_count", built.programme_count as i64)
-                .set("updated_at", now),
-        )
-        .await?;
-    Notification::success()
-        .title("EPG Synced")
-        .body(format!(
-            "\"{}\" has been synced successfully. Import completed in {} seconds.",
-            epg.name,
-            numbers::float_to_string(numbers::round(completed_in, 2))
-        ))
-        .send_to(epg.user_id)
-        .await?;
+        import::rerun_recurring_maps(epg.id).await?;
+        sync_listener::completed(Synced::Epg, epg.id, None).await
+    }
 
-    import::rerun_recurring_maps(epg.id).await?;
-    sync_listener::completed(Synced::Epg, epg.id, None).await
-}
-
-/// `buildMergedEpgFile()`: written beside the guide file, which it replaces only when the
-/// merge succeeded.
-async fn build_merged_file(epg: &Epg, sources: Vec<PathBuf>) -> laravel::Result<Option<merge::Merged>> {
-    storage_disk()?.make_directory(&epg.folder_path()).await?;
-    let temporary = storage::local_disk().join(format!("{}.{}.tmp", epg.file_path(), str::uuid7()));
-    let guide = storage::local_disk().join(epg.file_path());
-    let root_url = crate::support::url::console_root();
-    task::spawn_blocking(move || {
-        let written = std::fs::File::create(&temporary).and_then(|file| {
-            let mut output = std::io::BufWriter::new(file);
-            merge::build(&sources, &mut output, &root_url)
-        });
+    /// `buildMergedEpgFile()`: written beside the guide file, which it replaces only when the
+    /// merge succeeded and its sync wasn't reset meanwhile.
+    async fn build_merged_file(&self, epg: &Epg, sources: Vec<PathBuf>) -> laravel::Result<Option<merge::Merged>> {
+        storage_disk()?.make_directory(&epg.folder_path()).await?;
+        let temporary = storage::local_disk().join(format!("{}.{}.tmp", epg.file_path(), str::uuid7()));
+        let guide = storage::local_disk().join(epg.file_path());
+        let root_url = crate::support::url::console_root();
+        let writing = temporary.clone();
+        let written = task::spawn_blocking(move || {
+            std::fs::File::create(&writing).and_then(|file| {
+                let mut output = std::io::BufWriter::new(file);
+                merge::build(&sources, &mut output, &root_url)
+            })
+        })
+        .await?;
         let moved = match written {
-            Ok(Some(merged)) => std::fs::rename(&temporary, &guide).ok().map(|()| merged),
+            Ok(Some(merged)) if !self.was_reset().await? => std::fs::rename(&temporary, &guide).ok().map(|()| merged),
             _ => None,
         };
         let _ = std::fs::remove_file(&temporary);
-        Ok::<_, laravel::Error>(moved)
-    })
-    .await?
+        Ok(moved)
+    }
+}
+
+/// Downloads an interrupted import left behind (an import runs for an hour at most).
+fn remove_stale_downloads(folder: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age.as_secs() > 24 * 3600));
+        if stale && entry.file_name().to_string_lossy().ends_with(".download") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// `resolveEpgSourceFilePath()`: a source EPG's guide file (its download, else its upload,

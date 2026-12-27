@@ -14,6 +14,7 @@ use crate::jobs::{ProcessEpgImport, StartEpgMap};
 use crate::models::{Epg, EpgChannel, EpgMap};
 use crate::notifications::Notification;
 use crate::playlist::sync_listener::{self, Synced};
+use crate::playlist::sync_reset;
 use crate::support::{app_time, numbers};
 
 /// Rows per upsert statement (11 bound columns each, well under PostgreSQL's 65,535 limit).
@@ -31,7 +32,15 @@ pub struct ImportedEpg {
     pub total: Duration,
 }
 
-pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> laravel::Result<ImportedEpg> {
+/// The EPG's channels replaced with its file's, or none of it when the sync was reset after
+/// `queued_at` (`microtime(true)`, none for the console's): dropping channels clears the
+/// mappings to them.
+pub async fn import(
+    epg_id: i64,
+    file: Option<PathBuf>,
+    queued_at: Option<f64>,
+    timezone: &TimeZone,
+) -> laravel::Result<Option<ImportedEpg>> {
     let started = Instant::now();
     let mut epg = Epg::find_or_fail(epg_id).await?;
     let path = file
@@ -77,6 +86,12 @@ pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> 
         )));
     }
 
+    if let Some(queued_at) = queued_at
+        && sync_reset::was_reset("Epg", epg_id, queued_at).await?
+    {
+        return Ok(None);
+    }
+
     let now = app_time::now(timezone);
     update!(epg {
         channel_count: feed.channels.len() as i32,
@@ -95,7 +110,7 @@ pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> 
         .delete()
         .await?;
 
-    Ok(ImportedEpg {
+    Ok(Some(ImportedEpg {
         epg_id,
         user_id,
         batch_no,
@@ -104,7 +119,7 @@ pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> 
         removed,
         parsed_in,
         total: started.elapsed(),
-    })
+    }))
 }
 
 async fn upsert(
