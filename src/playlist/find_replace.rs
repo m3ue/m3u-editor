@@ -136,7 +136,7 @@ impl Replacer {
         })
     }
 
-    /// `preg_match()` + `preg_replace()`, or `stristr()` + `str_ireplace()`. `None` when the
+    /// `preg_match()` + `preg_replace()`, or `str_ireplace()`. `None` when the
     /// value doesn't match, the replacement fails, or nothing changes.
     pub fn apply(&self, value: &str) -> Option<String> {
         let replaced = match &self.pattern {
@@ -146,16 +146,7 @@ impl Replacer {
                 }
                 pattern.replace_all(value, &self.replace)?
             }
-            None => {
-                // `stristr()` returns the rest of the value from the match, and a rest of
-                // "0" is falsy, so PHP skips that value as if there were no match
-                let haystack = value.to_ascii_lowercase();
-                let at = haystack.find(&self.find.to_ascii_lowercase())?;
-                if strings::falsy(&value[at..]) {
-                    return None;
-                }
-                strings::str_ireplace(&self.find, &self.replace, value)
-            }
+            None => strings::str_ireplace(&self.find, &self.replace, value),
         };
         (replaced != value).then_some(replaced)
     }
@@ -682,13 +673,17 @@ mod tests {
         assert_eq!(plain.apply("CNN hd").as_deref(), Some("CNN "));
         assert_eq!(plain.apply("CNN"), None);
 
-        // stristr("Channel 10", "1") is "10": truthy, so it replaces
         assert_eq!(
             Replacer::new("1", "X", false).unwrap().apply("Channel 10").as_deref(),
             Some("Channel X0")
         );
-        // stristr("Channel 0", "0") is "0": falsy, so PHP skips the value
-        assert_eq!(Replacer::new("0", "X", false).unwrap().apply("Channel 0"), None);
+        // A match on a last "0" counts, where PHP's `stristr()` check skips the value (#1986)
+        let zero = Replacer::new("0", "X", false).unwrap();
+        assert_eq!(zero.apply("Channel 0").as_deref(), Some("Channel X"));
+        assert_eq!(zero.apply("Channel 00").as_deref(), Some("Channel XX"));
+        assert_eq!(zero.apply("0").as_deref(), Some("X"));
+        assert_eq!(zero.apply("Channel 2"), None);
+        assert_eq!(Replacer::new("", "X", false).unwrap().apply("Channel 0"), None);
 
         // An empty or "0" replacement is a value to store, not a skip (#1696, #1778, #1861)
         assert_eq!(
