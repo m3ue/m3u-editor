@@ -793,6 +793,7 @@ class EpgResource extends Resource implements CopilotResource
                         ->disk('local')
                         ->directory('epg')
                         ->helperText(__('Upload the XMLTV file for the EPG. This will be used to import the guide data.'))
+                        ->maxSize(fn (): int => config('livewire.temporary_file_upload.field_max_size'))
                         ->rules(['file'])
                         ->required(fn (Get $get): bool => $get('source_type') === EpgSourceType::URL->value && ! $get('url')),
 

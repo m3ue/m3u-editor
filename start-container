@@ -81,6 +81,15 @@ export XTREAM_ONLY_ENABLED="${XTREAM_ONLY_ENABLED:-false}" # Default disabled
 # Default 900s (15 min), matches PLAYLIST_DOWNLOAD_TIMEOUT/EPG_DOWNLOAD_TIMEOUT.
 export NGINX_READ_TIMEOUT="${NGINX_READ_TIMEOUT:-900}"
 
+# The largest file upload in megabytes, for nginx (client_max_body_size), PHP
+# (upload_max_filesize/post_max_size) and Livewire (config/livewire.php).
+# Default 1024 (1 GB), also when it isn't a whole number from 1 to 1048576 (1 TB).
+if ! [[ "${UPLOAD_MAX_MB:-1024}" =~ ^[1-9][0-9]{0,6}$ ]] || [ "${UPLOAD_MAX_MB:-1024}" -gt 1048576 ]; then
+    echo "⚠️  WARNING: Ignoring invalid UPLOAD_MAX_MB \"${UPLOAD_MAX_MB}\", using 1024"
+    UPLOAD_MAX_MB=1024
+fi
+export UPLOAD_MAX_MB="${UPLOAD_MAX_MB:-1024}"
+
 # Set proxy reverse proxy target and token based on mode
 if [ "${M3U_PROXY_INTEGRATION_ENABLED}" = "true" ] && [ "${M3U_PROXY_ENABLED}" = "true" ]; then
     # Embedded mode - proxy through nginx to localhost
@@ -287,7 +296,7 @@ if [ -f /etc/php84/php-fpm.d/www.tmpl ]; then
     envsubst '${FPMUSER} ${FPMGROUP} ${FPMPORT}' < /etc/php84/php-fpm.d/www.tmpl > /etc/php84/php-fpm.d/www.conf
 fi
 if [ -f /etc/nginx/nginx.tmpl ]; then
-    envsubst '${NGINX_USER} ${NGINX_READ_TIMEOUT}' < /etc/nginx/nginx.tmpl > /etc/nginx/nginx.conf
+    envsubst '${NGINX_USER} ${NGINX_READ_TIMEOUT} ${UPLOAD_MAX_MB}' < /etc/nginx/nginx.tmpl > /etc/nginx/nginx.conf
 fi
 if [ -f /etc/redis/redis.tmpl ]; then
     envsubst '${REDIS_SERVER_PORT}' < /etc/redis/redis.tmpl > /etc/redis/redis.conf

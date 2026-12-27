@@ -1195,6 +1195,7 @@ class PlaylistResource extends Resource implements CopilotResource
                         ->disk('local')
                         ->directory('playlist')
                         ->helperText(__('Upload the playlist file. This will be used to import groups and channels.'))
+                        ->maxSize(fn (): int => config('livewire.temporary_file_upload.field_max_size'))
                         ->rules(['file'])
                         ->requiredWithout('url')
                         ->hidden(fn (Get $get): bool => (bool) $get('xtream')),
