@@ -25,6 +25,7 @@ use App\Settings\GeneralSettings;
 use App\Support\ChannelNumber;
 use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
+use App\Traits\StopsAfterSyncReset;
 use Carbon\Carbon;
 use Exception;
 use Filament\Notifications\Notification;
@@ -47,13 +48,13 @@ use M3uParser\Tag\ExtGrp;
 use M3uParser\Tag\ExtInf;
 use M3uParser\Tag\ExtVlcOpt;
 use M3uParser\Tag\KodiDrop;
-use RuntimeException;
 use Throwable;
 
 class ProcessM3uImport implements ShouldQueue
 {
     use ProviderRequestDelay;
     use Queueable;
+    use StopsAfterSyncReset;
 
     // Don't retry the job on failure
     public $tries = 1;
@@ -216,35 +217,6 @@ class ProcessM3uImport implements ShouldQueue
     private function syncResetGuard(): SkipIfSyncReset
     {
         return new SkipIfSyncReset(Playlist::class, $this->playlist->id, $this->queuedAt ?? microtime(true));
-    }
-
-    /**
-     * End the import if the user reset the playlist since it was queued. Called
-     * after downloading or parsing, before the result is written. The import's
-     * catch block sees the reset and ends quietly.
-     */
-    private function stopIfSyncReset(): void
-    {
-        if ($this->syncResetGuard()->wasResetSinceQueued()) {
-            throw new RuntimeException('The sync was reset');
-        }
-    }
-
-    /**
-     * Whether a failure should go unreported because the user reset the playlist
-     * meanwhile: the reset already ended the run and readied it for the next sync.
-     */
-    private function ignoresFailureAfterReset(): bool
-    {
-        if (! $this->syncResetGuard()->wasResetSinceQueued()) {
-            return false;
-        }
-
-        Log::info('ProcessM3uImport: Playlist was reset during the import, stopping', [
-            'playlist_id' => $this->playlist->id,
-        ]);
-
-        return true;
     }
 
     /**

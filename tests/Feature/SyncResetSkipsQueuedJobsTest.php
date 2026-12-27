@@ -1,7 +1,10 @@
 <?php
 
+use App\Enums\EpgSourceType;
 use App\Enums\Status;
 use App\Enums\SyncRunStatus;
+use App\Exceptions\SchedulesDirectAuthBlockedException;
+use App\Exceptions\SchedulesDirectRateLimitException;
 use App\Filament\Resources\EpgMaps\Pages\ListEpgMaps;
 use App\Filament\Resources\Epgs\Pages\ListEpgs;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
@@ -9,6 +12,7 @@ use App\Filament\Resources\Playlists\Pages\ListPlaylists;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\ProcessEpgImport;
+use App\Jobs\ProcessEpgImportChunk;
 use App\Jobs\ProcessM3uImport;
 use App\Models\Epg;
 use App\Models\EpgMap;
@@ -16,10 +20,13 @@ use App\Models\Job;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
+use App\Services\SchedulesDirectService;
 use App\Services\SyncPipelineService;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Http\Client\Request;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Pipeline;
 use Illuminate\Support\Facades\Queue;
@@ -38,9 +45,24 @@ function syncResetGuardLetsJobRun(object $job): bool
 }
 
 beforeEach(function () {
+    // Import rows go to the jobs connection, which is a real file even in tests
+    $this->tempJobsDb = sys_get_temp_dir().'/jobs_test_'.uniqid('', true).'.sqlite';
+    touch($this->tempJobsDb);
+    config(['database.connections.jobs.database' => $this->tempJobsDb]);
+    DB::purge('jobs');
+    (require database_path('migrations/2025_02_13_215803_create_jobs_table.php'))->up();
+
     $this->user = User::factory()->create();
     $this->playlist = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create());
     $this->epg = Epg::withoutEvents(fn () => Epg::factory()->for($this->user)->create());
+});
+
+afterEach(function () {
+    DB::purge('jobs');
+    config(['database.connections.jobs.database' => database_path('jobs.sqlite')]);
+    foreach (glob($this->tempJobsDb.'*') as $path) {
+        @unlink($path);
+    }
 });
 
 it('drops the rest of a sync chain once the playlist is reset mid-run', function () {
@@ -288,4 +310,131 @@ it('marks the playlist failed when a download fails without a reset', function (
     (new ProcessM3uImport($playlist, force: true))->handle();
 
     expect($playlist->fresh()->status)->toBe(Status::Failed);
+});
+
+/**
+ * The user resets $epg, as the "Reset status" action does.
+ */
+function resetEpgSync(Epg $epg): void
+{
+    SkipIfSyncReset::recordReset($epg);
+    Epg::withoutEvents(fn () => Epg::find($epg->id)->update(['status' => Status::Pending, 'processing' => false, 'progress' => 0]));
+}
+
+/**
+ * @param  array<string, mixed>  $attributes
+ */
+function epgToReset(User $user, array $attributes): Epg
+{
+    Bus::fake();
+    Storage::fake('local');
+    $epg = Epg::factory()->for($user)->createQuietly([
+        'auto_resync_on_failure' => true,
+        'auto_resync_retries' => 3,
+        'resync_attempt' => 0,
+        ...$attributes,
+    ])->fresh();
+    Storage::disk('local')->put($epg->file_path, 'the current guide');
+
+    return $epg;
+}
+
+function expectEpgLeftAsReset(Epg $epg): void
+{
+    $epg->refresh();
+    expect($epg->status)->toBe(Status::Pending)
+        ->and($epg->processing)->toBeFalse()
+        ->and((int) $epg->progress)->toBe(0)
+        ->and($epg->errors)->toBeNull()
+        ->and($epg->resync_attempt)->toBe(0)
+        ->and(Job::count())->toBe(0)
+        ->and(Storage::disk('local')->get($epg->file_path))->toBe('the current guide');
+
+    // Only the notification SchedulesDirect syncs start with, and no import or resync
+    $titles = Bus::dispatched(SendQueuedNotifications::class)->map(fn ($job) => $job->notification->data['title']);
+    expect($titles->diff(['Starting SchedulesDirect Data Sync'])->all())->toBe([]);
+    Bus::assertNotDispatched(ProcessEpgImport::class);
+    Bus::assertNotDispatched(ProcessEpgImportChunk::class);
+}
+
+const RESET_TEST_XMLTV = '<?xml version="1.0"?><tv><channel id="one.test"><display-name>One</display-name></channel></tv>';
+
+it('changes nothing when an EPG download ends after a reset', function (int $status) {
+    $epg = epgToReset($this->user, ['url' => 'http://203.0.113.10/guide.xml']);
+    $nextDownload = "{$epg->file_path}.download";
+    Http::fake(function () use ($epg, $nextDownload, $status) {
+        resetEpgSync($epg);
+
+        // The next sync downloads to the same path
+        Storage::disk('local')->put($nextDownload, 'the next sync');
+
+        return Http::response(RESET_TEST_XMLTV, $status);
+    });
+
+    (new ProcessEpgImport($epg, force: true))->handle(app(SchedulesDirectService::class));
+
+    expectEpgLeftAsReset($epg);
+    expect(Storage::disk('local')->exists($nextDownload))->toBeTrue();
+})->with(['answered' => 200, 'failed' => 404]);
+
+it('keeps the guide when an EPG is reset while its channels are read', function () {
+    $epg = epgToReset($this->user, ['url' => 'http://203.0.113.10/guide.xml']);
+    Http::fake(['*' => Http::response(RESET_TEST_XMLTV)]);
+    Job::created(fn () => resetEpgSync($epg));
+
+    (new ProcessEpgImport($epg, force: true))->handle(app(SchedulesDirectService::class));
+
+    expectEpgLeftAsReset($epg);
+});
+
+it('keeps the guide when a merged EPG is reset while it is built', function () {
+    $epg = epgToReset($this->user, ['is_merged' => true, 'url' => null]);
+    $source = Epg::factory()->for($this->user)->createQuietly(['url' => 'http://203.0.113.10/guide.xml']);
+    $epg->sourceEpgs()->attach($source->id, ['sort_order' => 0]);
+    Storage::disk('local')->put($source->file_path, RESET_TEST_XMLTV);
+    Epg::retrieved(function (Epg $retrieved) use ($epg, $source) {
+        if ($retrieved->id === $source->id) {
+            resetEpgSync($epg);
+        }
+    });
+
+    (new ProcessEpgImport($epg, force: true))->handle(app(SchedulesDirectService::class));
+
+    expectEpgLeftAsReset($epg);
+    expect(Storage::disk('local')->files($epg->folder_path))->toBe([$epg->file_path]);
+});
+
+it('leaves a SchedulesDirect EPG as reset when its sync ends afterwards', function (string $outcome) {
+    $epg = epgToReset($this->user, [
+        'source_type' => EpgSourceType::SCHEDULES_DIRECT,
+        'sd_username' => 'person@example.com',
+        'sd_password' => 'secret',
+        'url' => null,
+    ]);
+    $this->mock(SchedulesDirectService::class)->shouldReceive('syncEpgData')->once()
+        ->andReturnUsing(function () use ($epg, $outcome) {
+            resetEpgSync($epg);
+            match ($outcome) {
+                'finished' => null,
+                'failed' => throw new Exception('No lineup'),
+                'server error' => throw new SchedulesDirectRateLimitException(now()->addHour(), reason: SchedulesDirectRateLimitException::REASON_SERVER_ERROR),
+                'login rejected' => throw new SchedulesDirectAuthBlockedException('Account expired'),
+            };
+        });
+
+    (new ProcessEpgImport($epg, force: true))->handle(app(SchedulesDirectService::class));
+
+    expectEpgLeftAsReset($epg);
+})->with(['finished', 'failed', 'server error', 'login rejected']);
+
+it('imports an EPG as before when the reset came before the sync was queued', function () {
+    $epg = epgToReset($this->user, ['url' => 'http://203.0.113.10/guide.xml']);
+    SkipIfSyncReset::recordReset($epg);
+    Http::fake(['*' => Http::response(RESET_TEST_XMLTV)]);
+
+    (new ProcessEpgImport($epg, force: true))->handle(app(SchedulesDirectService::class));
+
+    expect((int) $epg->fresh()->progress)->toBe(15)
+        ->and(Storage::disk('local')->files($epg->folder_path))->toBe([$epg->file_path])
+        ->and(Storage::disk('local')->get($epg->file_path))->toBe(RESET_TEST_XMLTV);
 });

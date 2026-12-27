@@ -14,6 +14,7 @@ use App\Models\Job;
 use App\Services\SchedulesDirectService;
 use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
+use App\Traits\StopsAfterSyncReset;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Exception;
@@ -36,6 +37,7 @@ class ProcessEpgImport implements ShouldQueue
 {
     use ProviderRequestDelay;
     use Queueable;
+    use StopsAfterSyncReset;
 
     // To prevent errors when processing large files, limit imported channels to 50,000
     // NOTE: this only applies to M3U+ files
@@ -216,6 +218,7 @@ class ProcessEpgImport implements ShouldQueue
                     }
                     if ($shouldSync) {
                         $service->syncEpgData($epg);
+                        $this->stopIfSyncReset();
                     }
 
                     // Calculate the time taken to complete the import
@@ -274,6 +277,7 @@ class ProcessEpgImport implements ShouldQueue
             }
 
             // Update progress
+            $this->stopIfSyncReset();
             $epg->update(['progress' => 5]); // set to 5% to start
 
             // If we have XML data, let's process it
@@ -417,6 +421,9 @@ class ProcessEpgImport implements ShouldQueue
                 // Close the XMLReaders, all done!
                 $channelReader->close();
 
+                // Before the guide file is replaced and the channels are imported
+                $this->stopIfSyncReset();
+
                 // Parse errors are suppressed above, so an HTML error page or other non-XMLTV
                 // body reads as zero channels. Completing that import would delete every
                 // existing EPG channel and its mappings, so fail and keep the current data.
@@ -460,10 +467,16 @@ class ProcessEpgImport implements ShouldQueue
 
                 // Run completion after channels imported
                 $jobs[] = new ProcessEpgImportComplete($userId, $epgId, $batchNo, $start);
-                Bus::chain($this->syncResetGuard()->guard($jobs))
+                $syncResetGuard = $this->syncResetGuard();
+                Bus::chain($syncResetGuard->guard($jobs))
                     ->onConnection('redis') // force to use redis connection
                     ->onQueue('import')
-                    ->catch(function (Throwable $e) use ($epg) {
+                    ->catch(function (Throwable $e) use ($epg, $syncResetGuard) {
+                        // The reset already left the EPG ready for the next sync
+                        if ($syncResetGuard->wasResetSinceQueued()) {
+                            return;
+                        }
+
                         $error = "Error processing \"{$epg->name}\": {$e->getMessage()}";
                         Notification::make()
                             ->danger()
@@ -491,6 +504,10 @@ class ProcessEpgImport implements ShouldQueue
                 $this->failImport('Invalid EPG file. Unable to read or download your EPG file. Please check the URL or uploaded file and try again.');
             }
         } catch (SchedulesDirectRateLimitException $e) {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             // Schedules Direct login limit (4009/4010) or server-error backoff.
             // The cooldown is already recorded on the EPG, so do NOT run the
             // 60/120/180s resync ladder: that is exactly what exhausts the
@@ -511,6 +528,10 @@ class ProcessEpgImport implements ShouldQueue
                 static::scheduleResyncIfNeeded($this->epg, $retryAt);
             }
         } catch (SchedulesDirectAuthBlockedException $e) {
+            if ($this->ignoresFailureAfterReset()) {
+                return;
+            }
+
             // Schedules Direct permanently rejected the login (expired, invalid
             // user, disabled or inactive). Retrying cannot succeed, so scheduled
             // syncs stop until the user updates the credentials or retries.
@@ -520,8 +541,9 @@ class ProcessEpgImport implements ShouldQueue
         } catch (Exception $e) {
             $this->failImport($e->getMessage(), $batchNo);
         } finally {
-            // Drop a download that never became the guide file (failed, truncated or not XMLTV)
-            if ($downloadPath !== null) {
+            // Drop a download that never became the guide file (failed, truncated or not XMLTV).
+            // After a reset the file may be the next sync's; if not, that sync removes it.
+            if ($downloadPath !== null && ! $this->syncResetGuard()->wasResetSinceQueued()) {
                 Storage::disk('local')->delete($downloadPath);
             }
         }
@@ -565,11 +587,15 @@ class ProcessEpgImport implements ShouldQueue
      */
     private function failImport(string $error, ?string $batchNo = null): void
     {
-        logger()->error("Error processing \"{$this->epg->name}\": {$error}");
-
         if ($batchNo !== null) {
             Job::where('batch_no', $batchNo)->delete();
         }
+
+        if ($this->ignoresFailureAfterReset()) {
+            return;
+        }
+
+        logger()->error("Error processing \"{$this->epg->name}\": {$error}");
 
         Notification::make()
             ->danger()
@@ -659,6 +685,7 @@ class ProcessEpgImport implements ShouldQueue
             ->get();
 
         $merged = $sourceEpgs->isNotEmpty() ? $this->buildMergedEpgFile($epg, $sourceEpgs) : null;
+        $this->stopIfSyncReset();
 
         if (! $merged) {
             $error = $sourceEpgs->isEmpty()
@@ -827,6 +854,8 @@ class ProcessEpgImport implements ShouldQueue
             $writer->endDocument();
             $writer->flush();
             $writer = null;
+
+            $this->stopIfSyncReset();
 
             if (! File::move(Storage::disk('local')->path($temporaryPath), $mergedFilePath)) {
                 return null;
