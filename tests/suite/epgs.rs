@@ -312,6 +312,8 @@ async fn only_an_admins_local_path_downloads(app: Application) -> laravel::Resul
 
 #[laravel::test]
 async fn a_generated_guide_reads_only_an_admins_local_path(app: Application) -> laravel::Result<()> {
+    // Guides are cached by playlist id, which other tests' playlists share
+    let _disk = laravel::storage::fake("local")?;
     let file = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
     std::fs::write(
         &file,

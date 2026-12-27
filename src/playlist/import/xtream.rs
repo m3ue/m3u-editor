@@ -294,7 +294,9 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         .get(&format!("{base}/player_api.php?{credentials}"), 30)
         .await?;
     if user_info.status().as_u16() == 200 {
-        deferred.user_info = Some(provider::json(&user_info));
+        deferred.user_info = Some(crate::playlist::xtream_account::status_fields(provider::json(
+            &user_info,
+        )));
     }
 
     tokio::fs::create_dir_all(&options.folder)

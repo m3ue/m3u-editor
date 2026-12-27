@@ -38,7 +38,7 @@ pub fn ip_is_private(ip: IpAddr) -> bool {
 }
 
 /// `PrivateNetworkGuard::assertUrlSafe()`: the address the URL's host resolves to (the IP
-/// itself for a literal one), or the editor's error message. `exempt` lists addresses treated
+/// itself for a literal one), or an error message that never names that address. `exempt` lists addresses treated
 /// as public anyway (the parity suite's local server; the editor never sends any).
 pub async fn assert_url_safe(url: &str, exempt: &[IpAddr]) -> Result<IpAddr, String> {
     match verdict(url, exempt).await {
@@ -93,7 +93,8 @@ async fn verdict(url: &str, exempt: &[IpAddr]) -> Verdict {
         return Verdict::Unresolved(format!("Could not resolve URL host: {host}"));
     };
     if private(ip) {
-        return Verdict::Refused(format!("URL host {host} resolves to a private/reserved IP ({ip})."));
+        // Without the address: a source's owner or a stream check's caller can read this
+        return Verdict::Refused(format!("URL host {host} resolves to a private/reserved IP."));
     }
 
     Verdict::Public(ip)
@@ -450,6 +451,11 @@ mod tests {
         assert_eq!(
             rejected("http://[::1]/a").await,
             "URL host [::1] resolves to a private/reserved IP."
+        );
+        // The address a name resolved to stays out of the message
+        assert_eq!(
+            rejected("http://localhost/a").await,
+            "URL host localhost resolves to a private/reserved IP."
         );
         assert_eq!(
             assert_url_safe("http://8.8.8.8/a", &[]).await,

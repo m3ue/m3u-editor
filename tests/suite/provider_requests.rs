@@ -181,3 +181,32 @@ async fn xtream_calls_hold_every_url_to_the_guard(_app: Application) -> laravel:
     http.assert_sent_count(3);
     Ok(())
 }
+
+/// The response is stored for the source's owner, so only the account's own fields are kept.
+#[laravel::test]
+async fn an_account_status_keeps_only_the_accounts_fields(_app: Application) -> laravel::Result<()> {
+    use app::playlist::xtream_account::{status_fields, user_info};
+    use serde_json::json;
+
+    let _http = client::fake().with(
+        "*",
+        r#"{"user_info": {"status": "Active"}, "server_info": {"timezone": "UTC"}, "secret": "x"}"#,
+    );
+    let xtream = app::media::vod_metadata::Xtream {
+        server: "http://203.0.113.10".into(),
+        username: "a".into(),
+        password: "b".into(),
+        fallback_urls: vec![],
+        user_agent: "Test".into(),
+        verify_tls: true,
+        retry_limit: 1,
+        reach_private: false,
+    };
+    assert_eq!(
+        user_info(xtream, 5, false).await.info,
+        Some(json!({"user_info": {"status": "Active"}, "server_info": {"timezone": "UTC"}}))
+    );
+    assert_eq!(status_fields(json!({"secret": "x"})), json!([]));
+    assert_eq!(status_fields(json!(["secret"])), json!([]));
+    Ok(())
+}

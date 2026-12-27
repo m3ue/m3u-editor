@@ -35,6 +35,8 @@ pub struct Outcome {
 
 /// `userInfo($timeout)`: `{server}/player_api.php?username=..&password=..` as written (no
 /// encoding, no scheme added), through `call()`'s retries and fallbacks.
+///
+/// Only what [`status_fields`] keeps comes back.
 pub async fn user_info(xtream: Xtream, timeout: i64, rate_limited: bool) -> Outcome {
     let url = format!(
         "{}/player_api.php?username={}&password={}",
@@ -43,13 +45,26 @@ pub async fn user_info(xtream: Xtream, timeout: i64, rate_limited: bool) -> Outc
     let session = Session::new(xtream, Throttle::default(), rate_limited);
     let mut outcome = Outcome::default();
     match session.call(&url, timeout).await {
-        Ok(Ok(info)) => outcome.info = Some(info),
+        Ok(Ok(info)) => outcome.info = Some(status_fields(info)),
         Ok(Err(message)) => outcome.error = Some(message),
         Err(_) => outcome.error = Some("Xtream account is rate limited".into()),
     }
     outcome.cooldown_started = session.cooldown_started.load(Ordering::SeqCst);
     outcome.promoted_url = session.promoted.lock().unwrap().clone();
     outcome
+}
+
+/// The parts of an account status response the editor uses. The rest is dropped, since the
+/// response is stored on a source its owner can read.
+pub fn status_fields(response: Value) -> Value {
+    let Value::Object(mut fields) = response else {
+        return Value::Array(Vec::new());
+    };
+    fields.retain(|key, _| key == "user_info" || key == "server_info");
+    if fields.is_empty() {
+        return Value::Array(Vec::new());
+    }
+    Value::Object(fields)
 }
 
 /// A profile to refresh, as `ProfileService::refreshProfile()` connects to it.
