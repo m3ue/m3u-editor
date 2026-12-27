@@ -16,6 +16,7 @@ if [ -z "${PARITY_PHP_EDITOR:-}" ] && [ -f "$REPO/.env" ]; then
     PARITY_PHP_EDITOR=$(grep '^PARITY_PHP_EDITOR=' "$REPO/.env" | head -1 | cut -d= -f2- | tr -d '"')
 fi
 EDITOR=${PARITY_PHP_EDITOR:-$REPO}
+export PARITY_PHP_EDITOR=$EDITOR
 LIB=$HERE/lib
 API_TESTER=${API_TESTER:-$(cd "$EDITOR/.." && pwd)/m3u-api-tester}
 PORT=${PARITY_PORT:-18780}
@@ -43,8 +44,6 @@ pg() { "${PG_BIN:+$PG_BIN/}$1" "${@:2}"; }
 # pushed outside the fakes never reaches the real queues: check_parity_queue() reports and clears it
 PARITY_REDIS_DB=${PARITY_REDIS_DB:-12}
 export PARITY_REDIS_DB
-# The provider is on 127.0.0.1, which a non-admin's sources can't reach otherwise
-export ALLOW_PRIVATE_SOURCE_URLS=true
 
 # The parity ffprobe (bin/ffprobe) answers from each URL's id, on both sides
 php_on() { PATH="$HERE/bin:$PATH" DB_DATABASE=$1 REDIS_DB="$PARITY_REDIS_DB" REDIS_CACHE_DB="$PARITY_REDIS_DB" "$PHP" "$LIB/$2" "${@:3}"; }
@@ -98,12 +97,14 @@ php_snapshot() {
 
 # The worker reads .env from its working directory, so it runs from an empty one with only
 # the connection settings. worker_log keeps its whole output; worker prints the last line.
+# The provider is on 127.0.0.1, which a non-admin's sources can't reach otherwise.
 worker_log() {
     local db=$1 dir
     dir=$(mktemp -d)
     (cd "$dir" && env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
         DB_CONNECTION=pgsql DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
         REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" REDIS_DB="$PARITY_REDIS_DB" REDIS_CACHE_DB="$PARITY_REDIS_DB" APP_KEY="$(dotenv APP_KEY)" \
+        ALLOW_PRIVATE_SOURCE_URLS=true \
         ${WORKER_ENV:-} "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
 }
 worker() { worker_log "$@" | tail -1; }

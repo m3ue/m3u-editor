@@ -65,6 +65,8 @@ const MAX_REDIRECTS: usize = 10;
 pub struct RequestFailed {
     pub message: String,
     pub status: Option<u16>,
+    /// The network guard refused the URL or a redirect, so trying again can't help.
+    pub refused: bool,
 }
 
 impl std::fmt::Display for RequestFailed {
@@ -77,15 +79,18 @@ impl Provider {
     /// `Http::withUserAgent()->withOptions(['verify' => …])->timeout(…)->throw()->get($url)`.
     pub async fn get(&self, url: &str, timeout_seconds: i64) -> Result<Response, RequestFailed> {
         self.throttled(url, || async {
-            let response = self
-                .follow(url, timeout_seconds, client::PendingRequest::send, |response| {
-                    response
-                        .header("Location")
-                        .filter(|_| response.redirect())
-                        .map(str::to_owned)
-                })
-                .await?;
-            ensure_successful(response)
+            ensure_successful(self.fetch(url, timeout_seconds).await?)
+        })
+        .await
+    }
+
+    /// One request, without the throttle or retries, whatever status it's answered with.
+    pub async fn fetch(&self, url: &str, timeout_seconds: i64) -> Result<Response, RequestFailed> {
+        self.follow(url, timeout_seconds, client::PendingRequest::send, |response| {
+            response
+                .header("Location")
+                .filter(|_| response.redirect())
+                .map(str::to_owned)
         })
         .await
     }
@@ -144,7 +149,13 @@ impl Provider {
         }
         let mut current = url.to_owned();
         for _ in 0..=MAX_REDIRECTS {
-            let (host, address) = network_guard::pin_source(&current).await.map_err(refused)?;
+            let (host, address) = network_guard::pin_source(&current)
+                .await
+                .map_err(|failed| RequestFailed {
+                    message: failed.message,
+                    status: None,
+                    refused: failed.refused,
+                })?;
             let request = self
                 .request(&current, timeout_seconds)
                 .configure_transport(move |transport| {
@@ -288,6 +299,7 @@ fn status_failed(status: u16, body: &[u8]) -> RequestFailed {
     RequestFailed {
         message,
         status: Some(status),
+        refused: false,
     }
 }
 
@@ -322,7 +334,11 @@ fn next_hop(current: &str, location: &str) -> Result<String, String> {
 }
 
 fn refused(message: String) -> RequestFailed {
-    RequestFailed { message, status: None }
+    RequestFailed {
+        message,
+        status: None,
+        refused: true,
+    }
 }
 
 fn connection_failed(error: Error) -> RequestFailed {
@@ -331,6 +347,7 @@ fn connection_failed(error: Error) -> RequestFailed {
         error => RequestFailed {
             message: error.to_string(),
             status: None,
+            refused: false,
         },
     }
 }
@@ -339,6 +356,7 @@ fn io_failed(error: std::io::Error) -> RequestFailed {
     RequestFailed {
         message: error.to_string(),
         status: None,
+        refused: false,
     }
 }
 

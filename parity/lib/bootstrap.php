@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Notification;
  * The runners exercise real jobs with the queue faked: every write must land in the copy the
  * harness made (`<prefix>_base`, `_php`, `_rust`), never in a working database.
  */
-$root = dirname(__DIR__, 2);
+// The PHP app's checkout (parity.sh exports it), as this one no longer has it
+$root = getenv('PARITY_PHP_EDITOR') ?: dirname(__DIR__, 2);
 require $root.'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();

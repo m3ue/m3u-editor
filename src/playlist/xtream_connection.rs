@@ -7,6 +7,7 @@ use serde_json::Value;
 use crate::media::vod_metadata::Xtream;
 use crate::playlist::import::provider::Throttle;
 use crate::support::json;
+use crate::support::network_guard;
 use crate::support::settings::GeneralSettings;
 
 /// `XtreamService::DEFAULT_USER_AGENT`.
@@ -16,6 +17,7 @@ const RATE_LIMIT_COOLDOWN_SECONDS: i64 = 900;
 
 #[derive(db::FromRow)]
 struct Row {
+    user_id: i64,
     xtream: Option<bool>,
     xtream_config: Option<Value>,
     xtream_fallback_urls: Option<Value>,
@@ -44,6 +46,7 @@ pub async fn connection_with(playlist_id: i64, account: Option<Account>) -> lara
     let row: Option<Row> = db::table("playlists")
         .filter(col("id").eq(playlist_id))
         .select([
+            "user_id",
             "xtream",
             "xtream_config",
             "xtream_fallback_urls",
@@ -98,6 +101,7 @@ pub async fn connection_with(playlist_id: i64, account: Option<Account>) -> lara
             .unwrap_or_else(|| DEFAULT_USER_AGENT.into()),
         verify_tls: !row.disable_ssl_verification.unwrap_or(false),
         retry_limit: 5,
+        reach_private: network_guard::sources_reach_private(row.user_id).await?,
     }))
 }
 

@@ -25,7 +25,9 @@ use crate::http::handlers::ui::playlists::default_auth::{self, UrlSafeCredential
 use crate::http::handlers::ui::playlists::tabs::{self as playlist_tabs, Owner};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::rules::Cron;
-use crate::http::handlers::ui::resource::rules::{UrlIsAllowed, UrlOrLocalPath, url_or_upload};
+use crate::http::handlers::ui::resource::rules::{
+    NOT_ALLOWED, UrlIsAllowed, UrlOrLocalPath, url_is_allowed, url_or_upload,
+};
 use crate::http::handlers::ui::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, persistent_toast,
     toast,
@@ -36,6 +38,7 @@ use crate::playlist::{actions, xtream_account, xtream_connection};
 use crate::proxy::playlist::Pool;
 use crate::proxy::profiles::PlaylistProfile;
 use crate::support::cron;
+use crate::support::network_guard;
 use crate::support::settings::GeneralSettings;
 use crate::support::{json as php_json, php_date_format};
 use laravel::lang;
@@ -1767,6 +1770,7 @@ pub async fn test_xtream(
         return Ok(Redirect::back());
     };
     test_connection(
+        &user,
         (url, username, password),
         input.user_agent.clone(),
         input.disable_ssl_verification,
@@ -1802,6 +1806,7 @@ pub async fn test_fallback_url(
         return Ok(Redirect::back());
     };
     test_connection(
+        &user,
         (url, username, password),
         input.user_agent.clone(),
         input.disable_ssl_verification,
@@ -1814,12 +1819,25 @@ pub async fn test_fallback_url(
 /// `XtreamService::make(xtream_config: ..)->withRequestSettings(..)->userInfo(timeout: 10)`,
 /// told in a toast: the account's details (kept until closed), or why it failed.
 pub(in crate::http::handlers::ui::playlists) async fn test_connection(
+    user: &User,
     (url, username, password): (String, String, String),
     user_agent: Option<String>,
     disable_ssl_verification: Option<bool>,
     no_response: &str,
 ) -> laravel::Result<()> {
-    let xtream = form_connection(url.clone(), username, password, user_agent, disable_ssl_verification);
+    if !url_is_allowed(&url).await? {
+        toast("error", "Connection Failed", Some(&lang::get!(NOT_ALLOWED)))?;
+        return Ok(());
+    }
+    let xtream = form_connection(
+        user.id,
+        url.clone(),
+        username,
+        password,
+        user_agent,
+        disable_ssl_verification,
+    )
+    .await?;
     let limited = xtream_connection::is_rate_limited(&xtream).await;
     let outcome = xtream_account::user_info(xtream.clone(), 10, limited).await;
     if outcome.cooldown_started {
@@ -1931,12 +1949,14 @@ async fn save_additional_profiles(playlist: &Playlist, items: Vec<ProfileItem>, 
                     .filter(|server| !server.is_empty());
                 if let Some(server) = server {
                     let xtream = form_connection(
+                        playlist.user_id.unwrap_or_default(),
                         server,
                         username.clone().unwrap_or_default(),
                         password.clone().unwrap_or_default(),
                         playlist.user_agent.clone(),
                         Some(playlist.disable_ssl_verification),
-                    );
+                    )
+                    .await?;
                     if let Ok(found) = crate::playlist::profiles::test_credentials(xtream).await?
                         && found.max_connections > 1
                     {
@@ -2044,13 +2064,15 @@ pub async fn test_primary_profile(
         (server, username, password)
     };
     let xtream = form_connection(
+        user.id,
         server,
         username,
         password,
         input.user_agent,
         input.disable_ssl_verification,
-    );
-    match crate::playlist::profiles::test_credentials(xtream).await? {
+    )
+    .await?;
+    match test_account(xtream).await? {
         Ok(found) => {
             if let Some(primary) = PlaylistProfile::primary_for(playlist.id).await?
                 && primary.max_streams.is_none_or(|max| max <= 1)
@@ -2127,13 +2149,15 @@ pub async fn test_profile(
         return Ok(Redirect::back());
     };
     let xtream = form_connection(
+        user.id,
         server,
         username,
         password,
         input.user_agent,
         input.disable_ssl_verification,
-    );
-    match crate::playlist::profiles::test_credentials(xtream).await? {
+    )
+    .await?;
+    match test_account(xtream).await? {
         Ok(found) => {
             if let Some(index) = input.index
                 && item.max_streams.is_none_or(|max| max <= 1)
@@ -2166,14 +2190,15 @@ fn describe_test(found: &crate::playlist::profiles::CredentialTest) -> String {
 
 /// `XtreamService::make(xtream_config: ..)->withRequestSettings(..)`: an account alone (no
 /// failover), with the form's user agent and SSL setting.
-fn form_connection(
+async fn form_connection(
+    owner: i64,
     server: String,
     username: String,
     password: String,
     user_agent: Option<String>,
     disable_ssl_verification: Option<bool>,
-) -> Xtream {
-    Xtream {
+) -> laravel::Result<Xtream> {
+    Ok(Xtream {
         server,
         username,
         password,
@@ -2183,5 +2208,15 @@ fn form_connection(
             .unwrap_or_else(|| xtream_connection::DEFAULT_USER_AGENT.to_owned()),
         verify_tls: !disable_ssl_verification.unwrap_or(false),
         retry_limit: 5,
+        reach_private: network_guard::sources_reach_private(owner).await?,
+    })
+}
+
+/// `test_credentials()` of an account the form names, whose URL must be an allowed one, as it must
+/// to be saved.
+async fn test_account(xtream: Xtream) -> laravel::Result<Result<crate::playlist::profiles::CredentialTest, String>> {
+    if !url_is_allowed(&xtream.server).await? {
+        return Ok(Err(lang::get!(NOT_ALLOWED)));
     }
+    crate::playlist::profiles::test_credentials(xtream).await
 }

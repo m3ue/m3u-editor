@@ -24,7 +24,7 @@ if (! str_starts_with($database, $prefix.'_')) {
     return;
 }
 
-$root = dirname(__DIR__, 2);
+$root = getenv('PARITY_PHP_EDITOR') ?: dirname(__DIR__, 2);
 require $root.'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
 // Laravel Boost's local-only browser logger script, which production pages don't carry

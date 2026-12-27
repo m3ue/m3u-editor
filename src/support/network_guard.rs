@@ -220,32 +220,51 @@ pub async fn stream_checks_reach_private(owner: Option<i64>) -> bool {
         .is_some_and(|user| user.is_admin)
 }
 
-/// Whether an owner's EPG and playlist sources may be downloaded from private and reserved
-/// addresses: an admin's may, as Threadfin and tuners on the local network need, and other users'
+/// Whether an owner's EPG and playlist sources, and their Xtream accounts, may be on private and
+/// reserved addresses: an admin's may, as Threadfin and tuners on the local network need, and other users'
 /// only with `ALLOW_PRIVATE_SOURCE_URLS` on. Otherwise an import reads the server's own network
 /// back to its owner (GHSA-qx63-c4gw-jr24).
 pub async fn sources_reach_private(owner: i64) -> laravel::Result<bool> {
     if crate::config::editor().private_source_urls_allowed() {
         return Ok(true);
     }
-    Ok(crate::models::User::query()
-        .find(owner)
-        .await?
-        .is_some_and(|user| user.is_admin))
+    let is_admin: Option<bool> = laravel::db::table("users")
+        .filter(laravel::db::col("id").eq(owner))
+        .value("is_admin")
+        .await?;
+    Ok(is_admin.unwrap_or(false))
 }
 
-/// A source download's hop held to the guard: the host, and the address that passed to pin it to.
-pub async fn pin_source(url: &str) -> Result<(String, std::net::SocketAddr), String> {
+/// Why a source's hop has no address to pin.
+pub struct Unpinned {
+    pub message: String,
+    /// The guard refused it, so trying again can't help. Otherwise its host didn't resolve.
+    pub refused: bool,
+}
+
+/// A source request's hop held to the guard: the host, and the address that passed to pin it to.
+pub async fn pin_source(url: &str) -> Result<(String, std::net::SocketAddr), Unpinned> {
     let ip = match verdict(url, &[]).await {
         Verdict::Public(ip) => ip,
-        Verdict::Unresolved(message) => return Err(message),
+        Verdict::Unresolved(message) => {
+            return Err(Unpinned {
+                message,
+                refused: false,
+            });
+        }
         Verdict::Refused(message) => {
-            return Err(format!(
-                "{message} Only an admin's sources may use private addresses, unless ALLOW_PRIVATE_SOURCE_URLS is on."
-            ));
+            return Err(Unpinned {
+                message: format!(
+                    "{message} Only an admin's sources may use private addresses, unless ALLOW_PRIVATE_SOURCE_URLS is on."
+                ),
+                refused: true,
+            });
         }
     };
-    let parsed = Url::parse(url).map_err(|error| error.to_string())?;
+    let parsed = Url::parse(url).map_err(|error| Unpinned {
+        message: error.to_string(),
+        refused: true,
+    })?;
     let host = parsed
         .host_str()
         .unwrap_or_default()

@@ -966,14 +966,14 @@ async fn adding_series_from_a_provider_category(app: Application) -> laravel::Re
     let queue = queue::fake().only::<SyncXtreamSeries>();
     let _http = laravel::http::client::fake()
         .with(
-            "http://provider.test/player_api.php?*action=get_series_categories*",
+            "http://203.0.113.10/player_api.php?*action=get_series_categories*",
             json!([
                 {"category_id": "7", "category_name": "Drama | HD"},
                 {"category_id": "8", "category_name": "Comedy"},
             ]),
         )
         .with(
-            "http://provider.test/player_api.php?*action=get_series&category_id=7*",
+            "http://203.0.113.10/player_api.php?*action=get_series&category_id=7*",
             json!([{"series_id": 101, "name": "The Show"}, {"series_id": 102, "name": "Other Show"}]),
         )
         .prevent_stray_requests();
@@ -987,7 +987,7 @@ async fn adding_series_from_a_provider_category(app: Application) -> laravel::Re
             .set("xtream", true)
             .set(
                 "xtream_config",
-                json!({"url": "http://provider.test", "username": "u", "password": "p"}),
+                json!({"url": "http://203.0.113.10", "username": "u", "password": "p"}),
             ),
     )
     .await?;

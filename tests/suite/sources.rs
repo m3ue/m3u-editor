@@ -846,6 +846,66 @@ async fn toast_after(
         .assert_inertia()
 }
 
+/// GHSA-qx63-c4gw-jr24's other requests: a test sent the server to any address typed.
+#[laravel::test]
+async fn a_users_connection_tests_reach_only_public_allowed_addresses(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("xtream_config", json!({"username": "viewer", "password": "secret"})),
+    )
+    .await?;
+    let http = laravel::http::client::fake().with("*", json!({"user_info": {"status": "Active"}}));
+    let test = async |url: &str| {
+        app.post(format!("/playlists/{news}/test-xtream"))
+            .acting_as(&alice)
+            .from(&format!("/playlists/{news}/edit"))
+            .json(json!({"xtream_url": url, "xtream_username": "viewer", "xtream_password": "secret"}))
+            .await
+    };
+
+    let response = test("http://127.0.0.1:6379/any?path=").await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.message", "Connection Failed")
+        .flash(
+            "toast.description",
+            "URL host 127.0.0.1 resolves to a private/reserved IP. Only an admin's sources may use private addresses, unless ALLOW_PRIVATE_SOURCE_URLS is on.",
+        );
+    http.assert_sent_count(0);
+
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    let response = test("http://192.168.1.20:8080").await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.message", "Connection Successful");
+    http.assert_sent_count(1);
+
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq("allowed_urls"))
+        .delete()
+        .await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "allowed_urls")
+                .set("payload", json!(["http://lists.example.test*"])),
+        )
+        .await?;
+    let response = test("http://203.0.113.10").await;
+    toast_after(&app, &alice, news, &response).await.flash(
+        "toast.description",
+        "URL is not an allowed domain. Please enter a URL from an allowed domains list.",
+    );
+    http.assert_sent_count(1);
+    Ok(())
+}
+
 #[laravel::test]
 async fn connection_tests_tell_the_accounts_details(app: Application) -> laravel::Result<()> {
     let alice = user("alice@example.com").await?;
@@ -868,7 +928,7 @@ async fn connection_tests_tell_the_accounts_details(app: Application) -> laravel
         .post(format!("/playlists/{news}/test-xtream"))
         .acting_as(&alice)
         .from(&format!("/playlists/{news}/edit"))
-        .json(json!({"xtream_url": "http://provider.example.test"}))
+        .json(json!({"xtream_url": "http://203.0.113.10"}))
         .await;
     toast_after(&app, &alice, news, &response)
         .await
@@ -881,7 +941,7 @@ async fn connection_tests_tell_the_accounts_details(app: Application) -> laravel
         .acting_as(&alice)
         .from(&format!("/playlists/{news}/edit"))
         .json(json!({
-            "xtream_url": "http://provider.example.test",
+            "xtream_url": "http://203.0.113.10",
             "xtream_username": "viewer",
             "xtream_password": "secret",
         }))
@@ -901,7 +961,7 @@ async fn connection_tests_tell_the_accounts_details(app: Application) -> laravel
         .post(format!("/playlists/{news}/test-fallback-url"))
         .acting_as(&alice)
         .from(&format!("/playlists/{news}/edit"))
-        .json(json!({"value": "http://backup.example.test"}))
+        .json(json!({"value": "http://203.0.113.11"}))
         .await;
     toast_after(&app, &alice, news, &response)
         .await
@@ -910,7 +970,7 @@ async fn connection_tests_tell_the_accounts_details(app: Application) -> laravel
 
     app.post(format!("/playlists/{news}/test-fallback-url"))
         .acting_as(&bob)
-        .json(json!({"value": "http://backup.example.test"}))
+        .json(json!({"value": "http://203.0.113.11"}))
         .await
         .assert_not_found();
     Ok(())
@@ -1023,7 +1083,7 @@ async fn profile_tests_report_and_fill_the_accounts_limit(app: Application) -> l
         "News",
         Values::new().set("xtream", true).set(
             "xtream_config",
-            json!({"url": "http://provider.example.test", "username": "main", "password": "pw"}),
+            json!({"url": "http://203.0.113.10", "username": "main", "password": "pw"}),
         ),
     )
     .await?;

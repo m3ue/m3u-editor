@@ -740,6 +740,9 @@ async fn poll_provider(pool: &Pool, profile: &PlaylistProfile) -> Option<i64> {
         user_agent: pool.user_agent.clone().unwrap_or_default(),
         verify_tls: true,
         retry_limit: 1,
+        reach_private: crate::support::network_guard::sources_reach_private(pool.user_id)
+            .await
+            .unwrap_or(false),
     };
     let outcome = crate::playlist::xtream_account::user_info(xtream, POLL_TIMEOUT_SECONDS, false).await;
     let active = outcome

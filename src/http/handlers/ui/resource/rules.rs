@@ -44,17 +44,24 @@ impl ValidationRule for UrlIsAllowed {
         let Some(url) = field.value.and_then(|value| value.as_str()) else {
             return Ok(());
         };
-        if !url.starts_with("http") {
+        if url_is_allowed(url).await? {
             return Ok(());
         }
-        let Some(allowed) = GeneralSettings::load().await?.allowed_urls() else {
-            return Ok(());
-        };
-        if allowed.iter().any(|pattern| matches_pattern(pattern, url)) {
-            return Ok(());
-        }
-        Err(field.reject("URL is not an allowed domain. Please enter a URL from an allowed domains list."))
+        Err(field.reject(NOT_ALLOWED))
     }
+}
+
+pub const NOT_ALLOWED: &str = "URL is not an allowed domain. Please enter a URL from an allowed domains list.";
+
+/// Whether an `http` URL is on the allowed list, when there is one.
+pub async fn url_is_allowed(url: &str) -> laravel::Result<bool> {
+    if !url.starts_with("http") {
+        return Ok(true);
+    }
+    let Some(allowed) = GeneralSettings::load().await?.allowed_urls() else {
+        return Ok(true);
+    };
+    Ok(allowed.iter().any(|pattern| matches_pattern(pattern, url)))
 }
 
 /// `preg_match('/^'.str_replace('\*', '.*', preg_quote($validUrl, '/')).'$/i', $value)`.

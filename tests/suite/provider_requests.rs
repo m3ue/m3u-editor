@@ -106,6 +106,7 @@ async fn series_imports_wait_for_the_fallback_hosts_slot(_app: Application) -> l
             user_agent: "Test".into(),
             verify_tls: true,
             retry_limit: 1,
+            reach_private: true,
         },
     };
 
@@ -123,5 +124,60 @@ async fn series_imports_wait_for_the_fallback_hosts_slot(_app: Application) -> l
         .await
         .expect("primary or fallback slot leaked")?;
     assert_eq!(result.promoted_url.as_deref(), Some(fallback));
+    Ok(())
+}
+
+#[laravel::test]
+async fn xtream_calls_hold_every_url_to_the_guard(_app: Application) -> laravel::Result<()> {
+    use app::media::vod_metadata::Xtream;
+    use app::playlist::xtream_account::{DnsHealthOptions, find_working_url, user_info};
+
+    let http = client::fake()
+        .with(
+            "203.0.113.10/*",
+            client::response()
+                .status(302)
+                .header("Location", "http://169.254.169.254/latest/meta-data/"),
+        )
+        .with("*", r#"{"user_info": {"status": "Active"}}"#);
+    let mut xtream = Xtream {
+        server: "http://203.0.113.10".into(),
+        username: "a".into(),
+        password: "b".into(),
+        fallback_urls: vec!["http://127.0.0.1:8080".into()],
+        user_agent: "Test".into(),
+        verify_tls: true,
+        retry_limit: 5,
+        reach_private: false,
+    };
+    // Refused once each, not retried
+    let outcome = timeout(Duration::from_secs(2), user_info(xtream.clone(), 5, false))
+        .await
+        .expect("a refused URL was retried");
+    assert!(outcome.info.is_none());
+    assert!(outcome.error.is_some_and(|error| error.contains("private/reserved IP")));
+    http.assert_sent_count(1);
+
+    let mut health = DnsHealthOptions {
+        urls: vec!["http://127.0.0.1:8080".into()],
+        primary_url: "http://127.0.0.1:8080".into(),
+        username: "a".into(),
+        password: "b".into(),
+        user_agent: "Test".into(),
+        verify_tls: true,
+        reach_private: false,
+    };
+    assert_eq!(find_working_url(&health).await, None);
+    http.assert_sent_count(1);
+
+    health.reach_private = true;
+    assert_eq!(
+        find_working_url(&health).await.as_deref(),
+        Some("http://127.0.0.1:8080")
+    );
+    xtream.server = "http://127.0.0.1:8080".into();
+    xtream.reach_private = true;
+    assert!(user_info(xtream, 5, false).await.info.is_some());
+    http.assert_sent_count(3);
     Ok(())
 }

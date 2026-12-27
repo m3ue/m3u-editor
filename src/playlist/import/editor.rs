@@ -638,6 +638,7 @@ async fn resolve_working_url(playlist: &Playlist) -> laravel::Result<String> {
             password,
             user_agent: playlist.user_agent.clone().unwrap_or_default(),
             verify_tls: !playlist.disable_ssl_verification,
+            reach_private: crate::support::network_guard::sources_reach_private(playlist.user_id).await?,
         })
         .await
     };

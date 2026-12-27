@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::media::vod_metadata::{Session, Xtream};
-use crate::playlist::import::provider::Throttle;
+use crate::playlist::import::provider::{Provider, Throttle};
 use crate::support::app_time;
 use crate::support::{json, url};
 
@@ -297,6 +297,9 @@ pub struct DnsHealthOptions {
     pub user_agent: String,
     #[serde(default = "default_verify")]
     pub verify_tls: bool,
+    /// Whether the URLs may be on private addresses (`network_guard::sources_reach_private()`).
+    #[serde(default)]
+    pub reach_private: bool,
 }
 
 fn default_verify() -> bool {
@@ -339,25 +342,27 @@ pub async fn find_working_url(options: &DnsHealthOptions) -> Option<String> {
 /// reachable on a 200, otherwise the status or the failure as the error.
 async fn check_url(url: &str, options: &DnsHealthOptions) -> (bool, i64, Option<String>) {
     let started = std::time::Instant::now();
-    let verify = options.verify_tls;
-    let request = laravel::http::client::get(format!(
+    let provider = Provider {
+        user_agent: options.user_agent.clone(),
+        verify_tls: options.verify_tls,
+        throttle: Throttle::default(),
+        reach_private: options.reach_private || crate::config::editor().private_source_urls_allowed(),
+    };
+    let request = format!(
         "{}/player_api.php?username={}&password={}",
         url.trim_end_matches('/'),
         url::rawurlencode(&options.username),
         url::rawurlencode(&options.password)
-    ))
-    .user_agent(&options.user_agent)
-    .timeout(laravel::time::ToSpan::seconds(5))
-    .configure_transport(move |transport| transport.tls_danger_accept_invalid_certs(!verify));
-    let response = request.send().await;
+    );
+    let response = provider.fetch(&request, 5).await;
     let elapsed = (started.elapsed().as_secs_f64() * 1000.0).round() as i64;
     match response {
         Ok(response) if response.status().as_u16() == 200 => (true, elapsed, None),
         Ok(response) => (false, elapsed, Some(format!("HTTP {}", response.status().as_u16()))),
-        Err(laravel::http::client::Error::Status(response)) => {
-            (false, elapsed, Some(format!("HTTP {}", response.status().as_u16())))
+        Err(failed) => {
+            let error = failed.status.map_or(failed.message, |status| format!("HTTP {status}"));
+            (false, elapsed, Some(error))
         }
-        Err(error) => (false, elapsed, Some(error.to_string())),
     }
 }
 

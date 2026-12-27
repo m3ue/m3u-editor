@@ -1137,6 +1137,7 @@ pub async fn test_xtream(
         _ => None,
     };
     super::super::sources::form::test_connection(
+        &user,
         (url, username, password),
         input.user_agent.clone(),
         disable_ssl,

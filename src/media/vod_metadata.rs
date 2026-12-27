@@ -12,9 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
-use laravel::http::client;
 use laravel::model::update;
-use laravel::time::ToSpan;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -39,6 +37,9 @@ pub struct Xtream {
     pub verify_tls: bool,
     #[serde(default = "default_retry_limit")]
     pub retry_limit: u32,
+    /// Whether it may be on a private address (`network_guard::sources_reach_private()`).
+    #[serde(default)]
+    pub reach_private: bool,
 }
 
 fn default_true() -> bool {
@@ -112,6 +113,8 @@ pub(crate) struct Session {
     pub(crate) rate_limited: AtomicBool,
     /// The batch was cancelled: chunks that haven't started return straight away.
     cancelled: AtomicBool,
+    /// Why the network guard refused a URL, which says more than that every URL failed.
+    refusal: Mutex<Option<String>>,
     pub(crate) promoted: Mutex<Option<String>>,
     pub(crate) cooldown_started: AtomicBool,
 }
@@ -128,6 +131,7 @@ impl Session {
             },
             rate_limited: AtomicBool::new(rate_limited),
             cancelled: AtomicBool::new(false),
+            refusal: Mutex::new(None),
             promoted: Mutex::new(None),
             cooldown_started: AtomicBool::new(false),
         }
@@ -187,19 +191,20 @@ impl Session {
         if self.rate_limited.load(Ordering::SeqCst) {
             return Err(RateLimited);
         }
-        let (user_agent, verify, retry_limit) = {
+        let (provider, retry_limit) = {
             let xtream = self.xtream.lock().unwrap();
-            (xtream.user_agent.clone(), xtream.verify_tls, xtream.retry_limit)
+            let provider = Provider {
+                user_agent: xtream.user_agent.clone(),
+                verify_tls: xtream.verify_tls,
+                throttle: Throttle::default(),
+                // A job queued before the setting was turned on follows it too
+                reach_private: xtream.reach_private || crate::config::editor().private_source_urls_allowed(),
+            };
+            (provider, xtream.retry_limit)
         };
         let mut attempts = 0;
         loop {
-            let response = client::get(url)
-                .user_agent(&user_agent)
-                .timeout(timeout.seconds())
-                .configure_transport(move |transport| transport.tls_danger_accept_invalid_certs(!verify))
-                .send()
-                .await;
-            match response {
+            match provider.fetch(url, timeout).await {
                 Ok(response) if response.status().as_u16() == 200 => {
                     // `$response->json()`: null when the body isn't JSON, which ends the attempts
                     return Ok(serde_json::from_slice::<Value>(response.bytes())
@@ -210,9 +215,14 @@ impl Session {
                     self.cooldown_started.store(true, Ordering::SeqCst);
                     return Err(RateLimited);
                 }
-                Err(client::Error::Status(response)) if response.status().as_u16() == 429 => {
+                Err(failed) if failed.status == Some(429) => {
                     self.cooldown_started.store(true, Ordering::SeqCst);
                     return Err(RateLimited);
+                }
+                Err(failed) if failed.refused => {
+                    tracing::warn!("Xtream URL refused: {}", failed.message);
+                    *self.refusal.lock().unwrap() = Some(failed.message);
+                    return Ok(None);
                 }
                 _ => {}
             }
@@ -247,6 +257,9 @@ impl Session {
                 *self.promoted.lock().unwrap() = Some(fallback);
                 return Ok(Ok(result));
             }
+        }
+        if let Some(refusal) = self.refusal.lock().unwrap().take() {
+            return Ok(Err(refusal));
         }
         Ok(Err(format!(
             "All Xtream API URLs failed (primary + {} fallbacks)",
