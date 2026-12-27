@@ -354,6 +354,38 @@ pub async fn start(job: &Start) -> laravel::Result<()> {
         }
     }
 
+    // A retry has no run of its own
+    let sync_run_id = match job.sync_run_id {
+        Some(run_id) => run_id,
+        None => {
+            let started = sync_pipeline::Started {
+                playlist_id: playlist.id,
+                user_id: Some(playlist.user_id),
+                updated_at: None,
+                trigger: "auto_retry",
+            };
+            sync_pipeline::start_import(&started, now().await?).await?
+        }
+    };
+    // One import at a time, forced or not: overlapping ones share the playlist's files (#1982).
+    // Resetting the playlist ends its run, so the next sync starts over.
+    if !sync_pipeline::claim_import(sync_run_id).await? {
+        tracing::info!(
+            playlist_id = playlist.id,
+            sync_run_id,
+            "ProcessM3uImport: Skipping, the playlist is already being imported"
+        );
+        return Ok(());
+    }
+    let started = queue_staging(job, &playlist, sync_run_id).await;
+    if let Err(error) = &started {
+        fail_sync_run(Some(sync_run_id), &error.to_string()).await?;
+    }
+    started
+}
+
+/// The playlist marked processing and its staging queued, once its run's import is claimed.
+async fn queue_staging(job: &Start, playlist: &Playlist, sync_run_id: i64) -> laravel::Result<()> {
     save_playlist(
         playlist.id,
         Values::new()
@@ -373,29 +405,29 @@ pub async fn start(job: &Start) -> laravel::Result<()> {
         started_at,
         queued_at: Some(job.queued_at),
         is_new: job.is_new,
-        sync_run_id: job.sync_run_id,
+        sync_run_id: Some(sync_run_id),
         backup: !job.is_new && playlist.backup_before_sync,
-        chunk_options: chunk_options(&playlist),
+        chunk_options: chunk_options(playlist),
         ..Context::default()
     };
     if playlist.xtream {
         let queued = async {
-            let options = xtream_options(&playlist).await?;
+            let options = xtream_options(playlist).await?;
             ImportXtreamPlaylist { options, context }.dispatch().await?;
             laravel::Result::<()>::Ok(())
         };
         if let Err(error) = queued.await {
             report_xtream_exception(playlist.id, &error.to_string()).await?;
-            fail_sync_run(job.sync_run_id, &error.to_string()).await?;
+            fail_sync_run(Some(sync_run_id), &error.to_string()).await?;
         }
     } else {
         let queued = async {
-            let options = m3u_options(&playlist).await?;
+            let options = m3u_options(playlist).await?;
             ImportM3uPlaylist { options, context }.dispatch().await?;
             laravel::Result::<()>::Ok(())
         };
         if let Err(error) = queued.await {
-            report_m3u_exception(playlist.id, &error.to_string(), job.sync_run_id).await?;
+            report_m3u_exception(playlist.id, &error.to_string(), Some(sync_run_id)).await?;
         }
     }
     Ok(())

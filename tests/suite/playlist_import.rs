@@ -867,6 +867,11 @@ async fn only_an_admins_local_path_is_read(_app: Application) -> laravel::Result
         .filter(col("id").eq(fixture.user_id))
         .update(Values::new().set("is_admin", true))
         .await?;
+    // The first import never ran, as the queue is faked
+    db::table("sync_runs")
+        .filter(col("playlist_id").eq(playlist_id))
+        .update(Values::new().set("status", "failed"))
+        .await?;
     editor::start(&start).await?;
 
     let pushed = queue.pushed::<ImportM3uPlaylist>();
@@ -1824,6 +1829,47 @@ async fn new_groups_join_the_bouquets_that_auto_include_them(_app: Application) 
         selected(latino, "selected_groups").await?,
         json!(["LAT| CHILE", "MX| TELEVISA"])
     );
+    Ok(())
+}
+
+/// Two syncs of one playlist shared its run and its download, and broke each other (#1982).
+#[laravel::test]
+async fn a_sync_is_skipped_while_its_playlist_is_importing(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let fixture = fixture().await?;
+    let playlist_id = fixture
+        .playlist(Values::new().set("url", "http://203.0.113.10/list.m3u"))
+        .await?;
+    let started = Started {
+        playlist_id,
+        user_id: Some(fixture.user_id),
+        updated_at: None,
+        trigger: "manual",
+    };
+    let sync = async |force: bool, retry: bool| -> laravel::Result<i64> {
+        let run_id = sync_pipeline::start_import(&started, laravel::time::Timestamp::now()).await?;
+        editor::start(&Start {
+            playlist_id,
+            force,
+            is_new: false,
+            sync_run_id: (!retry).then_some(run_id),
+            queued_at: app::support::app_time::instant().as_second() as f64,
+        })
+        .await?;
+        Ok(run_id)
+    };
+
+    let first = sync(false, false).await?;
+    for (force, retry) in [(false, false), (true, false), (true, true)] {
+        assert_eq!(sync(force, retry).await?, first);
+    }
+    assert_eq!(queue.pushed::<ImportM3uPlaylist>().len(), 1);
+
+    // A reset or failed import's run has ended, so the next sync gets its own
+    let import = queue.pushed::<ImportM3uPlaylist>()[0].job().context.clone();
+    editor::failed(playlist_id, "batch-1", &json!({}), Failure::InvalidFile, &import).await?;
+    assert_ne!(sync(true, false).await?, first);
+    assert_eq!(queue.pushed::<ImportM3uPlaylist>().len(), 2);
     Ok(())
 }
 

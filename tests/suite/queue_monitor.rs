@@ -166,6 +166,20 @@ async fn reset_queue_restarts_the_workers_and_fails_whats_processing(app: Applic
     let done: i64 = db::table("playlists")
         .insert_get_id(playlist("Done", "completed"), "id")
         .await?;
+    for playlist in [syncing, done] {
+        db::table("sync_runs")
+            .insert(
+                Values::new()
+                    .set("playlist_id", playlist)
+                    .set("user_id", admin.id)
+                    .set("trigger", "test")
+                    .set("phases", serde_json::json!(["import"]))
+                    .set("phase_statuses", serde_json::json!({"import": "running"}))
+                    .set("context", serde_json::json!({}))
+                    .set("status", "running"),
+            )
+            .await?;
+    }
     let epg: i64 = db::table("epgs")
         .insert_get_id(
             Values::new()
@@ -213,6 +227,13 @@ async fn reset_queue_restarts_the_workers_and_fails_whats_processing(app: Applic
                 .collect()
         })
         .collect();
+    // An interrupted sync's run ends too, so the next sync isn't held up by it
+    let runs: Vec<(i64, String)> = db::table("sync_runs")
+        .select(["playlist_id", "status"])
+        .order_by(col("playlist_id").asc())
+        .get()
+        .await?;
+    assert_eq!(runs, [(syncing, "failed".into()), (done, "running".into())]);
     assert_eq!(
         commands,
         [

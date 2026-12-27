@@ -186,7 +186,10 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
                     .await
                     .map_err(|error| error.to_string())?,
             };
-            let download = options.folder.with_extension("rust-download");
+            // A file per import, so a second one can't write over or move this one's
+            let download = options
+                .folder
+                .with_extension(format!("{}.rust-download", options.batch_no));
             // Storage::put() creates the directories (the first playlist has none yet)
             if let Some(parent) = download.parent() {
                 tokio::fs::create_dir_all(parent)

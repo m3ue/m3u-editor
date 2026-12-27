@@ -190,6 +190,7 @@ fn trigger_label(trigger: &str) -> String {
         "scheduled_refresh" => lang::get!("Scheduled"),
         "playlist_created" => lang::get!("Source Created"),
         "api_refresh" => lang::get!("API"),
+        "auto_retry" => lang::get!("Automatic Retry"),
         other => crate::support::strings::headline(other),
     }
 }

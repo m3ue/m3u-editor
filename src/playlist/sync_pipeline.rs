@@ -114,6 +114,31 @@ async fn start_locked(playlist: &Started<'_>, now: Timestamp) -> laravel::Result
         .await
 }
 
+/// Claims a run's import: false when another job is already importing for the run, or has
+/// (requests during a sync share its run). The run's row is locked, so one of two jobs starting
+/// together gets it. A run that ended isn't guarded.
+pub async fn claim_import(run_id: i64) -> laravel::Result<bool> {
+    let at = app_time::iso8601(&GeneralSettings::load().await?.timezone());
+    let now = timestamp().await?;
+    db::transaction(async |_| {
+        let run = SyncRun::query()
+            .filter(SyncRun::id.eq(run_id))
+            .lock_for_update()
+            .first()
+            .await?;
+        let Some(mut run) = run.filter(SyncRun::is_running) else {
+            return Ok(true);
+        };
+        if run.is_phase_complete(Phase::Import) || run.status_for_phase(Phase::Import) == "running" {
+            return Ok(false);
+        }
+        run.mark_phase(Phase::Import, "running", &at);
+        write_phases(&run, now).await?;
+        Ok(true)
+    })
+    .await
+}
+
 /// `SyncPipelineService::startRun()`: a built run marked running at its first pending phase,
 /// which is dispatched; a run with nothing pending finishes.
 pub async fn start_run(run_id: i64) -> laravel::Result<()> {

@@ -51,6 +51,19 @@ async fn restart_workers() -> laravel::Result<()> {
 /// flags with `'1'`, which no row equals, so only the status picks the playlists.
 pub async fn reset(now: Timestamp) -> laravel::Result<()> {
     restart_workers().await?;
+    // Their runs end too, or the next sync would wait on an import that's gone
+    let processing = db::table("playlists")
+        .filter(col("status").eq("processing"))
+        .select(["id"]);
+    db::table("sync_runs")
+        .filter(col("status").eq("running") & col("playlist_id").is_in(processing))
+        .update(
+            Values::new()
+                .set("status", "failed")
+                .set("finished_at", now)
+                .set("updated_at", now),
+        )
+        .await?;
     db::table("playlists")
         .filter(col("status").eq("processing"))
         .update(
