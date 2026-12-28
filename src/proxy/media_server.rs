@@ -11,7 +11,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde_json::Value;
 
 use crate::http::input::Input;
-use crate::support::json as php;
+use crate::support::{json as php, network_guard};
 
 /// The editor's `media_server_integrations` table, as streaming reads it.
 #[model(table = "media_server_integrations")]
@@ -103,9 +103,26 @@ impl Integration {
             .map_or(30, |timeout| crate::support::numbers::int(&timeout))
     }
 
+    /// Whether the server's address is one its owner's servers may use.
+    pub(crate) async fn reachable_by_owner(&self) -> bool {
+        let reach_private = network_guard::servers_reach_private(Some(self.user_id)).await;
+        network_guard::check_server_url(&self.base_url(), reach_private)
+            .await
+            .is_ok()
+    }
+
+    /// A request to this server, held to its owner's network limits.
+    pub(crate) async fn guarded(&self, request: PendingRequest) -> PendingRequest {
+        network_guard::server_request(request, Some(self.user_id)).await
+    }
+
     /// `client()`: JSON API requests with the server's auth.
-    pub(crate) fn client(&self, request: PendingRequest) -> PendingRequest {
-        let mut request = request.timeout(Self::request_timeout().seconds()).accept_json();
+    pub(crate) async fn client(&self, request: PendingRequest) -> PendingRequest {
+        let mut request = self
+            .guarded(request)
+            .await
+            .timeout(Self::request_timeout().seconds())
+            .accept_json();
         if self.kind == "plex" {
             request = request.header("X-Plex-Token", self.key());
         } else {
@@ -125,6 +142,7 @@ impl Integration {
         };
         let request = self
             .client(client::get(format!("{}{path}", self.base_url())))
+            .await
             .timeout(3.seconds());
         matches!(request.await, Ok(response) if response.successful())
     }
@@ -145,6 +163,10 @@ impl Integration {
         container: &str,
         options: &TranscodeOptions,
     ) -> String {
+        // m3u-proxy and FFmpeg open the URL themselves
+        if !self.reachable_by_owner().await {
+            return String::new();
+        }
         match self.kind.as_str() {
             "emby" | "jellyfin" => self.emby_direct_url(input, item_id, container, options).await,
             "plex" => self.plex_direct_url(input, item_id).await,
@@ -173,6 +195,7 @@ impl Integration {
             }
             let response = self
                 .client(client::get(format!("{base}/Items/{item_id}")))
+                .await
                 .query(&query)
                 .await;
             if let Ok(response) = response
@@ -256,6 +279,7 @@ impl Integration {
         for attempt in 1..=3 {
             let response = self
                 .client(client::get(format!("{}/Items", self.base_url())))
+                .await
                 .query(&query)
                 .await;
             if let Ok(response) = response
@@ -412,6 +436,7 @@ impl Integration {
                 let Ok(response) = self
                     .client(client::get(format!("{}/library/metadata/{item_id}", self.base_url())))
                     .await
+                    .await
                 else {
                     return tracks;
                 };
@@ -467,7 +492,9 @@ impl Integration {
         if !self.is_jellyfin() {
             query.push(("api_key", self.key()));
         }
-        let mut request = client::head(format!("{}/Videos/{item_id}/stream.ts", self.base_url()))
+        let mut request = self
+            .guarded(client::head(format!("{}/Videos/{item_id}/stream.ts", self.base_url())))
+            .await
             .timeout(10.seconds())
             .query(&query);
         for (name, value) in self.auth_headers() {
@@ -506,7 +533,12 @@ impl Integration {
 
     /// Plex's `stopTranscodeSession()`: releases a server-side transcode slot.
     pub async fn stop_transcode_session(&self, session_id: &str) -> bool {
-        let response = client::get(format!("{}/video/:/transcode/universal/stop", self.base_url()))
+        let response = self
+            .guarded(client::get(format!(
+                "{}/video/:/transcode/universal/stop",
+                self.base_url()
+            )))
+            .await
             .timeout(10.seconds())
             .header("X-Plex-Token", self.key())
             .header("X-Plex-Client-Identifier", "m3u-proxy")
@@ -541,7 +573,9 @@ impl Integration {
         interval_seconds: u64,
     ) -> bool {
         for attempt in 1..=attempts {
-            let response = client::get(format!("{}/transcode/sessions", self.base_url()))
+            let response = self
+                .guarded(client::get(format!("{}/transcode/sessions", self.base_url())))
+                .await
                 .timeout(5.seconds())
                 .header("X-Plex-Token", self.key())
                 .accept_json()
@@ -586,6 +620,7 @@ impl Integration {
         let base = self.base_url();
         let Ok(response) = self
             .client(client::get(format!("{base}/library/metadata/{item_id}")))
+            .await
             .await
         else {
             return String::new();

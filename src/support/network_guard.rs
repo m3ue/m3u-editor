@@ -203,30 +203,77 @@ pub async fn stream(url: &str, headers: &[(&str, &str)], reach_private: bool) ->
 
 /// Whether stream checks on an owner's channels (availability, stability, probes, scrubbers)
 /// and the AIOStreams relay of an owner's resolved URLs may reach private and reserved
-/// addresses: an admin's may, as tuners and addons on the local network need, and other users'
-/// only with `ALLOW_PRIVATE_STREAM_CHECKS` on. Otherwise a check is an oracle for the server's
-/// own network (GHSA-6r5g-cm2r-vp39) and the relay reads it back (GHSA-mgc8-w788-hqxf).
+/// addresses: where the owner's servers may ([`servers_reach_private`]), as tuners and addons on
+/// the local network need, or with `ALLOW_PRIVATE_STREAM_CHECKS` on. Otherwise a check is an
+/// oracle for the server's own network (GHSA-6r5g-cm2r-vp39) and the relay reads it back
+/// (GHSA-mgc8-w788-hqxf).
 pub async fn stream_checks_reach_private(owner: Option<i64>) -> bool {
-    if crate::config::editor().private_stream_checks_allowed() {
-        return true;
+    crate::config::editor().private_stream_checks_allowed() || servers_reach_private(owner).await
+}
+
+/// The origins an owner's streams may reach on private addresses, all others being refused: the
+/// editor's own, which serve its recordings and media. `None` is no limit, for an owner whose
+/// stream checks or sources may reach private addresses, as a tuner's playlist lists its streams
+/// on the local network. The proxy takes the same list, to hold each redirect to.
+pub async fn stream_origins(owner: Option<i64>) -> Option<Vec<String>> {
+    if private_sources_allowed().await || stream_checks_reach_private(owner).await {
+        return None;
     }
-    let Some(owner) = owner else {
-        return false;
-    };
-    crate::models::User::query()
-        .find(owner)
+    Some(own_origins().await)
+}
+
+/// Where the editor itself answers: `APP_URL`, the Proxy URL Override its network channels and
+/// tuners are written with, and `DVR_STREAM_BASE_URL`.
+async fn own_origins() -> Vec<String> {
+    let settings = crate::support::settings::GeneralSettings::load()
         .await
-        .ok()
-        .flatten()
-        .is_some_and(|user| user.is_admin)
+        .unwrap_or_default();
+    let recordings = crate::config::editor()
+        .dvr_stream_base_url
+        .filter(|base| !base.is_empty());
+    let mut origins = vec![crate::support::url::console_root()];
+    origins.extend(crate::playlist::output::m3u::url_override(&settings));
+    origins.extend(recordings);
+    origins
+}
+
+fn is_origin_of(origins: &[String], url: &Url) -> bool {
+    origins
+        .iter()
+        .filter_map(|origin| Url::parse(origin).ok())
+        .any(|origin| origin.origin() == url.origin())
+}
+
+/// A URL about to be streamed, held to its owner's [`stream_origins`]: the refusal, or `Ok`.
+pub async fn check_stream_source(url: &str, origins: Option<&[String]>) -> Result<(), String> {
+    let Some(origins) = origins else {
+        return Ok(());
+    };
+    if let Ok(parsed) = Url::parse(url)
+        && is_origin_of(origins, &parsed)
+    {
+        return Ok(());
+    }
+    check_server_url(url, false).await
+}
+
+/// Whether every user's sources may be on private addresses: `ALLOW_PRIVATE_SOURCE_URLS`, or the
+/// setting an admin turns on (Settings > General) when that's unset.
+pub async fn private_sources_allowed() -> bool {
+    match crate::config::editor().private_source_urls_allowed() {
+        Some(allowed) => allowed,
+        None => crate::support::settings::GeneralSettings::load()
+            .await
+            .is_ok_and(|settings| settings.bool("allow_private_sources", false)),
+    }
 }
 
 /// Whether an owner's EPG and playlist sources, and their Xtream accounts, may be on private and
 /// reserved addresses: an admin's may, as Threadfin and tuners on the local network need, and other users'
-/// only with `ALLOW_PRIVATE_SOURCE_URLS` on. Otherwise an import reads the server's own network
+/// only with [`private_sources_allowed`]. Otherwise an import reads the server's own network
 /// back to its owner (GHSA-qx63-c4gw-jr24).
 pub async fn sources_reach_private(owner: i64) -> laravel::Result<bool> {
-    if crate::config::editor().private_source_urls_allowed() {
+    if private_sources_allowed().await {
         return Ok(true);
     }
     let is_admin: Option<bool> = laravel::db::table("users")
@@ -234,6 +281,124 @@ pub async fn sources_reach_private(owner: i64) -> laravel::Result<bool> {
         .value("is_admin")
         .await?;
     Ok(is_admin.unwrap_or(false))
+}
+
+/// Whether an owner's servers (Emby, Jellyfin, Plex, WebDAV, AIOStreams, Radarr and Sonarr) may be on
+/// private and reserved addresses: an admin's may, and other users' only once an admin allows it
+/// (Settings > General). Otherwise one reads the server's own network back to its owner.
+pub async fn servers_reach_private(owner: Option<i64>) -> bool {
+    let is_admin = match owner {
+        Some(owner) => laravel::db::table("users")
+            .filter(laravel::db::col("id").eq(owner))
+            .value::<bool>("is_admin")
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(false),
+        None => false,
+    };
+    is_admin
+        || crate::support::settings::GeneralSettings::load()
+            .await
+            .is_ok_and(|settings| settings.bool("allow_private_addresses", false))
+}
+
+/// A server's URL: the refusal its owner reads when it must stay public and doesn't. A
+/// host that doesn't resolve isn't refused, so the request itself reports it.
+pub async fn check_server_url(url: &str, reach_private: bool) -> Result<(), String> {
+    if reach_private {
+        return Ok(());
+    }
+    match verdict(url, &[]).await {
+        Verdict::Public(_) | Verdict::Unresolved(_) => Ok(()),
+        Verdict::Refused(message) => {
+            tracing::warn!("Private URL refused: {message}");
+            Err(laravel::lang::get!(
+                "Only admins can use private addresses. An admin can allow them for everyone in Settings > General."
+            ))
+        }
+    }
+}
+
+/// A request to an owner's server, held to [`check_server_url`] and [`public_only`].
+/// One that is refused fails unsent. Guard a request before configuring its redirects.
+pub async fn server_request(request: client::PendingRequest, owner: Option<i64>) -> client::PendingRequest {
+    if servers_reach_private(owner).await {
+        return request;
+    }
+    // A URL that isn't valid fails on its own
+    let Ok(url) = request.url() else {
+        return request;
+    };
+    match check_server_url(url.as_str(), false).await {
+        Ok(()) => public_only(request),
+        Err(message) => request.query(Refusal(message)),
+    }
+}
+
+/// [`server_request`] for a tuner a Plex server's owner registered: usually this editor's own, so
+/// one on the editor's address is reached too. It isn't followed from there, as a stream's link
+/// redirects wherever its channel points.
+pub async fn tuner_request(request: client::PendingRequest, owner: Option<i64>) -> client::PendingRequest {
+    if let Ok(url) = request.url()
+        && !servers_reach_private(owner).await
+        && is_origin_of(&own_origins().await, &url)
+    {
+        return request.configure_transport(|transport| transport.redirect(client::reqwest::redirect::Policy::none()));
+    }
+    server_request(request, owner).await
+}
+
+/// A query that can't be encoded: the client's only way to fail a request without sending it.
+struct Refusal(String);
+
+impl serde::Serialize for Refusal {
+    fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+        Err(serde::ser::Error::custom(&self.0))
+    }
+}
+
+/// Keeps a request to public addresses as it connects, whatever its host resolves to by then and
+/// wherever it redirects. The first URL's own literal address is the caller's to check, as no
+/// resolver sees it.
+pub fn public_only(request: client::PendingRequest) -> client::PendingRequest {
+    use client::reqwest::redirect::Policy;
+
+    request.configure_transport(|transport| {
+        transport
+            .dns_resolver(std::sync::Arc::new(PublicResolver))
+            .redirect(Policy::custom(|attempt| {
+                let literal = attempt
+                    .url()
+                    .host_str()
+                    .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok());
+                if literal.is_some_and(ip_is_private) {
+                    return attempt.error("redirected to a private/reserved IP");
+                }
+                if attempt.previous().len() > 5 {
+                    return attempt.error("too many redirects");
+                }
+                attempt.follow()
+            }))
+    })
+}
+
+/// Resolves a host to its public addresses alone.
+struct PublicResolver;
+
+impl client::reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: client::reqwest::dns::Name) -> client::reqwest::dns::Resolving {
+        Box::pin(async move {
+            let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|address| !ip_is_private(address.ip()))
+                .collect();
+            if addresses.is_empty() {
+                return Err("the host has no public address".into());
+            }
+            Ok(Box::new(addresses.into_iter()) as client::reqwest::dns::Addrs)
+        })
+    }
 }
 
 /// Why a source's hop has no address to pin.
@@ -256,7 +421,7 @@ pub async fn pin_source(url: &str) -> Result<(String, std::net::SocketAddr), Unp
         Verdict::Refused(message) => {
             return Err(Unpinned {
                 message: format!(
-                    "{message} Only an admin's sources may use private addresses, unless ALLOW_PRIVATE_SOURCE_URLS is on."
+                    "{message} Only an admin's sources may use private addresses, unless an admin allows them for everyone in Settings > General."
                 ),
                 refused: true,
             });

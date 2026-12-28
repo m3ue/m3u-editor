@@ -426,7 +426,9 @@ async fn fetch_media_image(
     max_width: Option<i64>,
 ) -> laravel::Result<client::Response> {
     let url = direct_image_url(integration, item_id, image_type, max_width);
-    client::get(url)
+    integration
+        .guarded(client::get(url))
+        .await
         .header("Accept", "image/*")
         .timeout(30.seconds())
         .await

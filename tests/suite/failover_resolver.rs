@@ -19,6 +19,8 @@ async fn user() -> laravel::Result<i64> {
             .set("name", "alice")
             .set("email", "alice@example.com")
             .set("password", "unused")
+            // A `.test` server may resolve to a private address, which only an admin's may use
+            .set("is_admin", true)
             .set("created_at", laravel::now())
             .set("updated_at", laravel::now()),
     )

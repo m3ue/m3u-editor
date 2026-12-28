@@ -361,7 +361,7 @@ async fn check_url(url: &str, options: &DnsHealthOptions) -> (bool, i64, Option<
         user_agent: options.user_agent.clone(),
         verify_tls: options.verify_tls,
         throttle: Throttle::default(),
-        reach_private: options.reach_private || crate::config::editor().private_source_urls_allowed(),
+        reach_private: options.reach_private || crate::support::network_guard::private_sources_allowed().await,
     };
     let request = format!(
         "{}/player_api.php?username={}&password={}",

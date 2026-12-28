@@ -150,9 +150,8 @@ async fn a_users_guide_downloads_only_from_public_addresses(_app: Application) -
         let (status, _, _, errors) = state(&fixture).await?;
         assert_eq!(status, "failed", "{url}");
         assert!(
-            errors.is_some_and(
-                |errors| errors.contains("private/reserved IP") && errors.contains("ALLOW_PRIVATE_SOURCE_URLS")
-            ),
+            errors
+                .is_some_and(|errors| errors.contains("private/reserved IP") && errors.contains("Settings > General")),
             "{url}"
         );
         let _ = std::fs::remove_dir_all(guide_dir(&fixture));

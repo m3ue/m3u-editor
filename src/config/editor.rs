@@ -459,7 +459,7 @@ pub struct Editor {
     pub allow_private_stream_checks: Option<String>,
 
     /// `ALLOW_PRIVATE_SOURCE_URLS`: every user's EPG and playlist sources may be downloaded from
-    /// private addresses, not only admins'.
+    /// private addresses, not only admins'. Overrides the `allow_private_sources` setting.
     #[env("ALLOW_PRIVATE_SOURCE_URLS")]
     pub allow_private_source_urls: Option<String>,
 
@@ -855,11 +855,10 @@ impl Editor {
             .is_some_and(crate::xtream::features::php_env_truthy)
     }
 
-    /// Whether a non-admin's EPG and playlist sources may be on private addresses too.
-    pub fn private_source_urls_allowed(&self) -> bool {
-        self.allow_private_source_urls
-            .as_deref()
-            .is_some_and(crate::xtream::features::php_env_truthy)
+    /// Whether a non-admin's EPG and playlist sources may be on private addresses too: `None`
+    /// when unset, which leaves it to the setting (`network_guard::private_sources_allowed()`).
+    pub fn private_source_urls_allowed(&self) -> Option<bool> {
+        Self::env_value(self.allow_private_source_urls.as_deref()).map(crate::xtream::features::php_env_truthy)
     }
 
     /// Whether a non-admin's stream checks may reach private addresses too.

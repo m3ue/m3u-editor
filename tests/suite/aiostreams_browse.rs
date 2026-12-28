@@ -70,6 +70,8 @@ fn http() -> client::HttpFake {
 
 #[laravel::test]
 async fn browsing_an_aiostreams_catalog_and_adding_titles(app: Application) -> laravel::Result<()> {
+    // `.test` hosts may resolve to private addresses
+    app::support::settings::GeneralSettings::save(vec![("allow_private_addresses".into(), json!(true))]).await?;
     let queue = queue::fake();
     let _http = http();
     let alice = user("alice@example.com").await?;
@@ -253,6 +255,8 @@ async fn browsing_an_aiostreams_catalog_and_adding_titles(app: Application) -> l
 /// the watch details its progress is saved with.
 #[laravel::test]
 async fn watching_a_title_picks_a_release_for_the_player(app: Application) -> laravel::Result<()> {
+    // `.test` hosts may resolve to private addresses
+    app::support::settings::GeneralSettings::save(vec![("allow_private_addresses".into(), json!(true))]).await?;
     let _http = client::fake()
         .with(
             "https://aiostreams.test/abc/meta/movie/tt1.json*",

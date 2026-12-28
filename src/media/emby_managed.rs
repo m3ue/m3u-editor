@@ -79,8 +79,10 @@ impl Managed {
     }
 
     /// A request to the server: its Emby token, JSON, no redirects followed.
-    fn request(&self, request: PendingRequest) -> PendingRequest {
-        request
+    async fn request(&self, request: PendingRequest) -> PendingRequest {
+        self.connection
+            .guarded(request)
+            .await
             .configure_transport(|transport| transport.redirect(client::reqwest::redirect::Policy::none()))
             .header("X-Emby-Token", self.connection.api_key.clone().unwrap_or_default())
             .header("Accept", "application/json")
@@ -91,8 +93,9 @@ impl Managed {
     }
 
     /// The setup's own requests: a 5 second connect and 15 second total timeout.
-    fn setup_request(&self, request: PendingRequest) -> PendingRequest {
+    async fn setup_request(&self, request: PendingRequest) -> PendingRequest {
         self.request(request)
+            .await
             .timeout(15.seconds())
             .configure_transport(|transport| transport.connect_timeout(std::time::Duration::from_secs(5)))
     }
@@ -193,6 +196,7 @@ pub async fn setup(managed: &Managed) -> laravel::Result<Operation> {
     }
     let response = managed
         .setup_request(client::put(managed.url("/M3uEditor/Managed/Setup/V1")))
+        .await
         .json(json!({"IntegrationId": managed.setup.id}))
         .send()
         .await;
@@ -324,7 +328,7 @@ async fn library_operation(
     } else {
         client::post(url)
     };
-    let response = match managed.setup_request(request).json(payload).send().await {
+    let response = match managed.setup_request(request).await.json(payload).send().await {
         Ok(response) => response,
         Err(client::Error::Status(response)) => *response,
         Err(_) => return Ok(Operation::failure(operation_id, CONNECTION_FAILED_MESSAGE)),
@@ -454,6 +458,7 @@ fn library_result(success: bool, created: bool, message: &str, library: Option<V
 async fn inventory(managed: &Managed) -> Option<Vec<Value>> {
     let response = managed
         .request(client::get(managed.url("/Library/VirtualFolders")))
+        .await
         .timeout(Connection::request_timeout().seconds())
         .send()
         .await
@@ -668,6 +673,7 @@ pub async fn create_library(
     }
     let response = managed
         .request(client::post(managed.url("/Library/VirtualFolders")))
+        .await
         .timeout(Connection::request_timeout().seconds())
         .json(payload)
         .send()
@@ -704,6 +710,7 @@ pub async fn create_library(
 async fn new_library_options(managed: &Managed, collection_type: &str, paths: &[String]) -> Option<Value> {
     let response = managed
         .request(client::get(managed.url("/Libraries/AvailableOptions")))
+        .await
         .timeout(Connection::request_timeout().seconds())
         .query([("LibraryContentType", collection_type), ("IsNewLibrary", "true")])
         .send()

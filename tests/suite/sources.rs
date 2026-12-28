@@ -871,7 +871,7 @@ async fn a_users_connection_tests_reach_only_public_allowed_addresses(app: Appli
         .flash("toast.message", "Connection Failed")
         .flash(
             "toast.description",
-            "URL host 127.0.0.1 resolves to a private/reserved IP. Only an admin's sources may use private addresses, unless ALLOW_PRIVATE_SOURCE_URLS is on.",
+            "URL host 127.0.0.1 resolves to a private/reserved IP. Only an admin's sources may use private addresses, unless an admin allows them for everyone in Settings > General.",
         );
     http.assert_sent_count(0);
 

@@ -186,6 +186,22 @@ async fn shows_are_browsed_and_recorded(app: Application) -> laravel::Result<()>
     assert_eq!(source, Some(channel));
     assert_eq!(key, Some(format!("setting:{setting}|title:evening news")));
 
+    // Only on a channel of the setting's playlist
+    let other: i64 = db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("title", "Eve's")
+                .set("name", "eve.us")
+                .set("user_id", eve.id),
+            "id",
+        )
+        .await?;
+    app.post("/browse-shows/record-series")
+        .acting_as(&bob)
+        .json(json!({"title": "Morning Show", "channel": other}))
+        .await
+        .assert_not_found();
+
     // A second one is refused, and the Advanced options make another show's
     app.post("/browse-shows/record-series")
         .acting_as(&bob)

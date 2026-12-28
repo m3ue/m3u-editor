@@ -28,7 +28,9 @@ async fn owner() -> laravel::Result<Owner> {
             Values::new()
                 .set("name", "owner")
                 .set("email", laravel::str::uuid().to_string() + "@example.test")
-                .set("password", "secret"),
+                .set("password", "secret")
+                // A `.test` server may resolve to a private address, which only an admin's may use
+                .set("is_admin", true),
             "id",
         )
         .await?;

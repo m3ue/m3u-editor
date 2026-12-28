@@ -201,7 +201,8 @@ impl Sync<'_> {
     pub(super) fn webdav_request(&self, method: Method, url: String) -> laravel::http::client::PendingRequest {
         let (_, connection) = self.webdav();
         let verify = connection.verify_tls;
-        let mut request = laravel::http::client::request(method, url)
+        let mut request = self
+            .guarded(laravel::http::client::request(method, url))
             .timeout(connection.request_timeout.seconds())
             .configure_transport(move |transport| transport.tls_danger_accept_invalid_certs(!verify));
         if let (Some(username), Some(password)) = (&connection.username, &connection.password)

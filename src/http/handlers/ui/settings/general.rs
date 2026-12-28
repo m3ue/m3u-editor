@@ -1,5 +1,5 @@
 //! Settings > General (`ManageGeneralSettings`): layout and display options, the allowed
-//! playlist domains and the Xtream API panel's details.
+//! playlist domains, private addresses and the Xtream API panel's details.
 
 use std::collections::BTreeMap;
 
@@ -61,6 +61,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
     let env_wan = editor.show_wan_details();
     let env_timezone = editor.timezone_override().map(str::to_owned);
     let env_domains = editor.allowed_playlist_domains();
+    let env_sources = editor.private_source_urls_allowed();
 
     let mut values = BTreeMap::new();
     for (name, default) in [
@@ -71,6 +72,8 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         ("suppress_success_notifications", json!(false)),
         ("app_timezone", Value::Null),
         ("allowed_urls", json!([])),
+        ("allow_private_addresses", json!(false)),
+        ("allow_private_sources", json!(false)),
         ("app_output_enabled", json!(true)),
         ("xtream_api_message", json!("")),
     ] {
@@ -104,6 +107,9 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
     }
     if let Some(zone) = &env_timezone {
         values.insert("app_timezone".into(), json!(zone));
+    }
+    if let Some(sources) = env_sources {
+        values.insert("allow_private_sources".into(), json!(sources));
     }
     if let Some(domains) = &env_domains {
         values.insert("allowed_urls".into(), json!(domains));
@@ -197,6 +203,21 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                 )
                 .description("Restrict playlist URLs to specific domains. Leave empty to allow all domains."),
                 FormSection::new(
+                    Some("Private addresses"),
+                    vec![
+                        Field::toggle("allow_private_addresses", "Allow private servers and channels for all users")
+                            .help("Applies to Emby, Jellyfin, Plex, WebDAV, AIOStreams, Radarr, Sonarr and channel URLs.")
+                            .column_span_full(),
+                        locked(
+                            Field::toggle("allow_private_sources", "Allow private playlist and EPG sources for all users")
+                                .help("Applies to M3U playlists, Xtream accounts and EPGs, such as Threadfin or a tuner. Every user's channels can then use private addresses too.")
+                                .column_span_full(),
+                            env_sources.is_some(),
+                        ),
+                    ],
+                )
+                .description("Lets users who aren't admins use addresses on your local network. This also lets them reach other services there, so turn these on only if you trust every user. Admins can always use private addresses."),
+                FormSection::new(
                     Some("Xtream API Panel Settings"),
                     vec![
                         Field::toggle("app_output_enabled", "Enhanced output enabled")
@@ -289,6 +310,8 @@ pub struct GeneralForm {
     #[validate(ValidDateFormat, label = "Custom Date Format String")]
     date_format_custom: Sometimes<Option<String>>,
     allowed_urls: Sometimes<Vec<String>>,
+    allow_private_addresses: Sometimes<bool>,
+    allow_private_sources: Sometimes<bool>,
     app_output_enabled: Sometimes<bool>,
     xtream_http_port: Sometimes<Option<i64>>,
     xtream_https_port: Sometimes<Option<i64>>,
@@ -303,6 +326,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<GeneralForm>)
     changes.put("show_queue_indicator", &input.show_queue_indicator);
     changes.put("privacy_mode", &input.privacy_mode);
     changes.put("suppress_success_notifications", &input.suppress_success_notifications);
+    changes.put("allow_private_addresses", &input.allow_private_addresses);
     changes.put("app_output_enabled", &input.app_output_enabled);
     changes.put("xtream_api_message", &input.xtream_api_message);
     // A value the environment sets isn't saved (`dehydrated()`)
@@ -314,6 +338,9 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<GeneralForm>)
     }
     if editor.allowed_playlist_domains().is_none() {
         changes.put("allowed_urls", &input.allowed_urls);
+    }
+    if editor.private_source_urls_allowed().is_none() {
+        changes.put("allow_private_sources", &input.allow_private_sources);
     }
     // `mutateFormDataBeforeSave()`: the preset, or the custom format (else the default)
     if let Sometimes::Present(preset) = &input.date_format_preset {

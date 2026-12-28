@@ -11,7 +11,7 @@ use super::library::basename;
 use super::preflight::AioManifest;
 use super::{Options, Sync, lifecycle, list, local};
 use crate::models::{MediaServerConnection, MediaServerIntegration};
-use crate::support::{hash, json, strings};
+use crate::support::{hash, json, network_guard, strings};
 
 /// What `testConnection()` answers. AIOStreams' names no server (its message names the addon).
 #[derive(Debug, Clone, PartialEq)]
@@ -523,10 +523,12 @@ pub async fn fetch_form_libraries(form: &FormConnection, timezone: &TimeZone) ->
 /// AIOStreams' `testConnection()` on a manifest URL: its catalogs and message, or why not.
 pub async fn fetch_manifest(
     manifest_url: &str,
+    user_id: i64,
     timezone: &TimeZone,
 ) -> laravel::Result<Result<(Vec<Value>, String), String>> {
     let form = FormConnection {
         kind: "aiostreams".to_owned(),
+        user_id,
         manifest_url: Some(manifest_url.to_owned()),
         ..FormConnection::default()
     };
@@ -573,7 +575,14 @@ pub async fn authenticate_by_name(form: &FormConnection, username: &str, passwor
     } else {
         "X-Emby-Authorization"
     };
-    let response = laravel::http::client::post(format!("{}/Users/AuthenticateByName", base_url.trim_end_matches('/')))
+    let reach_private = network_guard::servers_reach_private(Some(form.user_id)).await;
+    if let Err(message) = network_guard::check_server_url(&base_url, reach_private).await {
+        return Login::Failed(message);
+    }
+    let login = laravel::http::client::post(format!("{}/Users/AuthenticateByName", base_url.trim_end_matches('/')));
+    let response = connection
+        .guarded(login)
+        .await
         .timeout(laravel::time::ToSpan::seconds(30))
         .configure_transport(|transport| transport.redirect(laravel::http::client::reqwest::redirect::Policy::none()))
         .header(header, authorization)

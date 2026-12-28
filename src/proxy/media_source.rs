@@ -115,7 +115,8 @@ async fn eligible(integration_id: i64, info: Option<&Value>, check_availability:
         return Ok(true);
     }
     let available = if integration.kind == "local" {
-        local_file_readable(info)
+        // The stream refuses another owner's, so the provider's is kept
+        crate::models::User::reads_local_paths(integration.user_id).await? && local_file_readable(info)
     } else {
         reachable(&integration).await
     };

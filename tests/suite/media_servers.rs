@@ -25,6 +25,16 @@ async fn user(email: &str) -> laravel::Result<User> {
     User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
 }
 
+/// Local Media reads this server's own folders, so only an admin's may.
+async fn admin(email: &str) -> laravel::Result<User> {
+    let user = user(email).await?;
+    db::table("users")
+        .filter(col("id").eq(user.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    User::query().filter(col("id").eq(user.id)).first().await?.or_abort(404)
+}
+
 async fn insert(table: &str, values: Values) -> laravel::Result<i64> {
     db::table(table).insert_get_id(values, "id").await
 }
@@ -298,7 +308,7 @@ async fn cleaning_up_duplicate_series(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn testing_a_connection_and_refreshing_libraries(app: Application) -> laravel::Result<()> {
-    let alice = user("alice@example.com").await?;
+    let alice = admin("alice@example.com").await?;
     let folder = std::env::temp_dir().join(format!("m3ue-media-{}", laravel::str::uuid()));
     std::fs::create_dir_all(&folder).map_err(|error| laravel::Error::msg(error.to_string()))?;
     for file in ["One (2001).mkv", "Two (2002).mp4", "notes.txt"] {
@@ -492,7 +502,7 @@ async fn editing_a_media_server(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn creating_a_media_server_starts_its_sync(app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<StartMediaServerSync>();
-    let alice = user("alice@example.com").await?;
+    let alice = admin("alice@example.com").await?;
     let folder = std::env::temp_dir().join(format!("m3ue-media-{}", laravel::str::uuid()));
     std::fs::create_dir_all(&folder).map_err(|error| laravel::Error::msg(error.to_string()))?;
     std::fs::write(folder.join("One (2001).mkv"), b"").map_err(|error| laravel::Error::msg(error.to_string()))?;
@@ -571,7 +581,7 @@ fn app_with_redis_sessions() -> Application {
 // dropped the redirect's toast and form state
 #[laravel::test(app = app_with_redis_sessions)]
 async fn discovered_libraries_survive_the_redirect_past_a_cookies_size(app: Application) -> laravel::Result<()> {
-    let alice = user("alice@example.com").await?;
+    let alice = admin("alice@example.com").await?;
     let root = std::env::temp_dir().join(format!("m3ue-media-{}", laravel::str::uuid()));
     let paths: Vec<String> = (0..40)
         .map(|index| {
@@ -606,6 +616,8 @@ async fn discovered_libraries_survive_the_redirect_past_a_cookies_size(app: Appl
 
 #[laravel::test]
 async fn managing_a_plex_server(app: Application) -> laravel::Result<()> {
+    // `.test` hosts may resolve to private addresses
+    app::support::settings::GeneralSettings::save(vec![("allow_private_addresses".into(), json!(true))]).await?;
     let _http = laravel::http::client::fake()
         .with("/livetv/dvrs/7", 200)
         .with("/livetv/dvrs", json!({"MediaContainer": {"Dvr": [{"key": "7"}]}}))
@@ -873,5 +885,50 @@ async fn the_create_wizard_checks_a_step_before_moving_on(app: Application) -> l
             .exists()
             .await?
     );
+    Ok(())
+}
+
+// GHSA-p56r-j98w-p8p6
+#[laravel::test]
+async fn only_an_admins_local_media_reads_this_server(app: Application) -> laravel::Result<()> {
+    let bob = user("bob@example.com").await?;
+    let folder = std::env::temp_dir().join(format!("m3ue-media-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&folder).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let film = folder.join("One (2001).mkv");
+    std::fs::write(&film, b"film").map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let paths = json!([{"name": "Films", "path": folder.to_string_lossy(), "type": "movies"}]);
+
+    app.post("/media-server-integrations")
+        .acting_as(&bob)
+        .json(json!({"name": "Films", "type": "local", "enabled": true, "local_media_paths": paths}))
+        .await
+        .assert_forbidden();
+    let response = app
+        .post("/media-server-integrations/create/scan-local")
+        .acting_as(&bob)
+        .from("/media-server-integrations/create")
+        .json(json!({"type": "local", "local_media_paths": paths}))
+        .await;
+    app.get("/media-server-integrations/create")
+        .acting_as(&bob)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .missing("flash.form_state");
+
+    // One made before only admins could, by its owner's rights now
+    let den = server(&bob, "Den", "local", Values::new().set("local_media_paths", paths)).await?;
+    let item = app::support::hash::base64_encode(film.to_string_lossy().as_bytes())
+        .replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D");
+    let stream = app::support::url::signed_relative(&format!("/local-media/{den}/stream/{item}?v=1"));
+    app.get(&stream).await.assert_forbidden();
+    db::table("users")
+        .filter(col("id").eq(bob.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    app.get(&stream).await.assert_ok();
+    let _ = std::fs::remove_dir_all(&folder);
     Ok(())
 }

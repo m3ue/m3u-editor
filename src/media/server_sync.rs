@@ -64,6 +64,9 @@ pub struct Options {
     /// The integration's owner (notified of missing libraries and AIOStreams connections).
     #[serde(default)]
     pub user_id: Option<i64>,
+    /// Whether the owner's servers may be on private addresses.
+    #[serde(default)]
+    pub reach_private: bool,
     #[serde(default)]
     pub name: String,
     /// `usesUserLogin()`: the libraries are the user's views.
@@ -1547,6 +1550,16 @@ impl Sync<'_> {
         }
     }
 
+    /// A request to the server, held to its owner's network limits (the options already checked
+    /// its address).
+    fn guarded(&self, request: laravel::http::client::PendingRequest) -> laravel::http::client::PendingRequest {
+        if self.options.reach_private {
+            request
+        } else {
+            crate::support::network_guard::public_only(request)
+        }
+    }
+
     /// `userScopedParams()`.
     fn user_scoped(&self, mut query: Vec<(String, String)>) -> Vec<(String, String)> {
         if let Some(user) = self.options.scoped_user_id.as_ref().filter(|user| !user.is_empty()) {
@@ -1565,7 +1578,8 @@ impl Sync<'_> {
         );
         let mut attempt = 1;
         loop {
-            let mut request = laravel::http::client::get(url.clone())
+            let mut request = self
+                .guarded(laravel::http::client::get(url.clone()))
                 .timeout(self.options.request_timeout.seconds())
                 .query(query);
             for (name, value) in &self.options.headers {

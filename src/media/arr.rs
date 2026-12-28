@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::media::tmdb::matching::empty;
 use crate::models::ArrIntegration;
-use crate::support::{json as php, numbers};
+use crate::support::{json as php, network_guard, numbers};
 
 /// The connection events the webhook turns on (`BaseArrService::WEBHOOK_EVENTS`).
 const WEBHOOK_EVENTS: [&str; 6] = [
@@ -89,8 +89,9 @@ impl<'a> Arr<'a> {
         Ok(Self { integration, kind })
     }
 
-    /// `X-Api-Key` auth on the `/api/v3` base path (the key decrypted as the request is built).
-    fn base(&self) -> laravel::Result<PendingRequest> {
+    /// `X-Api-Key` auth on the `/api/v3` base path (the key decrypted as the request is built),
+    /// kept to public addresses unless the owner may reach private ones.
+    async fn base(&self) -> laravel::Result<PendingRequest> {
         let api_key = crypt::decrypt_string(self.integration.api_key.as_deref().unwrap_or_default())?;
         let url = self
             .integration
@@ -98,14 +99,21 @@ impl<'a> Arr<'a> {
             .as_deref()
             .unwrap_or_default()
             .trim_end_matches('/');
-        Ok(client::base_url(format!("{url}/api/v3"))
+        let request = client::base_url(format!("{url}/api/v3"))
             .accept_json()
-            .header("X-Api-Key", api_key))
+            .header("X-Api-Key", api_key);
+        if network_guard::servers_reach_private(self.integration.user_id).await {
+            return Ok(request);
+        }
+        network_guard::check_server_url(url, false)
+            .await
+            .map_err(laravel::Error::msg)?;
+        Ok(network_guard::public_only(request))
     }
 
     /// `client()`: 30 seconds, two attempts a second apart, failing on an error status.
-    fn client(&self) -> laravel::Result<PendingRequest> {
-        Ok(self.base()?.timeout(30.seconds()).retry(2, 1.seconds()))
+    async fn client(&self) -> laravel::Result<PendingRequest> {
+        Ok(self.base().await?.timeout(30.seconds()).retry(2, 1.seconds()))
     }
 
     async fn json(request: PendingRequest) -> laravel::Result<Value> {
@@ -121,7 +129,7 @@ impl<'a> Arr<'a> {
             Kind::Radarr => "/movie/lookup",
             Kind::Sonarr => "/series/lookup",
         };
-        let body = Self::json(self.client()?.get(endpoint).query([("term", term)])).await?;
+        let body = Self::json(self.client().await?.get(endpoint).query([("term", term)])).await?;
         Ok(items(&body)
             .iter()
             .map(|item| match self.kind {
@@ -139,7 +147,7 @@ impl<'a> Arr<'a> {
             Kind::Radarr => "/movie",
             Kind::Sonarr => "/series",
         };
-        let Ok(request) = self.client() else {
+        let Ok(request) = self.client().await else {
             return BTreeMap::new();
         };
         let Ok(body) = Self::json(request.get(endpoint)).await else {
@@ -161,9 +169,10 @@ impl<'a> Arr<'a> {
     /// `checkExists()`: the library title with this TMDB (Radarr) or TVDB (Sonarr) id.
     pub async fn check_exists(&self, external_id: i64) -> laravel::Result<Option<Exists>> {
         let request = match self.kind {
-            Kind::Radarr => self.client()?.get("/movie").query([("tmdbId", external_id)]),
+            Kind::Radarr => self.client().await?.get("/movie").query([("tmdbId", external_id)]),
             Kind::Sonarr => self
-                .client()?
+                .client()
+                .await?
                 .get("/series/lookup")
                 .query([("term", format!("tvdb:{external_id}"))]),
         };
@@ -226,7 +235,7 @@ impl<'a> Arr<'a> {
                 ("/series", body)
             }
         };
-        let sent = match self.client() {
+        let sent = match self.client().await {
             Ok(client) => client.post(path).json(body).send().await.map_err(laravel::Error::from),
             Err(error) => Err(error),
         };
@@ -245,7 +254,7 @@ impl<'a> Arr<'a> {
 
     /// `fetchEpisodeData()['status']`: whether each of a library series' episodes has a file.
     pub async fn episode_status(&self, series_id: i64) -> laravel::Result<EpisodeStatus> {
-        let body = Self::json(self.client()?.get("/episode").query([("seriesId", series_id)])).await?;
+        let body = Self::json(self.client().await?.get("/episode").query([("seriesId", series_id)])).await?;
         let mut status = EpisodeStatus::new();
         for episode in items(&body) {
             let season = get(&episode, "seasonNumber").map_or(0, php::int);
@@ -258,7 +267,7 @@ impl<'a> Arr<'a> {
 
     /// `testConnection()`: whether `/system/status` answers, or why not.
     pub async fn test_connection(&self) -> Result<(), String> {
-        let request = self.client().map_err(|error| error.to_string())?;
+        let request = self.client().await.map_err(|error| error.to_string())?;
         match request.get("/system/status").send().await {
             Ok(response) if response.successful() => Ok(()),
             Ok(response) => Err(format!("Server returned status: {}", response.status().as_u16())),
@@ -268,7 +277,7 @@ impl<'a> Arr<'a> {
 
     /// `testConnection()` with the version `/system/status` reports (`unknown` when it has none).
     pub async fn status(&self) -> Result<String, String> {
-        let request = self.client().map_err(|error| error.to_string())?;
+        let request = self.client().await.map_err(|error| error.to_string())?;
         match request.get("/system/status").send().await {
             Ok(response) if response.successful() => {
                 let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
@@ -286,7 +295,7 @@ impl<'a> Arr<'a> {
     /// A list endpoint's body, or why it couldn't be read: a failed status is an error, not an
     /// empty list (PHP's `fetch*()` returned `[]` for one, so a down server read as empty).
     async fn list(&self, path: &str) -> Result<Value, String> {
-        let request = self.client().map_err(|error| error.to_string())?;
+        let request = self.client().await.map_err(|error| error.to_string())?;
         match request.get(path).send().await {
             Ok(response) if response.successful() => Ok(serde_json::from_slice(response.bytes())
                 .map(php::decoded_as_array)
@@ -334,7 +343,7 @@ impl<'a> Arr<'a> {
             .webhook_resource(url, existing)
             .await
             .map_err(|error| error.to_string())?;
-        let request = self.base().map_err(|error| error.to_string())?;
+        let request = self.base().await.map_err(|error| error.to_string())?;
         Self::webhook_call(request.timeout(30.seconds()).post("/notification/test").json(resource)).await
     }
 
@@ -346,7 +355,11 @@ impl<'a> Arr<'a> {
             .webhook_resource(url, existing)
             .await
             .map_err(|error| error.to_string())?;
-        let request = self.base().map_err(|error| error.to_string())?.timeout(30.seconds());
+        let request = self
+            .base()
+            .await
+            .map_err(|error| error.to_string())?
+            .timeout(30.seconds());
         let request = match id {
             Some(id) => request.put(format!("/notification/{id}")),
             None => request.post("/notification"),
@@ -358,7 +371,7 @@ impl<'a> Arr<'a> {
     /// the secret), so one saved with an older host still counts.
     async fn find_webhook(&self, url: &str) -> laravel::Result<Option<Value>> {
         let path = crate::support::url::path(url);
-        let response = self.client()?.get("/notification").send().await?;
+        let response = self.client().await?.get("/notification").send().await?;
         if !response.successful() {
             return Err(laravel::Error::msg(format!("HTTP {}", response.status().as_u16())));
         }
@@ -382,7 +395,7 @@ impl<'a> Arr<'a> {
         let mut resource = match existing {
             Some(existing) => existing,
             None => {
-                let response = self.client()?.get("/notification/schema").send().await?;
+                let response = self.client().await?.get("/notification/schema").send().await?;
                 let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
                 let mut template = items(&body)
                     .into_iter()
@@ -441,7 +454,7 @@ impl<'a> Arr<'a> {
 
     /// Radarr's `fetchMovie()`: the library movie, `None` when Radarr has no such id.
     pub async fn fetch_movie(&self, movie_id: i64) -> laravel::Result<Option<Value>> {
-        match self.client()?.get(format!("/movie/{movie_id}")).send().await {
+        match self.client().await?.get(format!("/movie/{movie_id}")).send().await {
             Ok(response) => Ok(Some(
                 serde_json::from_slice(response.bytes())
                     .map(php::decoded_as_array)
@@ -470,7 +483,7 @@ impl<'a> Arr<'a> {
     }
 
     async fn releases(&self, query: Vec<(&str, i64)>) -> laravel::Result<Vec<Value>> {
-        let response = match self.client()?.get("/release").query(query).send().await {
+        let response = match self.client().await?.get("/release").query(query).send().await {
             Ok(response) => response,
             Err(client::Error::Status(_)) => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
@@ -532,7 +545,7 @@ impl<'a> Arr<'a> {
 
     async fn posted(&self, path: &str, body: Value, operation: &str) -> Result<(), String> {
         let sent = async {
-            self.client()?.post(path).json(body).send().await?;
+            self.client().await?.post(path).json(body).send().await?;
             laravel::Result::Ok(())
         };
         sent.await.map_err(|error: laravel::Error| {
@@ -547,7 +560,7 @@ impl<'a> Arr<'a> {
     /// Radarr's `deleteMovie()` (through `safeCall()`): the movie and its files removed, without
     /// an import exclusion so it can be added again. Whether it went.
     pub async fn delete_movie(&self, movie_id: i64) -> bool {
-        let deleted = match self.client() {
+        let deleted = match self.client().await {
             Ok(request) => request
                 .delete(format!("/movie/{movie_id}?deleteFiles=true&addImportExclusion=false"))
                 .send()
@@ -569,7 +582,8 @@ impl<'a> Arr<'a> {
             if let Some(movie) = movie.as_object_mut() {
                 movie.insert("monitored".into(), Value::Bool(false));
             }
-            self.client()?
+            self.client()
+                .await?
                 .put(format!("/movie/{movie_id}"))
                 .json(movie)
                 .send()
@@ -585,7 +599,8 @@ impl<'a> Arr<'a> {
         let unmonitored = async {
             // `resolveEpisodeId()`, one attempt
             let body = Self::json(
-                self.client()?
+                self.client()
+                    .await?
                     .get("/episode")
                     .query([("seriesId", series_id), ("seasonNumber", season)]),
             )
@@ -597,7 +612,8 @@ impl<'a> Arr<'a> {
             else {
                 return Ok(());
             };
-            self.client()?
+            self.client()
+                .await?
                 .put("/episode/monitor")
                 .json(json!({"episodeIds": [episode_id], "monitored": false}))
                 .send()
@@ -621,7 +637,8 @@ impl<'a> Arr<'a> {
     ) -> Result<EpisodeRequested, String> {
         let requested = async {
             let lookup = Self::json(
-                self.client()?
+                self.client()
+                    .await?
                     .get("/series/lookup")
                     .query([("term", format!("tvdb:{tvdb_id}"))]),
             )
@@ -643,7 +660,7 @@ impl<'a> Arr<'a> {
                     |item| json!({ "seasonNumber": get(item, "seasonNumber").map_or(0, php::int), "monitored": false }),
                 )
                 .collect();
-            let added = Self::json(self.client()?.post("/series").json(json!({
+            let added = Self::json(self.client().await?.post("/series").json(json!({
                 "tvdbId": tvdb_id,
                 "title": field(&series, "title"),
                 "titleSlug": field(&series, "titleSlug"),
@@ -678,12 +695,14 @@ impl<'a> Arr<'a> {
                     "Episode S{season}E{episode} not yet indexed."
                 )));
             };
-            self.client()?
+            self.client()
+                .await?
                 .put("/episode/monitor")
                 .json(json!({"episodeIds": [episode_id], "monitored": true}))
                 .send()
                 .await?;
-            self.client()?
+            self.client()
+                .await?
                 .post("/command")
                 .json(json!({"name": "EpisodeSearch", "episodeIds": [episode_id]}))
                 .send()
@@ -723,7 +742,8 @@ impl<'a> Arr<'a> {
     /// `resolveEpisodeId()`, one attempt: the episode's Sonarr id, `None` when it isn't indexed.
     async fn resolve_episode_id(&self, series_id: i64, season: i64, episode: i64) -> laravel::Result<Option<i64>> {
         let response = self
-            .client()?
+            .client()
+            .await?
             .get("/episode")
             .query([("seriesId", series_id), ("seasonNumber", season)])
             .send()
@@ -763,9 +783,10 @@ impl<'a> Arr<'a> {
     /// with an error status (`ArrQueueMonitor::loadQueues()`'s pooled request).
     pub async fn live_queue(&self) -> laravel::Result<Option<Vec<Value>>> {
         let request = match self.kind {
-            Kind::Radarr => self.base()?.get("/queue").query([("includeMovie", "true")]),
+            Kind::Radarr => self.base().await?.get("/queue").query([("includeMovie", "true")]),
             Kind::Sonarr => self
-                .base()?
+                .base()
+                .await?
                 .get("/queue")
                 .query([("includeSeries", "true"), ("includeEpisode", "true")]),
         };
@@ -787,7 +808,13 @@ impl<'a> Arr<'a> {
     /// How many items the download queue holds (`/queue/status`'s `totalCount`), the cheap
     /// count the sidebar's badge shows: `None` when the server answered with an error status.
     pub async fn queue_count(&self) -> laravel::Result<Option<u64>> {
-        let response = self.base()?.get("/queue/status").timeout(5.seconds()).send().await?;
+        let response = self
+            .base()
+            .await?
+            .get("/queue/status")
+            .timeout(5.seconds())
+            .send()
+            .await?;
         if !response.status().is_success() {
             return Ok(None);
         }

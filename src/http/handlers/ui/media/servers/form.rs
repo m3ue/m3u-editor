@@ -279,6 +279,7 @@ async fn form(user: &User, server: Option<&MediaServerIntegration>) -> laravel::
 
     let types: Vec<(String, String)> = type_options()
         .into_iter()
+        .filter(|(value, _)| *value != "local" || user.is_admin || kind == "local")
         .map(|(value, label)| (value.to_owned(), label))
         .collect();
     let mut type_field = Field::select("type", "Server Type", types)
@@ -1135,6 +1136,8 @@ async fn save(user: &User, server: Option<&MediaServerIntegration>, input: Serve
         None => present(input.kind).or_abort(422)?,
     };
     laravel::abort_if(kind == "aiostreams" && !crate::config::aiostreams_enabled(), 422)?;
+    // Local Media reads any folder on this server (GHSA-p56r-j98w-p8p6)
+    laravel::abort_if(server.is_none() && kind == "local" && !user.is_admin, 403)?;
     let mut values = Values::new();
     if let Some(name) = present(input.name) {
         values = values.set("name", name);
@@ -1658,7 +1661,7 @@ pub async fn test_aiostreams(
         )?;
         return Ok(Redirect::back());
     };
-    let (catalogs, message) = match server_sync::fetch_manifest(&manifest_url, &timezone().await?).await? {
+    let (catalogs, message) = match server_sync::fetch_manifest(&manifest_url, user.id, &timezone().await?).await? {
         Ok(found) => found,
         Err(message) => {
             toast("error", "Connection Failed", Some(&message))?;

@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::playlist::output;
 use crate::proxy::media_server::Integration;
+use crate::support::network_guard::tuner_request;
 use crate::support::url::{console_root, rawurlencode, urlencode};
 use crate::support::{app_time, json, settings::GeneralSettings};
 
@@ -153,7 +154,7 @@ impl Plex<'_> {
     }
 
     async fn send(&self, request: PendingRequest) -> Result<Response, client::Error> {
-        request.send().await
+        self.integration.guarded(request).await.send().await
     }
 
     async fn get(&self, path: &str) -> Result<Response, client::Error> {
@@ -237,7 +238,11 @@ impl Plex<'_> {
         };
 
         let lineup_url = format!("{}/lineup.json", hdhr_base_url.trim_end_matches('/'));
-        let lineup_response = client::get(lineup_url).timeout(15.seconds()).send().await?;
+        let lineup_response = tuner_request(client::get(lineup_url), Some(self.integration.user_id))
+            .await
+            .timeout(15.seconds())
+            .send()
+            .await?;
         if !lineup_response.successful() {
             return Ok(Outcome::failed(format!(
                 "Could not fetch HDHR lineup (HTTP {})",
@@ -818,10 +823,14 @@ pub async fn verify_sync(integration: &Integration) -> laravel::Result<SyncRepor
         };
         let mut hdhr_count = 0;
         let mut hdhr_numbers = Vec::new();
-        if let Ok(response) = client::get(format!("{}/lineup.json", hdhr.trim_end_matches('/')))
-            .timeout(10.seconds())
-            .send()
-            .await
+        if let Ok(response) = tuner_request(
+            client::get(format!("{}/lineup.json", hdhr.trim_end_matches('/'))),
+            Some(integration.user_id),
+        )
+        .await
+        .timeout(10.seconds())
+        .send()
+        .await
             && response.successful()
             && let Value::Array(channels) = body(&response)
         {
@@ -915,7 +924,12 @@ pub async fn add_device(
     let plex = Plex { integration };
     // The HDHR URL must answer for Plex to take it
     let discover_url = format!("{}/discover.json", hdhr_base_url.trim_end_matches('/'));
-    let discover = match client::get(discover_url.clone()).timeout(10.seconds()).send().await {
+    let discover = match tuner_request(client::get(discover_url.clone()), Some(integration.user_id))
+        .await
+        .timeout(10.seconds())
+        .send()
+        .await
+    {
         Ok(response) if response.successful() => body(&response),
         Ok(response) => {
             return Err(format!(

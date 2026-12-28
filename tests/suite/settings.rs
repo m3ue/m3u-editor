@@ -91,6 +91,8 @@ async fn admins_edit_the_general_settings(app: Application) -> laravel::Result<(
         .equals("form.values.date_format_custom", "d.m.Y")
         .equals("form.values.xtream_http_port", 8080)
         .equals("form.values.show_queue_indicator", true)
+        .equals("form.values.allow_private_addresses", false)
+        .equals("form.values.allow_private_sources", false)
         .equals(
             "form.tabs.0.sections.3.fields.1.input.options.0.label",
             "Default - 2024-01-15 14:30:00",
@@ -112,6 +114,8 @@ async fn admins_edit_the_general_settings(app: Application) -> laravel::Result<(
             "xtream_https_port": 8443,
             "xtream_api_message": "changed",
             "allowed_urls": ["*.example.com*"],
+            "allow_private_addresses": true,
+            "allow_private_sources": true,
         }))
         .await
         .assert_redirect();
@@ -122,6 +126,8 @@ async fn admins_edit_the_general_settings(app: Application) -> laravel::Result<(
         Some(json!({"http_port": null, "https_port": 8443}))
     );
     assert_eq!(stored("allowed_urls").await?, Some(json!(["*.example.com*"])));
+    assert_eq!(stored("allow_private_addresses").await?, Some(json!(true)));
+    assert_eq!(stored("allow_private_sources").await?, Some(json!(true)));
     // A locked property keeps its value, and a field the form didn't send keeps its default
     assert_eq!(stored("xtream_api_message").await?, Some(json!("locked message")));
     assert_eq!(stored("show_queue_indicator").await?, Some(json!(true)));

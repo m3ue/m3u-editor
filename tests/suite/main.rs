@@ -104,6 +104,7 @@ mod plugin_official;
 mod plugin_stale_runs;
 mod plugins;
 mod post_processes;
+mod private_addresses;
 mod process_epg_import;
 mod profile;
 mod provider_requests;

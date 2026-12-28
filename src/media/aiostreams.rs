@@ -12,7 +12,7 @@ use crate::media::on_demand;
 use crate::media::tmdb::matching::{Tmdb, empty};
 use crate::support::php_cache::{self, rate_limiter};
 use crate::support::settings::GeneralSettings;
-use crate::support::{json as php, numbers, pcre::Pattern, strings};
+use crate::support::{json as php, network_guard, numbers, pcre::Pattern, strings};
 use crate::xtream::features::Integration;
 
 /// A week, the lifetime of every TMDB lookup cached here.
@@ -34,14 +34,23 @@ impl Answer {
     }
 }
 
+/// [`get`] on an integration's own instance, held to its owner's network limits.
+pub async fn get_owned(url: &str, seconds: i64, owner: Option<i64>) -> Result<Answer, Unreachable> {
+    answer(network_guard::server_request(client::get(url), owner).await, seconds).await
+}
+
 /// `Http::timeout($seconds)->get($url)`.
-pub async fn get(url: &str, seconds: i64) -> Result<Answer, Unreachable> {
+async fn get(url: &str, seconds: i64) -> Result<Answer, Unreachable> {
+    answer(client::get(url), seconds).await
+}
+
+async fn answer(request: client::PendingRequest, seconds: i64) -> Result<Answer, Unreachable> {
     let decode = |bytes: &[u8]| {
         serde_json::from_slice(bytes)
             .map(php::decoded_as_array)
             .unwrap_or(Value::Null)
     };
-    match client::get(url).timeout(seconds.seconds()).send().await {
+    match request.timeout(seconds.seconds()).send().await {
         Ok(response) => Ok(Answer {
             status: response.status().as_u16(),
             json: decode(response.bytes()),
@@ -174,7 +183,7 @@ impl<'a> AioStreams<'a> {
             if attempt > 0 {
                 laravel::task::sleep(std::time::Duration::from_secs(1)).await;
             }
-            if let Ok(answer) = get(&format!("{}/{path}.json", self.base_url), 20).await
+            if let Ok(answer) = get_owned(&format!("{}/{path}.json", self.base_url), 20, self.integration.user_id).await
                 && answer.successful()
             {
                 return Some(if answer.json.is_null() { json!({}) } else { answer.json });
@@ -188,9 +197,13 @@ impl<'a> AioStreams<'a> {
     /// Deliberately no retry: the callers' own retries surface failures.
     pub async fn fetch_streams(&self, kind: &str, id: &str) -> Option<Value> {
         self.wait_for_rate_limit().await;
-        let answer = get(&format!("{}/stream/{kind}/{id}.json", self.base_url), 30)
-            .await
-            .ok()?;
+        let answer = get_owned(
+            &format!("{}/stream/{kind}/{id}.json", self.base_url),
+            30,
+            self.integration.user_id,
+        )
+        .await
+        .ok()?;
         if !answer.successful() {
             tracing::warn!("AIOStreams stream fetch failed: HTTP {}", answer.status);
             return None;
@@ -314,7 +327,12 @@ impl<'a> AioStreams<'a> {
             return self.fetch_meta_from_stremio_addon(kind, id).await;
         }
         self.wait_for_rate_limit().await;
-        let answer = get(&format!("{}/meta/{kind}/{id}.json", self.base_url), 15).await?;
+        let answer = get_owned(
+            &format!("{}/meta/{kind}/{id}.json", self.base_url),
+            15,
+            self.integration.user_id,
+        )
+        .await?;
         if answer.successful() && answer.json.is_object() && !empty(answer.json.get("meta")) {
             return Ok(Some(answer.json));
         }

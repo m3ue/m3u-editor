@@ -10,6 +10,8 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 async fn user(email: &str, permissions: serde_json::Value) -> laravel::Result<User> {
+    // `.test` hosts may resolve to private addresses
+    app::support::settings::GeneralSettings::save(vec![("allow_private_addresses".into(), json!(true))]).await?;
     let id: i64 = db::table("users")
         .insert_get_id(
             Values::new()

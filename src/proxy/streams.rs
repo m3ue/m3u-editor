@@ -16,9 +16,10 @@ use super::source::{self, StreamChannel, StreamEpisode};
 use super::stream_profile::StreamProfile;
 use super::timeshift::{self, CatchupChannel};
 use crate::http::input::Input;
-use crate::models::PlaylistAuth;
+use crate::models::{PlaylistAuth, User};
 use crate::playlist::output::Kind;
 use crate::support::json as php;
+use crate::support::network_guard;
 use crate::support::php_cache;
 use crate::support::settings::GeneralSettings;
 
@@ -514,6 +515,36 @@ fn finish_payload(
     }
 }
 
+/// Holds a stream to the addresses its owner may reach: refused when its URL isn't one, without
+/// the failovers that aren't, and with the limit passed on for the redirects the proxy follows.
+async fn hold_to_owner(
+    payload: &mut Map<String, Value>,
+    url: &str,
+    failovers: &Failovers,
+    owner: Option<i64>,
+) -> laravel::Result<Failovers> {
+    let origins = network_guard::stream_origins(owner).await;
+    let origins = origins.as_deref();
+    network_guard::check_stream_source(url, origins)
+        .await
+        .map_err(laravel::Error::msg)?;
+    if let Some(origins) = origins {
+        payload.insert("private_origins".into(), json!(origins));
+    }
+    Ok(match failovers {
+        Failovers::Resolver(any) => Failovers::Resolver(*any),
+        Failovers::Urls(urls) => {
+            let mut allowed = Vec::with_capacity(urls.len());
+            for url in urls {
+                if network_guard::check_stream_source(url, origins).await.is_ok() {
+                    allowed.push(url.clone());
+                }
+            }
+            Failovers::Urls(allowed)
+        }
+    })
+}
+
 /// `applyGlobalStreamSettings()`.
 fn apply_global_stream_settings(payload: &mut Map<String, Value>, settings: &GeneralSettings) {
     let float = |name: &str, default: f64| {
@@ -571,6 +602,7 @@ async fn create_stream(
     normalize: bool,
     settings: &GeneralSettings,
     proxy: &Settings,
+    owner: Option<i64>,
 ) -> laravel::Result<String> {
     let mut payload = Map::new();
     payload.insert("url".into(), Value::String(url.to_owned()));
@@ -582,7 +614,16 @@ async fn create_stream(
             Value::String(normalization_encoder(settings)),
         );
     }
-    finish_payload(&mut payload, &metadata, failovers, user_agent, headers, settings, proxy);
+    let failovers = hold_to_owner(&mut payload, url, failovers, owner).await?;
+    finish_payload(
+        &mut payload,
+        &metadata,
+        &failovers,
+        user_agent,
+        headers,
+        settings,
+        proxy,
+    );
     client::create("/streams", &Value::Object(payload))
         .await
         .inspect_err(|_| {
@@ -597,6 +638,7 @@ pub async fn direct_stream_url(
     url: &str,
     headers: &[Value],
     metadata: Map<String, Value>,
+    owner: Option<i64>,
 ) -> laravel::Result<String> {
     let proxy = Settings::load(&request.settings);
     let stream_id = create_stream(
@@ -608,6 +650,7 @@ pub async fn direct_stream_url(
         false,
         &request.settings,
         &proxy,
+        owner,
     )
     .await?;
     Ok(proxy_url(request, &proxy, &stream_id, "raw", None))
@@ -624,6 +667,7 @@ async fn create_transcoded_stream(
     metadata: Map<String, Value>,
     settings: &GeneralSettings,
     proxy: &Settings,
+    owner: Option<i64>,
 ) -> laravel::Result<String> {
     let mut payload = Map::new();
     payload.insert("url".into(), Value::String(url.to_owned()));
@@ -643,9 +687,23 @@ async fn create_transcoded_stream(
         );
     } else {
         payload.insert("profile".into(), json!(profile.args));
+        // Only an admin's FFmpeg arguments may name files on the proxy's host
+        payload.insert(
+            "restrict_profile".into(),
+            json!(!User::reads_local_paths(profile.user_id).await?),
+        );
     }
     payload.insert("metadata".into(), Value::Object(metadata.clone()));
-    finish_payload(&mut payload, &metadata, failovers, user_agent, headers, settings, proxy);
+    let failovers = hold_to_owner(&mut payload, url, failovers, owner).await?;
+    finish_payload(
+        &mut payload,
+        &metadata,
+        &failovers,
+        user_agent,
+        headers,
+        settings,
+        proxy,
+    );
     client::create("/transcode", &Value::Object(payload))
         .await
         .inspect_err(|_| {
@@ -1207,6 +1265,7 @@ pub async fn channel_url(
                 metadata,
                 settings,
                 &proxy,
+                Some(channel.row.user_id),
             )
             .await
         }
@@ -1221,6 +1280,7 @@ pub async fn channel_url(
                 normalize,
                 settings,
                 &proxy,
+                Some(channel.row.user_id),
             )
             .await
         }
@@ -1511,6 +1571,7 @@ pub async fn episode_url(
             metadata,
             settings,
             &proxy,
+            episode.row.user_id,
         )
         .await
         {
@@ -1548,6 +1609,7 @@ pub async fn episode_url(
         false,
         settings,
         &proxy,
+        episode.row.user_id,
     )
     .await
     {

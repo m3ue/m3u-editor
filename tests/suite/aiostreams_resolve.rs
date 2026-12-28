@@ -43,6 +43,8 @@ async fn fixture() -> laravel::Result<Fixture> {
                 .set("name", "owner")
                 .set("email", laravel::str::uuid().to_string() + "@example.test")
                 .set("password", "secret")
+                // A `.test` server may resolve to a private address, which only an admin's may use
+                .set("is_admin", true)
                 // The Media Servers' pages are for users who may use integrations
                 .set("permissions", serde_json::json!(["use_integrations"])),
             "id",

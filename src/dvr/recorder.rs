@@ -18,7 +18,7 @@ use crate::proxy::playlist::Streaming;
 use crate::proxy::source::StreamChannel;
 use crate::proxy::streams::{self, Failure, StreamRequest};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, strings, url};
+use crate::support::{app_time, network_guard, strings, url};
 
 /// `start()`: the broadcast started, then the recording marked as recording (one more attempt
 /// at this airing) with its owner told. A recording no longer scheduled is left alone.
@@ -124,12 +124,15 @@ async fn capture_url(recording: &Recording, settings: &GeneralSettings) -> larav
         Some(channel) => streams::active_stream_url_for_channel(channel.id()).await,
         None => None,
     };
+    // The proxy's own URLs, which it made for a stream already held to its owner's reach
+    let mut from_proxy = false;
     let stream_url = if let Some(active) = active {
         tracing::info!(
             recording_id = recording.id,
             proxy_url = active,
             "DVR: Piggybacking off existing stream"
         );
+        from_proxy = true;
         Some(active)
     } else if let Some(channel) = channel {
         let raw = channel
@@ -163,7 +166,10 @@ async fn capture_url(recording: &Recording, settings: &GeneralSettings) -> larav
                 )
                 .await
                 {
-                    Ok(url) if !strings::falsy(&url) => Some(url),
+                    Ok(url) if !strings::falsy(&url) => {
+                        from_proxy = true;
+                        Some(url)
+                    }
                     Ok(_) => raw,
                     Err(failure) => {
                         let exception = match failure {
@@ -190,6 +196,16 @@ async fn capture_url(recording: &Recording, settings: &GeneralSettings) -> larav
             recording.id
         )));
     };
+    if !from_proxy {
+        let mut origins = network_guard::stream_origins(Some(recording.user_id)).await;
+        // One saved by an earlier start can be the proxy's
+        if let Some(origins) = &mut origins {
+            origins.extend(client::api_base_url());
+        }
+        network_guard::check_stream_source(&stream_url, origins.as_deref())
+            .await
+            .map_err(laravel::Error::msg)?;
+    }
     if recording.stream_url.as_deref() != Some(stream_url.as_str()) {
         // `saveQuietly()`: no `updated` hook, but the timestamp still moves
         Recording::query()

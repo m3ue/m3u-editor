@@ -12,6 +12,7 @@ use super::source::{self, StreamChannel, StreamEpisode};
 use crate::playlist::output::Kind;
 use crate::support::app_time;
 use crate::support::json as php;
+use crate::support::network_guard;
 use crate::support::settings::GeneralSettings;
 
 /// A failover lookup's inputs.
@@ -214,6 +215,13 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
         if url == lookup.current_url {
             continue;
         }
+        let origins = network_guard::stream_origins(Some(failover.row.user_id)).await;
+        if network_guard::check_stream_source(&url, origins.as_deref())
+            .await
+            .is_err()
+        {
+            continue;
+        }
         if has_room(playlist).await {
             let source_playlist_uuid = match failover.row.playlist_id {
                 Some(id) => Streaming::find_in(&mut loaded, Kind::Standard, id)
@@ -315,6 +323,13 @@ async fn resolve_episode_inner(episode_id: i64, lookup: &Lookup<'_>) -> laravel:
         }
         let url = source::episode_url(failover, &context.as_ref().unwrap_or(playlist).playlist).await?;
         if url == lookup.current_url {
+            continue;
+        }
+        let origins = network_guard::stream_origins(failover.row.user_id).await;
+        if network_guard::check_stream_source(&url, origins.as_deref())
+            .await
+            .is_err()
+        {
             continue;
         }
         if has_room(playlist).await {

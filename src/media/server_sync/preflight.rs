@@ -86,7 +86,9 @@ impl Sync<'_> {
         );
         let mut attempt = 1;
         loop {
-            let mut request = laravel::http::client::get(url.clone()).timeout(self.options.request_timeout.seconds());
+            let mut request = self
+                .guarded(laravel::http::client::get(url.clone()))
+                .timeout(self.options.request_timeout.seconds());
             for (name, value) in &self.options.headers {
                 request = request.header(name, value);
             }
@@ -388,7 +390,7 @@ impl Sync<'_> {
         let mut attempt = 1;
         let response = loop {
             match answered(
-                laravel::http::client::get(manifest_url.clone())
+                self.guarded(laravel::http::client::get(manifest_url.clone()))
                     .timeout(15.seconds())
                     .send()
                     .await,

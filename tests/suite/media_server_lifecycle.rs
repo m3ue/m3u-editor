@@ -22,7 +22,9 @@ async fn fixture() -> laravel::Result<Fixture> {
             Values::new()
                 .set("name", "owner")
                 .set("email", "owner@example.test")
-                .set("password", "secret"),
+                .set("password", "secret")
+                // Local Media reads this server's folders for an admin only
+                .set("is_admin", true),
             "id",
         )
         .await?;

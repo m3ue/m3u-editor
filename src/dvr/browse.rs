@@ -715,6 +715,14 @@ impl Browse {
         if self.has_series_rule(title).await? {
             return Ok(Recorded::Exists(title.to_owned()));
         }
+        if let Some(id) = options.channel_id {
+            let owned = self.owner_channels().await?.or_abort(404)?;
+            let found = db::table("channels")
+                .filter(col("id").eq(id) & col("id").is_in(owned))
+                .exists()
+                .await?;
+            laravel::abort_if(!found, 404)?;
+        }
         // The model's `saving` hook: the normalized title and series key
         let normalized = crate::xtream::normalize_series_title(title);
         create_rule(

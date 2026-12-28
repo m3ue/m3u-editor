@@ -21,7 +21,7 @@ use crate::http::handlers::ui::resource::toast;
 use crate::jobs::{
     AIOSTREAMS_ADD_MAX_ITEMS, AIOSTREAMS_ADD_MAX_SERIES_WITH_LATEST_SEASON, AddAioStreamsItemsToLibrary,
 };
-use crate::media::aiostreams::{AioStreams, get};
+use crate::media::aiostreams::{AioStreams, get_owned};
 use crate::media::aiostreams_library::Library;
 use crate::models::{User, ViewerWatchProgress};
 use crate::player::{AioWatch, PlayerItem};
@@ -293,7 +293,7 @@ pub(in crate::http::handlers::ui) async fn row_of(
     if skip > 0 {
         path.push_str(&format!("/skip={skip}"));
     }
-    let Ok(answer) = get(&format!("{base}/{path}.json"), 15).await else {
+    let Ok(answer) = get_owned(&format!("{base}/{path}.json"), 15, integration.user_id).await else {
         return Ok(CatalogPage { items: None });
     };
     let items = if answer.successful() {

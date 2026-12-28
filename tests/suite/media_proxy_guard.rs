@@ -3,6 +3,7 @@
 //! and the AIOStreams relay held to the private network guard (GHSA-mgc8-w788-hqxf).
 
 use app::http::input::Input;
+use app::proxy::controller::{self, Played, ProxyCall};
 use app::proxy::streams::StreamRequest;
 use app::proxy::upstream;
 use app::support::settings::GeneralSettings;
@@ -114,7 +115,7 @@ async fn an_svg_logo_is_sanitized_whatever_its_content_type_says(app: Applicatio
 
 #[laravel::test]
 async fn a_webdav_url_resolves_only_when_signed_and_the_owners(_app: Application) -> laravel::Result<()> {
-    let alice = guard_user("alice@example.com", false).await?;
+    let alice = guard_user("alice@example.com", true).await?;
     let mallory = guard_user("mallory@example.com", false).await?;
     let dav = integration(alice, "webdav").await?;
     let item = app::support::hash::base64_encode(b"/private/secret.m3u8");
@@ -224,5 +225,65 @@ async fn an_admins_aiostreams_relay_reaches_the_local_network(app: Application) 
 
     let local = aio_channel(admin, aio, "http://192.168.1.20:7000/movie.mkv").await?;
     app.get(local).await.assert_ok().assert_see("LOCAL-ADDON-STREAM");
+    Ok(())
+}
+
+// A profile's FFmpeg arguments run on the proxy's host, so only an admin's go unchecked
+#[laravel::test]
+async fn the_proxy_restricts_profiles_an_admin_did_not_write(_app: Application) -> laravel::Result<()> {
+    for (email, is_admin) in [("user@example.com", false), ("admin@example.com", true)] {
+        let http = client::fake()
+            .with("*/transcode", json!({"stream_id": "abc"}))
+            .with("*", json!({"streams": []}));
+        let owner = guard_user(email, is_admin).await?;
+        let profile: i64 = db::table("stream_profiles")
+            .insert_get_id(
+                Values::new()
+                    .set("user_id", owner)
+                    .set("name", "Mine")
+                    .set("backend", "ffmpeg")
+                    .set("format", "ts")
+                    .set("args", "-i {input_url} -f mpegts {output_args}"),
+                "id",
+            )
+            .await?;
+        let playlist: i64 = db::table("playlists")
+            .insert_get_id(
+                Values::new()
+                    .set("name", "Live")
+                    .set("uuid", laravel::str::uuid().to_string())
+                    .set("user_id", owner)
+                    .set("url", "https://example.com/list.m3u")
+                    .set("sync_interval", "0 0 * * *"),
+                "id",
+            )
+            .await?;
+        let channel: i64 = db::table("channels")
+            .insert_get_id(
+                Values::new()
+                    .set("title", "News")
+                    .set("name", "News")
+                    .set("url", "http://8.8.8.8/news.ts")
+                    .set("user_id", owner)
+                    .set("playlist_id", playlist)
+                    .set("stream_profile_id", profile),
+                "id",
+            )
+            .await?;
+
+        let call = ProxyCall {
+            id: channel,
+            uuid: None,
+            username: None,
+            playlist_auth_id: None,
+            client_profile: None,
+        };
+        let played = controller::channel(stream_request().await?, call, true).await;
+        assert!(matches!(played, Played::Redirect { .. }));
+        http.assert_sent(|request| {
+            let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
+            request.url().ends_with("/transcode") && body["restrict_profile"] == json!(!is_admin)
+        });
+    }
     Ok(())
 }

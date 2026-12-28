@@ -176,10 +176,21 @@ async fn media_stream(request: Request, integration_id: String, segment: String)
         Some(range) => pending.header("Range", range),
         None => pending,
     };
-    let Ok(head) = with_range(client::head(&url).header("Accept", "*/*").timeout(10.seconds())).await else {
+    let Ok(head) = with_range(
+        integration
+            .guarded(client::head(&url))
+            .await
+            .header("Accept", "*/*")
+            .timeout(10.seconds()),
+    )
+    .await
+    else {
         return Ok(error(500, "Internal server error while proxying stream"));
     };
-    let Ok(upstream) = with_range(client::get(&url).header("Accept", "*/*")).stream().await else {
+    let Ok(upstream) = with_range(integration.guarded(client::get(&url)).await.header("Accept", "*/*"))
+        .stream()
+        .await
+    else {
         return Ok(error(500, "Internal server error while proxying stream"));
     };
     let status = if range.is_some() && head.status().as_u16() == 206 {
@@ -258,6 +269,11 @@ async fn local_media(request: Request, integration_id: String, item: String) -> 
             Ok(integration) => integration,
             Err(response) => return Ok(response),
         };
+    // The owner picks the folders below, so only an admin's may name this server's
+    // (GHSA-p56r-j98w-p8p6)
+    if !crate::models::User::reads_local_paths(integration.user_id).await? {
+        return Ok(error(403, "Access denied"));
+    }
     let Some(path) = php_base64_decode(&item).filter(|path| php::truthy(&Value::String(path.clone()))) else {
         return Ok(error(404, "File not found"));
     };
@@ -388,7 +404,7 @@ async fn webdav_media(request: Request, integration_id: String, item: String) ->
         Some(auth) => pending.header("Authorization", auth),
         None => pending,
     };
-    let head = authed(client::head(&url).timeout(30.seconds())).await;
+    let head = authed(integration.guarded(client::head(&url)).await.timeout(30.seconds())).await;
     let (status, size) = match &head {
         Ok(head) => (
             head.status().as_u16(),
@@ -431,9 +447,14 @@ async fn webdav_media(request: Request, integration_id: String, item: String) ->
         }
     }
     let length = end.wrapping_sub(start).wrapping_add(1);
-    let Ok(upstream) = authed(client::get(&url).header("Range", format!("bytes={start}-{end}")))
-        .stream()
-        .await
+    let Ok(upstream) = authed(
+        integration
+            .guarded(client::get(&url))
+            .await
+            .header("Range", format!("bytes={start}-{end}")),
+    )
+    .stream()
+    .await
     else {
         return Ok(error(500, "Internal server error while streaming WebDAV media"));
     };

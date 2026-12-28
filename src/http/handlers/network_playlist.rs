@@ -210,6 +210,13 @@ pub(super) async fn stream(
     let Some(item_id) = content.item_id.clone() else {
         return Ok(exceptions::abort(request, 404, "Content has no media server item ID"));
     };
+    if !integration.reachable_by_owner().await {
+        return Ok(exceptions::abort(
+            request,
+            403,
+            "The media server's address is not allowed",
+        ));
+    }
 
     let stream = super::stream::stream_request(request).await?;
     let offset_ticks = offset_seconds(&programme, &stream.timezone) * 10_000_000;
@@ -248,7 +255,8 @@ pub(super) async fn stream(
     metadata.insert("type".into(), json!("network"));
     metadata.insert("network_id".into(), json!(network.id.to_string()));
     metadata.insert("programme_id".into(), json!(programme.id.to_string()));
-    let proxy_url = crate::proxy::streams::direct_stream_url(&stream, &url, &headers, metadata).await?;
+    let proxy_url =
+        crate::proxy::streams::direct_stream_url(&stream, &url, &headers, metadata, Some(integration.user_id)).await?;
     Ok(crate::http::response::redirect(&proxy_url, None))
 }
 

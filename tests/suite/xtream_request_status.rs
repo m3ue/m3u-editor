@@ -23,6 +23,8 @@ async fn concurrent_polls_both_answer_the_completed_request(app: Application) ->
             .set("name", "owner")
             .set("email", "owner@example.com")
             .set("password", "unused")
+            // A `.test` server may resolve to a private address, which only an admin's may use
+            .set("is_admin", true)
             .set("created_at", now.clone())
             .set("updated_at", now.clone()),
     )

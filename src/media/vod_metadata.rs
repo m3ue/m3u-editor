@@ -191,14 +191,16 @@ impl Session {
         if self.rate_limited.load(Ordering::SeqCst) {
             return Err(RateLimited);
         }
+        // A job queued before the setting was turned on follows it too
+        let queued_private = self.xtream.lock().unwrap().reach_private;
+        let reach_private = queued_private || crate::support::network_guard::private_sources_allowed().await;
         let (provider, retry_limit) = {
             let xtream = self.xtream.lock().unwrap();
             let provider = Provider {
                 user_agent: xtream.user_agent.clone(),
                 verify_tls: xtream.verify_tls,
                 throttle: Throttle::default(),
-                // A job queued before the setting was turned on follows it too
-                reach_private: xtream.reach_private || crate::config::editor().private_source_urls_allowed(),
+                reach_private,
             };
             (provider, xtream.retry_limit)
         };

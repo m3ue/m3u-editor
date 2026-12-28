@@ -4,6 +4,7 @@
 //! the follow-up matching and metadata jobs).
 
 use laravel::db::{self, Values, col};
+use laravel::lang;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
@@ -12,13 +13,13 @@ use super::library::{LibraryOptions, PathConfig, WebDavConnection};
 use super::{AioStreamsOptions, Options, Outcome, PlexLibraries, Stats, local};
 use crate::jobs::{MatchPlaylistMediaSources, RunFollowUps};
 use crate::media::tmdb::scope::Scope;
-use crate::models::{EmbyLibraryMapping, MediaServerSyncSettings, Playlist};
+use crate::models::{EmbyLibraryMapping, MediaServerSyncSettings, Playlist, User};
 use crate::notifications::{Notification, existing_user};
 use crate::playlist::follow_ups::{FollowUp, TmdbLookup};
 use crate::proxy::media_server::Integration as ServerConnection;
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, strings};
+use crate::support::{app_time, network_guard, strings};
 
 /// `MediaServerIntegration::getVideoExtensions()`'s defaults.
 const VIDEO_EXTENSIONS: [&str; 14] = [
@@ -361,6 +362,7 @@ async fn options(
         playlist_id: playlist.map_or(0, |playlist| playlist.id),
         playlist_user_id: playlist.and_then(|playlist| playlist.user_id).unwrap_or_default(),
         user_id: Some(integration.user_id),
+        reach_private: network_guard::servers_reach_private(Some(integration.user_id)).await,
         name: integration.name.clone(),
         uses_user_login: false,
         selected_library_ids: list(integration.selected_library_ids.as_ref()),
@@ -441,7 +443,18 @@ async fn options(
                 options.server_user_id = connection.server_user_id.clone().filter(|id| !strings::falsy(id));
             }
         }
-        "local" => options.library = Some(library_options(integration)),
+        // Its folders are this server's own, where anyone else's could hold any file
+        "local" => {
+            if !User::reads_local_paths(integration.user_id)
+                .await
+                .map_err(|error| error.to_string())?
+            {
+                return Err(lang::get!(
+                    "Only an admin's Local Media can read folders on this server."
+                ));
+            }
+            options.library = Some(library_options(integration));
+        }
         "webdav" => {
             options.library = Some(LibraryOptions {
                 webdav: Some(WebDavConnection {
@@ -456,6 +469,14 @@ async fn options(
         }
         "aiostreams" => {}
         other => return Err(format!("Unsupported media server type: {other}")),
+    }
+    let url = match kind {
+        "webdav" => webdav_base_url(integration),
+        "aiostreams" => integration.manifest_url.clone().unwrap_or_default(),
+        _ => options.base_url.clone(),
+    };
+    if !url.is_empty() {
+        network_guard::check_server_url(&url, options.reach_private).await?;
     }
     Ok(options)
 }

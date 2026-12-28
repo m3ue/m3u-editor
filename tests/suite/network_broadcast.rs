@@ -29,7 +29,9 @@ impl Fixture {
                 Values::new()
                     .set("name", "owner")
                     .set("email", laravel::str::uuid().to_string() + "@example.test")
-                    .set("password", "secret"),
+                    .set("password", "secret")
+                    // A `.test` server may resolve to a private address, which only an admin's may use
+                    .set("is_admin", true),
                 "id",
             )
             .await?;
@@ -943,5 +945,33 @@ async fn networks_are_not_listed_by_user_or_media_server_id(app: Application) ->
         .await
         .assert_ok()
         .assert_see(&format!("/network/{uuid}/"));
+    Ok(())
+}
+
+/// Without a media server of its own, a network streams from the one its content's cover names,
+/// when that is the content owner's.
+#[laravel::test]
+async fn a_cover_naming_another_users_server_does_not_borrow_it(_app: Application) -> laravel::Result<()> {
+    for own in [false, true] {
+        let http = proxy(200);
+        let fixture = Fixture::new().await?;
+        let other = Fixture::new().await?;
+        let integration = if own { &fixture } else { &other }.integration("emby").await?;
+        let network = fixture.network(None, |values| values).await?;
+        let vod = fixture.vod("item-1").await?;
+        db::table("channels")
+            .filter(col("id").eq(vod))
+            .update(Values::new().set(
+                "info",
+                json!({"media_server_id": "item-1", "cover_big": format!("/media-server/{integration}/image/1")}),
+            ))
+            .await?;
+        fixture.programme(network, vod, -600, 1200).await?;
+
+        let mut network = reload(network).await?;
+        Broadcaster::load().await?.start_now(&mut network).await?;
+        let started = http.sent().iter().any(|request| request.url().ends_with("/start"));
+        assert_eq!(started, own);
+    }
     Ok(())
 }

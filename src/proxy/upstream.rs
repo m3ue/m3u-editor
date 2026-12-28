@@ -79,7 +79,7 @@ pub async fn resolve(
         let Some(integration) = owned_integration(url, &m[1], owner, &[]).await? else {
             return Ok(None);
         };
-        if !integration.enabled || integration.kind != "webdav" {
+        if !integration.enabled || integration.kind != "webdav" || !integration.reachable_by_owner().await {
             return Ok(None);
         }
         let Some(file_path) = php_base64_decode(&m[2]).filter(|path| php::truthy(&Value::String(path.clone()))) else {

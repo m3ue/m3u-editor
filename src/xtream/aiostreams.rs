@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::validation::{Rule, failing_fields};
 use super::{Context, Reply, features};
-use crate::media::aiostreams::{AioStreams, Unreachable, get};
+use crate::media::aiostreams::{AioStreams, Unreachable, get_owned};
 use crate::playlist::output::m3u::Environment;
 use crate::proxy::upstream::aiostreams_live_cache_key;
 use crate::support::{json as php, php_cache, url::rawurlencode};
@@ -129,7 +129,7 @@ pub(crate) async fn catalog(
         Some(cached) => cached,
         None => {
             let base = integration.manifest_base_url().unwrap_or_default();
-            let Ok(answer) = get(&format!("{base}/{path}.json"), 20).await else {
+            let Ok(answer) = get_owned(&format!("{base}/{path}.json"), 20, integration.user_id).await else {
                 return Reply::server_error();
             };
             let data = if answer.successful() { answer.json } else { Value::Null };
@@ -254,7 +254,13 @@ pub(crate) async fn streams(
     }
 
     let base = integration.manifest_base_url().unwrap_or_default();
-    let Ok(answer) = get(&format!("{base}/stream/{kind}/{resolved}.json"), 30).await else {
+    let Ok(answer) = get_owned(
+        &format!("{base}/stream/{kind}/{resolved}.json"),
+        30,
+        integration.user_id,
+    )
+    .await
+    else {
         return Reply::server_error();
     };
     if !answer.successful() {

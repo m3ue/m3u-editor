@@ -49,7 +49,7 @@ async fn send(integration: &Integration, method: &str, path: &str) -> Result<Res
         "POST" => client::post(url),
         _ => client::get(url),
     };
-    match integration.client(request).retry(2, 1.seconds()).send().await {
+    match integration.client(request).await.retry(2, 1.seconds()).send().await {
         Err(Error::Status(response)) => Ok(*response),
         other => other,
     }

@@ -37,6 +37,7 @@ pub struct Broadcaster {
 struct Content {
     class: &'static str,
     id: i64,
+    user_id: Option<i64>,
     info: Value,
     source_episode_id: Option<i64>,
     movie_data: Value,
@@ -45,6 +46,7 @@ struct Content {
 #[model(table = "channels")]
 struct ContentChannel {
     id: i64,
+    user_id: Option<i64>,
     info: Option<Json<Value>>,
     movie_data: Option<Json<Value>>,
 }
@@ -52,6 +54,7 @@ struct ContentChannel {
 #[model(table = "episodes")]
 struct ContentEpisode {
     id: i64,
+    user_id: Option<i64>,
     info: Option<Json<Value>>,
     source_episode_id: Option<i64>,
 }
@@ -990,6 +993,7 @@ impl Broadcaster {
                 .map(|channel| Content {
                     class: CHANNEL_CLASS,
                     id,
+                    user_id: channel.user_id,
                     info: channel.info.map_or(Value::Null, |info| info.0),
                     source_episode_id: None,
                     movie_data: channel.movie_data.map_or(Value::Null, |data| data.0),
@@ -1001,6 +1005,7 @@ impl Broadcaster {
                 .map(|episode| Content {
                     class: EPISODE_CLASS,
                     id,
+                    user_id: episode.user_id,
                     info: episode.info.map_or(Value::Null, |info| info.0),
                     source_episode_id: episode.source_episode_id,
                     movie_data: Value::Null,
@@ -1022,7 +1027,10 @@ impl Broadcaster {
         else {
             return Ok(None);
         };
-        find_integration(crate::support::numbers::int(&id)).await
+        // The content's owner can write its cover URL, so it only names their own servers
+        Ok(find_integration(crate::support::numbers::int(&id))
+            .await?
+            .filter(|integration| content.user_id == Some(integration.user_id)))
     }
 
     async fn integration_for(
