@@ -94,8 +94,8 @@
             "hash": "tree-v2:f53f13869ca7e118753a0c939bbf3a858132a1c773c424ed92a14a3c6df3e1f2"
         },
         "egulias/email-validator": {
-            "version": "4.0.4",
-            "hash": "tree-v2:7621e009898aea85dfa2ad91d25a3441db9ef5bf90a1b55e9b8396b3a43830f9"
+            "version": "4.0.7",
+            "hash": "tree-v2:2bd365571a9cde329207de4ef8b8dabe4fc12cdb145322b68fe8c85a5087e497"
         },
         "eslam-reda-div/filament-copilot": {
             "version": "v1.10.1",
@@ -254,8 +254,8 @@
             "hash": "tree-v2:98c53b19343aa05c919bf1b833a2be31c09af378119d79db886f88f160211282"
         },
         "league/commonmark": {
-            "version": "2.11.1",
-            "hash": "tree-v2:316f13425bf92758f4f85d396c88b69798568f4ce56869238c8189929720dd34"
+            "version": "2.12.0",
+            "hash": "tree-v2:00e1504cead20877da9854d2143a11a1a62e007fb9afcdf8387e9344f4cd6156"
         },
         "league/config": {
             "version": "v1.2.0",

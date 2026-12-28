@@ -143,6 +143,10 @@ return [
             // operator, aggregation and sort column arguments); required by filament/support,
             // diff reviewed in Vet
             'kirschbaum-development/eloquent-power-joins',
+            // 4.0.6 was the security patch for GHSA-gqww-hx7q-rvqm (SMTP command injection) and
+            // GHSA-8fc8-4g95-gg3h (quadratic CPU on long labels), 4.0.5 for GHSA-9h5m-6mj8-8r36;
+            // required by laravel/framework and symfony/mailer, diff reviewed in Vet
+            'egulias/email-validator',
             'dedoc/scramble',
             'stechstudio/filament-impersonate',
             // dev-master dep — always "fresh", false-positive by design
