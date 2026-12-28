@@ -6,6 +6,7 @@ use app::dvr::recording::Recording;
 use app::dvr::scheduler::Scheduler;
 use app::dvr::tick;
 use app::jobs::{DvrDeepScan, StartDvrRecording, StopDvrRecording};
+use app::models::DvrRecordingRule;
 use app::support::settings::GeneralSettings;
 use laravel::db::{self, Values, col};
 use laravel::http::client;
@@ -715,6 +716,47 @@ async fn matches_once_rules_to_their_programme(_app: Application) -> laravel::Re
         .await?
         .expect("the recording");
     assert_eq!(started(&queue), vec![(airing_recording, false)]);
+    Ok(())
+}
+
+/// Enabling a rule in two tabs, or while a deep scan runs, matches it more than once at a time.
+#[laravel::test]
+async fn schedules_one_recording_when_a_rule_is_matched_several_times_at_once(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let _broadcasts = broadcast::fake();
+    let fixture = Fixture::new(990_000, Values::new()).await?;
+    db::table("playlists")
+        .filter(col("id").eq(fixture.playlist_id))
+        .update(Values::new().set("dummy_epg", true).set("dummy_epg_length", "120"))
+        .await?;
+    let show = fixture.programme("Quiz Night", (60, 120)).await?;
+    let rule = |r#type: &str| Values::new().set("type", r#type).set("channel_id", fixture.channel_id);
+    let rules = [
+        fixture
+            .rule(
+                rule("manual")
+                    .set("series_title", "Match")
+                    .set("manual_start", from_now(60))
+                    .set("manual_end", from_now(120)),
+            )
+            .await?,
+        fixture.rule(rule("once").set("programme_id", show.to_string())).await?,
+        fixture.rule(rule("once")).await?,
+    ];
+    let settings = GeneralSettings::load().await?;
+    let scheduler = Scheduler {
+        now: laravel::now().timestamp(),
+        timezone: settings.timezone(),
+        settings: &settings,
+    };
+    for id in rules {
+        let rule = DvrRecordingRule::query().find(id).await?.expect("the rule");
+        let matched = || scheduler.schedule_rule_immediately(&rule);
+        laravel::task::join!(matched(), matched(), matched(), matched());
+        assert_eq!(fixture.rule_recordings(id).await?, 1, "{} rule", rule.r#type);
+    }
     Ok(())
 }
 

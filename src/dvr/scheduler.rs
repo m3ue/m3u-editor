@@ -571,7 +571,7 @@ impl Scheduler<'_> {
             rule,
             channel_id: channel_id.or(rule.channel_id),
             title: programme.title.clone(),
-            series_key: key,
+            series_key: key.clone(),
             normalized_title: (!crate::support::strings::falsy(&normalized)).then_some(normalized),
             scheduled_start,
             scheduled_end,
@@ -583,12 +583,14 @@ impl Scheduler<'_> {
                 description: programme.description.clone(),
                 season: programme.season,
                 episode: programme.episode,
-                programme_uid: uid,
+                programme_uid: uid.clone(),
                 epg_programme_data: programme_data,
             }),
         };
-        let id = self.create_recording(recording).await?;
-        if scheduled_start <= self.now {
+        let same_airing = Self::same_airing(programme, &uid, key.as_deref(), rule, setting);
+        if let Some(id) = self.create_recording(recording, same_airing).await?
+            && scheduled_start <= self.now
+        {
             start_recording(id).await?;
         }
         Ok(())
@@ -691,12 +693,9 @@ impl Scheduler<'_> {
             );
         let key = series_key(setting.id, &title).unwrap_or_else(|| format!("setting:{}|rule:{}", setting.id, rule.id));
         let normalized = crate::xtream::normalize_series_title(&title);
+        let same_slot = || col("series_key").eq(key.as_str()) & col("programme_start").eq(Self::utc(slot_start));
         let scheduled = DvrRecording::query()
-            .filter(
-                col("series_key").eq(key.as_str())
-                    & col("programme_start").eq(Self::utc(slot_start))
-                    & col("status").is_in(ACTIVE),
-            )
+            .filter(same_slot() & col("status").is_in(ACTIVE))
             .exists()
             .await?;
         if scheduled {
@@ -715,7 +714,7 @@ impl Scheduler<'_> {
             rule,
             channel_id: rule.channel_id,
             title: title.clone(),
-            series_key: Some(key),
+            series_key: Some(key.clone()),
             normalized_title: (!crate::support::strings::falsy(&normalized)).then_some(normalized),
             scheduled_start,
             scheduled_end,
@@ -724,7 +723,9 @@ impl Scheduler<'_> {
             stream_url,
             from_programme: None,
         };
-        self.create_recording(recording).await?;
+        if self.create_recording(recording, same_slot()).await?.is_none() {
+            return Ok(());
+        }
         // "Once" means this slot, then stop
         self.disable(rule).await?;
         tracing::info!(
@@ -794,12 +795,9 @@ impl Scheduler<'_> {
         };
         let key = series_key(setting.id, &title).unwrap_or_else(|| format!("setting:{}|rule:{}", setting.id, rule.id));
         let normalized = crate::xtream::normalize_series_title(&title);
+        let same_slot = || col("series_key").eq(key.as_str()) & col("programme_start").eq(Self::utc(manual_start));
         let scheduled = DvrRecording::query()
-            .filter(
-                col("series_key").eq(key.as_str())
-                    & col("programme_start").eq(Self::utc(manual_start))
-                    & col("status").is_in(ACTIVE),
-            )
+            .filter(same_slot() & col("status").is_in(ACTIVE))
             .exists()
             .await?;
         if scheduled {
@@ -823,7 +821,7 @@ impl Scheduler<'_> {
             rule,
             channel_id: rule.channel_id,
             title,
-            series_key: Some(key),
+            series_key: Some(key.clone()),
             normalized_title: (!crate::support::strings::falsy(&normalized)).then_some(normalized),
             scheduled_start,
             scheduled_end,
@@ -832,8 +830,9 @@ impl Scheduler<'_> {
             stream_url,
             from_programme: None,
         };
-        let id = self.create_recording(recording).await?;
-        if scheduled_start <= self.now {
+        if let Some(id) = self.create_recording(recording, same_slot()).await?
+            && scheduled_start <= self.now
+        {
             start_recording(id).await?;
         }
         Ok(())
@@ -940,8 +939,11 @@ impl Scheduler<'_> {
         Ok(())
     }
 
-    /// `DvrRecording::create()`: a fresh uuid, then the `created` hook's broadcast.
-    async fn create_recording(&self, recording: NewRecording<'_>) -> laravel::Result<i64> {
+    /// `DvrRecording::create()`: a fresh uuid, then the `created` hook's broadcast. `None` when an
+    /// active recording of the `same` airing exists: another run (a second tab, or the deep scan)
+    /// may have scheduled it since the caller looked, so the setting's row is locked to look again.
+    async fn create_recording(&self, recording: NewRecording<'_>, same: Condition) -> laravel::Result<Option<i64>> {
+        let setting_id = recording.setting.id;
         let wall = self.wall(self.now);
         let mut row = Values::new()
             .set("uuid", laravel::str::uuid())
@@ -974,10 +976,27 @@ impl Scheduler<'_> {
                 .set("epg_programme_data", db::raw!("cast({data} as json)"));
         }
         // The model maps only the columns the worker reads, so the insert names the table
-        let id = db::table("dvr_recordings")
-            .insert_get_id(row.set("updated_at", wall).set("created_at", wall), "id")
-            .await?;
-        super::events::broadcast_status(id, None, &self.timezone).await;
+        let row = row.set("updated_at", wall).set("created_at", wall);
+        let id: Option<i64> = db::transaction(async |_| {
+            let _: Vec<i64> = db::table("dvr_settings")
+                .filter(col("id").eq(setting_id))
+                .lock_for_update()
+                .pluck("id")
+                .await?;
+            let scheduled = DvrRecording::query()
+                .filter(same.clone() & col("status").is_in(ACTIVE))
+                .exists()
+                .await?;
+            if scheduled {
+                return Ok::<_, laravel::Error>(None);
+            }
+            let id = db::table("dvr_recordings").insert_get_id(row.clone(), "id").await?;
+            Ok(Some(id))
+        })
+        .await?;
+        if let Some(id) = id {
+            super::events::broadcast_status(id, None, &self.timezone).await;
+        }
         Ok(id)
     }
 }
