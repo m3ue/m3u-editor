@@ -2,6 +2,7 @@ import 'filepond/dist/filepond.min.css';
 import 'filepond-plugin-image-preview/dist/filepond-plugin-image-preview.min.css';
 import '../../css/filepond.css';
 
+import type { FilePondFile } from 'filepond';
 import FilePondPluginFileValidateSize from 'filepond-plugin-file-validate-size';
 import FilePondPluginFileValidateType from 'filepond-plugin-file-validate-type';
 import FilePondPluginImagePreview from 'filepond-plugin-image-preview';
@@ -68,6 +69,16 @@ export function FileUpload({
                 labelFileTypeNotAllowed={__('This type of file is not allowed')}
                 fileValidateTypeLabelExpectedTypes={accept.join(', ')}
                 imagePreviewMaxHeight={160}
+                // The form takes the file as soon as it's listed: FilePond reports it in
+                // `onupdatefiles` only once it's read, and a form submitted before that posted none.
+                onaddfilestart={(item) => {
+                    const file = pickedFile(item);
+                    if (file) {
+                        setRejected(false);
+                        setFiles([file]);
+                        onChange(file);
+                    }
+                }}
                 // A file of a type or size not allowed stays listed with its error, but isn't posted.
                 onaddfile={(error) => {
                     if (error) {
@@ -76,7 +87,7 @@ export function FileUpload({
                     }
                 }}
                 onupdatefiles={(items) => {
-                    const picked = items.map((item) => item.file as File);
+                    const picked = items.map(pickedFile).filter((file) => file !== null);
                     setRejected(false);
                     setFiles(picked);
                     onChange(picked[0] ?? null);
@@ -85,6 +96,14 @@ export function FileUpload({
             {sizeHint && <p className="text-xs text-muted-foreground">{sizeHint}</p>}
         </>
     );
+}
+
+/** A listed file, which FilePond holds as its `source` (its `file` only describes it) until it has read it. */
+function pickedFile(item: FilePondFile): File | null {
+    if (item.file instanceof File) {
+        return item.file;
+    }
+    return item.source instanceof File ? item.source : null;
 }
 
 function megabytes(size: number) {
