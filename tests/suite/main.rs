@@ -118,6 +118,7 @@ mod schedules_direct_sync;
 mod schema_dump;
 mod select_all;
 mod series;
+mod series_episodes;
 mod settings;
 mod sources;
 mod sports_games;

@@ -1,0 +1,154 @@
+//! What a provider's `get_series_info` saves of its episodes' ids (`series_metadata::sync()`).
+
+use app::media::series_metadata::{self, Options};
+use app::media::vod_metadata::Xtream;
+use app::playlist::import::provider::Throttle;
+use laravel::db::{self, Json, Values, col};
+use laravel::http::client;
+use laravel::testing::prelude::*;
+use laravel::time::tz::TimeZone;
+use serde_json::{Value, json};
+
+/// An Xtream series with a provider id, in a category: its playlist's and its own id.
+async fn series() -> laravel::Result<(i64, i64)> {
+    let user: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", "owner")
+                .set("email", "owner@example.test")
+                .set("password", "unused"),
+            "id",
+        )
+        .await?;
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", user),
+            "id",
+        )
+        .await?;
+    let category: i64 = db::table("categories")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Anime")
+                .set("name_internal", "Anime")
+                .set("user_id", user)
+                .set("playlist_id", playlist),
+            "id",
+        )
+        .await?;
+    let series = db::table("series")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Show")
+                .set("import_batch_no", "batch")
+                .set("user_id", user)
+                .set("playlist_id", playlist)
+                .set("category_id", category)
+                .set("source_series_id", 7)
+                .set("enabled", true),
+            "id",
+        )
+        .await?;
+    Ok((playlist, series))
+}
+
+/// Fetches the series from a provider listing these episodes, in a season with TMDB id 900.
+async fn import((playlist, series): (i64, i64), episodes: Value, preserve: bool) -> laravel::Result<()> {
+    let _provider = client::fake().with(
+        "provider.test/*",
+        json!({
+            "seasons": [{"season_number": 1, "name": "Season 1", "tmdb": 900}],
+            "info": {"name": "Show"},
+            "episodes": {"1": episodes},
+        }),
+    );
+    let options = Options {
+        playlist_id: playlist,
+        user_id: db::table("playlists")
+            .filter(col("id").eq(playlist))
+            .value("user_id")
+            .await?,
+        total: 1,
+        xtream: Some(Xtream {
+            server: "http://provider.test".into(),
+            username: "user".into(),
+            password: "pass".into(),
+            fallback_urls: Vec::new(),
+            user_agent: "Test".into(),
+            verify_tls: true,
+            retry_limit: 1,
+            reach_private: true,
+        }),
+        throttle: Throttle::default(),
+        preserve_series_metadata: preserve,
+        overwrite_existing: true,
+        series_ids: Some(vec![series]),
+        ..Options::default()
+    };
+    let outcome = series_metadata::sync(&options, &TimeZone::UTC).await?;
+    assert_eq!(outcome.succeeded_ids, Some(vec![series]));
+    Ok(())
+}
+
+fn episode(id: i64, info: Value) -> Value {
+    json!({
+        "id": id.to_string(),
+        "episode_num": id,
+        "title": format!("Episode {id}"),
+        "container_extension": "mkv",
+        "info": info,
+    })
+}
+
+async fn info(source_id: i64) -> laravel::Result<Value> {
+    let Json(info): Json<Value> = db::table("episodes")
+        .filter(col("source_episode_id").eq(source_id))
+        .value("info")
+        .await?
+        .or_abort(404)?;
+    Ok(info)
+}
+
+// Issue #2000: an episode without a TMDB id took its season's, and its TVDB id was dropped
+#[laravel::test]
+async fn an_episode_keeps_its_own_ids_and_never_its_seasons(_app: Application) -> laravel::Result<()> {
+    let show = series().await?;
+    let listed = json!([
+        episode(1, json!({"tmdb_id": 101, "tvdb_id": 201})),
+        episode(2, json!({"plot": "No ids"})),
+    ]);
+
+    // The same on a repeated import
+    for preserve in [false, false, true] {
+        import(show, listed.clone(), preserve).await?;
+        let (first, second) = (info(1).await?, info(2).await?);
+        assert_eq!((&first["tmdb_id"], &first["tvdb_id"]), (&json!(101), &json!(201)));
+        assert_eq!(second["tmdb_id"], Value::Null);
+        assert_eq!(second.get("tvdb_id"), None);
+    }
+    Ok(())
+}
+
+// A season's id saved before the fix goes on the next import, though local metadata is kept;
+// an id of the episode's own stays
+#[laravel::test]
+async fn a_seasons_id_saved_earlier_is_not_kept_as_a_local_edit(_app: Application) -> laravel::Result<()> {
+    let show = series().await?;
+    let listed = json!([episode(1, json!({})), episode(2, json!({}))]);
+    import(show, listed.clone(), false).await?;
+    for (id, tmdb) in [(1, 900), (2, 555)] {
+        db::table("episodes")
+            .filter(col("source_episode_id").eq(id))
+            .update(Values::new().set("info", Json(json!({"tmdb_id": tmdb, "plot": "Mine"}))))
+            .await?;
+    }
+
+    import(show, listed, true).await?;
+    let (first, second) = (info(1).await?, info(2).await?);
+    assert_eq!((&first["tmdb_id"], &first["plot"]), (&Value::Null, &json!("Mine")));
+    assert_eq!((&second["tmdb_id"], &second["plot"]), (&json!(555), &json!("Mine")));
+    Ok(())
+}

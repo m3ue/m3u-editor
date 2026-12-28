@@ -371,6 +371,21 @@ fn keep_local(
     Some(incoming)
 }
 
+/// An episode's stored info, less the season's TMDB id that imports before #2000 gave an
+/// episode without one, which would otherwise be kept as a local edit.
+fn without_season_tmdb(info: &Value, season_tmdb: Option<&Value>, episode_tmdb: Option<i32>) -> Value {
+    let mut info = info.clone();
+    let stored = get(&info, "tmdb_id").map(json::to_string);
+    if stored.is_some()
+        && stored == season_tmdb.map(json::to_string)
+        && stored != episode_tmdb.map(|id| id.to_string())
+        && let Some(info) = info.as_object_mut()
+    {
+        info.shift_remove("tmdb_id");
+    }
+    info
+}
+
 /// `LocalMetadata::fillBlanks()`
 fn fill_blanks(existing: &Value, mut incoming: Map<String, Value>) -> Map<String, Value> {
     for (key, value) in as_map(existing).unwrap_or_default() {
@@ -641,18 +656,17 @@ async fn store(
                 );
                 episode_info.insert("rating".into(), field("rating"));
                 episode_info.insert("season".into(), json!(season_number));
-                episode_info.insert(
-                    "tmdb_id".into(),
-                    get(&episode_info_source, "tmdb_id")
-                        .cloned()
-                        .or_else(|| season_tmdb.clone())
-                        .unwrap_or(Value::Null),
-                );
+                // The episode's own ids only: its season's would name another title (#2000)
+                episode_info.insert("tmdb_id".into(), field("tmdb_id"));
+                if let Some(tvdb_id) = get(&episode_info_source, "tvdb_id") {
+                    episode_info.insert("tvdb_id".into(), tvdb_id.clone());
+                }
                 episode_info.insert("cover_big".into(), field("cover_big"));
 
                 if let Some((existing_title, existing_added, existing_info, existing_tmdb)) =
                     existing.get(&source_episode_id)
                 {
+                    let existing_info = &without_season_tmdb(existing_info, season_tmdb.as_ref(), *existing_tmdb);
                     if preserve_local {
                         if existing_title.as_deref().is_some_and(|title| !title.trim().is_empty()) {
                             title = existing_title.clone().unwrap_or_default();
