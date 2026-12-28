@@ -35,14 +35,18 @@ impl From<&JobInfo> for Attempt {
     }
 }
 
-/// The row of this attempt, if one was written.
-async fn attempt_row(job: &Attempt) -> laravel::Result<Option<QueueMonitor>> {
-    QueueMonitor::query()
+/// The row this attempt's `JobFailed` just wrote, which its `JobProcessed` follows. A manual retry
+/// runs the same job from attempt 1 again, so an older row isn't this attempt's.
+async fn failure_row(job: &Attempt, started_at: Timestamp) -> laravel::Result<Option<QueueMonitor>> {
+    let latest = QueueMonitor::query()
         .filter(QueueMonitor::job_id.eq(job.job_id.clone()))
         .filter(QueueMonitor::attempt.eq(job.attempt))
         .order_by(QueueMonitor::id.desc())
         .first()
-        .await
+        .await?;
+    Ok(latest.filter(|row| {
+        row.failed && row.exception_message.is_some() && row.finished_at.is_some_and(|finished| finished >= started_at)
+    }))
 }
 
 /// `mb_strcut()`: at most `MAX_MESSAGE_BYTES` bytes, cut on a character boundary.
@@ -63,7 +67,8 @@ async fn wall_now() -> laravel::Result<Timestamp> {
     Ok(app_time::to_second(app_time::now(&timezone)))
 }
 
-/// Writes the attempt's row, started `ran_for` ago, or finishes the one already written.
+/// Writes the attempt's row, started `ran_for` ago, or finishes the one its failure (announced
+/// first, with the `message`) already wrote.
 pub async fn record(
     job: &Attempt,
     ran_for: std::time::Duration,
@@ -72,13 +77,16 @@ pub async fn record(
 ) -> laravel::Result<()> {
     let now = wall_now().await?;
     let started_at = now.checked_sub(ran_for).map_or(now, app_time::to_second);
-    match attempt_row(job).await? {
+    let written = if failed && message.is_none() {
+        failure_row(job, started_at).await?
+    } else {
+        None
+    };
+    match written {
         Some(row) => {
             update!(QueueMonitor::query().filter(QueueMonitor::id.eq(row.id)) {
+                started_at: Some(started_at),
                 finished_at: Some(now),
-                failed: row.failed || failed,
-                progress: 100,
-                exception_message: message.or(row.exception_message),
                 updated_at: Some(now),
             })
             .await?;

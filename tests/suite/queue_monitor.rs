@@ -33,6 +33,46 @@ fn attempt(job_id: &str, name: &str, queue: &str, attempt: i16) -> Attempt {
     }
 }
 
+/// A job's first attempt failing for good, as the worker announces it: `JobFailed` with the
+/// error, then `JobProcessed` with how long it ran.
+async fn fail(job_id: &str, ran_for: Duration, message: &str) -> laravel::Result<()> {
+    let job = attempt(job_id, "epg.process-import", "rust", 1);
+    record(&job, Duration::ZERO, true, Some(message.to_owned())).await?;
+    record(&job, ran_for, true, None).await
+}
+
+#[laravel::test]
+async fn a_manual_retry_is_recorded_beside_the_failure(_app: Application) -> laravel::Result<()> {
+    let rows = async || -> laravel::Result<Vec<(bool, Option<String>)>> {
+        db::table("queue_monitor")
+            .select(["failed", "exception_message"])
+            .filter(col("job_id").eq("job-1"))
+            .order_by("id")
+            .get()
+            .await
+    };
+    let failed = |message: &str| (true, Some(message.to_owned()));
+
+    fail("job-1", Duration::from_secs(30), "Boom").await?;
+    assert_eq!(rows().await?, [failed("Boom")]);
+    let row = QueueMonitor::query().first().await?.or_abort(404)?;
+    let ran_for = row.finished_at.or_abort(404)?.as_second() - row.started_at.or_abort(404)?.as_second();
+    assert_eq!(ran_for, 30);
+
+    // A retry runs the same job from attempt 1 again
+    fail("job-1", Duration::from_secs(1), "Boom again").await?;
+    assert_eq!(rows().await?, [failed("Boom"), failed("Boom again")]);
+    record(
+        &attempt("job-1", "epg.process-import", "rust", 1),
+        Duration::from_secs(1),
+        false,
+        None,
+    )
+    .await?;
+    assert_eq!(rows().await?, [failed("Boom"), failed("Boom again"), (false, None)]);
+    Ok(())
+}
+
 #[laravel::test]
 async fn job_monitor_lists_retries_and_clears_job_attempts(app: Application) -> laravel::Result<()> {
     let admin = user("admin@example.com", true).await?;
@@ -45,21 +85,8 @@ async fn job_monitor_lists_retries_and_clears_job_attempts(app: Application) -> 
         None,
     )
     .await?;
-    record(
-        &attempt("job-2", "epg.process-import", "rust", 1),
-        Duration::from_millis(450),
-        true,
-        None,
-    )
-    .await?;
-    // The failure's own event finishes the attempt's row with its error
-    record(
-        &attempt("job-2", "epg.process-import", "rust", 1),
-        Duration::ZERO,
-        true,
-        Some("Boom".to_owned()),
-    )
-    .await?;
+    // The failure's own event comes first, then the attempt's, which finishes the same row
+    fail("job-2", Duration::from_millis(450), "Boom").await?;
     record(
         &attempt("job-3", "dvr.record", "dvr", 2),
         Duration::from_secs(5),
