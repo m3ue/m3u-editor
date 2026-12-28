@@ -147,6 +147,10 @@ return [
             // GHSA-8fc8-4g95-gg3h (quadratic CPU on long labels), 4.0.5 for GHSA-9h5m-6mj8-8r36;
             // required by laravel/framework and symfony/mailer, diff reviewed in Vet
             'egulias/email-validator',
+            // 4.1.7 was the security patch for GHSA-hccp-p4jh-xqp3 (quadratic-time DoS in
+            // Strings::toAscii() and webalize()); required by nette/schema and
+            // nette/php-generator, diff reviewed in Vet
+            'nette/utils',
             'dedoc/scramble',
             'stechstudio/filament-impersonate',
             // dev-master dep — always "fresh", false-positive by design

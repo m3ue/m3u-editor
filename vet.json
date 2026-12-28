@@ -318,8 +318,8 @@
             "hash": "tree-v2:0c6434089c8ecb24094eab2bd3b8e0f16853a654df79f2340efc424e6d8e3cd2"
         },
         "nette/utils": {
-            "version": "v4.1.6",
-            "hash": "tree-v2:2f2320beb3f332cc895177a72dba8a2908969409440ec4e9cfda5d914c58d933"
+            "version": "v4.1.7",
+            "hash": "tree-v2:12b2fa91402a69c5f11d1eb829dab751165638f66d38735085d18faf3dbb6c9b"
         },
         "nikic/php-parser": {
             "version": "v5.9.0",
