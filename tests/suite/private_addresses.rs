@@ -273,6 +273,7 @@ async fn a_channel_on_a_private_address_only_plays_for_an_admin_until_allowed(
         Lookup {
             playlist_uuid: "",
             context_uuid: "",
+            source_uuid: None,
             current_url: "http://93.184.216.34/live.ts",
             index: 0,
             status_code: None,

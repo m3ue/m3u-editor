@@ -97,6 +97,7 @@ async fn charges_the_stream_to_the_failover_it_picks(_app: Application) -> larav
     let lookup = Lookup {
         playlist_uuid: "account-a",
         context_uuid: "account-a",
+        source_uuid: None,
         current_url: "http://a.test/hd.ts",
         index: 0,
         status_code: None,
@@ -118,6 +119,7 @@ async fn charges_the_stream_to_the_failover_it_picks(_app: Application) -> larav
     let lookup = Lookup {
         playlist_uuid: "account-a",
         context_uuid: "account-a",
+        source_uuid: None,
         current_url: "http://a.test/hd.ts",
         index: 0,
         status_code: None,
@@ -132,6 +134,7 @@ async fn charges_the_stream_to_the_failover_it_picks(_app: Application) -> larav
     let lookup = Lookup {
         playlist_uuid: "account-a",
         context_uuid: "account-a",
+        source_uuid: None,
         current_url: "http://a.test/hd.ts",
         index: 0,
         status_code: None,
@@ -171,6 +174,7 @@ fn lookup<'a>(current_url: &'a str, index: i64, status_code: Option<i64>) -> Loo
     Lookup {
         playlist_uuid: "",
         context_uuid: "",
+        source_uuid: None,
         current_url,
         index,
         status_code,
@@ -300,6 +304,7 @@ async fn builds_failover_urls_for_the_alias_the_stream_was_opened_through(_app: 
         Lookup {
             playlist_uuid: &c,
             context_uuid: &alias,
+            source_uuid: None,
             current_url: "http://provider.test/live/alias/secret/4.ts",
             index: 1,
             status_code: None,
@@ -307,5 +312,99 @@ async fn builds_failover_urls_for_the_alias_the_stream_was_opened_through(_app: 
     )
     .await;
     assert_eq!(next["next_url"], json!("http://provider.test/live/alias/secret/5.ts"));
+    Ok(())
+}
+
+// Issue #1974: a custom playlist has no account of its own, so a rate limit on the primary
+// played through it cools down the primary's source, and its backups on that source are skipped
+#[laravel::test]
+async fn cools_down_the_source_of_a_custom_playlists_primary(_app: Application) -> laravel::Result<()> {
+    cool_down_on_rate_limits().await?;
+    let alice = user().await?;
+    let [a, b, custom] = uuids(["a", "b", "custom"]);
+    let (on_a, on_b) = (playlist(alice, &a).await?, playlist(alice, &b).await?);
+    insert(
+        "custom_playlists",
+        Values::new()
+            .set("name", "Custom")
+            .set("uuid", custom.as_str())
+            .set("user_id", alice),
+    )
+    .await?;
+    let primary = channel(alice, on_a, "http://a.test/1.ts").await?;
+    let same_source = channel(alice, on_a, "http://a.test/2.ts").await?;
+    failover(alice, primary, same_source, 1).await?;
+    let _proxy = proxy(&[]);
+    let failed = |status_code| Lookup {
+        playlist_uuid: &custom,
+        context_uuid: &custom,
+        source_uuid: Some(&a),
+        current_url: "http://a.test/1.ts",
+        index: 0,
+        status_code,
+    };
+
+    // Not one of the fail conditions: the same source's backup may still work
+    let next = failover::resolve_channel(primary, failed(Some(503))).await;
+    assert_eq!(next["next_url"], json!("http://a.test/2.ts"));
+
+    let next = failover::resolve_channel(primary, failed(Some(429))).await;
+    assert_eq!(next, json!({"next_url": null}));
+
+    let on_other_source = channel(alice, on_b, "http://b.test/3.ts").await?;
+    failover(alice, primary, on_other_source, 2).await?;
+    let next = failover::resolve_channel(primary, failed(Some(429))).await;
+    assert_eq!(next["next_url"], json!("http://b.test/3.ts"));
+    Ok(())
+}
+
+fn app_with_proxy_token() -> Application {
+    app::testing::configure()
+        .with_env("M3U_PROXY_TOKEN", "proxy-token")
+        .create()
+}
+
+// The proxy's callback names the source in the stream's metadata
+#[laravel::test(app = app_with_proxy_token)]
+async fn the_callback_cools_down_the_source_the_metadata_names(app: Application) -> laravel::Result<()> {
+    cool_down_on_rate_limits().await?;
+    let alice = user().await?;
+    let [a, b, custom] = uuids(["a", "b", "custom"]);
+    let (on_a, on_b) = (playlist(alice, &a).await?, playlist(alice, &b).await?);
+    insert(
+        "custom_playlists",
+        Values::new()
+            .set("name", "Custom")
+            .set("uuid", custom.as_str())
+            .set("user_id", alice),
+    )
+    .await?;
+    let primary = channel(alice, on_a, "http://a.test/1.ts").await?;
+    for (sort, (source, url)) in [(on_a, "http://a.test/2.ts"), (on_b, "http://b.test/3.ts")]
+        .into_iter()
+        .enumerate()
+    {
+        let backup = channel(alice, source, url).await?;
+        failover(alice, primary, backup, sort as i64).await?;
+    }
+    let _proxy = proxy(&[]);
+
+    app.post("/api/m3u-proxy/failover-resolver")
+        .header("X-API-Token", "proxy-token")
+        .json(json!({
+            "current_url": "http://a.test/1.ts",
+            "current_failover_index": 0,
+            "status_code": 429,
+            "metadata": {
+                "id": primary,
+                "type": "channel",
+                "playlist_uuid": custom,
+                "context_playlist_uuid": custom,
+                "source_playlist_uuid": a,
+            },
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("next_url", "http://b.test/3.ts");
     Ok(())
 }

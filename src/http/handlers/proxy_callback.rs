@@ -168,9 +168,11 @@ async fn failover_resolver(request: Request) -> laravel::Result<Response> {
     let context_uuid = meta("context_playlist_uuid")
         .and_then(string_param)
         .unwrap_or_else(|| playlist_uuid.clone());
+    let source_uuid = meta("source_playlist_uuid").and_then(string_param);
     let lookup = Lookup {
         playlist_uuid: &playlist_uuid,
         context_uuid: &context_uuid,
+        source_uuid: source_uuid.as_deref(),
         current_url: &current_url,
         index,
         status_code,

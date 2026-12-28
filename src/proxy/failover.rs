@@ -22,6 +22,8 @@ pub struct Lookup<'a> {
     /// failover URLs are built for. `playlist_uuid` moves to each failover's own playlist
     /// as the proxy switches (#1896), so an alias's URLs would lose its rewrite.
     pub context_uuid: &'a str,
+    /// The provider playlist the stream plays from (`source_playlist_uuid`), when known.
+    pub source_uuid: Option<&'a str>,
     pub current_url: &'a str,
     pub index: i64,
     pub status_code: Option<i64>,
@@ -88,13 +90,21 @@ async fn mark_invalid(uuid: &str, expires_at: i64) {
 }
 
 /// `markPlaylistInvalidForFailover()`: index 0 is the original playlist failing, a higher
-/// one the failover before it.
-async fn mark_failing(failover_playlists: &[Option<String>], lookup: &Lookup<'_>, conditions: &FailConditions) {
+/// one the failover before it. A custom or merged playlist has no account of its own to
+/// cool down, so its source playlist is the one failing (#1974).
+async fn mark_failing(
+    failover_playlists: &[Option<String>],
+    lookup: &Lookup<'_>,
+    context: Option<&Streaming>,
+    conditions: &FailConditions,
+) {
     let expires_at = app_time::instant().as_second() + conditions.timeout_minutes * 60;
     if lookup.index <= 0 {
-        mark_invalid(lookup.playlist_uuid, expires_at).await;
+        let wrapped = context.is_some_and(|context| matches!(context.playlist.kind, Kind::Custom | Kind::Merged));
+        let failing = lookup.source_uuid.filter(|_| wrapped).unwrap_or(lookup.playlist_uuid);
+        mark_invalid(failing, expires_at).await;
         tracing::info!(
-            playlist_uuid = lookup.playlist_uuid,
+            playlist_uuid = failing,
             status_code = lookup.status_code,
             timeout_minutes = conditions.timeout_minutes,
             "Marked original playlist as invalid due to fail condition"
@@ -200,7 +210,7 @@ async fn resolve_channel_inner(channel_id: i64, lookup: &Lookup<'_>) -> laravel:
             .iter()
             .map(|(_, playlist)| playlist.as_ref().map(|playlist| playlist.uuid().to_owned()))
             .collect();
-        mark_failing(&uuids, lookup, &conditions).await;
+        mark_failing(&uuids, lookup, context.as_ref(), &conditions).await;
     }
 
     let mut next = None;
@@ -310,7 +320,7 @@ async fn resolve_episode_inner(episode_id: i64, lookup: &Lookup<'_>) -> laravel:
             .iter()
             .map(|(_, playlist)| playlist.as_ref().map(|playlist| playlist.uuid().to_owned()))
             .collect();
-        mark_failing(&uuids, lookup, &conditions).await;
+        mark_failing(&uuids, lookup, context.as_ref(), &conditions).await;
     }
 
     let mut next = None;
