@@ -12,6 +12,7 @@ use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Models\TvNotification;
 use App\Notifications\Notification as AppNotification;
+use App\Support\PrivateNetworkGuard;
 use Exception;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Log;
@@ -191,6 +192,8 @@ class DvrRecorderService
         // circuit-breaker drops (provider kills one connection when a second opens).
         // Checked before selecting a provider profile, so sharing a stream never reserves a slot.
         $channel = $recording->channel;
+        // The proxy's own URLs, which it made for a stream already held to its owner's reach
+        $fromProxy = false;
         $activeStreamUrl = $channel ? $this->proxy->getActiveStreamUrlForChannel($channel->id) : null;
 
         if ($activeStreamUrl) {
@@ -199,6 +202,7 @@ class DvrRecorderService
                 'proxy_url' => $activeStreamUrl,
             ]);
             $streamUrl = $activeStreamUrl;
+            $fromProxy = true;
         } elseif ($channel) {
             $rawUrl = $channel->url_custom ?? $channel->url ?? $recording->stream_url;
 
@@ -220,7 +224,8 @@ class DvrRecorderService
                         // handed its own playlist as its source.
                         reuseDvrRecording: $recording->status !== DvrRecordingStatus::Recording,
                     );
-                    if (empty($streamUrl)) {
+                    $fromProxy = ! empty($streamUrl);
+                    if (! $fromProxy) {
                         $streamUrl = $rawUrl;
                     }
                 } catch (\Throwable $e) {
@@ -256,6 +261,17 @@ class DvrRecorderService
 
         if (empty($streamUrl)) {
             throw new Exception("Recording {$recording->id} has no stream_url - cannot start");
+        }
+
+        if (! $fromProxy) {
+            $origins = PrivateNetworkGuard::streamOrigins($recording->user_id);
+            // One saved by an earlier start can be the proxy's
+            if ($origins !== null) {
+                $origins[] = $this->proxy->getInternalBaseUrl();
+            }
+            if (! PrivateNetworkGuard::streamSourceAllowed($streamUrl, $origins)) {
+                throw new Exception(PrivateNetworkGuard::privateAddressRefusal());
+            }
         }
 
         if ($streamUrl !== $recording->stream_url) {

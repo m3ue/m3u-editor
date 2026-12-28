@@ -1030,7 +1030,10 @@ class NetworkBroadcastService
         // Try to extract from cover URL
         $coverUrl = $content->info['cover_big'] ?? $content->info['movie_image'] ?? null;
         if ($coverUrl && preg_match('#/media-server/(\d+)/#', $coverUrl, $matches)) {
-            return MediaServerIntegration::find((int) $matches[1]);
+            // The content's owner can write its cover URL, so it only names their own servers
+            return MediaServerIntegration::whereKey((int) $matches[1])
+                ->where('user_id', $content->user_id)
+                ->first();
         }
 
         // Try playlist's integration

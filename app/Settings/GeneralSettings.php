@@ -275,6 +275,12 @@ class GeneralSettings extends Settings
 
     public ?int $tmdb_rate_limit = 40;
 
+    // Lets users who aren't admins use servers and channels on private addresses
+    public bool $allow_private_addresses = false;
+
+    // The same for their playlist, Xtream and EPG sources, unless ALLOW_PRIVATE_SOURCE_URLS is set
+    public bool $allow_private_sources = false;
+
     // AIOStreams integration settings
     public ?int $aiostreams_rate_limit = 20;
 

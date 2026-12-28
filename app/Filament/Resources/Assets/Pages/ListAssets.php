@@ -41,6 +41,8 @@ class ListAssets extends ListRecords
                 ->icon('heroicon-o-arrow-up-tray')
                 ->schema([
                     FileUpload::make('file')
+                        // Without this, the browser could name any file on the disk as its upload
+                        ->preventFilePathTampering()
                         ->label(__('Asset file'))
                         ->required()
                         ->disk('public')

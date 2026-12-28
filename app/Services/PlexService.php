@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Controllers\MediaServerProxyController;
 use App\Interfaces\MediaServer;
 use App\Models\MediaServerIntegration;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\DoesNotSupportLibraryCreation;
 use Exception;
 use Illuminate\Http\Client\PendingRequest;
@@ -40,6 +41,7 @@ class PlexService implements MediaServer
     protected function client(): PendingRequest
     {
         return Http::baseUrl($this->baseUrl)
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
             ->timeout((int) config('dev.media_server_request_timeout', 30))
             ->retry(2, 1000)
             ->withHeaders([
@@ -57,6 +59,7 @@ class PlexService implements MediaServer
     {
         try {
             return Http::baseUrl($this->baseUrl)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
                 ->connectTimeout(2)
                 ->timeout(3)
                 ->withHeaders([
@@ -651,6 +654,7 @@ class PlexService implements MediaServer
                             ]);
 
                             $decisionResp = Http::timeout(15)
+                                ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
                                 ->withHeaders([
                                     'X-Plex-Token' => $this->apiKey,
                                     'X-Plex-Product' => 'Plex Web',
@@ -760,6 +764,7 @@ class PlexService implements MediaServer
     {
         try {
             $response = Http::timeout(10)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
                 ->withHeaders([
                     'X-Plex-Token' => $this->apiKey,
                     'X-Plex-Client-Identifier' => 'm3u-proxy',
@@ -809,6 +814,7 @@ class PlexService implements MediaServer
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             try {
                 $response = Http::timeout(5)
+                    ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
                     ->withHeaders([
                         'X-Plex-Token' => $this->apiKey,
                         'Accept' => 'application/json',

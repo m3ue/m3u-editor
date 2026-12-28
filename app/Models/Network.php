@@ -112,6 +112,8 @@ class Network extends Model
 
     /**
      * Get the media server integration this network is associated with.
+     *
+     * @return BelongsTo<MediaServerIntegration, $this>
      */
     public function mediaServerIntegration(): BelongsTo
     {

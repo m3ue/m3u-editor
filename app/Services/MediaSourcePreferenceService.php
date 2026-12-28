@@ -130,7 +130,7 @@ class MediaSourcePreferenceService
     private function isAvailable(Channel|Episode $mediaItem, MediaServerIntegration $integration): bool
     {
         if ($integration->type === 'local') {
-            return $this->isLocalFileReadable($mediaItem);
+            return $integration->mayUseLibraryPaths() && $this->isLocalFileReadable($mediaItem);
         }
 
         return $this->isMediaServerReachable($integration);

@@ -10,6 +10,7 @@ use App\Services\Arr\ArrService;
 use App\Services\Arr\SonarrService;
 use App\Services\TmdbService;
 use App\Services\TvMazeService;
+use App\Support\PrivateNetworkGuard;
 use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
@@ -21,6 +22,7 @@ use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
@@ -40,22 +42,29 @@ class ArrSearch extends Component implements HasActions, HasSchemas
     /**
      * Guest-mode: restrict search to these specific integration IDs.
      *
+     * This and the other locked properties decide what the user may do. They are
+     * set by the embedding page and must not be changed by the browser.
+     *
      * @var array<int>
      */
+    #[Locked]
     public array $guestIntegrationIds = [];
 
     /** Guest-mode: the PlaylistAuth ID for the authenticated guest. */
+    #[Locked]
     public ?int $playlistAuthId = null;
 
     /**
      * Resolved once at mount from PlaylistAuth. True = forward directly to Arr,
      * false = hold for admin approval. Null when not in guest mode.
      */
+    #[Locked]
     public ?bool $autoApproveRequests = null;
 
     public string $searchTerm = '';
 
     /** @var array<int, array<string, mixed>> */
+    #[Locked]
     public array $results = [];
 
     /**
@@ -68,6 +77,7 @@ class ArrSearch extends Component implements HasActions, HasSchemas
 
     public bool $isSearching = false;
 
+    #[Locked]
     public bool $guestMode = false;
 
     /** @var array<int, array<string, mixed>> */
@@ -78,10 +88,12 @@ class ArrSearch extends Component implements HasActions, HasSchemas
     public bool $showDetail = false;
 
     /** @var array<string, mixed>|null */
+    #[Locked]
     public ?array $detailResult = null;
 
     public ?int $detailIndex = null;
 
+    #[Locked]
     public ?int $detailIntegrationId = null;
 
     /**
@@ -91,6 +103,7 @@ class ArrSearch extends Component implements HasActions, HasSchemas
      *
      * @var array<int, array<string, mixed>>
      */
+    #[Locked]
     public array $detailCandidates = [];
 
     /** @var array<int, bool> keyed by seasonNumber */
@@ -190,11 +203,16 @@ class ArrSearch extends Component implements HasActions, HasSchemas
      */
     public function getDetailIntegrationProperty(): ?ArrIntegration
     {
-        if (! $this->detailIntegrationId) {
-            return null;
-        }
+        return $this->usableIntegration($this->detailIntegrationId);
+    }
 
-        return ArrIntegration::find($this->detailIntegrationId);
+    /**
+     * One of the integrations this user may use, by an ID that came back from
+     * the browser (search results and the detail panel are part of the page state).
+     */
+    private function usableIntegration(mixed $id): ?ArrIntegration
+    {
+        return $id ? $this->getIntegrationsForSearchProperty()->firstWhere('id', (int) $id) : null;
     }
 
     /**
@@ -341,7 +359,13 @@ class ArrSearch extends Component implements HasActions, HasSchemas
         try {
             $responses = Http::pool(function (Pool $pool) use ($integrations, $services) {
                 foreach ($integrations as $integration) {
+                    // Without a response, it's reported as failed below
+                    if (! PrivateNetworkGuard::serverUrlAllowed($integration, $integration->base_url)) {
+                        continue;
+                    }
+
                     $pool->as((string) $integration->id)
+                        ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
                         ->withHeaders(['X-Api-Key' => $integration->api_key])
                         ->timeout(15)
                         ->get(
@@ -398,10 +422,15 @@ class ArrSearch extends Component implements HasActions, HasSchemas
         }
 
         $item = $this->results[$index];
-        $integration = ArrIntegration::find($item['integrationId'] ?? null);
+        $integration = $this->usableIntegration($item['integrationId'] ?? null);
 
         if (! $integration) {
             return;
+        }
+
+        // Guests get the server's own quality profile and folder
+        if ($this->guestMode) {
+            $qualityProfileId = $rootFolderPath = null;
         }
 
         $isSonarr = $integration->isSonarr();

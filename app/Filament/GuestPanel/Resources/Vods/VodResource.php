@@ -78,6 +78,12 @@ class VodResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
+        // On a Livewire update the playlist comes from the Referer, which the browser
+        // controls: list nothing unless this session is signed in to it
+        if (static::getCurrentAuth() === null) {
+            return parent::getEloquentQuery()->whereRaw('1 = 0');
+        }
+
         $playlist = PlaylistFacade::resolvePlaylistByUuid(static::getCurrentUuid());
         if ($playlist instanceof Playlist) {
             return parent::getEloquentQuery()
@@ -160,7 +166,7 @@ class VodResource extends Resource
             }
         }
 
-        return parent::getEloquentQuery();
+        return parent::getEloquentQuery()->whereRaw('1 = 0');
     }
 
     public static function form(Schema $schema): Schema

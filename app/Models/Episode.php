@@ -210,6 +210,9 @@ class Episode extends Model
         return $this->hasMany(EpisodeFailover::class);
     }
 
+    /**
+     * @return HasManyThrough<Episode, EpisodeFailover, $this>
+     */
     public function failoverEpisodes(): HasManyThrough
     {
         return $this->hasManyThrough(

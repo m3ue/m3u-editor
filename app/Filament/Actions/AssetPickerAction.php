@@ -22,6 +22,8 @@ class AssetPickerAction
             ->icon('heroicon-o-arrow-up-tray')
             ->schema([
                 FileUpload::make('logo_file')
+                    // Without this, the browser could name any file on the disk as its upload
+                    ->preventFilePathTampering()
                     ->label(__('Logo image'))
                     ->required()
                     ->disk('public')

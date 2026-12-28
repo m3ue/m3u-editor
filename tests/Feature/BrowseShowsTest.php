@@ -458,6 +458,20 @@ it('creates a series rule with custom options', function () {
         ->and($rule->end_late_seconds)->toBe(300);
 });
 
+it('does not put a series rule on a channel outside the setting\'s playlist', function (int $useSource) {
+    $foreign = Channel::factory()->create(['title' => 'Not Yours']);
+
+    $page = Livewire::test(BrowseShows::class)
+        ->set('dvr_setting_id', $this->setting->id)
+        ->set($useSource ? 'sourceChannelId' : 'seriesChannelId', $foreign->id);
+    expect($page->get('seriesChannelName'))->toBeNull();
+    $page->call('recordSeriesWithOptions', 'Breaking Bad');
+
+    $rule = DvrRecordingRule::where('series_title', 'Breaking Bad')->sole();
+    expect($rule->channel_id)->toBeNull()
+        ->and($rule->source_channel_id)->toBeNull();
+})->with([0, 1]);
+
 it('converts series padding unit and direction into signed seconds', function () {
     Livewire::test(BrowseShows::class)
         ->set('dvr_setting_id', $this->setting->id)

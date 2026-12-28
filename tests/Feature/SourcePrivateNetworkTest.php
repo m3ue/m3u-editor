@@ -4,7 +4,7 @@
  * GHSA-5wjc-mxfx-h27x: the playlist API accepted file:// URLs and the import
  * read them for any owner. GHSA-qx63-c4gw-jr24: EPG (and M3U) downloads reached
  * private addresses for any owner. Local files and private addresses are
- * admin-only sources, unless ALLOW_PRIVATE_SOURCE_URLS opens the latter.
+ * admin-only sources, unless ALLOW_PRIVATE_SOURCE_URLS or the setting it overrides opens the latter.
  */
 
 use App\Enums\PlaylistSourceType;
@@ -18,6 +18,7 @@ use App\Models\Playlist;
 use App\Models\User;
 use App\Services\EpgCacheService;
 use App\Services\SchedulesDirectService;
+use App\Settings\GeneralSettings;
 use App\Support\PrivateNetworkGuard;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
@@ -163,7 +164,23 @@ it('fetches private addresses for admins and when ALLOW_PRIVATE_SOURCE_URLS is s
     (new ProcessEpgImport(sourceEpg($owner, 'http://192.168.1.10/guide.xml'), force: true))->handle(app(SchedulesDirectService::class));
 
     Http::assertSentCount(2);
-})->with(['admin' => true, 'setting' => false]);
+})->with(['admin' => true, 'environment' => false]);
+
+it('follows the allow_private_sources setting unless ALLOW_PRIVATE_SOURCE_URLS is set', function () {
+    // Playlists and EPGs only: servers and channels have their own setting
+    setAllowPrivateAddresses(true);
+    $settings = app(GeneralSettings::class);
+    config(['proxy.allow_private_source_urls' => null]);
+
+    expect(PrivateNetworkGuard::allowsPrivateSources($this->user))->toBeFalse();
+
+    $settings->allow_private_sources = true;
+    $settings->save();
+    expect(PrivateNetworkGuard::allowsPrivateSources($this->user))->toBeTrue();
+
+    config(['proxy.allow_private_source_urls' => false]);
+    expect(PrivateNetworkGuard::allowsPrivateSources($this->user))->toBeFalse();
+});
 
 it('still fetches public addresses for non-admins', function () {
     (new ProcessM3uImport(sourcePlaylist($this->user, 'http://93.184.216.34/list.m3u'), force: true))->handle();

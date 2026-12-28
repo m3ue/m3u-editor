@@ -27,6 +27,7 @@
         <livewire:arr-search
             :guest-integration-ids="$guestIntegrationIds"
             :guest-mode="true"
+            :playlist-auth-id="$playlistAuthId"
             :detail-only="true"
             wire:key="filmography-arr-search-guest"
         />

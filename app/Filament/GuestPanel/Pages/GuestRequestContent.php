@@ -202,8 +202,10 @@ class GuestRequestContent extends Page
      */
     private function resolvePlaylistOwnerId(): ?int
     {
+        // Checked again here, as a Livewire update skips canAccess() and may name another
+        // playlist in its Referer
         $uuid = static::getCurrentUuid();
-        if (! $uuid) {
+        if (! $uuid || ! static::canAccess()) {
             return null;
         }
 

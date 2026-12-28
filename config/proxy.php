@@ -18,8 +18,8 @@ return [
 
     // Let every user's M3U playlist, Xtream and EPG URLs point to private/reserved IP addresses.
     // Admins' sources always can, for servers on the local network.
-    // Disabled by default (SSRF protection).
-    'allow_private_source_urls' => env('ALLOW_PRIVATE_SOURCE_URLS', false),
+    // Overrides the allow_private_sources setting, which is off by default (SSRF protection).
+    'allow_private_source_urls' => env('ALLOW_PRIVATE_SOURCE_URLS', null),
 
     // Master switch to completely disable the proxy integration for all users (including admins).
     // When false, no user can access proxy features, proxy tabs/nav are hidden,

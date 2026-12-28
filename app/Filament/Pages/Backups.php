@@ -87,6 +87,8 @@ class Backups extends BaseBackups
                 Action::make('Upload Backup')
                     ->schema([
                         FileUpload::make('backup')
+                            // Without this, the browser could name any file on the disk as its upload
+                            ->preventFilePathTampering()
                             ->required()
                             ->label(__('Backup file (.ZIP files only)'))
                             ->helperText(__('Select the backup file you would like to upload.'))

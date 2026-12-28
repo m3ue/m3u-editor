@@ -394,6 +394,9 @@ class Channel extends Model
         return $linkedShift ?: (int) ($this->shift ?? 0);
     }
 
+    /**
+     * @return HasManyThrough<Channel, ChannelFailover, $this>
+     */
     public function failoverChannels(): HasManyThrough
     {
         return $this->hasManyThrough(

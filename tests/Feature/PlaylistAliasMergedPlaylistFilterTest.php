@@ -308,11 +308,18 @@ it('limits merged source playlist ids to the sources contributing a content type
 
 // ── Guest panel ──────────────────────────────────────────────────────────────
 
+function mergedFilterGuestSession(string $uuid): void
+{
+    $prefix = base64_encode($uuid).'_';
+    request()->attributes->set('playlist_uuid', $uuid);
+    session()->put(["{$prefix}guest_auth_username" => 'guest', "{$prefix}guest_auth_password" => 'secret']);
+}
+
 it('applies the merged alias VOD filter in the guest panel', function () {
     $alias = mergedFilterAlias($this->user, $this->merged, [
         'selected_vod_groups' => [['playlist_id' => $this->sourceB->id, 'name' => 'Movies']],
     ]);
-    request()->attributes->set('playlist_uuid', $alias->uuid);
+    mergedFilterGuestSession($alias->uuid);
 
     expect(GuestVodResource::getEloquentQuery()->pluck('channels.id')->all())->toBe([$this->channelBMovies->id]);
 });
@@ -321,7 +328,7 @@ it('applies the merged alias series filter in the guest panel', function () {
     $alias = mergedFilterAlias($this->user, $this->merged, [
         'selected_categories' => [['playlist_id' => $this->sourceA->id, 'name' => 'Drama']],
     ]);
-    request()->attributes->set('playlist_uuid', $alias->uuid);
+    mergedFilterGuestSession($alias->uuid);
 
     expect(GuestSeriesResource::getEloquentQuery()->pluck('series.id')->all())->toBe([$this->seriesADrama->id]);
 });
@@ -331,7 +338,7 @@ it('scopes the guest panel to the merged playlist content instead of every chann
     $otherVod = Channel::factory()->for($this->user)->for($other)->create([
         'enabled' => true, 'is_vod' => true, 'group_id' => null, 'title' => 'Other VOD', 'name' => 'Other VOD',
     ]);
-    request()->attributes->set('playlist_uuid', $this->merged->uuid);
+    mergedFilterGuestSession($this->merged->uuid);
 
     $ids = GuestVodResource::getEloquentQuery()->pluck('channels.id');
 
@@ -360,7 +367,7 @@ it('fails closed in the guest panel when a merged alias stores bare names', func
         'selected_vod_groups' => ['Movies'],
         'selected_categories' => ['Drama'],
     ]);
-    request()->attributes->set('playlist_uuid', $alias->uuid);
+    mergedFilterGuestSession($alias->uuid);
 
     expect(GuestVodResource::getEloquentQuery()->count())->toBe(0)
         ->and(GuestSeriesResource::getEloquentQuery()->count())->toBe(0);

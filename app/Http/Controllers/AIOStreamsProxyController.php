@@ -11,6 +11,7 @@ use App\Models\PlaylistAlias;
 use App\Services\AIOStreamsAuthorizationService;
 use App\Services\AIOStreamsService;
 use App\Services\TmdbService;
+use App\Support\PrivateNetworkGuard;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -106,7 +107,9 @@ class AIOStreamsProxyController extends Controller
         $cacheKey = "aiostreams.catalog.{$integration->id}.{$type}.{$catalogId}.".md5(implode(',', $extraParts));
 
         $data = Cache::remember($cacheKey, 60, function () use ($integration, $path) {
-            $response = Http::timeout(20)->get("{$integration->manifest_base_url}/{$path}.json");
+            $response = Http::timeout(20)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
+                ->get("{$integration->manifest_base_url}/{$path}.json");
 
             return $response->successful() ? $response->json() : null;
         });
@@ -155,7 +158,9 @@ class AIOStreamsProxyController extends Controller
         }
 
         // Streams are not cached - always fetch fresh to get current availability
-        $response = Http::timeout(30)->get("{$integration->manifest_base_url}/stream/{$type}/{$resolvedId}.json");
+        $response = Http::timeout(30)
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
+            ->get("{$integration->manifest_base_url}/stream/{$type}/{$resolvedId}.json");
 
         if (! $response->successful()) {
             return response()->json(['error' => 'Failed to fetch streams from AIOStreams'], 502);

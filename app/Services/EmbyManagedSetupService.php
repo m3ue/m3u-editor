@@ -37,6 +37,7 @@ class EmbyManagedSetupService
 
         try {
             $response = Http::baseUrl($integration->base_url)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
                 ->connectTimeout(5)
                 ->timeout(15)
                 ->withoutRedirecting()
@@ -174,6 +175,7 @@ class EmbyManagedSetupService
 
         try {
             $response = Http::baseUrl($integration->base_url)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
                 ->connectTimeout(5)
                 ->timeout(15)
                 ->withoutRedirecting()

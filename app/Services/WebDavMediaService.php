@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Controllers\MediaServerProxyController;
 use App\Interfaces\MediaServer;
 use App\Models\MediaServerIntegration;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\DoesNotSupportLibraryCreation;
 use Exception;
 use Illuminate\Http\Client\PendingRequest;
@@ -122,7 +123,8 @@ class WebDavMediaService implements MediaServer
         $verify = $this->integration->ssl && ! $this->integration->skip_ssl_verify;
 
         $client = Http::timeout((int) config('dev.media_server_request_timeout', 30))
-            ->withOptions(['verify' => $verify]);
+            ->withOptions(['verify' => $verify])
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration));
 
         $username = $this->integration->webdav_username;
         $password = $this->integration->webdav_password;

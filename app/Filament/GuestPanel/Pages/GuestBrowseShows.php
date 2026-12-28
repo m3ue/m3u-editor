@@ -411,7 +411,7 @@ class GuestBrowseShows extends Page
             'new_only' => $seriesMode === DvrSeriesMode::NewFlag,
             'keep_last' => $dvrSetting?->default_series_keep_last,
             'priority' => 50,
-            'source_channel_id' => $this->sourceChannelId,
+            'source_channel_id' => $this->ownedChannel($this->sourceChannelId)?->id,
         ]);
     }
 
@@ -421,9 +421,9 @@ class GuestBrowseShows extends Page
         $sourceChannelId = null;
 
         if ($this->seriesChannelId === 0) {
-            $sourceChannelId = $this->sourceChannelId;
+            $sourceChannelId = $this->ownedChannel($this->sourceChannelId)?->id;
         } elseif ($this->seriesChannelId > 0) {
-            $channelId = $this->seriesChannelId;
+            $channelId = $this->ownedChannel($this->seriesChannelId)?->id;
         }
 
         $this->createSeriesRule($title, [

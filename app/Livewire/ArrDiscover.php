@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 use Livewire\Attributes\Lazy;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -22,9 +23,11 @@ use Livewire\Component;
 #[Lazy]
 class ArrDiscover extends Component
 {
+    #[Locked]
     public bool $guestMode = false;
 
     /** @var array<int> */
+    #[Locked]
     public array $guestIntegrationIds = [];
 
     /** @var array<int, array<string, mixed>> */

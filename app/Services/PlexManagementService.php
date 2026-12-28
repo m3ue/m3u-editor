@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Facades\PlaylistFacade;
 use App\Models\MediaServerIntegration;
+use App\Support\PrivateNetworkGuard;
 use Exception;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Collection;
@@ -37,6 +38,7 @@ class PlexManagementService
     protected function client(): PendingRequest
     {
         return Http::baseUrl($this->baseUrl)
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
             ->timeout(30)
             ->withHeaders([
                 'X-Plex-Token' => $this->apiKey,
@@ -452,7 +454,9 @@ class PlexManagementService
     {
         try {
             $discoverUrl = rtrim($hdhrBaseUrl, '/').'/discover.json';
-            $response = Http::timeout(10)->get($discoverUrl);
+            $response = Http::timeout(10)
+                ->withOptions(PrivateNetworkGuard::tunerRequestOptions($this->integration, $discoverUrl))
+                ->get($discoverUrl);
 
             if ($response->successful()) {
                 return [
@@ -1278,7 +1282,9 @@ class PlexManagementService
 
             // Fetch current HDHR lineup from our own endpoint
             $lineupUrl = rtrim($hdhrBaseUrl, '/').'/lineup.json';
-            $lineupResponse = Http::timeout(15)->get($lineupUrl);
+            $lineupResponse = Http::timeout(15)
+                ->withOptions(PrivateNetworkGuard::tunerRequestOptions($this->integration, $lineupUrl))
+                ->get($lineupUrl);
 
             if (! $lineupResponse->successful()) {
                 return ['success' => false, 'message' => 'Could not fetch HDHR lineup (HTTP '.$lineupResponse->status().')'];
@@ -1819,7 +1825,9 @@ class PlexManagementService
             $hdhrChannelCount = 0;
             $hdhrNumbers = [];
             try {
-                $lineupResponse = Http::timeout(10)->get($lineupUrl);
+                $lineupResponse = Http::timeout(10)
+                    ->withOptions(PrivateNetworkGuard::tunerRequestOptions($this->integration, $lineupUrl))
+                    ->get($lineupUrl);
                 if ($lineupResponse->successful()) {
                     $lineup = $lineupResponse->json();
                     if (is_array($lineup)) {

@@ -101,6 +101,8 @@ class MediaServerIntegration extends Model
 
     /**
      * Get the user that owns this integration.
+     *
+     * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
     {
@@ -510,14 +512,27 @@ class MediaServerIntegration extends Model
     }
 
     /**
-     * Get the configured local media paths for a specific type.
+     * Whether the configured library paths may be used. WebDAV paths are on the
+     * remote server. Local paths are on this one: any folder and any file
+     * extension can be entered, so only admin-owned integrations may read them.
+     * For anyone else they would expose files such as the cached config, the
+     * same as Epg::readableLocalPath() and Playlist::readableLocalPath().
+     */
+    public function mayUseLibraryPaths(): bool
+    {
+        return ! $this->isLocal() || (bool) $this->user?->isAdmin();
+    }
+
+    /**
+     * Get the configured local media paths for a specific type. Empty when the
+     * paths may not be used (see mayUseLibraryPaths()).
      *
      * @param  string|null  $type  'movies' or 'tvshows', null for all
      * @return array<array{path: string, type: string, name: string}>
      */
     public function getLocalMediaPathsForType(?string $type = null): array
     {
-        $paths = $this->local_media_paths ?? [];
+        $paths = $this->mayUseLibraryPaths() ? ($this->local_media_paths ?? []) : [];
 
         if ($type === null) {
             return $paths;

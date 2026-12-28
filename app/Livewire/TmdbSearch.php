@@ -113,7 +113,7 @@ class TmdbSearch extends Component
                 $metadata = $tmdbService->applyTvSeriesSelection($tmdbId);
 
                 if ($metadata && $this->recordType === 'series') {
-                    $series = Series::find($this->recordId);
+                    $series = Series::where('user_id', auth()->id())->find($this->recordId);
                     if ($series) {
                         $series->update([
                             'tmdb_id' => $metadata['tmdb_id'],
@@ -145,7 +145,7 @@ class TmdbSearch extends Component
                 $metadata = $tmdbService->applyMovieSelection($tmdbId);
 
                 if ($metadata && $this->recordType === 'vod') {
-                    $vod = Channel::find($this->recordId);
+                    $vod = Channel::where('user_id', auth()->id())->find($this->recordId);
                     if ($vod) {
                         // VOD stores TMDB IDs in the 'info' JSON field
                         $info = $vod->info ?? [];

@@ -30,7 +30,7 @@ function streamUrl(int $integrationId, string $filePath): string
 }
 
 beforeEach(function () {
-    $this->user = User::factory()->create();
+    $this->user = User::factory()->admin()->create();
     $this->baseDir = sys_get_temp_dir().'/local-media-test-'.uniqid();
     File::ensureDirectoryExists($this->baseDir);
 });

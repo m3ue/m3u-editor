@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 
 beforeEach(function () {
+    setAllowPrivateAddresses(false);
     Bus::fake();
     config(['proxy.allow_private_stream_checks' => false]);
 

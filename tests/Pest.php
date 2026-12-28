@@ -3,9 +3,11 @@
 use App\Models\Epg;
 use App\Models\MediaServerIntegration;
 use App\Services\EpgProgrammeStore;
+use App\Settings\GeneralSettings;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -23,6 +25,9 @@ use Tests\TestCase;
 
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
+    // Fixtures use LAN addresses and `.test` hosts, which local PHP environments resolve to
+    // loopback (ALLOW_PRIVATE_SOURCE_URLS in phpunit.xml is the same for playlist sources)
+    ->beforeEach(fn () => setAllowPrivateAddresses(true))
     ->in('Feature', 'Unit');
 
 /*
@@ -54,6 +59,17 @@ expect()->extend('toBeOne', function () {
 function something()
 {
     // ..
+}
+
+function setAllowPrivateAddresses(bool $allowed): void
+{
+    DB::table('settings')
+        ->where('group', 'general')
+        ->where('name', 'allow_private_addresses')
+        ->update(['payload' => json_encode($allowed)]);
+
+    // Migrating, which a run's first test does, loads the settings before this
+    app()->forgetInstance(GeneralSettings::class);
 }
 
 /**

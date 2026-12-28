@@ -789,6 +789,8 @@ class EpgResource extends Resource implements CopilotResource
                         ->rules(fn (): array => [new CheckIfUrlOrLocalPath(urlOnly: ! auth()->user()?->isAdmin())])
                         ->maxLength(255),
                     FileUpload::make('uploads')
+                        // Without this, the browser could name any file on the disk as its upload
+                        ->preventFilePathTampering()
                         ->label(__('File'))
                         ->disk('local')
                         ->directory('epg')

@@ -88,6 +88,8 @@ class PluginInstallActions
                     ->visible(fn (): bool => auth()->user()?->canManagePlugins() ?? false)
                     ->schema([
                         FileUpload::make('archive_upload')
+                            // Without this, the browser could name any file on the disk as its upload
+                            ->preventFilePathTampering()
                             ->label(__('Plugin Archive'))
                             ->required()
                             ->disk('local')

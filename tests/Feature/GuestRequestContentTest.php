@@ -213,6 +213,7 @@ it('resolves the integration via the integration property', function () {
         'name' => 'My Sonarr',
     ]);
 
+    createGuestAuthForPlaylist($this->playlist, $this->owner);
     setGuestAuthContext($this->playlist->uuid);
 
     $page = new GuestRequestContent;

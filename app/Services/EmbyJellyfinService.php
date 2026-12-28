@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Controllers\MediaServerProxyController;
 use App\Interfaces\MediaServer;
 use App\Models\MediaServerIntegration;
+use App\Support\PrivateNetworkGuard;
 use Exception;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Request;
@@ -136,6 +137,7 @@ class EmbyJellyfinService implements MediaServer
 
         try {
             $response = Http::baseUrl($baseUrl)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
                 ->timeout(30)
                 ->withoutRedirecting()
                 ->withHeaders([
@@ -221,6 +223,7 @@ class EmbyJellyfinService implements MediaServer
     protected function client(bool $withoutRedirecting = false): PendingRequest
     {
         $client = Http::baseUrl($this->baseUrl)
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
             ->timeout((int) config('dev.media_server_request_timeout', 30))
             ->withHeaders(array_merge($this->authHeaders(), [
                 'Accept' => 'application/json',
@@ -990,6 +993,15 @@ class EmbyJellyfinService implements MediaServer
      */
     public function getDirectStreamUrl(Request $request, string $itemId, string $container = 'ts', array $transcodeOptions = []): string
     {
+        // m3u-proxy and FFmpeg open the URL themselves
+        if (! PrivateNetworkGuard::serverUrlAllowed($this->integration, $this->baseUrl)) {
+            Log::warning('EmbyJellyfinService: the server\'s address is not allowed for its owner', [
+                'integration_id' => $this->integration->id,
+            ]);
+
+            return '';
+        }
+
         $streamUrl = "{$this->baseUrl}/Videos/{$itemId}/stream.{$container}";
 
         // Base parameters
@@ -1512,6 +1524,7 @@ class EmbyJellyfinService implements MediaServer
             }
 
             $response = Http::baseUrl($this->baseUrl)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration))
                 ->timeout(10)
                 ->withHeaders($this->authHeaders())
                 ->head('/Videos/'.$itemId.'/stream.ts', $query);
