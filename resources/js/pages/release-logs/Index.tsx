@@ -6,9 +6,9 @@ import { tones } from '@/components/resource/data-table';
 import { HeaderActions } from '@/components/resource/action-button';
 import { Markdown } from '@/components/markdown';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
 import { type PageProps, type Release } from '@/wayfinder/pages';
@@ -78,22 +78,19 @@ export default function Index({ actions, releases, filter, counts }: PageProps<'
             <Head title={__('Release Logs')} />
             <PageHeader title={__('Release Logs')} actions={<HeaderActions actions={actions} />} />
             <div className="grid gap-4 p-4">
-                <div className="flex flex-wrap gap-2">
-                    {counts.map(([key, count]) => (
-                        <Button
-                            key={key}
-                            size="sm"
-                            variant={filter === key ? 'default' : 'outline'}
-                            onClick={() => router.get('/release-logs', { filter: key }, { preserveScroll: true, preserveState: true })}
-                        >
-                            {filter === key && <CircleCheck />}
-                            {__(kinds[key]?.label ?? key)}
-                            <Badge variant="secondary" className={tones[kinds[key]?.tone ?? 'gray']}>
-                                {count}
-                            </Badge>
-                        </Button>
-                    ))}
-                </div>
+                <Tabs
+                    value={filter}
+                    onValueChange={(key) => router.get('/release-logs', { filter: key }, { preserveScroll: true, preserveState: true })}
+                >
+                    <TabsList>
+                        {counts.map(([key, count]) => (
+                            <TabsTrigger key={key} value={key} className="h-8 flex-none">
+                                {__(kinds[key]?.label ?? key)}
+                                <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">{count.toLocaleString()}</Badge>
+                            </TabsTrigger>
+                        ))}
+                    </TabsList>
+                </Tabs>
                 <Card className="gap-0 divide-y overflow-hidden py-0">
                     {releases.length > 0 ? (
                         releases.map((release) => <ReleaseRow key={`${filter}-${release.tag}`} release={release} />)
