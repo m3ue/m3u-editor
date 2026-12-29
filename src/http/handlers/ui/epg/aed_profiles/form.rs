@@ -596,7 +596,8 @@ pub(super) fn replica(profile: &AedProfile) -> Values {
 #[laravel::query]
 pub struct ChannelSearch {
     search: Option<String>,
-    group_id: Option<String>,
+    /// The picked group, as a list of one (a search select sends every field as a list).
+    group_id: Option<Vec<String>>,
 }
 
 /// The Specific Channel select's search: the user's channels by title, name or stream ID, in
@@ -631,7 +632,8 @@ pub async fn channels(
             ]
             .map(|column| col(column).contains(term)),
         ));
-    if let Some(group) = query.group_id.as_deref().and_then(|id| id.parse::<i64>().ok()) {
+    let picked = query.group_id.as_ref().and_then(|picked| picked.first());
+    if let Some(group) = picked.and_then(|id| id.parse::<i64>().ok()) {
         builder = builder.filter(col("channels.group_id").eq(group));
     }
     let found: Vec<Found> = builder.limit(50).get().await?;

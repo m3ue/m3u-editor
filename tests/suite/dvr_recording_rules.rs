@@ -68,9 +68,10 @@ async fn a_recording_rule_is_created_edited_and_deleted(app: Application) -> lar
         .equals("form.values.priority", 50)
         .equals("form.tabs.0.sections.0.fields.1.input.options.0.label", "Provider");
 
-    // The channel search offers the setting's playlist's channels
+    // The channel search offers the setting's playlist's channels, sent the setting as the form
+    // sends it: in a list (#2002)
     app.get(format!(
-        "/dvr-recording-rules/channels?search=News&dvr_setting_id={setting}"
+        "/dvr-recording-rules/channels?search=News&dvr_setting_id%5B%5D={setting}"
     ))
     .acting_as(&bob)
     .await
@@ -90,9 +91,15 @@ async fn a_recording_rule_is_created_edited_and_deleted(app: Application) -> lar
         .assert_invalid(&["dvr_setting_id"]);
     app.post("/dvr-recording-rules")
         .acting_as(&bob)
-        .json(json!({"dvr_setting_id": setting.to_string(), "type": "manual", "manual_start": "2030-01-02T10:00", "manual_end": "2030-01-02T09:00", "priority": 50}))
+        .json(json!({"dvr_setting_id": setting.to_string(), "type": "manual", "manual_start": "2030-01-02T10:00", "manual_end": "2030-01-02T09:00", "channel_id": [channel.to_string()], "priority": 50}))
         .await
         .assert_invalid(&["manual_end"]);
+    // A manual rule records its channel, so it needs one
+    app.post("/dvr-recording-rules")
+        .acting_as(&bob)
+        .json(json!({"dvr_setting_id": setting.to_string(), "type": "manual", "manual_start": "2030-01-02T09:00", "manual_end": "2030-01-02T10:00", "channel_id": [], "priority": 50}))
+        .await
+        .assert_invalid(&["channel_id"]);
 
     app.post("/dvr-recording-rules")
         .acting_as(&bob)

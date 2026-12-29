@@ -334,6 +334,8 @@ pub struct RuleForm {
     manual_start: Option<String>,
     #[validate(required_if(r#type, "manual").message("The :attribute field is required."), label = "Manual End")]
     manual_end: Option<String>,
+    // A manual window has no guide programme to find a channel by
+    #[validate(required_if(r#type, "manual").message("The :attribute field is required."), label = "Channel")]
     channel_id: Option<Vec<String>>,
     #[validate(required_if(r#type, "series").message("The :attribute field is required."), max_length(255), label = "Series Title")]
     series_title: Option<String>,
@@ -638,7 +640,8 @@ pub(in crate::http::handlers::ui) async fn owner_channels(setting_id: i64) -> la
 #[laravel::query]
 pub struct ChannelSearch {
     search: Option<String>,
-    dvr_setting_id: Option<String>,
+    /// The picked setting, as a list of one (a search select sends every field as a list).
+    dvr_setting_id: Option<Vec<String>>,
 }
 
 /// The Channel select's search: the setting's owner's channels by title or name, one per
@@ -648,7 +651,8 @@ pub async fn channels(
     Query(query): Query<ChannelSearch>,
 ) -> laravel::Result<Json<Vec<Choice>>> {
     access(&user)?;
-    let Some(setting) = query.dvr_setting_id.as_deref().and_then(|id| id.parse::<i64>().ok()) else {
+    let picked = query.dvr_setting_id.as_ref().and_then(|picked| picked.first());
+    let Some(setting) = picked.and_then(|id| id.parse::<i64>().ok()) else {
         return Ok(Json(Vec::new()));
     };
     let Some(setting) = DvrSetting::query()

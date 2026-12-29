@@ -319,3 +319,55 @@ async fn saving_or_deleting_a_profile_clears_the_guides_it_built(app: Applicatio
     assert_eq!(cached().await?, 0, "a delete clears it");
     Ok(())
 }
+
+// The form sends the picked group in a list, which the search took for no group (#2002)
+#[laravel::test]
+async fn the_channel_search_keeps_to_the_picked_group(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", true).await?;
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+    let mut groups = Vec::new();
+    for name in ["Sports", "News"] {
+        let group: i64 = db::table("groups")
+            .insert_get_id(
+                Values::new()
+                    .set("name", name)
+                    .set("name_internal", name)
+                    .set("user_id", alice.id)
+                    .set("playlist_id", playlist),
+                "id",
+            )
+            .await?;
+        db::table("channels")
+            .insert(
+                Values::new()
+                    .set("title", format!("{name} HD"))
+                    .set("name", format!("{name} HD"))
+                    .set("user_id", alice.id)
+                    .set("playlist_id", playlist)
+                    .set("group_id", group),
+            )
+            .await?;
+        groups.push(group);
+    }
+
+    app.get("/aed-profiles/channels?search=HD")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_count(2);
+    app.get(format!("/aed-profiles/channels?search=HD&group_id%5B%5D={}", groups[1]))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_count(1)
+        .assert_json_path("0.label", "News HD [Provider]");
+    Ok(())
+}
