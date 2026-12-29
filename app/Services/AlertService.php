@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Jobs\SendAlertEmail;
+use App\Jobs\SendDiscordAlert;
 use App\Notifications\TelegramAlert;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Facades\Crypt;
@@ -29,6 +30,7 @@ class AlertService
     public const DELIVERY_JOBS = [
         TelegramAlert::class,
         SendAlertEmail::class,
+        SendDiscordAlert::class,
         SendToDiscordChannelJob::class,
         SendToSlackChannelJob::class,
     ];
