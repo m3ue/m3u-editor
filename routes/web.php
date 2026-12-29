@@ -160,6 +160,9 @@ Route::get('/{uuid}/playlist.m3u', PlaylistGenerateController::class)
 // matching URLs like /live/hdhr/hdhr/90982.m3u8 (where uuid=live).
 Route::get('/live/{username}/{password}/{streamId}.{format?}', [XtreamStreamController::class, 'handleLive'])
     ->name('xtream.stream.live.root');
+Route::get('/live-identity/v1/{username}/{password}/{reference}', [XtreamStreamController::class, 'handleLiveIdentity'])
+    ->where('reference', '[a-f0-9]{32}-[a-f0-9]{64}')
+    ->name('xtream.stream.live.identity');
 Route::get('/movie/{username}/{password}/{streamId}.{format?}', [XtreamStreamController::class, 'handleVod'])
     ->name('xtream.stream.vod.root');
 Route::get('/series/{username}/{password}/{streamId}.{format?}', [XtreamStreamController::class, 'handleSeries'])

@@ -1119,7 +1119,7 @@ class M3uProxyService
      *
      * @throws Exception when base URL missing or API returns an error
      */
-    public function getChannelUrl($playlist, $channel, ?Request $request = null, ?StreamProfile $profile = null, ?string $username = null, ?int $playlistAuthId = null, bool $reuseDvrRecording = true): string
+    public function getChannelUrl($playlist, $channel, ?Request $request = null, ?StreamProfile $profile = null, ?string $username = null, ?int $playlistAuthId = null, bool $reuseDvrRecording = true, ?string $boundSourceUrl = null): string
     {
         if (empty($this->apiBaseUrl)) {
             throw new Exception('M3U Proxy base URL is not configured');
@@ -1186,7 +1186,7 @@ class M3uProxyService
         $isTimeshiftRequest = PlaylistService::isTimeshiftRequest($request);
         $normalizeLiveOutput = ! $profile && ! $isTimeshiftRequest
             && ($channel->proxy_options['normalize_live_output'] ?? app(GeneralSettings::class)->proxy_normalize_live_output ?? config('proxy.normalize_live_output', false)) === true
-            && $this->isNormalizableLiveChannel($channel, PlaylistUrlService::getChannelUrl($channel, $playlist));
+            && $this->isNormalizableLiveChannel($channel, $boundSourceUrl ?? PlaylistUrlService::getChannelUrl($channel, $playlist));
 
         // Catchup players request this URL again for every seek (each Range probe), while the
         // stream from their previous request may still be open. Hand the same client its own
@@ -1212,7 +1212,7 @@ class M3uProxyService
         // Before creating a new stream, check if there's an active DVR recording for this channel.
         // If so, route through the editor's DVR HLS proxy so we piggyback off the existing
         // broadcast instead of creating a duplicate upstream connection to the provider.
-        if ($reuseDvrRecording && ! $isTimeshiftRequest) {
+        if ($boundSourceUrl === null && $reuseDvrRecording && ! $isTimeshiftRequest) {
             $dvrRecording = DvrRecording::where('channel_id', $channel->id)
                 ->where('status', DvrRecordingStatus::Recording)
                 ->whereNotNull('proxy_network_id')
@@ -1232,7 +1232,7 @@ class M3uProxyService
             }
         }
 
-        if ($profile) {
+        if ($profile && $boundSourceUrl === null) {
             // Search for pooled stream by ORIGINAL channel ID (handles cross-provider failovers).
             // Pass NULL for provider_profile_id to search across ALL profiles.
             // This also acts as proxy verification: if Redis has a key but the proxy has no
@@ -1317,7 +1317,7 @@ class M3uProxyService
         // IMPORTANT: Check for existing pooled non-transcoded stream BEFORE capacity check.
         // If a pooled stream exists, we can reuse it without consuming additional capacity.
         // (Same logic as the transcoded pool check above, but for direct streams)
-        if (! $profile) {
+        if (! $profile && $boundSourceUrl === null) {
             $existingStreamId = $this->findExistingPooledStream($originalChannelId, $originalPlaylistUuid, null, null, 'channel', $normalizeLiveOutput);
 
             if ($existingStreamId && ! $isTimeshiftRequest) {
@@ -1366,7 +1366,7 @@ class M3uProxyService
         // true source Playlist can each carry their own independent cap (e.g. a MergedPlaylist
         // limiting guest connections, wrapping an HDHomeRun-style source with a hard tuner
         // limit) - both are enforced.
-        $primaryUrl = null;
+        $primaryUrl = $boundSourceUrl;
         $actualChannel = $channel;  // Track the actual channel being used (may differ from original if failover)
 
         $capacityLimitPlaylists = collect([$sourcePlaylist, $playlist])
@@ -1440,6 +1440,7 @@ class M3uProxyService
             }
 
             if ($deniedPlaylist) {
+                abort_if($boundSourceUrl !== null, 503);
                 // Primary/source playlist is at capacity, check failovers
                 $failoverChannels = $channel->failoverChannels()
                     ->select([
@@ -1489,7 +1490,7 @@ class M3uProxyService
         }
 
         // Per-PlaylistAuth stream limit check (only applies when proxy is in use)
-        if ($playlistAuthId && ! $this->checkAndEnforceAuthStreamLimit($playlistAuthId, $id)) {
+        if ($playlistAuthId && ! $this->checkAndEnforceAuthStreamLimit($playlistAuthId, $boundSourceUrl === null ? $id : null)) {
             abort(503, 'You have reached your maximum allowed concurrent streams.');
         }
 
@@ -1497,7 +1498,7 @@ class M3uProxyService
         // Note: If we already selected a profile during pooled stream check, skip this
         // Use profileSourcePlaylist which may be the channel's source playlist when streaming via CustomPlaylist
         // Use selectAndReserveProfile() for atomic select+increment to prevent TOCTOU races
-        if (! $selectedProfile && $profileSourcePlaylist) {
+        if ($boundSourceUrl === null && ! $selectedProfile && $profileSourcePlaylist) {
             $forceSelect = $profileSourcePlaylist->bypass_provider_limits ?? false;
             [$selectedProfile, $reservationId] = ProfileService::selectAndReserveProfile($profileSourcePlaylist, null, $originalChannelId, $originalPlaylistUuid, $forceSelect, $clientIdentifier);
 
@@ -1604,14 +1605,14 @@ class M3uProxyService
         // going through the proxy, resolve it to the real upstream URL here (server-side, never
         // exposed to the client) so the Python proxy fetches Plex/Emby/WebDAV directly instead of
         // looping back through this app's PHP-FPM curl relay for the full duration of playback.
-        if ($resolved = $this->resolveMediaServerUpstreamUrl($primaryUrl)) {
+        if ($boundSourceUrl === null && ($resolved = $this->resolveMediaServerUpstreamUrl($primaryUrl))) {
             $primaryUrl = $resolved['url'];
             $headers = array_merge($headers, $resolved['headers']);
         }
 
         // See if channel has any failovers
         // Return bool if using resolver, else array of failover URLs (legacy mode)
-        $failovers = $this->usingResolver()
+        $failovers = $boundSourceUrl !== null ? false : ($this->usingResolver()
             ? $channel->failoverChannels()->count() > 0
             : $channel->failoverChannels()
                 ->select(['channels.id', 'channels.url', 'channels.url_custom', 'channels.playlist_id', 'channels.custom_playlist_id', 'channels.user_id'])->get()
@@ -1627,7 +1628,7 @@ class M3uProxyService
                 })
                 ->filter()
                 ->values()
-                ->toArray();
+                ->toArray());
 
         // Use appropriate endpoint based on whether transcoding profile is provided
         if ($profile) {
@@ -1651,6 +1652,10 @@ class M3uProxyService
                 'strict_live_ts' => $playlist->strict_live_ts ?? false,
                 'use_sticky_session' => $playlist->use_sticky_session ?? false,
             ];
+
+            if ($boundSourceUrl !== null) {
+                $metadata['bound_live_source'] = 'true';
+            }
 
             // Tag the true source Playlist for DVR capacity accounting, but only when one
             // exists - the proxy API rejects null metadata values, and a channel with no
@@ -1732,6 +1737,10 @@ class M3uProxyService
                 'original_playlist_uuid' => $originalPlaylistUuid,  // For cross-provider failover pooling
                 'is_failover' => $isFailover,
             ];
+
+            if ($boundSourceUrl !== null) {
+                $metadata['bound_live_source'] = 'true';
+            }
 
             // Tag the true source Playlist for DVR capacity accounting, but only when one
             // exists - the proxy API rejects null metadata values, and a channel with no
@@ -3449,7 +3458,7 @@ class M3uProxyService
                 //    If profileId is null: must be a direct (non-transcoded) stream
                 // 4. Same PlaylistProfile ID (provider profile, if specified)
                 // 5. Not a catchup stream (same channel, but a different upstream URL)
-                if (($metadata['timeshift'] ?? null) === 'true') {
+                if (($metadata['timeshift'] ?? null) === 'true' || ($metadata['bound_live_source'] ?? null) === 'true') {
                     continue;
                 }
 

@@ -59,6 +59,12 @@ class M3uProxyApiController extends Controller
             $playlist = $channel->getEffectivePlaylist();
         }
 
+        return $this->redirectChannel($request, $channel, $playlist, $username, $playlistAuthId);
+    }
+
+    /** Redirect using an already-selected Channel. Bound opens also carry their exact upstream URL. */
+    public function redirectChannel(Request $request, Channel $channel, $playlist, ?string $username, ?int $playlistAuthId, ?string $boundSourceUrl = null): RedirectResponse
+    {
         // Load the stream profile relationships explicitly after getting the effective playlist
         // This ensures the relationship constraints are properly applied
         if ($playlist) {
@@ -94,7 +100,8 @@ class M3uProxyApiController extends Controller
                 $request,
                 $profile,
                 $username,
-                $playlistAuthId
+                $playlistAuthId,
+                boundSourceUrl: $boundSourceUrl,
             );
 
         $response = redirect($this->appendClientId($url, $request));

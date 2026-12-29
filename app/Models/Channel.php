@@ -42,6 +42,13 @@ class Channel extends Model
     use HasFactory;
     use HasTags;
 
+    protected $hidden = ['xtream_live_id'];
+
+    public function uniqueIds(): array
+    {
+        return ['xtream_live_id'];
+    }
+
     /**
      * The attributes that should be cast to native types.
      *

@@ -21,6 +21,8 @@ use App\Services\PlaylistService;
 use App\Services\PlaylistUrlService;
 use App\Services\ProfileService;
 use App\Services\ProviderProfileRedirectService;
+use App\Services\XtreamLiveIdentity;
+use App\Services\XtreamLoginAuthenticator;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
@@ -28,6 +30,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
+use Symfony\Component\HttpFoundation\RedirectResponse as SymfonyRedirectResponse;
 
 class XtreamStreamController extends Controller
 {
@@ -35,6 +38,42 @@ class XtreamStreamController extends Controller
      * How long (seconds) a player may cache a direct (non-proxied) catchup redirect.
      */
     private const TIMESHIFT_DIRECT_REDIRECT_MAX_AGE = 3600;
+
+    public function handleLiveIdentity(Request $request, string $username, string $password, string $reference): SymfonyRedirectResponse
+    {
+        $login = app(XtreamLoginAuthenticator::class)->login($username, $password);
+        $playlist = $login['playlist'] ?? null;
+        abort_unless($playlist instanceof Playlist && XtreamLiveIdentity::supportsPlaylist($playlist)
+            && in_array($login['auth_method'] ?? null, ['owner_auth', 'playlist_auth'], true)
+            && ! PlaylistService::isTimeshiftRequest($request), 404);
+
+        $playlistAuth = $login['playlist_auth'] ?? null;
+
+        $channel = $playlist->channels()
+            ->where('channels.xtream_live_id', substr($reference, 0, 32))
+            ->where('channels.enabled', true)
+            ->where('channels.is_vod', false)
+            ->first();
+        abort_unless($channel instanceof Channel && hash_equals(XtreamLiveIdentity::reference($channel, $playlist, $playlistAuth) ?? '', $reference), 404);
+        $source = XtreamLiveIdentity::source($channel);
+        abort_if($source === null, 404);
+
+        if (Channel::needsProxy((bool) $channel->enable_proxy, (bool) $playlist->enable_proxy,
+            $request->input('proxy') === 'true', false, $playlist->user->canUseProxy())) {
+            $channel->setRelation('playlist', $playlist);
+            $this->applyClientStreamProfile($request, $playlist, $playlistAuth);
+            // The proxy keys its pools by the full URL. A fragment namespaces this
+            // pool without changing the HTTP request sent to the upstream source.
+            $proxySource = explode('#', $source, 2)[0].'#m3u-editor-live-v1-'.hash('sha256', $reference);
+            $response = app(M3uProxyApiController::class)->redirectChannel($request, $channel, $playlist, $username, $playlistAuth?->id, $proxySource);
+        } else {
+            $response = Redirect::to($this->applyMediaFlowProxy($source));
+        }
+
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        return $response;
+    }
 
     /**
      * Validate a client-requested transcoding profile (?profile=<id>|none) and stash

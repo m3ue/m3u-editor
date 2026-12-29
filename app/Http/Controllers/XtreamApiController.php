@@ -61,6 +61,7 @@ use App\Services\VodFileNameService;
 use App\Services\WatchHistory\WatchHistoryScrobbler;
 use App\Services\WatchProgressLinker;
 use App\Services\XtreamCategoryService;
+use App\Services\XtreamLiveIdentity;
 use App\Services\XtreamLoginAuthenticator;
 use App\Settings\GeneralSettings;
 use App\Support\ChannelNumber;
@@ -720,8 +721,11 @@ class XtreamApiController extends Controller
                 : null;
 
             $cursor = $channelsQuery->cursor();
+            $includeLiveIdentity = $request->input('m3u_editor_live_identity') === '1'
+                && XtreamLiveIdentity::supportsPlaylist($playlist)
+                && ($authMethod === 'owner_auth' || ($authMethod === 'playlist_auth' && $playlistAuth !== null));
 
-            return response()->stream(function () use ($cursor, $playlist, $baseUrl, $isCustomPlaylist, $disableCatchup, $numberSequence, $categoryNumbers) {
+            return response()->stream(function () use ($cursor, $playlist, $baseUrl, $isCustomPlaylist, $disableCatchup, $numberSequence, $categoryNumbers, $includeLiveIdentity, $playlistAuth) {
                 $idChannelBy = $playlist->id_channel_by;
 
                 echo '[';
@@ -795,6 +799,12 @@ class XtreamApiController extends Controller
                     ];
 
                     $embyStats = $channel->getEmbyStreamStats();
+                    if ($includeLiveIdentity && $playlist instanceof Playlist) {
+                        $identity = XtreamLiveIdentity::reference($channel, $playlist, $playlistAuth);
+                        if ($identity !== null) {
+                            $liveStream['m3u_editor_live_identity'] = $identity;
+                        }
+                    }
                     if (! empty($embyStats)) {
                         $liveStream['stream_stats'] = $embyStats;
                     }
