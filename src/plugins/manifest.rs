@@ -9,7 +9,7 @@ use serde_json::Value;
 
 /// The plugin API this host offers. A minor version adds to it, so a manifest's `api_version`
 /// must share its major version and ask for no later a minor.
-pub const API_VERSION: &str = "2.1.0";
+pub const API_VERSION: &str = "2.2.0";
 
 /// A version's major and minor (`2` is `2.0`).
 fn version_parts(version: &str) -> (Option<u32>, u32) {

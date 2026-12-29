@@ -131,6 +131,8 @@
                 /** A page by `after_id`. `with: ['health', 'failovers']` adds what's saved of each. */
                 list: (filter = {}) => call('channels.list', filter),
                 get: (id, options = {}) => call('channels.get', { ...options, id }),
+                /** Request `with: ['revision']` on list or get. Pass it back as `if_revision` on
+                 * every changed row to reject the entire batch if any metadata has changed. */
                 update: (id, fields) => call('channels.update', { id, fields }),
                 updateMany: (rows) => call('channels.updateMany', { rows }),
                 /** The channels this plugin made (marked with its id in their info). */
