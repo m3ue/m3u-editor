@@ -426,7 +426,8 @@ impl<'a> Integration<'a> {
                     .or_else(|| source_logo.clone())
             ),
         );
-        info.insert("tmdb_id".into(), field(tmdb, "id"));
+        // The episode's own id only: its show's would name another title (#2000)
+        info.insert("tmdb_id".into(), field(tmdb_episode, "id"));
         info.insert("season".into(), json!(season_number));
         let has_provider_episode = tmdb_episode.is_some() || tvmaze_episode.is_some();
         let stand_ins: Vec<&str> = [

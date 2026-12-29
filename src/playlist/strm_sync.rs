@@ -2481,21 +2481,11 @@ impl SeriesSync<'_> {
                     folder.push_str(&format!(" ({year})"));
                 }
             }
+            // The series' own ids only: an episode's would name another title (#2000)
             let (tmdb, tvdb, imdb) = series_movie_db_ids(series);
-            let mut tmdb = tmdb.filter(is_scalar);
+            let tmdb = tmdb.filter(is_scalar);
             let tvdb = tvdb.filter(is_scalar);
             let imdb = imdb.filter(is_scalar);
-            if tmdb_on_series
-                && empty(tvdb.as_ref())
-                && empty(tmdb.as_ref())
-                && empty(imdb.as_ref())
-                && let Some(first) = episodes.first()
-            {
-                let column = first.tmdb_id.map(Value::from);
-                tmdb = coalesce([column.as_ref(), key(&first.info, "tmdb_id"), key(&first.info, "tmdb")])
-                    .filter(|value| is_scalar(value))
-                    .cloned();
-            }
             if tmdb_on_series {
                 if !empty(tmdb.as_ref()) {
                     folder.push_str(&format!(
@@ -2819,14 +2809,20 @@ fn write_series_nfo(series: &SeriesRow, folder: &str, filter_enabled: bool, patt
 /// `NfoService::generateEpisodeNfo()`
 fn episode_nfo(episode: &EpisodeRow, series: &SeriesRow, filter_enabled: bool, patterns: &[Value]) -> Option<String> {
     let info = &episode.info;
-    let own_tmdb = scalar_value(coalesce([key(info, "tmdb_id"), key(info, "tmdb")]));
-    let tmdb_id = if truthy(own_tmdb.as_ref()) {
-        own_tmdb
-    } else {
-        series_provider_id(series, "tmdb")
-    };
-    let tvdb_id = series_provider_id(series, "tvdb");
-    let imdb_id = series_provider_id(series, "imdb");
+    // The episode's own ids only: its series' would name another title (#2000)
+    let column = episode.tmdb_id.filter(|id| *id != 0).map(Value::from);
+    let tmdb_id = [
+        column.as_ref(),
+        key(info, "tmdb_episode_id"),
+        key(info, "tmdb_id"),
+        key(info, "tmdb"),
+    ]
+    .into_iter()
+    .map(scalar_value)
+    .find(|id| !empty(id.as_ref()))
+    .flatten();
+    let tvdb_id = scalar_value(coalesce([key(info, "tvdb_id"), key(info, "tvdb")]));
+    let imdb_id = scalar_value(coalesce([key(info, "imdb_id"), key(info, "imdb")]));
 
     let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<episodedetails>\n");
     // applyNameFilter(string) with a null title or name throws, and the catch skips the NFO
@@ -2887,10 +2883,7 @@ fn episode_nfo(episode: &EpisodeRow, series: &SeriesRow, filter_enabled: bool, p
     } else if let Some(image @ Value::String(_)) = movie_image.filter(|value| !empty(Some(value))) {
         xml += &xml_element("thumb", &image, &[], 1);
     }
-    let episode_tmdb = scalar_value(key(info, "tmdb_episode_id"));
-    if let Some(id) = episode_tmdb.filter(|id| !empty(Some(id))) {
-        xml += &xml_element("uniqueid", &id, &[("type", "tmdb"), ("default", "true")], 1);
-    } else if let Some(id) = tmdb_id.filter(|id| !empty(Some(id))) {
+    if let Some(id) = tmdb_id {
         xml += &xml_element("uniqueid", &id, &[("type", "tmdb"), ("default", "true")], 1);
     }
     if let Some(id) = tvdb_id.filter(|id| !empty(Some(id))) {

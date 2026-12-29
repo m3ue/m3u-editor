@@ -285,9 +285,8 @@ impl Nfo<'_> {
             coalesce([key(&tmdb_episode, "still_path"), key(&tmdb_episode, "still_url")]),
             &[],
         );
-        if !Self::append_tmdb_id(&mut xml, key(&tmdb_episode, "id"), false) {
-            Self::append_tmdb_id(&mut xml, key(&show, "id"), false);
-        }
+        // The episode's own id only: its show's would name another title (#2000)
+        Self::append_tmdb_id(&mut xml, key(&tmdb_episode, "id"), false);
         xml + "</episodedetails>\n"
     }
 

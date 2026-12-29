@@ -835,6 +835,8 @@ async fn files_tv_recordings_as_episodes_of_one_series(_app: Application) -> lar
     let fixture = Fixture::new(Values::new()).await?;
     let _http = with_logo(client::fake()).prevent_stray_requests();
     let tmdb = json!({"tmdb": {"id": 1396, "type": "tv", "name": "Breaking Bad", "overview": "A teacher.", "poster_url": "https://tmdb.test/poster.jpg", "backdrop_url": "https://tmdb.test/backdrop.jpg", "first_air_date": "2008-01-20"}});
+    let mut matched = tmdb.clone();
+    matched["tmdb_episode"] = json!({"id": 62086});
     let first = fixture
         .recording("Breaking Bad", |values| {
             values
@@ -849,7 +851,7 @@ async fn files_tv_recordings_as_episodes_of_one_series(_app: Application) -> lar
             values
                 .set("season", 1_i16)
                 .set("episode", 2_i16)
-                .set("metadata", json_column(&tmdb))
+                .set("metadata", json_column(&matched))
         })
         .await?;
     fixture.integrate(first).await?;
@@ -876,8 +878,11 @@ async fn files_tv_recordings_as_episodes_of_one_series(_app: Application) -> lar
     assert_eq!(episode.plot.as_deref(), Some("A teacher."));
     let info = episode.info.clone().expect("info");
     assert_eq!(info["movie_image"], "https://tmdb.test/poster.jpg");
+    // Never its show's (#2000)
+    assert_eq!(info["tmdb_id"], Value::Null);
     assert!(episode.url.as_deref().is_some_and(|url| url.contains("/dvr/signed/")));
     let other = &fixture.episodes(second).await?[0];
+    assert_eq!(other.info.as_ref().expect("info")["tmdb_id"], 62086);
     assert_eq!(other.season_id, episode.season_id);
     assert_eq!(fixture.episode_count(episode.season_id).await?, Some(2));
     let _ = episode.id;
@@ -1275,5 +1280,72 @@ async fn lists_channel_logos_in_the_order_the_app_shows_them(_app: Application) 
     assert_eq!(candidates, [provider, icon]);
     let candidates = update(Values::new().set("logo", "https://custom.example.com/override.png")).await?;
     assert_eq!(candidates, ["https://custom.example.com/override.png", provider, icon]);
+    Ok(())
+}
+
+/// The migration that takes a show's TMDB id off the episodes recorded before #2000.
+#[laravel::test]
+async fn an_upgrade_clears_the_shows_id_from_recorded_episodes(app: Application) -> laravel::Result<()> {
+    let fixture = Fixture::new(Values::new()).await?;
+    let _http = no_matches().prevent_stray_requests();
+    let show = json!({"id": 1396, "type": "tv", "name": "Show", "poster_url": "https://tmdb.test/p.jpg"});
+    // PostgreSQL can't read `json` with a NUL or half a surrogate pair, but can with a whole one
+    let unreadable =
+        |escape: &str| format!(r#"{{"tmdb": {{"id": 1396, "name": "{escape}"}}, "tmdb_episode": {{"id": 9}}}}"#);
+    let cases = [
+        (json!({"tmdb": show}).to_string(), None, 1396, Value::Null),
+        (
+            json!({"tmdb": show, "tmdb_episode": {"id": 62085}}).to_string(),
+            None,
+            1396,
+            json!(62085),
+        ),
+        (json!({"tmdb": show}).to_string(), Some(555), 1396, json!(555)),
+        (json!({"tmdb": show}).to_string(), None, 62085, json!(62085)),
+        (unreadable(r"\ud83d\ude00"), None, 1396, json!(9)),
+        (unreadable(r"\ud83d"), None, 1396, Value::Null),
+        (unreadable(r"\ude00"), None, 1396, Value::Null),
+        (unreadable(r"\u0000"), None, 1396, Value::Null),
+    ];
+    let mut episodes = Vec::new();
+    for (number, (metadata, matched, stored, expected)) in (1_i16..).zip(cases) {
+        let id = fixture
+            .recording("Show", |values| {
+                values
+                    .set("season", 1_i16)
+                    .set("episode", number)
+                    .set("metadata", json_column(&json!({"tmdb": show})))
+            })
+            .await?;
+        fixture.integrate(id).await?;
+        db::table("dvr_recordings")
+            .filter(col("id").eq(id))
+            .update(Values::new().set("metadata", db::raw!("{metadata}::json")))
+            .await?;
+        let episode = fixture.episodes(id).await?[0].id;
+        db::table("episodes")
+            .filter(col("id").eq(episode))
+            .update(
+                Values::new()
+                    .set("tmdb_id", matched)
+                    .set("info", laravel::db::Json(json!({"plot": "Kept", "tmdb_id": stored}))),
+            )
+            .await?;
+        episodes.push((episode, expected));
+    }
+
+    db::table("migrations")
+        .filter(col("migration").eq("2026_12_29_180000_clear_show_tmdb_ids_from_dvr_episodes"))
+        .delete()
+        .await?;
+    app.command("migrate --force").await.assert_successful();
+
+    for (episode, expected) in episodes {
+        let info: Option<Value> = db::table("episodes")
+            .filter(col("id").eq(episode))
+            .value("info")
+            .await?;
+        assert_eq!(info, Some(json!({"plot": "Kept", "tmdb_id": expected})));
+    }
     Ok(())
 }

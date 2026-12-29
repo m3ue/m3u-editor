@@ -1,5 +1,5 @@
 //! What a provider's `get_series_info` saves of its episodes' ids (`series_metadata::sync()`), and
-//! the ids the M3U and STRM filenames give them.
+//! the ids the M3U, STRM filenames and NFOs give them.
 
 use app::media::series_metadata::{self, Options};
 use app::media::vod_metadata::Xtream;
@@ -155,15 +155,15 @@ async fn a_seasons_id_saved_earlier_is_not_kept_as_a_local_edit(_app: Applicatio
     Ok(())
 }
 
-// An episode without an id of its own took its series' in both
+// An episode without an id of its own took its series' in all three
 #[laravel::test]
-async fn the_m3u_and_strm_filenames_never_give_an_episode_its_series_id(app: Application) -> laravel::Result<()> {
+async fn the_m3u_and_strm_files_never_give_an_episode_its_series_ids(app: Application) -> laravel::Result<()> {
     let show = series().await?;
     import(
         show,
         json!([
             episode(1, json!({})),
-            episode(2, json!({"tmdb_id": 102})),
+            episode(2, json!({"tmdb_id": 102, "tvdb_id": 202})),
             episode(3, json!({}))
         ]),
         false,
@@ -175,6 +175,8 @@ async fn the_m3u_and_strm_filenames_never_give_an_episode_its_series_id(app: App
         .update(
             Values::new()
                 .set("tmdb_id", 700)
+                .set("tvdb_id", 800)
+                .set("imdb_id", "tt900")
                 .set("metadata", Json(json!({"tmdb_id": 700}))),
         )
         .await?;
@@ -219,6 +221,7 @@ async fn the_m3u_and_strm_filenames_never_give_an_episode_its_series_id(app: App
             "url_type": "original",
             "path_structure": [],
             "filename_metadata": ["tmdb_id"],
+            "generate_nfo": true,
         }},
         "proxy_url_prefix": "http://203.0.113.10/",
     }))?;
@@ -227,7 +230,21 @@ async fn the_m3u_and_strm_filenames_never_give_an_episode_its_series_id(app: App
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .collect();
     files.sort();
+    let mut nfo_ids = Vec::new();
+    for file in files
+        .iter()
+        .filter(|file| file.ends_with(".nfo") && *file != "tvshow.nfo")
+    {
+        let nfo = std::fs::read_to_string(root.join(file))?;
+        nfo_ids.push(
+            nfo.lines()
+                .filter(|line| line.contains("<uniqueid"))
+                .map(|line| line.trim().to_owned())
+                .collect::<Vec<_>>(),
+        );
+    }
     std::fs::remove_dir_all(root)?;
+    files.retain(|file| file.ends_with(".strm"));
     assert_eq!(
         files,
         [
@@ -236,5 +253,54 @@ async fn the_m3u_and_strm_filenames_never_give_an_episode_its_series_id(app: App
             "S01E03 - Episode 3 [tmdb-103].strm"
         ]
     );
+    assert_eq!(
+        nfo_ids,
+        [
+            vec![],
+            vec![
+                r#"<uniqueid type="tmdb" default="true">102</uniqueid>"#.to_owned(),
+                r#"<uniqueid type="tvdb">202</uniqueid>"#.to_owned(),
+            ],
+            vec![r#"<uniqueid type="tmdb" default="true">103</uniqueid>"#.to_owned()],
+        ]
+    );
+    Ok(())
+}
+
+// A show without ids took its first episode's, so its folder named another title
+#[laravel::test]
+async fn a_show_folder_never_takes_an_episodes_id(_app: Application) -> laravel::Result<()> {
+    let show = series().await?;
+    import(show, json!([episode(1, json!({"tmdb_id": 101}))]), false).await?;
+    let (playlist, series) = show;
+    db::table("episodes")
+        .filter(col("series_id").eq(series))
+        .update(Values::new().set("enabled", true).set("tmdb_id", 101))
+        .await?;
+    let user_id: i64 = db::table("playlists")
+        .filter(col("id").eq(playlist))
+        .value("user_id")
+        .await?
+        .expect("the playlist");
+    let root = std::env::temp_dir().join(laravel::str::uuid().to_string());
+    std::fs::create_dir_all(&root)?;
+    let options: SeriesOptions = serde_json::from_value(json!({
+        "playlist_id": playlist,
+        "user_id": user_id,
+        "global_setting_id": 1,
+        "stream_file_settings": {"1": {
+            "enabled": true,
+            "sync_location": root.display().to_string(),
+            "url_type": "original",
+            "path_structure": ["series"],
+            "filename_metadata": ["tmdb_id"],
+            "tmdb_id_apply_to": "both",
+        }},
+        "proxy_url_prefix": "http://203.0.113.10/",
+    }))?;
+    sync_series(&options, &TimeZone::UTC).await?;
+    let written = root.join("Show/S01E01 - Episode 1 [tmdb-101].strm").is_file();
+    std::fs::remove_dir_all(root)?;
+    assert!(written);
     Ok(())
 }

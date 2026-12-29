@@ -200,7 +200,6 @@ async fn writes_episode_and_show_nfos_for_a_series(_app: Application) -> laravel
     <rating>6.8</rating>
     <runtime>30</runtime>
     <thumb>https://image.tmdb.org/t/p/original/still.jpg</thumb>
-    <uniqueid type=\"tmdb\" default=\"true\">999</uniqueid>
 </episodedetails>
 "
         ),
