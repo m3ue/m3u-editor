@@ -2579,8 +2579,9 @@ impl SeriesSync<'_> {
                 }
             }
             if tmdb_on_episodes {
-                let tmdb = coalesce([key(&episode.info, "tmdb_id"), key(&series.metadata, "tmdb_id")])
-                    .filter(|value| is_scalar(value));
+                // The episode's own id only: its series' would name another title (#2000)
+                let column = episode.tmdb_id.filter(|id| *id != 0).map(Value::from);
+                let tmdb = coalesce([column.as_ref(), key(&episode.info, "tmdb_id")]).filter(|value| is_scalar(value));
                 if !empty(tmdb) {
                     file_name.push_str(&format!(
                         " {}tmdb-{}{}",

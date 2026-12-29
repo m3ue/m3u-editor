@@ -22,10 +22,6 @@ pub struct OutputSeries {
     pub cover: Option<String>,
     pub sort: Option<Decimal>,
     pub category_id: Option<i64>,
-    pub tmdb_id: Option<String>,
-    pub tvdb_id: Option<String>,
-    pub imdb_id: Option<String>,
-    pub metadata: Option<Value>,
 }
 
 #[derive(Debug, Clone, db::FromRow)]
@@ -54,49 +50,13 @@ pub struct SeriesEntry {
 }
 
 impl OutputSeries {
-    const COLUMNS: [&str; 9] = [
+    const COLUMNS: [&str; 5] = [
         "series.id",
         "series.name",
         "series.cover",
         "series.sort",
         "series.category_id",
-        "series.tmdb_id",
-        "series.tvdb_id",
-        "series.imdb_id",
-        "series.metadata",
     ];
-
-    /// `getMovieDbIds()`' first id: TMDB (as `(int)`), else TVDB, else IMDb, as text.
-    pub fn movie_db_id(&self) -> Option<String> {
-        let metadata = |key: &str| {
-            self.metadata
-                .as_ref()
-                .and_then(|metadata| metadata.get(key))
-                .filter(|value| !value.is_null())
-                .cloned()
-        };
-        // The `integer` casts: `(int)` of the column text
-        let cast = |text: &Option<String>| {
-            text.as_deref()
-                .map(|text| Value::from(crate::support::numbers::int(text)))
-        };
-        let tmdb = cast(&self.tmdb_id)
-            .or_else(|| metadata("tmdb_id"))
-            .or_else(|| metadata("tmdb"))
-            .map(|value| Value::from(crate::support::json::int(&value)));
-        let tvdb = cast(&self.tvdb_id)
-            .or_else(|| metadata("tvdb_id"))
-            .or_else(|| metadata("tvdb"));
-        let imdb = self
-            .imdb_id
-            .clone()
-            .map(Value::String)
-            .or_else(|| metadata("imdb_id"))
-            .or_else(|| metadata("imdb"));
-        tmdb.or(tvdb)
-            .or(imdb)
-            .map(|value| crate::support::json::to_string(&value))
-    }
 }
 
 /// A tag on one of a page's series.

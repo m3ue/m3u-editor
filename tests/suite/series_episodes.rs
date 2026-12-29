@@ -1,8 +1,10 @@
-//! What a provider's `get_series_info` saves of its episodes' ids (`series_metadata::sync()`).
+//! What a provider's `get_series_info` saves of its episodes' ids (`series_metadata::sync()`), and
+//! the ids the M3U and STRM filenames give them.
 
 use app::media::series_metadata::{self, Options};
 use app::media::vod_metadata::Xtream;
 use app::playlist::import::provider::Throttle;
+use app::playlist::strm_sync::{SeriesOptions, sync_series};
 use laravel::db::{self, Json, Values, col};
 use laravel::http::client;
 use laravel::testing::prelude::*;
@@ -150,5 +152,89 @@ async fn a_seasons_id_saved_earlier_is_not_kept_as_a_local_edit(_app: Applicatio
     let (first, second) = (info(1).await?, info(2).await?);
     assert_eq!((&first["tmdb_id"], &first["plot"]), (&Value::Null, &json!("Mine")));
     assert_eq!((&second["tmdb_id"], &second["plot"]), (&json!(555), &json!("Mine")));
+    Ok(())
+}
+
+// An episode without an id of its own took its series' in both
+#[laravel::test]
+async fn the_m3u_and_strm_filenames_never_give_an_episode_its_series_id(app: Application) -> laravel::Result<()> {
+    let show = series().await?;
+    import(
+        show,
+        json!([
+            episode(1, json!({})),
+            episode(2, json!({"tmdb_id": 102})),
+            episode(3, json!({}))
+        ]),
+        false,
+    )
+    .await?;
+    let (playlist, series) = show;
+    db::table("series")
+        .filter(col("id").eq(series))
+        .update(
+            Values::new()
+                .set("tmdb_id", 700)
+                .set("metadata", Json(json!({"tmdb_id": 700}))),
+        )
+        .await?;
+    db::table("episodes")
+        .filter(col("series_id").eq(series))
+        .update(Values::new().set("enabled", true))
+        .await?;
+    // Matched on TMDB
+    db::table("episodes")
+        .filter(col("source_episode_id").eq(3))
+        .update(Values::new().set("tmdb_id", 103))
+        .await?;
+    db::table("playlists")
+        .filter(col("id").eq(playlist))
+        .update(Values::new().set("include_series_in_m3u", true))
+        .await?;
+    let (uuid, user_id): (laravel::str::Uuid, i64) = db::table("playlists")
+        .filter(col("id").eq(playlist))
+        .select(["uuid", "user_id"])
+        .first()
+        .await?
+        .or_abort(404)?;
+
+    let m3u = app.get(format!("/{uuid}/playlist.m3u")).await.assert_ok().text();
+    assert!(m3u.contains("Episode 1"), "{m3u}");
+    let ids: Vec<&str> = m3u
+        .split("tmdb-id=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert_eq!(ids, ["102", "103"]);
+
+    let root = std::env::temp_dir().join(laravel::str::uuid().to_string());
+    std::fs::create_dir_all(&root)?;
+    let options: SeriesOptions = serde_json::from_value(json!({
+        "playlist_id": playlist,
+        "user_id": user_id,
+        "global_setting_id": 1,
+        "stream_file_settings": {"1": {
+            "enabled": true,
+            "sync_location": root.display().to_string(),
+            "url_type": "original",
+            "path_structure": [],
+            "filename_metadata": ["tmdb_id"],
+        }},
+        "proxy_url_prefix": "http://203.0.113.10/",
+    }))?;
+    sync_series(&options, &TimeZone::UTC).await?;
+    let mut files: Vec<String> = std::fs::read_dir(&root)?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    files.sort();
+    std::fs::remove_dir_all(root)?;
+    assert_eq!(
+        files,
+        [
+            "S01E01 - Episode 1.strm",
+            "S01E02 - Episode 2 [tmdb-102].strm",
+            "S01E03 - Episode 3 [tmdb-103].strm"
+        ]
+    );
     Ok(())
 }

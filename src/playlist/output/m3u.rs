@@ -633,7 +633,6 @@ where
         while let Some(page) = pages.next().await? {
             let mut chunk = String::new();
             for entry in page {
-                let series_tmdb_id = entry.series.movie_db_id();
                 for episode in &entry.episodes {
                     let number = sequence.advance();
                     let group = entry
@@ -677,6 +676,7 @@ where
                     };
 
                     let mut ext_inf = format!("#EXTINF:{runtime}");
+                    // The episode's own id only: its series' would name another title (#2000)
                     let episode_tmdb = episode
                         .tmdb_id
                         .filter(|id| *id != 0)
@@ -685,8 +685,7 @@ where
                             info.and_then(|info| info.get("tmdb_id"))
                                 .filter(|value| json::truthy(value))
                                 .map(json::to_string)
-                        })
-                        .or_else(|| series_tmdb_id.clone().filter(|id| php_truthy(id)));
+                        });
                     if let Some(tmdb_id) = episode_tmdb {
                         ext_inf.push_str(&format!(" tmdb-id=\"{tmdb_id}\""));
                     }
