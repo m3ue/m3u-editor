@@ -14,6 +14,7 @@ use App\Services\StreamProfileRuleEvaluator;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
 use App\Support\ChannelNumber;
+use App\Support\GuardedFfprobe;
 use App\Support\LocalMetadata;
 use App\Support\PrivateNetworkGuard;
 use App\Support\TmdbEnrichment;
@@ -394,6 +395,9 @@ class Channel extends Model
         return $linkedShift ?: (int) ($this->shift ?? 0);
     }
 
+    /**
+     * @return HasManyThrough<Channel, ChannelFailover, $this>
+     */
     public function failoverChannels(): HasManyThrough
     {
         return $this->hasManyThrough(
@@ -719,14 +723,15 @@ class Channel extends Model
                 return [];
             }
 
-            $refusal = PrivateNetworkGuard::streamCheckRefusal($url, PrivateNetworkGuard::allowsPrivateStreamChecks($this->user_id));
+            $allowPrivate = PrivateNetworkGuard::allowsPrivateStreamChecks($this->user_id);
+            $refusal = PrivateNetworkGuard::streamCheckRefusal($url, $allowPrivate);
             if ($refusal !== null) {
                 Log::warning("Skipped ffprobe for channel \"{$this->title}\": {$refusal}");
 
                 return [];
             }
 
-            $process = new SymfonyProcess(['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_streams', '-show_format', $url]);
+            $process = new SymfonyProcess(GuardedFfprobe::command(['-v', 'quiet', '-print_format', 'json', '-show_streams', '-show_format', $url], $allowPrivate));
             $process->setTimeout($timeout);
             $process->run();
 

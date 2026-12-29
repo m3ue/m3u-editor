@@ -65,9 +65,11 @@ return [
             'guzzlehttp/psr7',
             // v3.8.1 was the security patch for GHSA-wv76-v8xg-gx83 (quadratic RESP3 set parsing DoS),
             // v3.8.2 for GHSA-wq5p-q267-q2qv (string options called as functions) and
-            // GHSA-694h-p8j6-pw4j (TLS settings dropped on discovered nodes)
+            // GHSA-694h-p8j6-pw4j (TLS settings dropped on discovered nodes),
+            // v3.9.0 for GHSA-76pm-m236-89rf (unread replies on persistent connections leaking across requests)
             'predis/predis',
-            // v4.2.5 was the security patch for GHSA-mp5c-9gfw-hcpj (untrusted input printed as code)
+            // v4.2.5 was the security patch for GHSA-mp5c-9gfw-hcpj (untrusted input printed as code),
+            // v4.2.7 for GHSA-gf66-crvh-w4mc (incomplete fix in 4.2.5)
             'nette/php-generator',
             // v5.7.6 was the deliberate upgrade target: fixes an MFA access-control
             // gap (panel access wasn't checked before presenting the MFA challenge,
@@ -94,7 +96,8 @@ return [
             // ── Core Laravel ecosystem — trusted first-party packages ────────
             'laravel/framework',
             // v4.4.8 was the security patch for GHSA-mhf7-xp6r-6qrc (Authorize
-            // bypass via reordered parameter keys and #[Json] execution order)
+            // bypass via reordered parameter keys and #[Json] execution order),
+            // v4.4.14 for GHSA-cj62-77f8-5j8p (remote code execution via paginated components)
             'livewire/livewire',
             // transitive deps of laravel/framework, bumped alongside it. nesbot/carbon 3.17.0 was
             // the security patch for GHSA-5cvh-686p-h46c and GHSA-3hfg-7jjg-93f8 (quadratic parsing DoS)
@@ -143,6 +146,14 @@ return [
             // operator, aggregation and sort column arguments); required by filament/support,
             // diff reviewed in Vet
             'kirschbaum-development/eloquent-power-joins',
+            // 4.0.6 was the security patch for GHSA-gqww-hx7q-rvqm (SMTP command injection) and
+            // GHSA-8fc8-4g95-gg3h (quadratic CPU on long labels), 4.0.5 for GHSA-9h5m-6mj8-8r36;
+            // required by laravel/framework and symfony/mailer, diff reviewed in Vet
+            'egulias/email-validator',
+            // 4.1.7 was the security patch for GHSA-hccp-p4jh-xqp3 (quadratic-time DoS in
+            // Strings::toAscii() and webalize()); required by nette/schema and
+            // nette/php-generator, diff reviewed in Vet
+            'nette/utils',
             'dedoc/scramble',
             'stechstudio/filament-impersonate',
             // dev-master dep — always "fresh", false-positive by design

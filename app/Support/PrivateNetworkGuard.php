@@ -2,7 +2,11 @@
 
 namespace App\Support;
 
+use App\Models\ArrIntegration;
+use App\Models\MediaServerIntegration;
 use App\Models\User;
+use App\Services\PlaylistService;
+use App\Settings\GeneralSettings;
 use Closure;
 use CurlHandle;
 use GuzzleHttp\Psr7\UriResolver;
@@ -241,11 +245,12 @@ class PrivateNetworkGuard
      * Whether stream checks (availability, stability, ffprobe probes and
      * channel scrubbers) run for this user's channels may reach private or
      * reserved addresses. Admins' checks always can, for tuners on the local
-     * network; everyone else's only when ALLOW_PRIVATE_STREAM_CHECKS is set.
+     * network; everyone else's only when ALLOW_PRIVATE_STREAM_CHECKS or the
+     * allow_private_addresses setting is on.
      */
     public static function allowsPrivateStreamChecks(User|int|null $user): bool
     {
-        if (config('proxy.allow_private_stream_checks')) {
+        if (config('proxy.allow_private_stream_checks') || app(GeneralSettings::class)->allow_private_addresses) {
             return true;
         }
 
@@ -304,11 +309,17 @@ class PrivateNetworkGuard
      * Whether playlist, Xtream and EPG source requests for this owner may reach
      * private or reserved addresses. Admins' sources always can, for servers
      * on the local network; everyone else's only when
-     * ALLOW_PRIVATE_SOURCE_URLS is set.
+     * ALLOW_PRIVATE_SOURCE_URLS or, with that unset, the allow_private_sources
+     * setting is on.
      */
     public static function allowsPrivateSources(?User $owner): bool
     {
-        return config('proxy.allow_private_source_urls') || $owner?->isAdmin();
+        return self::everyoneMayUsePrivateSources() || $owner?->isAdmin();
+    }
+
+    private static function everyoneMayUsePrivateSources(): bool
+    {
+        return (bool) (config('proxy.allow_private_source_urls') ?? app(GeneralSettings::class)->allow_private_sources);
     }
 
     /**
@@ -331,9 +342,184 @@ class PrivateNetworkGuard
             return [];
         }
 
-        $assertAllowed = static function (string $url): void {
+        return self::publicRequestOptions($url, 'This source points to a private network address or an unsupported URL. Only administrators can use private addresses, unless an admin allows them for everyone in Settings > General.');
+    }
+
+    /**
+     * Whether this integration (Emby, Jellyfin, Plex, WebDAV, AIOStreams, Radarr
+     * or Sonarr) may be on a private or reserved address. An admin's always can; everyone
+     * else's only once an admin allows it in Settings > General, since it
+     * lets the owner reach other services on the server's network.
+     */
+    public static function allowsPrivateServer(MediaServerIntegration|ArrIntegration $integration): bool
+    {
+        // An unsaved integration (a form's connection test) is the signed-in user's
+        $owner = $integration->user_id ?? auth()->id();
+
+        return ($owner !== null && User::whereKey($owner)->value('is_admin'))
+            || app(GeneralSettings::class)->allow_private_addresses;
+    }
+
+    /**
+     * HTTP client options for a request to an integration's server, held to the same
+     * rules as sourceRequestOptions().
+     *
+     * @param  string|null  $url  The integration's own address when null.
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException When the URL is refused.
+     */
+    public static function serverRequestOptions(MediaServerIntegration|ArrIntegration $integration, ?string $url = null): array
+    {
+        if (self::allowsPrivateServer($integration)) {
+            return [];
+        }
+
+        $url ??= $integration instanceof MediaServerIntegration && $integration->type === 'aiostreams'
+            ? (string) $integration->manifest_url
+            : $integration->base_url;
+
+        return self::publicRequestOptions($url, self::privateAddressRefusal());
+    }
+
+    /**
+     * serverRequestOptions() for a tuner a Plex server's owner registered:
+     * usually this editor's own, so one on the editor's address is reached too.
+     * It isn't followed from there, as a stream's link redirects wherever its
+     * channel points.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException When the URL is refused.
+     */
+    public static function tunerRequestOptions(MediaServerIntegration $integration, string $url): array
+    {
+        if (! self::allowsPrivateServer($integration) && self::isOriginOf(self::ownOrigins(), $url)) {
+            return ['allow_redirects' => false];
+        }
+
+        return self::serverRequestOptions($integration, $url);
+    }
+
+    /**
+     * Whether a server's URL may be opened, by m3u-proxy or FFmpeg too.
+     */
+    public static function serverUrlAllowed(MediaServerIntegration|ArrIntegration $integration, string $url): bool
+    {
+        return self::streamCheckRefusal($url, self::allowsPrivateServer($integration)) === null;
+    }
+
+    /**
+     * Set the rules of serverRequestOptions() on a raw cURL handle.
+     *
+     * @throws InvalidArgumentException When the URL is refused.
+     */
+    public static function guardServerHandle(CurlHandle $handle, MediaServerIntegration $integration, string $url): void
+    {
+        $options = self::serverRequestOptions($integration, $url);
+        if ($options === []) {
+            return;
+        }
+
+        curl_setopt_array($handle, $options['curl'] + [
+            CURLOPT_PROTOCOLS_STR => 'http,https',
+            CURLOPT_REDIR_PROTOCOLS_STR => 'http,https',
+        ]);
+    }
+
+    /**
+     * The origins a user's streams may reach on private addresses, all others
+     * being refused: the editor's own, which serve its recordings and media.
+     * Null is no limit, for a user whose stream checks or sources may reach
+     * private addresses, as a tuner's playlist lists its streams on the local
+     * network. The proxy takes the same list, to hold each redirect to.
+     *
+     * @return array<int, string>|null
+     */
+    public static function streamOrigins(?int $ownerId): ?array
+    {
+        if (self::everyoneMayUsePrivateSources() || self::allowsPrivateStreamChecks($ownerId)) {
+            return null;
+        }
+
+        return self::ownOrigins();
+    }
+
+    /**
+     * Where the editor itself answers: APP_URL, the Proxy URL Override its
+     * network channels and tuners are written with, and DVR_STREAM_BASE_URL.
+     *
+     * @return array<int, string>
+     */
+    private static function ownOrigins(): array
+    {
+        // Not url(), which follows the request's Host header
+        $app = rtrim((string) config('app.url'), '/');
+        if (config('app.port') && parse_url($app, PHP_URL_PORT) === null && parse_url($app, PHP_URL_SCHEME) !== 'https') {
+            $app .= ':'.config('app.port');
+        }
+
+        return array_values(array_unique(array_filter([$app, PlaylistService::getBaseUrl(), config('dvr.stream_base_url')])));
+    }
+
+    /**
+     * Whether a URL may be streamed, held to its owner's streamOrigins().
+     *
+     * @param  array<int, string>|null  $origins
+     */
+    public static function streamSourceAllowed(string $url, ?array $origins): bool
+    {
+        return $origins === null
+            || self::isOriginOf($origins, $url)
+            || self::streamCheckRefusal($url, allowPrivate: false) === null;
+    }
+
+    public static function privateAddressRefusal(): string
+    {
+        return __('Only admins can use private addresses. An admin can allow them for everyone in Settings > General.');
+    }
+
+    /**
+     * Whether two URLs share a scheme, host and port.
+     */
+    public static function sameOrigin(string $one, string $other): bool
+    {
+        return self::isOriginOf([$one], $other);
+    }
+
+    /**
+     * @param  array<int, string>  $origins
+     */
+    private static function isOriginOf(array $origins, string $url): bool
+    {
+        return in_array(self::origin($url), array_filter(array_map(self::origin(...), $origins)), true);
+    }
+
+    private static function origin(string $url): ?string
+    {
+        $parts = parse_url($url);
+        if (empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+
+        return $scheme.'://'.strtolower($parts['host']).':'.($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+    }
+
+    /**
+     * Options that hold the URL, every redirect hop and the connected IP to
+     * public http(s) addresses.
+     *
+     * @return array{allow_redirects: array{on_redirect: Closure}, curl: array<int, Closure>}
+     *
+     * @throws InvalidArgumentException When the URL is refused.
+     */
+    private static function publicRequestOptions(string $url, string $refusal): array
+    {
+        $assertAllowed = static function (string $url) use ($refusal): void {
             if (self::streamCheckRefusal($url, allowPrivate: false) !== null) {
-                throw new InvalidArgumentException('This source points to a private network address or an unsupported URL. Only administrators can use private addresses, unless ALLOW_PRIVATE_SOURCE_URLS is enabled.');
+                throw new InvalidArgumentException($refusal);
             }
         };
 

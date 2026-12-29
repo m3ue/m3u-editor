@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Queue;
  * opens them to everyone.
  */
 beforeEach(function () {
+    setAllowPrivateAddresses(false);
     Bus::fake();
     Http::preventStrayRequests();
     Http::fake(['*' => Http::response('', 200)]);

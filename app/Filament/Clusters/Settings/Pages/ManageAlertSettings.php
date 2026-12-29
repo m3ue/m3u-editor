@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Settings\Pages;
 
 use App\Filament\Clusters\Settings\Pages\Concerns\BaseSettingsPage;
 use App\Jobs\SendAlertEmail;
+use App\Jobs\SendDiscordAlert;
 use App\Notifications\TelegramAlert;
 use App\Services\AlertService;
 use App\Services\SmtpMailService;
@@ -24,7 +25,6 @@ use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\HtmlString;
-use Spatie\DiscordAlerts\Facades\DiscordAlert;
 use Spatie\SlackAlerts\Facades\SlackAlert;
 
 class ManageAlertSettings extends BaseSettingsPage
@@ -95,7 +95,10 @@ class ManageAlertSettings extends BaseSettingsPage
                                                     }
 
                                                     try {
-                                                        DiscordAlert::to($webhookUrl)->message('[TEST] This is a test alert from m3u-editor. Your Discord integration is working correctly.');
+                                                        (new SendDiscordAlert(
+                                                            text: '[TEST] This is a test alert from m3u-editor. Your Discord integration is working correctly.',
+                                                            webhookUrl: $webhookUrl,
+                                                        ))->handle();
 
                                                         Notification::make()
                                                             ->title(__('Test Alert Sent'))

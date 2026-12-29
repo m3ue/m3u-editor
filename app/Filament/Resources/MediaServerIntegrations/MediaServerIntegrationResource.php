@@ -244,7 +244,7 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
 
                             Select::make('type')
                                 ->label(__('Server Type'))
-                                ->options(self::typeOptions())
+                                ->options(fn (?MediaServerIntegration $record): array => self::formTypeOptions($record))
                                 ->required()
                                 ->default('emby')
                                 ->live()
@@ -1303,6 +1303,23 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
         ]);
     }
 
+    /**
+     * Types offered in the form. Local Media reads folders on the server, so
+     * only admins can create one (see MediaServerIntegration::mayUseLibraryPaths()).
+     *
+     * @return array<string, string>
+     */
+    private static function formTypeOptions(?MediaServerIntegration $record): array
+    {
+        $options = self::typeOptions();
+
+        if (! Auth::user()?->isAdmin() && $record?->type !== 'local') {
+            unset($options['local']);
+        }
+
+        return $options;
+    }
+
     public static function table(Table $table): Table
     {
         return $table
@@ -1906,6 +1923,7 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
 
                     // Build a temp integration with the correct type and credentials
                     $attributes = [
+                        'user_id' => $livewire->record->user_id ?? Auth::id(),
                         'type' => $type,
                         'local_media_paths' => $paths,
                         'scan_recursive' => $get('scan_recursive') ?? true,

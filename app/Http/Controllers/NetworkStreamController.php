@@ -6,6 +6,7 @@ use App\Models\MediaServerIntegration;
 use App\Models\Network;
 use App\Models\NetworkProgramme;
 use App\Services\M3uProxyService;
+use App\Support\PrivateNetworkGuard;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -96,6 +97,12 @@ class NetworkStreamController extends Controller
 
         $fullUrl = $streamUrl.'?'.http_build_query($params);
 
+        abort_unless(
+            PrivateNetworkGuard::serverUrlAllowed($integration, $fullUrl),
+            403,
+            "The media server's address is not allowed"
+        );
+
         Log::debug('Streaming network content', [
             'network_id' => $network->id,
             'network_name' => $network->name,
@@ -126,6 +133,7 @@ class NetworkStreamController extends Controller
                 'network_id' => (string) $network->id,
                 'programme_id' => (string) $programme->id,
             ],
+            ownerId: $integration->user_id,
         );
 
         return redirect($proxyUrl);

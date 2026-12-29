@@ -4,6 +4,7 @@ namespace App\Services\Arr;
 
 use App\Models\ArrIntegration;
 use App\Services\Arr\Contracts\ArrIntegrationInterface;
+use App\Support\PrivateNetworkGuard;
 use Exception;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
@@ -42,7 +43,8 @@ abstract class BaseArrService implements ArrIntegrationInterface
             ->acceptJson()
             ->withHeaders([
                 'X-Api-Key' => $this->integration->api_key,
-            ]);
+            ])
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration));
     }
 
     /**
@@ -55,7 +57,8 @@ abstract class BaseArrService implements ArrIntegrationInterface
             ->acceptJson()
             ->withHeaders([
                 'X-Api-Key' => $this->integration->api_key,
-            ]);
+            ])
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration));
     }
 
     /**

@@ -6,14 +6,17 @@ use App\Exceptions\MediaServerException;
 use App\Interfaces\MediaServer;
 use App\Models\MediaServerIntegration;
 use App\Settings\GeneralSettings;
+use App\Support\PrivateNetworkGuard;
 use App\Traits\DoesNotSupportLibraryCreation;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use InvalidArgumentException;
 
 /**
  * AIOStreamsService - Integration for AIOStreams Stremio addon aggregators.
@@ -68,6 +71,21 @@ class AIOStreamsService implements MediaServer
     }
 
     /**
+     * A request to the integration's own instance, held to its owner's network limits.
+     *
+     * @throws MediaServerException When the instance's address is refused.
+     */
+    protected function request(int $timeout): PendingRequest
+    {
+        try {
+            return Http::timeout($timeout)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($this->integration));
+        } catch (InvalidArgumentException $e) {
+            throw new MediaServerException($e->getMessage(), previous: $e);
+        }
+    }
+
+    /**
      * Fetch the manifest and validate the connection.
      * Also refreshes the cached catalog list on the integration.
      *
@@ -84,7 +102,7 @@ class AIOStreamsService implements MediaServer
         $this->waitForRateLimit();
 
         try {
-            $response = Http::timeout(15)
+            $response = $this->request(15)
                 ->retry(2, 1000, throw: false)
                 ->get($this->integration->manifest_url);
         } catch (ConnectionException) {
@@ -183,7 +201,9 @@ class AIOStreamsService implements MediaServer
 
         $this->waitForRateLimit();
 
-        $response = Http::timeout(20)->retry(2, 1000)->get("{$this->baseUrl}/{$path}.json");
+        $response = $this->request(20)
+            ->retry(2, 1000)
+            ->get("{$this->baseUrl}/{$path}.json");
 
         if (! $response->successful()) {
             throw new MediaServerException("Catalog fetch failed: HTTP {$response->status()}");
@@ -212,7 +232,8 @@ class AIOStreamsService implements MediaServer
         // "retry" button, ResolveAioStreamsChannel's own delayed re-attempts),
         // so retrying silently inside the service would double up on that and
         // change the existing failure-surfacing behavior other callers rely on.
-        $response = Http::timeout(30)->get("{$this->baseUrl}/stream/{$type}/{$id}.json");
+        $response = $this->request(30)
+            ->get("{$this->baseUrl}/stream/{$type}/{$id}.json");
 
         if (! $response->successful()) {
             throw new MediaServerException("Stream fetch failed: HTTP {$response->status()}");
@@ -366,7 +387,8 @@ class AIOStreamsService implements MediaServer
         // No retry: a 404 ("no addon to handle meta resource") from a stream-only
         // AIOStreams instance is deterministic, so retrying it just adds latency.
         // The Stremio-addon fallback below is what provides resilience here.
-        $response = Http::timeout(15)->get("{$this->baseUrl}/meta/{$type}/{$id}.json");
+        $response = $this->request(15)
+            ->get("{$this->baseUrl}/meta/{$type}/{$id}.json");
 
         if ($response->successful()) {
             $data = $response->json();

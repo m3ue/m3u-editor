@@ -15,7 +15,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Queue::fake([SyncMediaServer::class]);
-    $this->user = User::factory()->create();
+    $this->user = User::factory()->admin()->create();
 });
 
 // Local Media Creation Tests

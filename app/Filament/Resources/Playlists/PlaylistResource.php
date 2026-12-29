@@ -1190,6 +1190,8 @@ class PlaylistResource extends Resource implements CopilotResource
                         ->maxLength(255)
                         ->hidden(fn (Get $get): bool => (bool) $get('xtream')),
                     FileUpload::make('uploads')
+                        // Without this, the browser could name any file on the disk as its upload
+                        ->preventFilePathTampering()
                         ->label(__('File'))
                         ->columnSpan(2)
                         ->disk('local')

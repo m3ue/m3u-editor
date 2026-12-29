@@ -9,6 +9,7 @@ use App\Models\ChannelScrubber;
 use App\Models\ChannelScrubberLog;
 use App\Models\ChannelScrubberLogChannel;
 use App\Settings\GeneralSettings;
+use App\Support\GuardedFfprobe;
 use App\Support\PrivateNetworkGuard;
 use App\Traits\ProviderRequestDelay;
 use Exception;
@@ -381,13 +382,15 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                 continue;
             }
 
-            [$isDead, $status] = $this->withProviderThrottling(function () use ($url) {
-                $process = new SymfonyProcess([
-                    'ffprobe', '-v', 'quiet',
+            $allowPrivate = $this->allowsPrivateStreamChecks($channel->user_id);
+
+            [$isDead, $status] = $this->withProviderThrottling(function () use ($url, $allowPrivate) {
+                $process = new SymfonyProcess(GuardedFfprobe::command([
+                    '-v', 'quiet',
                     '-analyzeduration', '1000000',
                     '-probesize', '1000000',
                     '-i', $url,
-                ]);
+                ], $allowPrivate));
                 $process->setTimeout($this->probeTimeout);
 
                 try {
@@ -433,12 +436,13 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                     continue;
                 }
 
-                $process = new SymfonyProcess([
-                    'ffprobe', '-v', 'quiet',
+                $allowPrivate = $this->allowsPrivateStreamChecks($channel->user_id);
+                $process = new SymfonyProcess(GuardedFfprobe::command([
+                    '-v', 'quiet',
                     '-analyzeduration', '1000000',
                     '-probesize', '1000000',
                     '-i', $url,
-                ]);
+                ], $allowPrivate));
                 $process->setTimeout($this->probeTimeout);
 
                 try {

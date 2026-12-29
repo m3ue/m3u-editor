@@ -3469,18 +3469,6 @@ parameters:
 			path: app/Filament/Resources/Networks/RelationManagers/NetworkContentRelationManager.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Networks/RelationManagers/NetworkContentRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Networks/RelationManagers/NetworkContentRelationManager.php
-
-		-
 			message: '#^Method App\\Filament\\Resources\\Networks\\RelationManagers\\NetworkContentRelationManager\:\:getAvailableTracksFor\(\) should return array\{audio\: list\<array\{index\: int, label\: string, language\: string\|null\}\>, subtitle\: list\<array\{index\: int, label\: string, language\: string\|null\}\>\} but returns array\{audio\: list\<array\{index\: string, label\: string, language\: string\|null\}\>, subtitle\: list\<array\{index\: string, label\: string, language\: string\|null\}\>\}\.$#'
 			identifier: return.type
 			count: 1
@@ -5467,12 +5455,6 @@ parameters:
 			path: app/Http/Controllers/Api/M3uProxyApiController.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isPlex\(\)\.$#'
-			identifier: method.notFound
-			count: 2
-			path: app/Http/Controllers/Api/M3uProxyApiController.php
-
-		-
 			message: '#^Parameter \#1 \$playlist of method App\\Services\\M3uProxyService\:\:getEpisodeUrl\(\) expects App\\Models\\CustomPlaylist\|App\\Models\\MergedPlaylist\|App\\Models\\Playlist\|App\\Models\\PlaylistAlias, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
 			identifier: argument.type
 			count: 2
@@ -5813,24 +5795,6 @@ parameters:
 			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Http/Controllers/NetworkHlsController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$api_key\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Http/Controllers/NetworkStreamController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$base_url\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/NetworkStreamController.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isJellyfin\(\)\.$#'
-			identifier: method.notFound
-			count: 2
-			path: app/Http/Controllers/NetworkStreamController.php
 
 		-
 			message: '#^Call to function method_exists\(\) with App\\Models\\CustomPlaylist\|App\\Models\\MergedPlaylist\|App\\Models\\Playlist\|App\\Models\\PlaylistAlias and ''series'' will always evaluate to true\.$#'
@@ -6655,12 +6619,6 @@ parameters:
 			path: app/Http/Controllers/XtreamStreamController.php
 
 		-
-			message: '#^Method App\\Http\\Controllers\\XtreamStreamController\:\:resolveCatchupChannel\(\) should return App\\Models\\Channel but returns Illuminate\\Database\\Eloquent\\Model\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Http/Controllers/XtreamStreamController.php
-
-		-
 			message: '#^PHPDoc tag @param references unknown parameter\: \$uuid$#'
 			identifier: parameter.notFound
 			count: 1
@@ -7205,18 +7163,6 @@ parameters:
 			identifier: argument.type
 			count: 1
 			path: app/Jobs/MergeChannels.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/MergeEpisodes.php
-
-		-
-			message: '#^Parameter \#2 \$failover of method App\\Jobs\\MergeEpisodes\:\:appendEpisodeLink\(\) expects App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/MergeEpisodes.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$type\.$#'
@@ -7867,12 +7813,6 @@ parameters:
 			path: app/Jobs/StartDvrRecording.php
 
 		-
-			message: '#^Parameter \$user of job class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null in App\\Jobs\\FetchTmdbIds\:\:dispatch\(\), Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/SyncMediaServer.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$episode_num\.$#'
 			identifier: property.notFound
 			count: 1
@@ -7947,12 +7887,6 @@ parameters:
 		-
 			message: '#^Expression on left side of \?\? is not nullable\.$#'
 			identifier: nullCoalesce.expr
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^If condition is always true\.$#'
-			identifier: if.alwaysTrue
 			count: 1
 			path: app/Jobs/SyncSeriesStrmFiles.php
 
@@ -9631,12 +9565,6 @@ parameters:
 			path: app/Models/Series.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$info\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Models/Series.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$metadata\.$#'
 			identifier: property.notFound
 			count: 2
@@ -9662,18 +9590,6 @@ parameters:
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$source_type\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/Series.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$title\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/Series.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$tmdb_id\.$#'
 			identifier: property.notFound
 			count: 1
 			path: app/Models/Series.php
@@ -10197,12 +10113,6 @@ parameters:
 		-
 			message: '#^Method App\\Services\\AioStreamsLibraryService\:\:createEpisode\(\) should return App\\Models\\Episode\|null but returns Illuminate\\Database\\Eloquent\\Model\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Services/AioStreamsLibraryService.php
-
-		-
-			message: '#^Parameter \$user of class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Services/AioStreamsLibraryService.php
 
@@ -11323,57 +11233,15 @@ parameters:
 			path: app/Services/EmbyJellyfinService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/EmbyPublicationCatalogService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Services/EmbyPublicationCatalogService.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
 			identifier: property.notFound
 			count: 1
 			path: app/Services/EmbyPublicationCatalogService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist_id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/EmbyPublicationCatalogService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$stream_stats\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/EmbyPublicationCatalogService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user_id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/EmbyPublicationCatalogService.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:getProxyUrl\(\)\.$#'
-			identifier: method.notFound
-			count: 2
-			path: app/Services/EmbyPublicationCatalogService.php
-
-		-
 			message: '#^Parameter \#1 \$episode of method App\\Services\\EmbyPublicationCatalogService\:\:episodeItem\(\) expects App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
 			count: 1
-			path: app/Services/EmbyPublicationCatalogService.php
-
-		-
-			message: '#^Parameter \#1 \$source of method App\\Services\\EmbyPublicationCatalogService\:\:variantKey\(\) expects App\\Models\\Channel\|App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
 			path: app/Services/EmbyPublicationCatalogService.php
 
 		-
@@ -11515,24 +11383,6 @@ parameters:
 			path: app/Services/LogoService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 26
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist\.$#'
-			identifier: property.notFound
-			count: 5
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:getEffectivePlaylist\(\)\.$#'
-			identifier: method.notFound
-			count: 5
-			path: app/Services/M3uProxyService.php
-
-		-
 			message: '#^Comparison operation "\>\=" between int\<0, max\> and 0 is always true\.$#'
 			identifier: greaterOrEqual.alwaysTrue
 			count: 1
@@ -11548,42 +11398,6 @@ parameters:
 			message: '#^If condition is always true\.$#'
 			identifier: if.alwaysTrue
 			count: 1
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Parameter \#1 \$channel of method App\\Services\\M3uProxyService\:\:isNormalizableLiveChannel\(\) expects App\\Models\\Channel, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Parameter \#1 \$channel of static method App\\Services\\PlaylistUrlService\:\:getChannelUrl\(\) expects App\\Models\\Channel, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 4
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Parameter \#1 \$episode of method App\\Models\\PlaylistProfile\:\:transformEpisodeUrl\(\) expects App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Parameter \#1 \$episode of static method App\\Services\\PlaylistUrlService\:\:getEpisodeUrl\(\) expects App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 3
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Parameter \#1 \$failoverCandidates of method App\\Services\\M3uProxyService\:\:markPlaylistInvalidForFailover\(\) expects Illuminate\\Support\\Collection\<int, App\\Models\\Channel\|App\\Models\\Episode\>, Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\> given\.$#'
-			identifier: argument.type
-			count: 2
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Parameter \#3 \$item of method App\\Services\\M3uProxyService\:\:applyAliasProviderUrl\(\) expects App\\Models\\Channel\|App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
 			path: app/Services/M3uProxyService.php
 
 		-
@@ -11713,33 +11527,9 @@ parameters:
 			path: app/Services/NetworkBroadcastService.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isEmby\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isPlex\(\)\.$#'
-			identifier: method.notFound
-			count: 4
-			path: app/Services/NetworkBroadcastService.php
-
-		-
 			message: '#^Offset 0 on non\-empty\-list\<string\> on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Parameter \#1 \$integration of class App\\Services\\PlexService constructor expects App\\Models\\MediaServerIntegration, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Parameter \#1 \$integration of static method App\\Services\\MediaServerService\:\:make\(\) expects App\\Models\\MediaServerIntegration, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 3
 			path: app/Services/NetworkBroadcastService.php
 
 		-
@@ -12027,18 +11817,6 @@ parameters:
 		-
 			message: '#^Method App\\Services\\PlaylistUrlService\:\:getAvailableAlias\(\) should return App\\Models\\Playlist\|App\\Models\\PlaylistAlias\|null but returns Illuminate\\Database\\Eloquent\\Model\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Services/PlaylistUrlService.php
-
-		-
-			message: '#^Parameter \#1 \$channel of method App\\Models\\PlaylistAlias\:\:transformChannelUrl\(\) expects App\\Models\\Channel, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/PlaylistUrlService.php
-
-		-
-			message: '#^Parameter \#1 \$channel of method App\\Models\\PlaylistProfile\:\:transformChannelUrl\(\) expects App\\Models\\Channel, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Services/PlaylistUrlService.php
 

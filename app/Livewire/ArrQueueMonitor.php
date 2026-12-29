@@ -8,8 +8,10 @@ use App\Models\MediaRequest;
 use App\Services\Arr\ArrService;
 use App\Services\Arr\SonarrService;
 use App\Services\ContentRequestService;
+use App\Support\PrivateNetworkGuard;
 use Filament\Notifications\Notification;
 use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\View\View;
 use Livewire\Component;
@@ -78,28 +80,34 @@ class ArrQueueMonitor extends Component
         $services = $integrations->map(fn ($i) => ArrService::make($i));
 
         $queueResponses = Http::pool(function (Pool $pool) use ($integrations) {
-            return $integrations->map(function ($integration) use ($pool) {
+            foreach ($integrations as $index => $integration) {
+                // Without a response, it's reported as unreachable below
+                if (! PrivateNetworkGuard::serverUrlAllowed($integration, $integration->base_url)) {
+                    continue;
+                }
+
                 $params = $integration->isSonarr()
                     ? ['includeSeries' => 'true', 'includeEpisode' => 'true']
                     : ['includeMovie' => 'true'];
 
-                return $pool
+                $pool->as((string) $index)
+                    ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
                     ->baseUrl($integration->base_url.'/api/v3')
                     ->timeout(5)
                     ->acceptJson()
                     ->withHeaders(['X-Api-Key' => $integration->api_key])
                     ->get('/queue', $params);
-            })->all();
+            }
         });
 
         foreach ($integrations as $index => $integration) {
-            $queueResponse = $queueResponses[$index];
+            $queueResponse = $queueResponses[$index] ?? null;
 
             // Live items from the Arr service (actively downloading — have progress).
             $liveItems = collect();
             $liveError = false;
 
-            if ($queueResponse instanceof \Throwable || ! $queueResponse->successful()) {
+            if (! $queueResponse instanceof Response || ! $queueResponse->successful()) {
                 $liveError = true;
             } else {
                 $liveItems = collect($services[$index]->parseQueueRecords($queueResponse->json()['records'] ?? []));

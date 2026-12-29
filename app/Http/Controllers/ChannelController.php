@@ -11,6 +11,7 @@ use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\Group;
 use App\Services\M3uProxyService;
+use App\Support\GuardedFfprobe;
 use App\Support\PrivateNetworkGuard;
 use Dedoc\Scramble\Attributes\BodyParameter;
 use Dedoc\Scramble\Attributes\Group as ApiGroup;
@@ -1012,8 +1013,8 @@ class ChannelController extends Controller
 
         for ($i = 0; $i < $numChecks; $i++) {
             try {
-                $process = new Process([
-                    'ffprobe', '-v', 'error',
+                $process = new Process(GuardedFfprobe::command([
+                    '-v', 'error',
                     '-rw_timeout', '5000000',
                     '-user_agent', 'Mozilla/5.0 (m3u-editor stability test)',
                     '-read_intervals', "%+{$duration}",
@@ -1022,7 +1023,7 @@ class ChannelController extends Controller
                     '-show_entries', 'stream=nb_read_frames',
                     '-of', 'default=nw=1:nk=1',
                     $url,
-                ]);
+                ], $allowPrivate));
                 $process->setTimeout($duration + 10);
                 $process->run();
 

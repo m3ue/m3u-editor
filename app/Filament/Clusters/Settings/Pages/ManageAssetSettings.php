@@ -151,6 +151,7 @@ class ManageAssetSettings extends BaseSettingsPage
                     ->columns(3)
                     ->schema([
                         FileUpload::make('logo_placeholder_url')
+                            ->preventFilePathTampering()
                             ->label(__('Logo placeholder'))
                             ->disk('public')
                             ->directory('assets/placeholders')
@@ -168,6 +169,7 @@ class ManageAssetSettings extends BaseSettingsPage
                             )
                             ->helperText(new HtmlString('<strong>Recommended size:</strong> 300x300px for best results.<br/>Default image: <img src="'.url('/placeholder.png').'" alt="Default Logo Placeholder" style="width:80px; height:80px; margin-top:5px;">')),
                         FileUpload::make('episode_placeholder_url')
+                            ->preventFilePathTampering()
                             ->label(__('Episode preview placeholder'))
                             ->disk('public')
                             ->directory('assets/placeholders')
@@ -185,6 +187,7 @@ class ManageAssetSettings extends BaseSettingsPage
                             )
                             ->helperText(new HtmlString('<strong>Recommended size:</strong> 600x400px for best results.<br/>Default image: <img src="'.url('/episode-placeholder.png').'" alt="Default Episode Placeholder" style="width:120px; height:80px; margin-top:5px;">')),
                         FileUpload::make('vod_series_poster_placeholder_url')
+                            ->preventFilePathTampering()
                             ->label(__('VOD/Series poster placeholder'))
                             ->disk('public')
                             ->directory('assets/placeholders')

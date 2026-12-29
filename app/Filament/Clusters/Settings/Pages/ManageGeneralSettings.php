@@ -267,6 +267,24 @@ class ManageGeneralSettings extends BaseSettingsPage
                             })
                             ->dehydrated(fn () => empty(config('dev.allowed_playlist_domains'))),
                     ]),
+                Section::make(__('Private addresses'))
+                    ->description(__("Lets users who aren't admins use addresses on your local network. This also lets them reach other services there, so turn these on only if you trust every user. Admins can always use private addresses."))
+                    ->schema([
+                        Toggle::make('allow_private_addresses')
+                            ->label(__('Allow private servers and channels for all users'))
+                            ->helperText(__('Applies to Emby, Jellyfin, Plex, WebDAV, AIOStreams, Radarr, Sonarr and channel URLs.')),
+                        Toggle::make('allow_private_sources')
+                            ->label(__('Allow private playlist and EPG sources for all users'))
+                            ->helperText(__("Applies to M3U playlists, Xtream accounts and EPGs, such as Threadfin or a tuner. Every user's channels can then use private addresses too."))
+                            ->afterStateHydrated(function (Toggle $component) {
+                                if (config('proxy.allow_private_source_urls') !== null) {
+                                    $component->state((bool) config('proxy.allow_private_source_urls'));
+                                }
+                            })
+                            ->disabled(fn () => config('proxy.allow_private_source_urls') !== null)
+                            ->hint(fn () => config('proxy.allow_private_source_urls') !== null ? __('Already set by environment variable!') : null)
+                            ->dehydrated(fn () => config('proxy.allow_private_source_urls') === null),
+                    ]),
                 Section::make(__('Xtream API Panel Settings'))
                     ->schema([
                         Grid::make()

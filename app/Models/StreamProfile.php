@@ -18,6 +18,9 @@ class StreamProfile extends Model
         'max_connections' => 'integer',
     ];
 
+    /**
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

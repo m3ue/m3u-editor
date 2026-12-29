@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\SendAlertEmail;
+use App\Jobs\SendDiscordAlert;
 use App\Notifications\TelegramAlert;
 use App\Services\AlertService;
 use App\Settings\GeneralSettings;
@@ -65,7 +66,8 @@ it('does not raise an alert when the worker reports a failed alert delivery atte
 })->with([
     'telegram' => TelegramAlert::class,
     'email' => SendAlertEmail::class,
-    'discord' => SendToDiscordChannelJob::class,
+    'discord' => SendDiscordAlert::class,
+    'discord package job' => SendToDiscordChannelJob::class,
     'slack' => SendToSlackChannelJob::class,
 ]);
 

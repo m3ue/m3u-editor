@@ -140,75 +140,40 @@ describe('NfoService series provider fields', function () {
         rmdir($path);
     });
 
-    it('uses dedicated series provider IDs in episode NFOs', function () {
+    it('gives an episode NFO the episode\'s own provider IDs, never its series\'', function (array $episode, array $ids) {
         $path = sys_get_temp_dir().'/nfo-service-'.bin2hex(random_bytes(6));
         mkdir($path);
         $strmPath = $path.'/episode.strm';
         touch($strmPath);
 
         $series = (new Series)->forceFill([
-            'name' => 'Current Fields',
+            'name' => 'Show',
             'tmdb_id' => 220855,
             'tvdb_id' => 428608,
             'imdb_id' => 'tt26923358',
-            'metadata' => [],
+            'metadata' => ['tmdb_id' => 220855, 'tvdb_id' => 428608, 'imdb_id' => 'tt26923358'],
         ]);
-        $episode = (new Episode)->forceFill([
-            'title' => 'Pilot',
-            'season' => 1,
-            'episode_num' => 1,
-            'info' => [],
-        ]);
+        $episode = (new Episode)->forceFill(['title' => 'Pilot', 'season' => 1, 'episode_num' => 1, ...$episode]);
 
         expect((new NfoService)->generateEpisodeNfo($episode, $series, $strmPath))->toBeTrue();
 
-        $xml = file_get_contents($path.'/episode.nfo');
-        expect($xml)
-            ->toContain('<uniqueid type="tmdb" default="true">220855</uniqueid>')
-            ->toContain('<uniqueid type="tvdb">428608</uniqueid>')
-            ->toContain('<uniqueid type="imdb">tt26923358</uniqueid>');
+        preg_match_all('#<uniqueid.*</uniqueid>#', file_get_contents($path.'/episode.nfo'), $matches);
+        expect($matches[0])->toBe($ids);
 
         unlink($path.'/episode.nfo');
         unlink($strmPath);
         rmdir($path);
-    });
-
-    it('falls back to usable legacy provider IDs in episode NFOs', function () {
-        $path = sys_get_temp_dir().'/nfo-service-'.bin2hex(random_bytes(6));
-        mkdir($path);
-        $strmPath = $path.'/episode.strm';
-        touch($strmPath);
-
-        $series = (new Series)->forceFill([
-            'name' => 'Legacy Fields',
-            'tmdb_id' => 0,
-            'tvdb_id' => '',
-            'imdb_id' => '',
-            'metadata' => [
-                'tmdb_id' => [225467],
-                'tvdb_id' => 436946,
-                'imdb_id' => 'tt27787158',
-            ],
-        ]);
-        $episode = (new Episode)->forceFill([
-            'title' => 'Pilot',
-            'season' => 1,
-            'episode_num' => 1,
-            'info' => [],
-        ]);
-
-        expect((new NfoService)->generateEpisodeNfo($episode, $series, $strmPath))->toBeTrue();
-
-        $xml = file_get_contents($path.'/episode.nfo');
-        expect($xml)
-            ->toContain('<uniqueid type="tmdb" default="true">225467</uniqueid>')
-            ->toContain('<uniqueid type="tvdb">436946</uniqueid>')
-            ->toContain('<uniqueid type="imdb">tt27787158</uniqueid>');
-
-        unlink($path.'/episode.nfo');
-        unlink($strmPath);
-        rmdir($path);
-    });
+    })->with([
+        'none' => [['info' => []], []],
+        'the provider\'s' => [['info' => ['tmdb_id' => 101, 'tvdb_id' => 201, 'imdb_id' => 'tt301']], [
+            '<uniqueid type="tmdb" default="true">101</uniqueid>',
+            '<uniqueid type="tvdb">201</uniqueid>',
+            '<uniqueid type="imdb">tt301</uniqueid>',
+        ]],
+        'matched on TMDB' => [['tmdb_id' => 103, 'info' => ['tmdb_id' => 101]], [
+            '<uniqueid type="tmdb" default="true">103</uniqueid>',
+        ]],
+    ]);
 });
 
 describe('NfoService applyNameFilter', function () {

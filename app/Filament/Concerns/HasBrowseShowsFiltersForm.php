@@ -268,13 +268,25 @@ trait HasBrowseShowsFiltersForm
             });
     }
 
+    /**
+     * A channel of the DVR setting's playlist, by an ID that came from the browser.
+     */
+    private function ownedChannel(?int $channelId): ?Channel
+    {
+        $channels = $channelId ? $this->getCachedDvrSetting()?->ownerChannelsSubquery() : null;
+
+        return $channels
+            ? Channel::whereIn('id', $channels)->find($channelId, ['id', 'title', 'title_custom', 'name', 'name_custom'])
+            : null;
+    }
+
     private function resolveChannelName(?int $channelId): ?string
     {
         if (! $channelId) {
             return null;
         }
 
-        $channel = Channel::find($channelId, ['id', 'title', 'title_custom', 'name', 'name_custom']);
+        $channel = $this->ownedChannel($channelId);
 
         return $channel
             ? ($channel->title_custom ?: $channel->title ?: $channel->name_custom ?: $channel->name) ?: null

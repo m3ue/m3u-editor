@@ -54,15 +54,14 @@ it('sends request directly to arr when auto_approve_requests is true', function 
         'guestIntegrationIds' => [$this->integration->id],
         'guestMode' => true,
         'playlistAuthId' => $auth->id,
+        'results' => [[
+            'integrationId' => $this->integration->id,
+            'title' => 'Dark',
+            'titleSlug' => 'dark',
+            'tvdbId' => 12345,
+            'images' => [],
+        ]],
     ]);
-
-    $component->set('results', [[
-        'integrationId' => $this->integration->id,
-        'title' => 'Dark',
-        'titleSlug' => 'dark',
-        'tvdbId' => 12345,
-        'images' => [],
-    ]]);
 
     $component->call('request', 0);
 
@@ -80,15 +79,14 @@ it('creates a pending MediaRequest when auto_approve_requests is false', functio
         'guestIntegrationIds' => [$this->integration->id],
         'guestMode' => true,
         'playlistAuthId' => $auth->id,
+        'results' => [[
+            'integrationId' => $this->integration->id,
+            'title' => 'Dark',
+            'titleSlug' => 'dark',
+            'tvdbId' => 12345,
+            'images' => [],
+        ]],
     ]);
-
-    $component->set('results', [[
-        'integrationId' => $this->integration->id,
-        'title' => 'Dark',
-        'titleSlug' => 'dark',
-        'tvdbId' => 12345,
-        'images' => [],
-    ]]);
 
     $component->call('request', 0);
 
@@ -115,14 +113,13 @@ it('creates a pending episode MediaRequest when auto_approve_requests is false',
         'guestIntegrationIds' => [$this->integration->id],
         'guestMode' => true,
         'playlistAuthId' => $auth->id,
+        'detailResult' => [
+            'integrationId' => $this->integration->id,
+            'title' => 'Severance',
+            'tvdbId' => 99999,
+        ],
+        'detailIntegrationId' => $this->integration->id,
     ]);
-
-    $component->set('detailResult', [
-        'integrationId' => $this->integration->id,
-        'title' => 'Severance',
-        'tvdbId' => 99999,
-    ]);
-    $component->set('detailIntegrationId', $this->integration->id);
 
     $component->call('requestEpisode', 1, 3);
 

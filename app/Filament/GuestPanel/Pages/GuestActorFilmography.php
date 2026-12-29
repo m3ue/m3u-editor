@@ -10,10 +10,12 @@ use App\Filament\GuestPanel\Resources\Vods\VodResource as GuestVodResource;
 use App\Models\ArrIntegration;
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
+use App\Models\PlaylistAuth;
 use App\Models\PlaylistRequestSetting;
 use App\Services\TmdbService;
 use Filament\Pages\Page;
 use Illuminate\Contracts\Support\Htmlable;
+use Livewire\Attributes\Locked;
 
 class GuestActorFilmography extends Page
 {
@@ -33,7 +35,12 @@ class GuestActorFilmography extends Page
     public array $filmography = [];
 
     /** @var array<int> Guest-enabled Arr integration IDs for the playlist owner. */
+    #[Locked]
     public array $guestIntegrationIds = [];
+
+    /** The guest's PlaylistAuth, so requests from this page wait for approval too. Null for the owner's login. */
+    #[Locked]
+    public ?int $playlistAuthId = null;
 
     /** Cached playlist_id resolved from $this->playlistUuid at mount() time. 0 = no scope. */
     protected ?int $resolvedFilmographyPlaylistId = null;
@@ -100,6 +107,7 @@ class GuestActorFilmography extends Page
         $this->filmography = $this->filterFilmographyToPlaylist($this->filmography);
 
         $this->guestIntegrationIds = $this->resolveGuestIntegrationIds();
+        $this->playlistAuthId = $this->resolvePlaylistAuthId();
     }
 
     public function openFilmographyItem(int $tmdbId, string $mediaType): void
@@ -173,12 +181,16 @@ class GuestActorFilmography extends Page
 
     /**
      * Resolve guest-enabled Arr integration IDs for the playlist owner,
-     * but only when the playlist has content requests enabled.
+     * but only when this guest may use the Request Content page.
      *
      * @return array<int>
      */
     private function resolveGuestIntegrationIds(): array
     {
+        if (! GuestRequestContent::canAccess()) {
+            return [];
+        }
+
         $uuid = static::getCurrentUuid();
         if (! $uuid) {
             return [];
@@ -207,5 +219,19 @@ class GuestActorFilmography extends Page
             ->guestEnabled()
             ->pluck('id')
             ->all();
+    }
+
+    private function resolvePlaylistAuthId(): ?int
+    {
+        $uuid = static::getCurrentUuid();
+        $prefix = $uuid ? base64_encode($uuid).'_' : '';
+        $username = session("{$prefix}guest_auth_username");
+        $password = session("{$prefix}guest_auth_password");
+
+        if (! $username || ! $password) {
+            return null;
+        }
+
+        return PlaylistAuth::where('username', $username)->where('password', $password)->value('id');
     }
 }

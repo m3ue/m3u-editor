@@ -86,9 +86,9 @@ function uploadFieldOf(Action $action): FileUpload
  */
 function perFileRulesOf(FileUpload $fileUpload): array
 {
-    $closureRule = collect($fileUpload->getValidationRules())->first(fn ($rule) => $rule instanceof Closure);
-
-    $vars = (new ReflectionFunction($closureRule))->getClosureUsedVariables();
-
-    return $vars['fileRules'];
+    return collect($fileUpload->getValidationRules())
+        ->filter(fn ($rule) => $rule instanceof Closure)
+        ->map(fn (Closure $rule) => (new ReflectionFunction($rule))->getClosureUsedVariables()['fileRules'] ?? null)
+        ->filter()
+        ->first();
 }

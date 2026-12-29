@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Scopes\ExcludeAioFailoverClonesScope;
 use App\Services\PlaylistService;
 use App\Settings\GeneralSettings;
+use App\Support\GuardedFfprobe;
 use App\Support\PrivateNetworkGuard;
 use Carbon\Carbon;
 use Exception;
@@ -210,6 +211,9 @@ class Episode extends Model
         return $this->hasMany(EpisodeFailover::class);
     }
 
+    /**
+     * @return HasManyThrough<Episode, EpisodeFailover, $this>
+     */
     public function failoverEpisodes(): HasManyThrough
     {
         return $this->hasManyThrough(
@@ -537,14 +541,15 @@ class Episode extends Model
                 return [];
             }
 
-            $refusal = PrivateNetworkGuard::streamCheckRefusal($url, PrivateNetworkGuard::allowsPrivateStreamChecks($this->user_id));
+            $allowPrivate = PrivateNetworkGuard::allowsPrivateStreamChecks($this->user_id);
+            $refusal = PrivateNetworkGuard::streamCheckRefusal($url, $allowPrivate);
             if ($refusal !== null) {
                 Log::warning("Skipped ffprobe for episode \"{$this->title}\": {$refusal}");
 
                 return [];
             }
 
-            $process = new SymfonyProcess(['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_streams', $url]);
+            $process = new SymfonyProcess(GuardedFfprobe::command(['-v', 'quiet', '-print_format', 'json', '-show_streams', $url], $allowPrivate));
             $process->setTimeout($timeout);
             $process->run();
 

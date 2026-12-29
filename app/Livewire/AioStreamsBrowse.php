@@ -30,6 +30,7 @@ use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Support\Enums\Width;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
@@ -44,10 +45,13 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
     use InteractsWithActions;
     use InteractsWithSchemas;
 
+    #[Locked]
     public int $integrationId;
 
+    #[Locked]
     public bool $guestMode = false;
 
+    #[Locked]
     public ?int $playlistAuthId = null;
 
     public string $searchTerm = '';

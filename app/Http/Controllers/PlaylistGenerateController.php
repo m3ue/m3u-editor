@@ -319,10 +319,6 @@ class PlaylistGenerateController extends Controller
                             },
                         ]));
                     foreach (self::seriesKeysetLazy($seriesQuery, 50) as $s) {
-                        // Get series movie DB ID's as fallbacks for episode
-                        $movieDbIds = $s->getMovieDbIds() ?? [];
-                        $seriesTmdbId = $movieDbIds['tmdb'] ?? $movieDbIds['tvdb'] ?? $movieDbIds['imdb'] ?? null;
-
                         $customCategory = $seriesCategoryTagType !== null
                             ? $s->tags->where('type', $seriesCategoryTagType)->first()
                             : null;
@@ -373,8 +369,8 @@ class PlaylistGenerateController extends Controller
                             }
 
                             $extInf = "#EXTINF:$runtime";
-                            // Fallback to series TMDB ID if episode not set
-                            $episodeTmdbId = $episode->tmdb_id ?: ($episode->info['tmdb_id'] ?? null) ?: $seriesTmdbId;
+                            // The episode's own ID only: the series' would name another title (#2000)
+                            $episodeTmdbId = $episode->tmdb_id ?: ($episode->info['tmdb_id'] ?? null);
                             if ($episodeTmdbId) {
                                 $extInf .= " tmdb-id=\"{$episodeTmdbId}\"";
                             }

@@ -13,24 +13,20 @@ beforeEach(function () {
 });
 
 it('returns all results when no genre is selected', function () {
-    $component = Livewire::test(ArrSearch::class);
-
-    $component->set('results', [
+    $component = Livewire::test(ArrSearch::class, ['results' => [
         0 => ['title' => 'Show A', 'genres' => ['Drama', 'Action']],
         1 => ['title' => 'Show B', 'genres' => ['Comedy']],
-    ]);
+    ]]);
 
     expect($component->get('filteredResults'))->toHaveCount(2);
 });
 
 it('filters results to only those matching a selected genre', function () {
-    $component = Livewire::test(ArrSearch::class);
-
-    $component->set('results', [
+    $component = Livewire::test(ArrSearch::class, ['results' => [
         0 => ['title' => 'Show A', 'genres' => ['Drama', 'Action']],
         1 => ['title' => 'Show B', 'genres' => ['Comedy']],
         2 => ['title' => 'Show C', 'genres' => ['Drama']],
-    ]);
+    ]]);
 
     $component->call('toggleGenre', 'Drama');
 
@@ -42,13 +38,11 @@ it('filters results to only those matching a selected genre', function () {
 });
 
 it('uses OR logic so results matching any selected genre are shown', function () {
-    $component = Livewire::test(ArrSearch::class);
-
-    $component->set('results', [
+    $component = Livewire::test(ArrSearch::class, ['results' => [
         0 => ['title' => 'Drama Show', 'genres' => ['Drama']],
         1 => ['title' => 'Comedy Show', 'genres' => ['Comedy']],
         2 => ['title' => 'Sci-Fi Show', 'genres' => ['Sci-Fi']],
-    ]);
+    ]]);
 
     $component->call('toggleGenre', 'Drama')
         ->call('toggleGenre', 'Comedy');
@@ -62,13 +56,11 @@ it('uses OR logic so results matching any selected genre are shown', function ()
 });
 
 it('preserves original result indices so openDetail still resolves correctly', function () {
-    $component = Livewire::test(ArrSearch::class);
-
     // Index 0 = Action-only (will be hidden), index 1 = Drama (visible)
-    $component->set('results', [
+    $component = Livewire::test(ArrSearch::class, ['results' => [
         0 => ['title' => 'Action Show', 'genres' => ['Action']],
         1 => ['title' => 'Drama Show', 'genres' => ['Drama']],
-    ]);
+    ]]);
 
     $component->call('toggleGenre', 'Drama');
 
@@ -80,23 +72,19 @@ it('preserves original result indices so openDetail still resolves correctly', f
 });
 
 it('returns sorted unique genres from the current result set', function () {
-    $component = Livewire::test(ArrSearch::class);
-
-    $component->set('results', [
+    $component = Livewire::test(ArrSearch::class, ['results' => [
         0 => ['title' => 'Show A', 'genres' => ['Sci-Fi', 'Action']],
         1 => ['title' => 'Show B', 'genres' => ['Action', 'Drama']],
         2 => ['title' => 'Show C', 'genres' => ['Comedy']],
-    ]);
+    ]]);
 
     expect($component->get('availableGenres'))->toBe(['Action', 'Comedy', 'Drama', 'Sci-Fi']);
 });
 
 it('toggleGenre removes a genre that is already selected', function () {
-    $component = Livewire::test(ArrSearch::class);
-
-    $component->set('results', [
+    $component = Livewire::test(ArrSearch::class, ['results' => [
         0 => ['title' => 'Show A', 'genres' => ['Drama']],
-    ]);
+    ]]);
 
     $component->call('toggleGenre', 'Drama');
     expect($component->get('selectedGenres'))->toContain('Drama');

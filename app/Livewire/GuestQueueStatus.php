@@ -9,6 +9,7 @@ use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Services\Arr\ArrService;
+use App\Support\PrivateNetworkGuard;
 use Illuminate\Support\Facades\Http;
 use Illuminate\View\View;
 use Livewire\Component;
@@ -84,6 +85,7 @@ class GuestQueueStatus extends Component
                         ->timeout(5)
                         ->acceptJson()
                         ->withHeaders(['X-Api-Key' => $integration->api_key])
+                        ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
                         ->get('/queue', $params);
 
                     if ($response->successful()) {

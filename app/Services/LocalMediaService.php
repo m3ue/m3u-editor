@@ -90,6 +90,13 @@ class LocalMediaService implements MediaServer
     public function testConnection(): array
     {
         try {
+            if (! $this->integration->mayUseLibraryPaths()) {
+                return [
+                    'success' => false,
+                    'message' => 'Only admins can use media paths on the server.',
+                ];
+            }
+
             $paths = $this->integration->local_media_paths ?? [];
 
             if (empty($paths)) {
@@ -181,7 +188,7 @@ class LocalMediaService implements MediaServer
      */
     public function fetchLibraries(): Collection
     {
-        $paths = $this->integration->local_media_paths ?? [];
+        $paths = $this->integration->mayUseLibraryPaths() ? ($this->integration->local_media_paths ?? []) : [];
         $libraries = [];
 
         foreach ($paths as $index => $pathConfig) {

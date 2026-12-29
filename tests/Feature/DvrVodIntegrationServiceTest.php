@@ -763,6 +763,7 @@ it('uses tmdb_episode still_url and overview in episode info when present', func
     $episode = Episode::where('dvr_recording_id', $recording->id)->firstOrFail();
     expect($episode->info['plot'])->toBe('Episode-specific overview.')
         ->and($episode->info['movie_image'])->toBe('https://image.tmdb.org/t/p/w300/still.jpg')
+        ->and($episode->info['tmdb_id'])->toBe(62085)
         ->and($episode->info['release_date'])->toBe('2008-02-10');
 });
 
@@ -788,6 +789,7 @@ it('falls back to show-level TMDB data in episode info when tmdb_episode is abse
 
     $episode = Episode::where('dvr_recording_id', $recording->id)->firstOrFail();
     expect($episode->info['plot'])->toBe('Show-level overview.')
+        ->and($episode->info['tmdb_id'])->toBeNull()
         ->and($episode->info['movie_image'])->toBe('https://image.tmdb.org/t/p/w500/poster.jpg')
         ->and($episode->info['release_date'])->toBe('2008-02-10');
 });

@@ -83,12 +83,12 @@ class MediaServerProxyController extends Controller
             // Ask the media server for a right-sized copy so the editor rarely
             // has to resize anything itself (null = original size).
             try {
-                $response = $this->fetchImage($mediaServer->getDirectImageUrl($itemId, $imageType, $maxWidth));
+                $response = $this->fetchImage($integration, $mediaServer->getDirectImageUrl($itemId, $imageType, $maxWidth));
 
                 // A server that rejects the resize request still serves the
                 // original, which storeImage() then downscales locally.
                 if ($maxWidth !== null && ! $response->successful() && $response->status() !== 404) {
-                    $response = $this->fetchImage($mediaServer->getDirectImageUrl($itemId, $imageType));
+                    $response = $this->fetchImage($integration, $mediaServer->getDirectImageUrl($itemId, $imageType));
                 }
             } catch (ConnectionException $e) {
                 // The media server is unreachable: an expired copy beats a broken image.
@@ -149,11 +149,13 @@ class MediaServerProxyController extends Controller
         }
     }
 
-    private function fetchImage(string $url): ClientResponse
+    private function fetchImage(MediaServerIntegration $integration, string $url): ClientResponse
     {
         return Http::withHeaders([
             'Accept' => 'image/*',
-        ])->timeout(30)->get($url);
+        ])->timeout(30)
+            ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
+            ->get($url);
     }
 
     private function imageResponse(string $cacheFile, ?string $contentType = null): StreamedResponse
@@ -226,6 +228,7 @@ class MediaServerProxyController extends Controller
             // Make the request to get headers first
             $headResponse = Http::withHeaders($headers)
                 ->timeout(10)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
                 ->head($fullUrl);
 
             $responseHeaders = [
@@ -255,8 +258,9 @@ class MediaServerProxyController extends Controller
             ]);
 
             // Stream the response
-            return new StreamedResponse(function () use ($fullUrl, $headers) {
+            return new StreamedResponse(function () use ($integration, $fullUrl, $headers) {
                 $ch = curl_init($fullUrl);
+                PrivateNetworkGuard::guardServerHandle($ch, $integration, $fullUrl);
                 curl_setopt($ch, CURLOPT_HTTPHEADER, array_map(
                     fn ($k, $v) => "{$k}: {$v}",
                     array_keys($headers),
@@ -428,7 +432,8 @@ class MediaServerProxyController extends Controller
             }
 
             // Security check: ensure the file is within one of the configured paths
-            $configuredPaths = $mediaIntegration->local_media_paths ?? [];
+            // (none for integrations that aren't owned by an admin)
+            $configuredPaths = $mediaIntegration->mayUseLibraryPaths() ? ($mediaIntegration->local_media_paths ?? []) : [];
             $isAllowed = false;
 
             foreach ($configuredPaths as $pathConfig) {
@@ -588,6 +593,7 @@ class MediaServerProxyController extends Controller
 
             // First, get the file size with a HEAD request via curl
             $headCh = curl_init($fileUrl);
+            PrivateNetworkGuard::guardServerHandle($headCh, $mediaIntegration, $fileUrl);
             curl_setopt($headCh, CURLOPT_NOBODY, true);
             curl_setopt($headCh, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($headCh, CURLOPT_FOLLOWLOCATION, true);
@@ -668,8 +674,9 @@ class MediaServerProxyController extends Controller
             // Stream using curl to avoid loading entire file into memory
             $rangeHeader = "bytes={$start}-{$end}";
 
-            return new StreamedResponse(function () use ($fileUrl, $rangeHeader, $username, $password) {
+            return new StreamedResponse(function () use ($mediaIntegration, $fileUrl, $rangeHeader, $username, $password) {
                 $ch = curl_init($fileUrl);
+                PrivateNetworkGuard::guardServerHandle($ch, $mediaIntegration, $fileUrl);
                 curl_setopt($ch, CURLOPT_HTTPHEADER, ["Range: {$rangeHeader}"]);
                 curl_setopt($ch, CURLOPT_WRITEFUNCTION, function ($ch, $data) {
                     // See proxyStream(): a seek abandons this connection without closing it,

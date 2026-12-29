@@ -3,10 +3,12 @@
 namespace App\Livewire;
 
 use App\Models\MediaServerIntegration;
+use App\Support\PrivateNetworkGuard;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -20,6 +22,7 @@ use Livewire\Component;
  */
 class AioStreamsCatalogRow extends Component
 {
+    #[Locked]
     public int $integrationId;
 
     public string $catalogId;
@@ -148,7 +151,9 @@ class AioStreamsCatalogRow extends Component
         }
 
         try {
-            $response = Http::timeout(15)->get("{$integration->manifest_base_url}/{$path}.json");
+            $response = Http::timeout(15)
+                ->withOptions(PrivateNetworkGuard::serverRequestOptions($integration))
+                ->get("{$integration->manifest_base_url}/{$path}.json");
         } catch (\Exception) {
             return null;
         }

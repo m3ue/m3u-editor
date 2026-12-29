@@ -638,7 +638,8 @@ class SyncSeriesStrmFiles implements ShouldQueue
 
                 // Add TVDB/TMDB/IMDB ID to folder name for Trash Guides compatibility.
                 // TMDB is only included in series folder names when explicitly enabled via tmdb_id_apply_to.
-                // Check dedicated columns first, then fall back to metadata JSON for legacy support
+                // Check dedicated columns first, then fall back to metadata JSON for legacy support.
+                // The series' own IDs only: an episode's would name another title (#2000).
                 $ids = $series->getMovieDbIds();
                 $tvdbId = $ids['tvdb'] ?? null;
                 $tmdbId = $ids['tmdb'] ?? null;
@@ -651,17 +652,6 @@ class SyncSeriesStrmFiles implements ShouldQueue
 
                 // Determine bracket style based on settings
                 $bracket = $tmdbIdFormat === 'curly' ? ['{', '}'] : ['[', ']'];
-
-                // When applying TMDB ID to the series folder and the series has no IDs,
-                // fall back to the first episode's TMDB ID
-                if ($applyTmdbToSeriesFolder && empty($tvdbId) && empty($tmdbId) && empty($imdbId)) {
-                    $firstEpisode = $episodes->first();
-                    if ($firstEpisode) {
-                        $epInfo = $firstEpisode->info ?? [];
-                        $fallbackTmdb = $firstEpisode->tmdb_id ?? $epInfo['tmdb_id'] ?? $epInfo['tmdb'] ?? null;
-                        $tmdbId = \is_scalar($fallbackTmdb) ? $fallbackTmdb : null;
-                    }
-                }
 
                 // Add TMDB/TVDB/IMDB ID to series folder name if enabled and available (TMDB only if tmdb_id_apply_to includes series)
                 if ($applyTmdbToSeriesFolder) {
@@ -701,7 +691,6 @@ class SyncSeriesStrmFiles implements ShouldQueue
 
             // Cache frequently accessed values to avoid repeated property lookups in the episode loop
             $seriesReleaseDate = $series->release_date;
-            $seriesMetadata = $series->metadata ?? [];
             $playlistUser = $playlist?->user;
             $playlistPassword = $playlist?->getInternalAuthPassword();
 
@@ -753,7 +742,8 @@ class SyncSeriesStrmFiles implements ShouldQueue
                 }
 
                 if ($applyTmdbToEpisodes) {
-                    $tmdbId = $ep->info['tmdb_id'] ?? $seriesMetadata['tmdb_id'] ?? null;
+                    // The episode's own ID only: the series' would name another title (#2000)
+                    $tmdbId = $ep->getAttribute('tmdb_id') ?: ($ep->info['tmdb_id'] ?? null);
                     // Ensure ID is a scalar value (not an array)
                     $tmdbId = is_scalar($tmdbId) ? $tmdbId : null;
                     if (! empty($tmdbId)) {

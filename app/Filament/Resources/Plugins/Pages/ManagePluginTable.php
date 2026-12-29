@@ -26,6 +26,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 
 class ManagePluginTable extends Page implements HasTable
 {
@@ -36,11 +37,15 @@ class ManagePluginTable extends Page implements HasTable
 
     protected string $view = 'filament.resources.extension-plugins.pages.manage-plugin-table';
 
+    #[Locked]
     public string $tableId;
 
     /**
+     * Names the database table, so the browser must not change it.
+     *
      * @var array<string, mixed>
      */
+    #[Locked]
     public array $tableDefinition = [];
 
     public function mount(int|string $record, string $table): void
