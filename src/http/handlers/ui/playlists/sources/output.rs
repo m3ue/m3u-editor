@@ -259,7 +259,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                 .help("How you would like to ID your channels in the EPG.")
                 .help_when_all(
                     &[("id_channel_by", json!("source_id"))],
-                    "The provider's own ID for each channel, which stays the same when channels share a TVG ID. A TVG ID you set yourself is used first. M3U sources have no such ID, so theirs is made from the channel's title, name and group, and changes with them.",
+                    "The provider's own ID for each channel, which tells channels apart even when they share a TVG ID. A TVG ID you set yourself is used first. M3U sources have no such ID, so theirs is made from the channel's title, name and group, and changes with them.",
                 ),
             ],
         )

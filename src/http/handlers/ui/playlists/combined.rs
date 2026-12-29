@@ -322,7 +322,7 @@ async fn output_sections(user: &User, pooled: bool) -> laravel::Result<Vec<FormS
                 .help("How you would like to ID your channels in the EPG.")
                 .help_when_all(
                     &[("id_channel_by", json!("source_id"))],
-                    "The provider's own ID for each channel, which stays the same when channels share a TVG ID. A TVG ID you set yourself is used first. Channels from different providers can have the same ID and would then share one guide, so pick Channel ID when mixing providers.",
+                    "The provider's own ID for each channel, which tells channels apart even when they share a TVG ID. A TVG ID you set yourself is used first. Channels from different providers can have the same ID and would then share one guide, so pick Channel ID when mixing providers.",
                 ),
             ],
         )
