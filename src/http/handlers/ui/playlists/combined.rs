@@ -311,6 +311,7 @@ async fn output_sections(user: &User, pooled: bool) -> laravel::Result<Vec<FormS
                     "Preferred TVG ID output",
                     pairs(&[
                         ("stream_id", "TVG ID/Stream ID (default)"),
+                        ("source_id", "Provider Source ID"),
                         ("channel_id", "Channel ID (recommended for HDHR)"),
                         ("number", "Channel Number"),
                         ("name", "Channel Name"),
@@ -318,7 +319,11 @@ async fn output_sections(user: &User, pooled: bool) -> laravel::Result<Vec<FormS
                     ]),
                 )
                 .column_span(2)
-                .help("How you would like to ID your channels in the EPG."),
+                .help("How you would like to ID your channels in the EPG.")
+                .help_when_all(
+                    &[("id_channel_by", json!("source_id"))],
+                    "The provider's own ID for each channel, which stays the same when channels share a TVG ID. A TVG ID you set yourself is used first. Channels from different providers can have the same ID and would then share one guide, so pick Channel ID when mixing providers.",
+                ),
             ],
         )
         .description("EPG output options")
@@ -636,7 +641,7 @@ pub struct CombinedForm {
     dummy_epg: Sometimes<bool>,
     #[validate(
         required,
-        one_of(["stream_id", "channel_id", "number", "name", "title"]),
+        one_of(["stream_id", "source_id", "channel_id", "number", "name", "title"]),
         label = "Preferred TVG ID output"
     )]
     id_channel_by: Sometimes<String>,

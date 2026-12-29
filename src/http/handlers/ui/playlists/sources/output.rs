@@ -249,13 +249,18 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                     "Preferred TVG ID output",
                     pairs(&[
                         ("stream_id", "TVG ID/Stream ID (default)"),
+                        ("source_id", "Provider Source ID"),
                         ("channel_id", "Channel ID (recommended for HDHR)"),
                         ("number", "Channel Number"),
                         ("name", "Channel Name"),
                         ("title", "Channel Title"),
                     ]),
                 )
-                .help("How you would like to ID your channels in the EPG."),
+                .help("How you would like to ID your channels in the EPG.")
+                .help_when_all(
+                    &[("id_channel_by", json!("source_id"))],
+                    "The provider's own ID for each channel, which stays the same when channels share a TVG ID. A TVG ID you set yourself is used first. M3U sources have no such ID, so theirs is made from the channel's title, name and group, and changes with them.",
+                ),
             ],
         )
         .description("EPG output options")
@@ -432,7 +437,7 @@ pub struct OutputForm {
     dummy_epg: Sometimes<bool>,
     #[validate(
         required,
-        one_of(["stream_id", "channel_id", "number", "name", "title"]),
+        one_of(["stream_id", "source_id", "channel_id", "number", "name", "title"]),
         label = "Preferred TVG ID output"
     )]
     id_channel_by: Sometimes<String>,

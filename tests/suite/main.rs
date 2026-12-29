@@ -108,6 +108,7 @@ mod private_addresses;
 mod process_epg_import;
 mod profile;
 mod provider_requests;
+mod provider_source_ids;
 mod proxy_capacity;
 mod queue_monitor;
 mod release_logs;

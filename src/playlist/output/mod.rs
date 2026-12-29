@@ -69,6 +69,8 @@ impl Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdChannelBy {
     TvgId,
+    /// The provider's own id before its TVG ID, as the default was before 0.14.10 (#1980).
+    SourceId,
     ChannelId,
     Name,
     Number,
@@ -78,6 +80,7 @@ pub enum IdChannelBy {
 impl IdChannelBy {
     fn parse(value: Option<&str>) -> Self {
         match value {
+            Some("source_id") => Self::SourceId,
             Some("channel_id") => Self::ChannelId,
             Some("name") => Self::Name,
             Some("number") => Self::Number,

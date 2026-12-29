@@ -520,6 +520,13 @@ fn tvg_id(channel: &OutputChannel, by: IdChannelBy, number: Option<&Number>) -> 
                 .or_else(|| channel.stream_id.clone())
                 .or_else(|| channel.source_id.clone())
         ),
+        IdChannelBy::SourceId => json!(
+            channel
+                .stream_id_custom
+                .clone()
+                .or_else(|| channel.source_id.clone())
+                .or_else(|| channel.stream_id.clone())
+        ),
     }
 }
 

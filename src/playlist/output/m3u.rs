@@ -394,6 +394,11 @@ pub fn tvg_id(channel: &OutputChannel, by: IdChannelBy, number: Option<&Number>)
             .clone()
             .or_else(|| channel.stream_id.clone())
             .or_else(|| channel.source_id.clone()),
+        IdChannelBy::SourceId => channel
+            .stream_id_custom
+            .clone()
+            .or_else(|| channel.source_id.clone())
+            .or_else(|| channel.stream_id.clone()),
     };
     match id.filter(|id| php_truthy(id)) {
         Some(id) => id,
@@ -668,7 +673,7 @@ where
                     let tvg_id = match playlist.numbering.id_channel_by {
                         IdChannelBy::Number => number.to_string(),
                         IdChannelBy::Name | IdChannelBy::Title => name.clone(),
-                        IdChannelBy::ChannelId | IdChannelBy::TvgId => episode.id.to_string(),
+                        IdChannelBy::ChannelId | IdChannelBy::TvgId | IdChannelBy::SourceId => episode.id.to_string(),
                     };
 
                     let mut ext_inf = format!("#EXTINF:{runtime}");
