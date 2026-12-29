@@ -57,6 +57,16 @@ it('rejects a replaced live channel without affecting the control or legacy look
     Http::assertNothingSent();
 });
 
+it('allows listed references through the bundled Xtream-only listener', function () {
+    $reference = collect(($this->listLive)($this->credentials))->firstWhere('stream_id', $this->channel->id)['m3u_editor_live_identity'];
+    $path = route('xtream.stream.live.identity', [...$this->credentials, 'reference' => $reference], absolute: false);
+    $template = file_get_contents(base_path('docker/8.4/nginx/xtream.conf'));
+
+    expect(preg_match('~^\h*location \~ "(\^/live-identity/[^"\n]+)" \{(.*?)^\h*\}~ms', $template, $location))->toBe(1);
+    expect($path)->toMatch('~'.$location[1].'~D');
+    expect($location[2])->toContain('proxy_pass http://127.0.0.1:${APP_PORT};', 'proxy_set_header X-Xtream-Request true;');
+});
+
 it('keeps a reference across edits and a numeric ID change but not an ambiguous reimport', function () {
     $identityForChannel = fn () => collect(($this->listLive)($this->credentials))->firstWhere('stream_id', $this->channel->id)['m3u_editor_live_identity'];
     $saved = $identityForChannel();
