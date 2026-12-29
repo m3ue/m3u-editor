@@ -9571,12 +9571,6 @@ parameters:
 			path: app/Models/Series.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$info\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Models/Series.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$metadata\.$#'
 			identifier: property.notFound
 			count: 2
@@ -9602,18 +9596,6 @@ parameters:
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$source_type\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/Series.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$title\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/Series.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$tmdb_id\.$#'
 			identifier: property.notFound
 			count: 1
 			path: app/Models/Series.php

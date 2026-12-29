@@ -701,7 +701,6 @@ class SyncSeriesStrmFiles implements ShouldQueue
 
             // Cache frequently accessed values to avoid repeated property lookups in the episode loop
             $seriesReleaseDate = $series->release_date;
-            $seriesMetadata = $series->metadata ?? [];
             $playlistUser = $playlist?->user;
             $playlistPassword = $playlist?->getInternalAuthPassword();
 
@@ -753,7 +752,8 @@ class SyncSeriesStrmFiles implements ShouldQueue
                 }
 
                 if ($applyTmdbToEpisodes) {
-                    $tmdbId = $ep->info['tmdb_id'] ?? $seriesMetadata['tmdb_id'] ?? null;
+                    // The episode's own ID only: the series' would name another title (#2000)
+                    $tmdbId = $ep->getAttribute('tmdb_id') ?: ($ep->info['tmdb_id'] ?? null);
                     // Ensure ID is a scalar value (not an array)
                     $tmdbId = is_scalar($tmdbId) ? $tmdbId : null;
                     if (! empty($tmdbId)) {

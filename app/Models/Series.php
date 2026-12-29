@@ -170,6 +170,24 @@ class Series extends Model
     }
 
     /**
+     * An episode's stored info, less the season's TMDB ID that imports before #2000 gave an
+     * episode without one, which would otherwise be kept as a local edit.
+     */
+    private static function withoutSeasonTmdbId(Episode $episode, mixed $seasonTmdbId): mixed
+    {
+        $info = $episode->info;
+        $stored = is_array($info) ? ($info['tmdb_id'] ?? null) : null;
+
+        if (is_scalar($stored) && is_scalar($seasonTmdbId)
+            && (string) $stored === (string) $seasonTmdbId
+            && (string) $stored !== (string) $episode->tmdb_id) {
+            unset($info['tmdb_id']);
+        }
+
+        return $info;
+    }
+
+    /**
      * Resolve provider season metadata by its explicit season number.
      *
      * Xtream providers commonly return seasons as a zero-indexed JSON list,
@@ -579,11 +597,19 @@ class Series extends Model
                                 'bitrate' => $ep['info']['bitrate'] ?? 0,
                                 'rating' => $ep['info']['rating'] ?? null,
                                 'season' => (int) $season,
-                                'tmdb_id' => $ep['info']['tmdb_id'] ?? $seasonTmdbId ?? null,
+                                // The episode's own ids only: its season's would name another title (#2000)
+                                'tmdb_id' => $ep['info']['tmdb_id'] ?? null,
                                 'cover_big' => $ep['info']['cover_big'] ?? null,
                             ];
+                            if (isset($ep['info']['tvdb_id'])) {
+                                $episodeInfo['tvdb_id'] = $ep['info']['tvdb_id'];
+                            }
 
+                            /** @var Episode|null $existingEpisode */
                             $existingEpisode = $existingEpisodes->get((int) $ep['id']);
+                            $existingInfo = $existingEpisode
+                                ? self::withoutSeasonTmdbId($existingEpisode, $seasonTmdbId)
+                                : null;
                             if ($existingEpisode && $preserveLocalMetadata) {
                                 // Local metadata is authoritative: keep the stored title, added
                                 // date and info; the provider only fills what is still blank.
@@ -595,7 +621,7 @@ class Series extends Model
                                 // Season placement and stream details describe the file, not the
                                 // presentation, so they follow the provider like the columns do.
                                 $episodeInfo = LocalMetadata::keepLocal(
-                                    $existingEpisode->info,
+                                    $existingInfo,
                                     $episodeInfo,
                                     ['season', 'duration_secs', 'duration', 'bitrate'],
                                 );
@@ -603,7 +629,7 @@ class Series extends Model
                                 // TMDB-matched episodes are never looked up again (FetchTmdbIds only
                                 // revisits episodes without a tmdb_id), so a blank provider value
                                 // must not wipe the plot/still/air date TMDB filled in.
-                                $episodeInfo = LocalMetadata::fillBlanks($existingEpisode->info, $episodeInfo);
+                                $episodeInfo = LocalMetadata::fillBlanks($existingInfo, $episodeInfo);
                             }
 
                             $bulk[] = [
