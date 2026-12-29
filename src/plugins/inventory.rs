@@ -2,7 +2,7 @@
 //! it's busy, and pages of channels with their saved health and failovers. Only what's saved is
 //! answered: reading never opens a stream or shows a provider's URL.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db::{self, col};
 use serde_json::{Map, Value, json};
@@ -98,6 +98,7 @@ impl Activity {
 /// The extras a channel read asks for in `with`.
 #[derive(Default)]
 struct With {
+    scrubber_history: bool,
     health: bool,
     failovers: bool,
 }
@@ -112,6 +113,7 @@ impl With {
         };
         for name in names {
             match name.as_str() {
+                Some("scrubber_history") => with.scrubber_history = true,
                 Some("health") => with.health = true,
                 Some("failovers") => with.failovers = true,
                 _ => return Err(format!("Channels can't be read with {name}.")),
@@ -121,7 +123,7 @@ impl With {
     }
 
     fn any(&self) -> bool {
-        self.health || self.failovers
+        self.scrubber_history || self.health || self.failovers
     }
 }
 
@@ -205,6 +207,11 @@ impl Host {
     }
 
     async fn channel_rows(&self, channels: Vec<Channel>, with: &With) -> Result<Vec<Value>, String> {
+        let failed = if with.scrubber_history {
+            self.scrubber_failures(&channels).await?
+        } else {
+            HashSet::new()
+        };
         let mut failovers = if with.failovers {
             self.failovers(&channels).await?
         } else {
@@ -222,6 +229,12 @@ impl Host {
                 if with.health {
                     row.insert("health".to_owned(), health(&channel));
                 }
+                if with.scrubber_history {
+                    row.insert(
+                        "failed_in_retained_logs".to_owned(),
+                        failed.contains(&channel.id).into(),
+                    );
+                }
                 if with.failovers {
                     let ids = failovers.remove(&channel.id).unwrap_or_default();
                     row.insert("failover_ids".to_owned(), ids.into());
@@ -229,6 +242,29 @@ impl Host {
                 Value::Object(row)
             })
             .collect())
+    }
+
+    /// Both reads cover at most one playlist. A retained failure can outlive
+    /// a recovery and doesn't tell us whether the scrubber disabled the channel.
+    async fn scrubber_failures(&self, channels: &[Channel]) -> Result<HashSet<i64>, String> {
+        let Some(playlist) = channels.first().and_then(|channel| channel.playlist_id) else {
+            return Ok(HashSet::new());
+        };
+        let user = self.user()?;
+        let logs = db::table("channel_scrubber_logs")
+            .select(["id"])
+            .filter(col("user_id").eq(user) & col("playlist_id").eq(playlist));
+        let ids = channels
+            .iter()
+            .filter(|channel| channel.user_id == Some(user))
+            .map(|channel| channel.id);
+        let failed = db::table("channel_scrubber_log_channels")
+            .filter(col("channel_scrubber_log_id").is_in(logs) & col("channel_id").is_in(ids))
+            .distinct()
+            .pluck::<i64>("channel_id")
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(failed.into_iter().collect())
     }
 
     /// The channels' failovers in the order they're tried.

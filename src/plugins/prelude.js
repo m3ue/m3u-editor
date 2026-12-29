@@ -128,7 +128,9 @@
             streamProfiles: Object.freeze({ list: () => call('streamProfiles.list', {}) }),
 
             channels: Object.freeze({
-                /** A page by `after_id`. `with: ['health', 'failovers']` adds what's saved of each. */
+                /** A page by `after_id`. Both reads accept health and failovers in `with`.
+                 * Add 'scrubber_history' for `failed_in_retained_logs`, a boolean for any retained
+                 * failed check on this playlist, independent of the latest `health.live`. */
                 list: (filter = {}) => call('channels.list', filter),
                 get: (id, options = {}) => call('channels.get', { ...options, id }),
                 update: (id, fields) => call('channels.update', { id, fields }),

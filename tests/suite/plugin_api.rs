@@ -277,6 +277,101 @@ async fn plugins_match_guides_and_move_channels_all_or_nothing(_app: Application
 }
 
 #[laravel::test]
+async fn plugins_can_check_retained_scrubber_failures_for_the_current_playlist(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let owner = user("owner@example.com").await?;
+    let other = user("other@example.com").await?;
+    let playlist = named("playlists", owner.id, "Source").await?;
+    let previous = named("playlists", owner.id, "Previous").await?;
+    let foreign = named("playlists", other.id, "Other").await?;
+    let recovered = channel(owner.id, playlist, "Recovered", false).await?;
+    let hidden = channel(owner.id, playlist, "Backup", false).await?;
+    let clean = channel(owner.id, playlist, "Clean", false).await?;
+    let theirs = channel(other.id, foreign, "Other", false).await?;
+    db::table("channels")
+        .filter(col("id").eq(recovered))
+        .update(Values::new().set("last_scrubber_live", true))
+        .await?;
+    db::table("channels")
+        .filter(col("id").eq(hidden))
+        .update(Values::new().set("enabled", false))
+        .await?;
+
+    let scrubber = insert(
+        "channel_scrubbers",
+        Values::new()
+            .set("name", "Nightly")
+            .set("user_id", owner.id)
+            .set("playlist_id", playlist),
+    )
+    .await?;
+    let log = async |user_id: i64, playlist_id: i64, status: &str, ids: &[i64]| -> laravel::Result<i64> {
+        let run = insert(
+            "channel_scrubber_logs",
+            Values::new()
+                .set("channel_scrubber_id", scrubber)
+                .set("user_id", user_id)
+                .set("playlist_id", playlist_id)
+                .set("status", status),
+        )
+        .await?;
+        for &id in ids {
+            db::table("channel_scrubber_log_channels")
+                .insert(
+                    Values::new()
+                        .set("channel_scrubber_log_id", run)
+                        .set("channel_id", id)
+                        .set("title", "Private label")
+                        .set("url", "http://provider.test/secret"),
+                )
+                .await?;
+        }
+        Ok(run)
+    };
+    log(owner.id, playlist, "completed", &[recovered]).await?;
+    let partial = log(owner.id, playlist, "cancelled", &[hidden, recovered]).await?;
+    log(owner.id, previous, "completed", &[clean]).await?;
+    log(other.id, playlist, "completed", &[clean]).await?;
+
+    let answer = script(
+        &owner,
+        "const options = { with: ['scrubber_history'] };
+         const page = (after_id) => ctx.channels.list({ ...options, playlist_id: input.playlist, after_id, limit: 2 });
+         const first = page(0);
+         return {
+            plain: 'failed_in_retained_logs' in ctx.channels.get(input.recovered, { with: ['health'] }),
+            recovered: ctx.channels.get(input.recovered, { with: ['health', 'scrubber_history'] }),
+            first: first.map(row => row.failed_in_retained_logs),
+            next: page(first[1].id).map(row => row.failed_in_retained_logs),
+            foreign: ctx.channels.get(input.theirs, options),
+         };",
+        json!({"playlist":playlist,"recovered":recovered,"theirs":theirs}),
+        go(),
+    )
+    .await?;
+    assert_eq!(answer["plain"], false);
+    assert_eq!(answer["first"], json!([true, true]));
+    assert_eq!(answer["next"], json!([false]));
+    assert_eq!(answer["recovered"]["health"]["live"], true);
+    assert_eq!(answer["recovered"]["failed_in_retained_logs"], true);
+    assert_eq!(answer["foreign"], Value::Null);
+    assert!(!answer.to_string().contains("secret"));
+    assert!(!answer.to_string().contains("Private label"));
+
+    db::table("channel_scrubber_logs")
+        .filter(col("id").eq(partial))
+        .delete()
+        .await?;
+    let after = script(&owner,
+        "return ctx.channels.list({ playlist_id: input.id, with: ['scrubber_history'] }).map(row => row.failed_in_retained_logs);",
+        json!({"id":playlist}), go()).await?;
+    assert_eq!(after, json!([true, false, false]));
+    Ok(())
+}
+
+#[laravel::test]
 async fn plugins_run_a_saved_scrubber_unless_the_playlist_is_busy(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake();
     let (admin, other) = (user("admin@example.com").await?, user("other@example.com").await?);
