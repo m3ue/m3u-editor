@@ -237,6 +237,11 @@ async fn own_origins() -> Vec<String> {
     origins
 }
 
+/// Whether two URLs share a scheme, host and port.
+pub fn same_origin(one: &str, other: &str) -> bool {
+    Url::parse(other).is_ok_and(|other| is_origin_of(&[one.to_owned()], &other))
+}
+
 fn is_origin_of(origins: &[String], url: &Url) -> bool {
     origins
         .iter()
@@ -442,7 +447,7 @@ pub async fn pin_source(url: &str) -> Result<(String, std::net::SocketAddr), Unp
 
 /// A stream check's URL: the guard's refusal when the check must stay public and the URL
 /// doesn't. A host that doesn't resolve isn't refused, so the check finds the stream dead.
-/// ffprobe opens the URL itself, so only its first hop is held to this.
+/// ffprobe opens the URL itself, held to the same rule by [`super::ffprobe`].
 pub async fn check_stream_url(url: &str, reach_private: bool) -> Result<(), String> {
     if reach_private {
         return Ok(());
@@ -453,17 +458,12 @@ pub async fn check_stream_url(url: &str, reach_private: bool) -> Result<(), Stri
     }
 }
 
-/// [`check_stream_url`] for a check on one owner's channel, the owner looked up only when the
-/// URL isn't public.
-pub async fn check_owned_stream_url(url: &str, owner: Option<i64>) -> Result<(), String> {
-    if crate::config::editor().private_stream_checks_allowed() {
-        return Ok(());
-    }
-    match verdict(url, &[]).await {
-        Verdict::Public(_) | Verdict::Unresolved(_) => Ok(()),
-        Verdict::Refused(_) if stream_checks_reach_private(owner).await => Ok(()),
-        Verdict::Refused(message) => Err(message),
-    }
+/// [`check_stream_url`] for a check on one owner's channel: whether it may reach private
+/// addresses, or the refusal.
+pub async fn check_owned_stream_url(url: &str, owner: Option<i64>) -> Result<bool, String> {
+    let reach_private = stream_checks_reach_private(owner).await;
+    check_stream_url(url, reach_private).await?;
+    Ok(reach_private)
 }
 
 /// How a guarded stream check's HEAD request ended.

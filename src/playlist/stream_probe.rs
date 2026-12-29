@@ -21,14 +21,22 @@ use serde_json::{Value, json};
 use crate::models::{Channel, Episode};
 use crate::playlist::import::provider::{Provider, Throttle};
 use crate::playlist::import::xtream::wall_clock;
-use crate::support::{app_time, json, strings};
+use crate::support::{app_time, ffprobe, json, strings};
 
 /// Ids per chunk job, as the PHP orchestrators split them.
 const CHUNK_SIZE: usize = 50;
 
 /// ffprobe's streams (and, for channels, the container format) in the shape the editor stores
 /// as `stream_stats`, or `[]` when there is no URL or ffprobe fails, times out or can't run.
-pub async fn probe_stream_stats(url: Option<&str>, label: &str, title: &str, with_format: bool, timeout: u64) -> Value {
+/// Without `reach_private` it opens public addresses alone, wherever the URL leads.
+pub async fn probe_stream_stats(
+    url: Option<&str>,
+    label: &str,
+    title: &str,
+    with_format: bool,
+    timeout: u64,
+    reach_private: bool,
+) -> Value {
     let url = url.unwrap_or_default();
     if strings::falsy(url) {
         return json!([]);
@@ -39,10 +47,7 @@ pub async fn probe_stream_stats(url: Option<&str>, label: &str, title: &str, wit
         arguments.push("-show_format");
     }
     arguments.push(url);
-    let child = tokio::process::Command::new("ffprobe")
-        .args(&arguments)
-        .kill_on_drop(true)
-        .output();
+    let child = ffprobe::run(&arguments, reach_private);
     let output = match laravel::task::timeout(Duration::from_secs(timeout), child).await {
         Ok(Ok(output)) if output.status.success() => output,
         Ok(Ok(output)) => {
@@ -190,13 +195,13 @@ async fn write_channel_stats(channel_id: i64, stats: Option<Value>, timezone: &T
     Ok(())
 }
 
-/// The guard's refusal of an item's stream URL, when its owner's probes must stay public
+/// Whether an item's probe may reach private addresses, or the guard's refusal of its URL
 /// (`network_guard::check_owned_stream_url`). An empty URL is left to the probe.
-pub async fn refused_url(url: Option<&str>, owner: Option<i64>) -> Option<String> {
-    let url = url.filter(|url| !strings::falsy(url))?;
-    crate::support::network_guard::check_owned_stream_url(url, owner)
-        .await
-        .err()
+pub async fn probe_reach(url: Option<&str>, owner: Option<i64>) -> Result<bool, String> {
+    match url.filter(|url| !strings::falsy(url)) {
+        Some(url) => crate::support::network_guard::check_owned_stream_url(url, owner).await,
+        None => Ok(false),
+    }
 }
 
 /// The settings `ProbeChannelStreams` reads from its constructor and the playlist.
@@ -302,10 +307,13 @@ pub async fn probe_live_channels(options: &LiveOptions, ids: &[i64], timezone: &
                     .await?;
                 for channel in channels {
                     let url = channel.url_custom.clone().or(channel.url.clone());
-                    if let Some(refused) = refused_url(url.as_deref(), channel.user_id).await {
-                        tracing::warn!(channel_id = channel.id, "Not probing channel: {refused}");
-                        continue;
-                    }
+                    let reach_private = match probe_reach(url.as_deref(), channel.user_id).await {
+                        Ok(reach_private) => reach_private,
+                        Err(refused) => {
+                            tracing::warn!(channel_id = channel.id, "Not probing channel: {refused}");
+                            continue;
+                        }
+                    };
                     let stats = provider
                         .throttled_task(url.as_deref(), || {
                             probe_stream_stats(
@@ -314,6 +322,7 @@ pub async fn probe_live_channels(options: &LiveOptions, ids: &[i64], timezone: &
                                 channel.title.as_deref().unwrap_or(""),
                                 true,
                                 options.probe_timeout,
+                                reach_private,
                             )
                         })
                         .await;
@@ -690,10 +699,13 @@ impl ItemProbe<'_> {
 
         let (label, with_format) = if episode { ("episode", false) } else { ("channel", true) };
         // Skipped rather than recorded as failed, so it's tried again once allowed
-        if let Some(refused) = refused_url(item.url.as_deref(), item.owner).await {
-            tracing::warn!("Not probing {label} {}: {refused}", item.id);
-            return Ok(());
-        }
+        let reach_private = match probe_reach(item.url.as_deref(), item.owner).await {
+            Ok(reach_private) => reach_private,
+            Err(refused) => {
+                tracing::warn!("Not probing {label} {}: {refused}", item.id);
+                return Ok(());
+            }
+        };
         let stats = self
             .provider
             .throttled_task(item.url.as_deref(), || {
@@ -703,6 +715,7 @@ impl ItemProbe<'_> {
                     item.title.as_deref().unwrap_or(""),
                     with_format,
                     self.options.probe_timeout,
+                    reach_private,
                 )
             })
             .await;

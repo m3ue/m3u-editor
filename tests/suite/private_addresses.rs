@@ -484,3 +484,73 @@ async fn a_tuner_is_only_fetched_where_its_owner_may_reach(_app: Application) ->
     http.assert_sent(|request| request.url() == format!("{private}/discover.json"));
     Ok(())
 }
+
+/// What a recording of a public channel sends the proxy, which has the channel open or not.
+async fn recorded(id: i64, owner: i64, open: bool) -> laravel::Result<Value> {
+    let _broadcasts = laravel::broadcast::fake();
+    let channel_id = channel(owner, "http://93.184.216.34/live.ts").await?;
+    let live = json!({"stream_id": "live", "metadata": {"original_channel_id": channel_id}});
+    let streams = if open { vec![live] } else { Vec::new() };
+    let http = client::fake()
+        .with("/streams/by-metadata*", json!({"matching_streams": streams}))
+        .with("/broadcast/*/start", json!({"status": "running"}));
+    let playlist_id: i64 = db::table("channels")
+        .filter(db::col("id").eq(channel_id))
+        .value("playlist_id")
+        .await?
+        .expect("a playlist");
+    let setting_id: i64 = db::table("dvr_settings")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", owner)
+                .set("playlist_id", playlist_id)
+                .set("enabled", true),
+            "id",
+        )
+        .await?;
+    db::table("dvr_recordings")
+        .insert(
+            Values::new()
+                .set("id", id)
+                .set("uuid", laravel::str::uuid())
+                .set("user_id", owner)
+                .set("dvr_setting_id", setting_id)
+                .set("channel_id", channel_id)
+                .set("title", "Show")
+                .set("status", "scheduled")
+                .set("scheduled_start", laravel::now())
+                .set("scheduled_end", laravel::now()),
+        )
+        .await?;
+    StartDvrRecording {
+        recording_id: id,
+        resume: false,
+    }
+    .dispatch_sync()
+    .await?;
+    let start = http
+        .sent()
+        .into_iter()
+        .find(|request| request.url().ends_with("/start"));
+    Ok(start.expect("a broadcast start").json().expect("a JSON body"))
+}
+
+/// The proxy holds a recording's redirects and playlists to what its source is held to.
+#[laravel::test]
+async fn a_recording_is_sent_with_its_owners_limits(_app: Application) -> laravel::Result<()> {
+    let member = owner(false).await?;
+    let own = network_guard::stream_origins(Some(member)).await.expect("limited");
+    let sent = recorded(910_901, member, false).await?;
+    assert_eq!(sent["private_origins"], json!(own));
+
+    // The proxy's own stream is reached wherever the proxy is
+    let sent = recorded(910_902, member, true).await?;
+    let url = sent["stream_url"].as_str().expect("a URL");
+    assert!(url.ends_with("/stream/live"), "{url}");
+    let reachable: Vec<&str> = own.iter().map(String::as_str).chain([url]).collect();
+    assert_eq!(sent["private_origins"], json!(reachable));
+
+    let sent = recorded(910_903, owner(true).await?, false).await?;
+    assert_eq!(sent.get("private_origins"), None);
+    Ok(())
+}

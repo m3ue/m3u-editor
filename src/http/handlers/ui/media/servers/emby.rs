@@ -1008,7 +1008,7 @@ async fn resolve_source(server: &MediaServerIntegration, key: &str, publication_
             if custom_playlists(server.user_id, None, Some(id)).await?.is_empty() {
                 return unavailable();
             }
-            let label = rawurldecode(label.unwrap_or_default());
+            let label = crate::support::url::rawurldecode(label.unwrap_or_default());
             ("custom_playlist_group", None, label)
         }
         _ => return unavailable(),
@@ -1934,24 +1934,4 @@ pub(in crate::http::handlers::ui::media) fn routes(route: &mut Router) {
     route.delete(&format!("{base}/{{mapping}}"), destroy);
     route.post(&format!("{base}/{{mapping}}/flags"), flags);
     route.post(&format!("{base}/{{mapping}}/reconcile"), reconcile);
-}
-
-/// PHP's `rawurldecode()`.
-fn rawurldecode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("zz"), 16)
-        {
-            decoded.push(byte);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
 }

@@ -1113,11 +1113,14 @@ impl Merge<'_> {
 
         let url = channel.url_custom.clone().or_else(|| channel.url.clone());
         let title = channel.title.as_deref().unwrap_or("");
-        if let Some(refused) = stream_probe::refused_url(url.as_deref(), Some(self.options.user_id)).await {
-            tracing::warn!(channel_id = channel.id, "Not probing channel: {refused}");
-            return Ok(serde_json::json!([]));
-        }
-        let stats = stream_probe::probe_stream_stats(url.as_deref(), "channel", title, true, 15).await;
+        let reach_private = match stream_probe::probe_reach(url.as_deref(), Some(self.options.user_id)).await {
+            Ok(reach_private) => reach_private,
+            Err(refused) => {
+                tracing::warn!(channel_id = channel.id, "Not probing channel: {refused}");
+                return Ok(serde_json::json!([]));
+            }
+        };
+        let stats = stream_probe::probe_stream_stats(url.as_deref(), "channel", title, true, 15, reach_private).await;
         if !!json::truthy(&stats) {
             stream_probe::save_channel_stats(channel.id, &stats, &self.timezone).await?;
             self.probed.insert(channel.id, stats.to_string());

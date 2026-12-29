@@ -16,7 +16,7 @@ use crate::proxy::client::{self as proxy, Method};
 use crate::proxy::media_server::{Integration, SubtitleInfo, TranscodeOptions};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, pcre::Pattern};
+use crate::support::{app_time, network_guard, pcre::Pattern};
 
 const CHANNEL_CLASS: &str = "App\\Models\\Channel";
 const EPISODE_CLASS: &str = "App\\Models\\Episode";
@@ -534,6 +534,10 @@ impl Broadcaster {
         );
         // `config('proxy.broadcast_temp_dir')` has no value in the editor's config
         payload.insert("output_dir".into(), Value::Null);
+        // FFmpeg follows redirects and playlists on the proxy, which holds it to these
+        if let Some(origins) = network_guard::stream_origins(Some(network.user_id)).await {
+            payload.insert("private_origins".into(), json!(origins));
+        }
         if let Some(headers) = self.provider_headers(network, &stream_url).await? {
             payload.insert("headers".into(), headers);
         }
@@ -808,6 +812,10 @@ impl Broadcaster {
         config.insert("subtitle_language".into(), json!(subtitle.language));
         config.insert("subtitle_seek_seconds".into(), json!(0));
         config.insert("callback_url".into(), json!(self.callback_url()));
+        // FFmpeg follows redirects and playlists on the proxy, which holds it to these
+        if let Some(origins) = network_guard::stream_origins(Some(network.user_id)).await {
+            config.insert("private_origins".into(), json!(origins));
+        }
         if let Some(headers) = self.provider_headers(network, &stream_url).await? {
             config.insert("headers".into(), headers);
         }

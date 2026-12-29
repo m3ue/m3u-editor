@@ -11,6 +11,7 @@ pub mod cron;
 pub mod csv;
 pub mod eloquent;
 pub mod external_ip;
+pub mod ffprobe;
 pub mod hash;
 pub mod hashids;
 pub mod html_entities;

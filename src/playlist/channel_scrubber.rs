@@ -540,7 +540,7 @@ impl Run<'_> {
         };
 
         let dead = if options.check_method == "ffprobe" {
-            self.check_ffprobe(&channels).await
+            self.check_ffprobe(&channels, reach_private).await
         } else {
             self.check_http(&channels, reach_private).await
         };
@@ -746,7 +746,7 @@ impl Run<'_> {
 
     /// `probeFfprobeBatch()`: ffprobe opens each stream, one at a time under the provider
     /// throttle, or `concurrency` at a time without it. The dead channels' ids.
-    async fn check_ffprobe(&self, channels: &[Channel]) -> Vec<i64> {
+    async fn check_ffprobe(&self, channels: &[Channel], reach_private: bool) -> Vec<i64> {
         let mut dead = Vec::new();
         let timeout = self.options.probe_timeout;
         if self.options.throttle.enabled {
@@ -759,7 +759,7 @@ impl Run<'_> {
                 let stats = self.wants_stats(channel);
                 let (status, output) = self
                     .provider
-                    .throttled_task(Some(url), || ffprobe(url, timeout, stats))
+                    .throttled_task(Some(url), || ffprobe(url, timeout, stats, reach_private))
                     .await;
                 log_result(status, channel);
                 if status != "ON" {
@@ -773,7 +773,7 @@ impl Run<'_> {
         for batch in channels.chunks(self.options.concurrency.max(1)) {
             let results = futures_util::future::join_all(batch.iter().map(|channel| async move {
                 match channel_url(channel) {
-                    Some(url) => ffprobe(url, timeout, self.wants_stats(channel)).await,
+                    Some(url) => ffprobe(url, timeout, self.wants_stats(channel), reach_private).await,
                     None => ("OFF", None),
                 }
             }))
@@ -870,16 +870,13 @@ async fn head(url: &str, timeout: u64, reach_private: bool) -> Result<u16, Failu
 /// "ON", "OFF" (a non-zero exit), "OFF (Timeout)" or "OFF (Error)" (it couldn't run). With
 /// `stats`, the same sample's streams and format are printed as JSON too, and a live stream's
 /// output comes back with its status.
-async fn ffprobe(url: &str, timeout: u64, stats: bool) -> (&'static str, Option<Vec<u8>>) {
+async fn ffprobe(url: &str, timeout: u64, stats: bool, reach_private: bool) -> (&'static str, Option<Vec<u8>>) {
     let mut arguments = vec!["-v", "quiet", "-analyzeduration", "1000000", "-probesize", "1000000"];
     if stats {
         arguments.extend(["-print_format", "json", "-show_streams", "-show_format"]);
     }
     arguments.extend(["-i", url]);
-    let child = tokio::process::Command::new("ffprobe")
-        .args(&arguments)
-        .kill_on_drop(true)
-        .output();
+    let child = crate::support::ffprobe::run(&arguments, reach_private);
     match laravel::task::timeout(Duration::from_secs(timeout), child).await {
         Ok(Ok(output)) if output.status.success() => ("ON", stats.then_some(output.stdout)),
         Ok(Ok(_)) => ("OFF", None),

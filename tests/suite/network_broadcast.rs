@@ -180,6 +180,32 @@ fn start_payload(http: &client::HttpFake) -> Value {
 }
 
 #[laravel::test]
+async fn a_members_broadcast_is_held_to_what_their_streams_may_reach(_app: Application) -> laravel::Result<()> {
+    let http = proxy(200);
+    let fixture = Fixture::new().await?;
+    db::table("users")
+        .filter(col("id").eq(fixture.user_id))
+        .update(Values::new().set("is_admin", false))
+        .await?;
+    let id = fixture.airing(|values| values.set("broadcast_requested", true)).await?;
+    db::table("media_server_integrations")
+        .filter(col("user_id").eq(fixture.user_id))
+        .update(Values::new().set("host", "93.184.216.34"))
+        .await?;
+
+    let service = Broadcaster::load().await?;
+    let mut network = reload(id).await?;
+    assert!(service.start_now(&mut network).await?);
+
+    let origins = app::support::network_guard::stream_origins(Some(fixture.user_id)).await;
+    assert!(origins.is_some());
+    let payload = start_payload(&http);
+    assert_eq!(payload["private_origins"], json!(origins));
+    assert_eq!(payload["next_stream_config"]["private_origins"], json!(origins));
+    Ok(())
+}
+
+#[laravel::test]
 async fn starts_the_current_programme_at_its_position(_app: Application) -> laravel::Result<()> {
     let http = proxy(200);
     let fixture = Fixture::new().await?;
@@ -213,6 +239,8 @@ async fn starts_the_current_programme_at_its_position(_app: Application) -> lara
     assert_eq!(payload["segment_start_number"], json!(0));
     assert_eq!(payload["add_discontinuity"], json!(false));
     assert_eq!(payload["audio_bitrate"], json!(192));
+    // An admin's network has no limit on where FFmpeg's redirects lead
+    assert_eq!(payload.get("private_origins"), None);
     assert!(
         payload["callback_url"]
             .as_str()

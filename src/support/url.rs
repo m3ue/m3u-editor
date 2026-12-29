@@ -13,6 +13,26 @@ pub fn urlencode(value: &str) -> String {
     encoded
 }
 
+/// PHP's `rawurldecode()`.
+pub fn rawurldecode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(byte) = u8::from_str_radix(std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("zz"), 16)
+        {
+            decoded.push(byte);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
 /// `rawurlencode()` (RFC 3986, spaces as `%20`), as Guzzle encodes query values too.
 pub fn rawurlencode(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());

@@ -18,7 +18,7 @@ use super::{Call, Refused, forbidden, not_found, route_not_found, validated};
 use crate::http::response::php_json;
 use crate::playlist::output;
 use crate::playlist::stream_probe::probe_stream_stats;
-use crate::support::network_guard;
+use crate::support::{ffprobe, network_guard};
 
 const AVAILABILITY_AGENT: &str = "Mozilla/5.0 (m3u-editor availability check)";
 const STABILITY_AGENT: &str = "Mozilla/5.0 (m3u-editor stability test)";
@@ -101,6 +101,7 @@ impl Checked {
             self.title.as_deref().unwrap_or_default(),
             true,
             15,
+            reach_private,
         )
         .await
     }
@@ -409,7 +410,7 @@ async fn stability_response(call: &Call<'_>, id: i64) -> Result<Response, Refuse
     let mut frame_counts: Vec<i64> = Vec::new();
     let (mut passed, mut failed) = (0, 0);
     for check in 0..checks {
-        match count_frames(url, duration).await {
+        match count_frames(url, duration, reach_private).await {
             Some(frames) if frames > 0 => {
                 frame_counts.push(frames);
                 passed += 1;
@@ -459,29 +460,27 @@ async fn stability_response(call: &Call<'_>, id: i64) -> Result<Response, Refuse
 
 /// One stability check: the video frames ffprobe reads in `duration` seconds (the first line
 /// of its output that is all digits), `None` when it prints none, times out or can't run.
-async fn count_frames(url: &str, duration: i64) -> Option<i64> {
+async fn count_frames(url: &str, duration: i64, reach_private: bool) -> Option<i64> {
     let interval = format!("%+{duration}");
-    let child = tokio::process::Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-rw_timeout",
-            "5000000",
-            "-user_agent",
-            STABILITY_AGENT,
-            "-read_intervals",
-            &interval,
-            "-select_streams",
-            "v:0",
-            "-count_frames",
-            "-show_entries",
-            "stream=nb_read_frames",
-            "-of",
-            "default=nw=1:nk=1",
-            url,
-        ])
-        .kill_on_drop(true)
-        .output();
+    let arguments = [
+        "-v",
+        "error",
+        "-rw_timeout",
+        "5000000",
+        "-user_agent",
+        STABILITY_AGENT,
+        "-read_intervals",
+        &interval,
+        "-select_streams",
+        "v:0",
+        "-count_frames",
+        "-show_entries",
+        "stream=nb_read_frames",
+        "-of",
+        "default=nw=1:nk=1",
+        url,
+    ];
+    let child = ffprobe::run(&arguments, reach_private);
     let output = laravel::task::timeout(Duration::from_secs(duration as u64 + 10), child)
         .await
         .ok()?

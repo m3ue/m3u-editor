@@ -38,10 +38,10 @@ pub async fn start(recording: &Recording, settings: &GeneralSettings) -> laravel
         )));
     };
     let timezone = settings.timezone();
-    let stream_url = capture_url(recording, settings).await?;
+    let (stream_url, origins) = capture_url(recording, settings).await?;
     tracing::info!(recording_id = recording.id, title = %recording.title, stream_url, "DVR: Starting proxy broadcast");
 
-    let network_id = start_broadcast(recording, &setting, &stream_url, settings).await?;
+    let network_id = start_broadcast(recording, &setting, &stream_url, origins, settings).await?;
     let now = laravel::now().timestamp();
     Recording::query()
         .filter(Recording::id.eq(recording.id))
@@ -87,14 +87,14 @@ pub async fn resume(recording: &Recording, settings: &GeneralSettings) -> larave
             recording.id
         )));
     };
-    let stream_url = capture_url(recording, settings).await?;
+    let (stream_url, origins) = capture_url(recording, settings).await?;
     tracing::warn!(
         recording_id = recording.id,
         proxy_network_id = recording.proxy_network_id.as_deref(),
         title = %recording.title,
         "DVR: Resuming recording missing from the proxy"
     );
-    let network_id = start_broadcast(recording, &setting, &stream_url, settings).await?;
+    let network_id = start_broadcast(recording, &setting, &stream_url, origins, settings).await?;
     if recording.proxy_network_id.as_deref() != Some(network_id.as_str()) {
         Recording::query()
             .filter(Recording::id.eq(recording.id))
@@ -107,7 +107,8 @@ pub async fn resume(recording: &Recording, settings: &GeneralSettings) -> larave
     Ok(())
 }
 
-/// `resolveCaptureUrl()`: where the proxy captures from, saved (quietly) as the recording's
+/// `resolveCaptureUrl()`: where the proxy captures from (and the private origins the capture
+/// may reach, [`network_guard::stream_origins`]), saved (quietly) as the recording's
 /// `stream_url` when it changed.
 ///
 /// A stream the proxy already has open for the channel comes first, so the recording shares
@@ -115,7 +116,10 @@ pub async fn resume(recording: &Recording, settings: &GeneralSettings) -> larave
 /// reserving a provider profile. Otherwise a channel whose playlist pools provider profiles
 /// goes through the proxy's profile selection like a live viewer, falling back to the raw
 /// channel URL when that fails (so DVR wins over the pool's limit, for now).
-async fn capture_url(recording: &Recording, settings: &GeneralSettings) -> laravel::Result<String> {
+async fn capture_url(
+    recording: &Recording,
+    settings: &GeneralSettings,
+) -> laravel::Result<(String, Option<Vec<String>>)> {
     let channel = match recording.channel_id {
         Some(id) => StreamChannel::find(id, false).await?,
         None => None,
@@ -196,16 +200,16 @@ async fn capture_url(recording: &Recording, settings: &GeneralSettings) -> larav
             recording.id
         )));
     };
-    if !from_proxy {
-        let mut origins = network_guard::stream_origins(Some(recording.user_id)).await;
-        // One saved by an earlier start can be the proxy's
-        if let Some(origins) = &mut origins {
-            origins.extend(client::api_base_url());
-        }
-        network_guard::check_stream_source(&stream_url, origins.as_deref())
-            .await
-            .map_err(laravel::Error::msg)?;
+    let mut origins = network_guard::stream_origins(Some(recording.user_id)).await;
+    // The proxy's own streams are its to serve, also one saved by an earlier start
+    if let Some(origins) = &mut origins
+        && (from_proxy || client::api_base_url().is_some_and(|base| network_guard::same_origin(&base, &stream_url)))
+    {
+        origins.push(stream_url.clone());
     }
+    network_guard::check_stream_source(&stream_url, origins.as_deref())
+        .await
+        .map_err(laravel::Error::msg)?;
     if recording.stream_url.as_deref() != Some(stream_url.as_str()) {
         // `saveQuietly()`: no `updated` hook, but the timestamp still moves
         Recording::query()
@@ -216,7 +220,7 @@ async fn capture_url(recording: &Recording, settings: &GeneralSettings) -> larav
             ))
             .await?;
     }
-    Ok(stream_url)
+    Ok((stream_url, origins))
 }
 
 /// The context `getChannelUrl()` sees in a queued job: no client, and the app URL as the
@@ -246,6 +250,7 @@ async fn start_broadcast(
     recording: &Recording,
     setting: &Setting,
     stream_url: &str,
+    origins: Option<Vec<String>>,
     settings: &GeneralSettings,
 ) -> laravel::Result<String> {
     let network_id = recording.uuid.to_string();
@@ -255,7 +260,7 @@ async fn start_broadcast(
         recording.scheduled_end,
     );
     let base_url = Environment::new(url::console_root(), settings.clone()).base_url;
-    let payload = json!({
+    let mut payload = json!({
         "stream_url": stream_url,
         "duration_seconds": duration,
         "dvr_mode": true,
@@ -272,6 +277,10 @@ async fn start_broadcast(
             "title": recording.title,
         },
     });
+    // FFmpeg follows redirects and playlists on the proxy, which holds it to these
+    if let Some(origins) = origins {
+        payload["private_origins"] = json!(origins);
+    }
     client::start_dvr_broadcast(&network_id, &payload)
         .await
         .map_err(laravel::Error::msg)?;
