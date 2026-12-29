@@ -110,7 +110,7 @@ class DvrRecorderService
             throw new Exception("DvrSetting not found for recording {$recording->id}");
         }
 
-        $streamUrl = $this->resolveCaptureUrl($recording);
+        [$streamUrl, $origins] = $this->resolveCaptureUrl($recording);
 
         Log::info('DVR: Starting proxy broadcast', [
             'recording_id' => $recording->id,
@@ -118,7 +118,7 @@ class DvrRecorderService
             'stream_url' => $streamUrl,
         ]);
 
-        $networkId = $this->proxy->startDvrBroadcast($recording, $setting, $streamUrl);
+        $networkId = $this->proxy->startDvrBroadcast($recording, $setting, $streamUrl, $origins);
 
         $recording->update([
             'status' => DvrRecordingStatus::Recording->value,
@@ -165,7 +165,7 @@ class DvrRecorderService
             throw new Exception("DvrSetting not found for recording {$recording->id}");
         }
 
-        $streamUrl = $this->resolveCaptureUrl($recording);
+        [$streamUrl, $origins] = $this->resolveCaptureUrl($recording);
 
         Log::warning('DVR: Resuming recording missing from the proxy', [
             'recording_id' => $recording->id,
@@ -173,7 +173,7 @@ class DvrRecorderService
             'title' => $recording->title,
         ]);
 
-        $networkId = $this->proxy->startDvrBroadcast($recording, $setting, $streamUrl);
+        $networkId = $this->proxy->startDvrBroadcast($recording, $setting, $streamUrl, $origins);
 
         if ($networkId !== $recording->proxy_network_id) {
             $recording->update(['proxy_network_id' => $networkId]);
@@ -183,8 +183,10 @@ class DvrRecorderService
     /**
      * Resolve the URL the proxy should capture a recording from, persisting it to
      * stream_url when it changed.
+     *
+     * @return array{string, array<int, string>|null} The URL, and the private origins the capture may reach (PrivateNetworkGuard::streamOrigins()).
      */
-    private function resolveCaptureUrl(DvrRecording $recording): string
+    private function resolveCaptureUrl(DvrRecording $recording): array
     {
         // If there's already an active stream on the proxy for this channel, piggyback
         // off it by using the stream's local proxy URL as the broadcast source. This
@@ -263,15 +265,13 @@ class DvrRecorderService
             throw new Exception("Recording {$recording->id} has no stream_url - cannot start");
         }
 
-        if (! $fromProxy) {
-            $origins = PrivateNetworkGuard::streamOrigins($recording->user_id);
-            // One saved by an earlier start can be the proxy's
-            if ($origins !== null) {
-                $origins[] = $this->proxy->getInternalBaseUrl();
-            }
-            if (! PrivateNetworkGuard::streamSourceAllowed($streamUrl, $origins)) {
-                throw new Exception(PrivateNetworkGuard::privateAddressRefusal());
-            }
+        $origins = PrivateNetworkGuard::streamOrigins($recording->user_id);
+        // The proxy's own streams are its to serve, also one saved by an earlier start
+        if ($origins !== null && ($fromProxy || PrivateNetworkGuard::sameOrigin($this->proxy->getInternalBaseUrl(), $streamUrl))) {
+            $origins[] = $streamUrl;
+        }
+        if (! PrivateNetworkGuard::streamSourceAllowed($streamUrl, $origins)) {
+            throw new Exception(PrivateNetworkGuard::privateAddressRefusal());
         }
 
         if ($streamUrl !== $recording->stream_url) {
@@ -279,7 +279,7 @@ class DvrRecorderService
             $recording->saveQuietly();
         }
 
-        return $streamUrl;
+        return [$streamUrl, $origins];
     }
 
     /**

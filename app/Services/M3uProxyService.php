@@ -4257,9 +4257,11 @@ class M3uProxyService
      *
      * Returns the network_id (= recording UUID) on success.
      *
+     * @param  array<int, string>|null  $origins  The private origins the capture may reach (PrivateNetworkGuard::streamOrigins()). Null is no limit.
+     *
      * @throws Exception when the proxy is unreachable or returns an error
      */
-    public function startDvrBroadcast(DvrRecording $recording, DvrSetting $setting, string $streamUrl): string
+    public function startDvrBroadcast(DvrRecording $recording, DvrSetting $setting, string $streamUrl, ?array $origins = null): string
     {
         if (empty($this->apiBaseUrl)) {
             throw new Exception('M3U Proxy base URL is not configured');
@@ -4299,6 +4301,11 @@ class M3uProxyService
                 'title' => $recording->title,
             ],
         ];
+
+        // FFmpeg follows redirects and playlists on the proxy, which holds it to these
+        if ($origins !== null) {
+            $payload['private_origins'] = $origins;
+        }
 
         $endpoint = $this->apiBaseUrl.'/broadcast/'.rawurlencode($networkId).'/start';
         $response = Http::timeout(10)

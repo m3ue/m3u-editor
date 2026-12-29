@@ -307,6 +307,36 @@ describe('streams', function () {
         expect(fn () => app(DvrRecorderService::class)->start($recording))->toThrow(Exception::class, 'Only admins');
         Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/broadcast/'));
     });
+
+    it('sends a recording with its owner\'s limits', function (bool $isAdmin, bool $fromProxy) {
+        $user = $isAdmin ? $this->admin : $this->member;
+        $channel = privateChannel($user, 'http://93.184.216.34/live.ts');
+        $active = ['stream_id' => 'live', 'metadata' => ['original_channel_id' => $channel->id]];
+        Http::swap(new Factory);
+        Http::fake([
+            '*/streams/by-metadata*' => Http::response(['matching_streams' => $fromProxy ? [$active] : []]),
+            '*/broadcast/*/start' => Http::response(['status' => 'running']),
+        ]);
+        $setting = DvrSetting::factory()->enabled()->for($user)->for($channel->playlist)->create();
+        $recording = DvrRecording::factory()->for($setting, 'dvrSetting')->for($user)->create([
+            'status' => DvrRecordingStatus::Scheduled,
+            'channel_id' => $channel->id,
+            'stream_url' => null,
+        ]);
+
+        app(DvrRecorderService::class)->start($recording);
+
+        $payload = Http::recorded(fn (Request $request) => str_ends_with($request->url(), '/start'))->first()[0]->data();
+        $own = PrivateNetworkGuard::streamOrigins($user->id);
+        expect(str_ends_with($payload['stream_url'], '/stream/live'))->toBe($fromProxy);
+        $isAdmin
+            ? expect($payload)->not->toHaveKey('private_origins')
+            : expect($payload['private_origins'])->toBe($fromProxy ? [...$own, $payload['stream_url']] : $own);
+    })->with([
+        'a member\'s' => [false, false],
+        'a member\'s, from the proxy\'s own stream' => [false, true],
+        'an admin\'s' => [true, false],
+    ]);
 });
 
 it('only finds the content owner\'s own server from a cover URL', function () {

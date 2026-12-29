@@ -4,7 +4,9 @@ use App\Enums\TranscodeMode;
 use App\Models\MediaServerIntegration;
 use App\Models\Network;
 use App\Models\NetworkProgramme;
+use App\Models\User;
 use App\Services\NetworkBroadcastService;
+use App\Support\PrivateNetworkGuard;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 
@@ -560,4 +562,18 @@ it('sends null preferred_audio_language when no preferred audio track is configu
     );
 
     expect($payload['preferred_audio_language'])->toBeNull();
+});
+
+it('holds a broadcast to what its owner\'s streams may reach', function () {
+    setAllowPrivateAddresses(false);
+    config(['proxy.allow_private_source_urls' => false, 'proxy.allow_private_stream_checks' => false]);
+    $member = User::factory()->create();
+    $admin = User::factory()->admin()->create();
+
+    expect(invokeStartViaProxyAndCapturePayload(['user_id' => $member->id])['private_origins'])
+        ->toBe(PrivateNetworkGuard::streamOrigins($member->id));
+
+    Http::swap(new Factory);
+    Http::fake(['*' => Http::response(['status' => 'started'])]);
+    expect(invokeStartViaProxyAndCapturePayload(['user_id' => $admin->id]))->not->toHaveKey('private_origins');
 });

@@ -7,6 +7,7 @@ use App\Models\MediaServerIntegration;
 use App\Models\Network;
 use App\Models\NetworkContent;
 use App\Models\NetworkProgramme;
+use App\Support\PrivateNetworkGuard;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -493,6 +494,12 @@ class NetworkBroadcastService
             // are written to RAM and never touch persistent disk.
             'output_dir' => config('proxy.broadcast_temp_dir'),
         ];
+
+        // FFmpeg follows redirects and playlists on the proxy, which holds it to these
+        $origins = PrivateNetworkGuard::streamOrigins($network->user_id);
+        if ($origins !== null) {
+            $payload['private_origins'] = $origins;
+        }
 
         // Attach provider-specific headers for Plex.
         // IMPORTANT: For direct file downloads (TranscodeMode::Direct / Local), Plex returns
@@ -1606,6 +1613,11 @@ class NetworkBroadcastService
                 'exception_class' => $e::class,
                 'exception_code' => $e->getCode(),
             ]);
+        }
+
+        $origins = PrivateNetworkGuard::streamOrigins($network->user_id);
+        if ($origins !== null) {
+            $config['private_origins'] = $origins;
         }
 
         return $config;

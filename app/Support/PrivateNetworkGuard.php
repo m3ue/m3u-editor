@@ -480,6 +480,14 @@ class PrivateNetworkGuard
     }
 
     /**
+     * Whether two URLs share a scheme, host and port.
+     */
+    public static function sameOrigin(string $one, string $other): bool
+    {
+        return self::isOriginOf([$one], $other);
+    }
+
+    /**
      * @param  array<int, string>  $origins
      */
     private static function isOriginOf(array $origins, string $url): bool
