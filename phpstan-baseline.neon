@@ -7891,12 +7891,6 @@ parameters:
 			path: app/Jobs/SyncSeriesStrmFiles.php
 
 		-
-			message: '#^If condition is always true\.$#'
-			identifier: if.alwaysTrue
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
 			message: '#^Instanceof between App\\Models\\Series and App\\Models\\Series will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
 			count: 1

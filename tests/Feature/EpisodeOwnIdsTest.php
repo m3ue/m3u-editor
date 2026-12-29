@@ -128,3 +128,38 @@ it('leaves the series id off episodes in the M3U and STRM filenames', function (
         File::deleteDirectory($directory);
     }
 });
+
+it('never names a show folder with an episode\'s id', function () {
+    $this->series->update(['name' => 'Show', 'release_date' => null, 'tmdb_id' => null, 'tvdb_id' => null, 'imdb_id' => null, 'metadata' => []]);
+    Episode::factory()->for($this->playlist)->for($this->user)->create([
+        'series_id' => $this->series->id,
+        'season_id' => Season::factory()->create(['series_id' => $this->series->id, 'playlist_id' => $this->playlist->id])->id,
+        'season' => 1,
+        'episode_num' => 1,
+        'enabled' => true,
+        'title' => 'Part 1',
+        'tmdb_id' => 101,
+        'info' => ['tmdb_id' => 101],
+        'url' => 'http://provider.test/series/1.mp4',
+        'container_extension' => 'mp4',
+    ]);
+    $directory = sys_get_temp_dir().'/episode-ids-'.uniqid();
+    File::makeDirectory($directory);
+    try {
+        $this->series->update(['stream_file_setting_id' => StreamFileSetting::factory()->for($this->user)->create([
+            'type' => 'series',
+            'enabled' => true,
+            'location' => $directory,
+            'url_type' => 'original',
+            'path_structure' => ['series'],
+            'filename_metadata' => ['tmdb_id'],
+            'tmdb_id_apply_to' => 'both',
+        ])->id]);
+        (new SyncSeriesStrmFiles(series: $this->series->fresh()))->handle(app(GeneralSettings::class));
+
+        expect(collect(File::allFiles($directory))->map->getRelativePathname()->all())
+            ->toBe(['Show/S01E01 - Part 1 [tmdb-101].strm']);
+    } finally {
+        File::deleteDirectory($directory);
+    }
+});

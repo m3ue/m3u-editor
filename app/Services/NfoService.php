@@ -116,12 +116,13 @@ class NfoService
     {
         try {
             $info = $episode->info ?? [];
-            $metadata = $series->metadata ?? [];
 
-            $tmdbId = $this->getScalarValue($info['tmdb_id'] ?? $info['tmdb'] ?? null)
-                ?: $this->getSeriesProviderId($series, 'tmdb', $metadata);
-            $tvdbId = $this->getSeriesProviderId($series, 'tvdb', $metadata);
-            $imdbId = $this->getSeriesProviderId($series, 'imdb', $metadata);
+            // The episode's own IDs only: its series' would name another title (#2000)
+            $tmdbId = $episode->tmdb_id
+                ?: $this->getScalarValue($info['tmdb_episode_id'] ?? null)
+                ?: $this->getScalarValue($info['tmdb_id'] ?? $info['tmdb'] ?? null);
+            $tvdbId = $this->getScalarValue($info['tvdb_id'] ?? $info['tvdb'] ?? null);
+            $imdbId = $this->getScalarValue($info['imdb_id'] ?? $info['imdb'] ?? null);
 
             $xml = $this->startXml('episodedetails');
 
@@ -156,10 +157,7 @@ class NfoService
             }
 
             // Unique IDs
-            $tmdbEpisodeId = $this->getScalarValue($info['tmdb_episode_id'] ?? null);
-            if (! empty($tmdbEpisodeId)) {
-                $xml .= $this->xmlElement('uniqueid', $tmdbEpisodeId, ['type' => 'tmdb', 'default' => 'true']);
-            } elseif (! empty($tmdbId)) {
+            if (! empty($tmdbId)) {
                 $xml .= $this->xmlElement('uniqueid', $tmdbId, ['type' => 'tmdb', 'default' => 'true']);
             }
             if (! empty($tvdbId)) {
@@ -712,12 +710,10 @@ class NfoService
 
             $this->appendImage($xml, 'thumb', $tmdbEp['still_path'] ?? $tmdbEp['still_url'] ?? null, $useProxy);
 
+            // The episode's own ID only: its show's would name another title (#2000)
             $tmdbEpId = $this->getScalarValue($tmdbEp['id'] ?? null);
-            $tmdbShowId = $this->getScalarValue($tmdbShow['id'] ?? null);
             if (! empty($tmdbEpId)) {
                 $xml .= $this->xmlElement('uniqueid', $tmdbEpId, ['type' => 'tmdb', 'default' => 'true']);
-            } elseif (! empty($tmdbShowId)) {
-                $xml .= $this->xmlElement('uniqueid', $tmdbShowId, ['type' => 'tmdb', 'default' => 'true']);
             }
 
             $xml .= $this->endXml('episodedetails');

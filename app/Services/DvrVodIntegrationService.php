@@ -333,7 +333,8 @@ class DvrVodIntegrationService
             // episode rows better than a poster-shaped image.
             'movie_image' => $tmdbEpisode['still_url'] ?? $tvmazeEpisode['image']
                 ?? $tmdb['poster_url'] ?? $artwork['backdrop'] ?? $sourceLogo ?? null,
-            'tmdb_id' => $tmdb['id'] ?? null,
+            // The episode's own ID only: its show's would name another title (#2000)
+            'tmdb_id' => data_get($tmdbEpisode, 'id'),
             'season' => $seasonNumber,
         ];
         $hasProviderEpisode = $tmdbEpisode !== null || $tvmazeEpisode !== null;
