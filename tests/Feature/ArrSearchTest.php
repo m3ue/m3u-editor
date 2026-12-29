@@ -1189,6 +1189,8 @@ it('loadDiscover is a no-op when TMDB is not configured', function () {
 });
 
 it('toggleBrowseGenre loads discover results filtered by genre', function () {
+    Livewire::withoutLazyLoading();
+
     $radarr = ArrIntegration::factory()->radarr()->create([
         'user_id' => $this->user->id,
     ]);
@@ -1201,6 +1203,7 @@ it('toggleBrowseGenre loads discover results filtered by genre', function () {
         $mock = Mockery::mock(TmdbService::class)->makePartial();
         $mock->shouldReceive('isConfigured')->andReturn(true);
         $mock->shouldReceive('getWatchProviders')->andReturn([]);
+        $mock->shouldReceive('getTrending', 'getPopularMovies', 'getPopularTv', 'getUpcomingMovies', 'getMovieGenres', 'getTvGenres')->andReturn([]);
         $mock->shouldReceive('discoverMovies')
             ->with(Mockery::on(fn ($p) => ($p['with_genres'] ?? null) === '28'))
             ->andReturn(['results' => $genreResults, 'total_pages' => 1]);
@@ -1225,6 +1228,8 @@ it('toggleBrowseGenre loads discover results filtered by genre', function () {
 });
 
 it('toggleBrowseGenre supports multiple genres with OR logic', function () {
+    Livewire::withoutLazyLoading();
+
     ArrIntegration::factory()->radarr()->create(['user_id' => $this->user->id]);
 
     $capturedParams = null;
@@ -1232,6 +1237,7 @@ it('toggleBrowseGenre supports multiple genres with OR logic', function () {
         $mock = Mockery::mock(TmdbService::class)->makePartial();
         $mock->shouldReceive('isConfigured')->andReturn(true);
         $mock->shouldReceive('getWatchProviders')->andReturn([]);
+        $mock->shouldReceive('getTrending', 'getPopularMovies', 'getPopularTv', 'getUpcomingMovies', 'getMovieGenres', 'getTvGenres')->andReturn([]);
         $mock->shouldReceive('discoverMovies')
             ->andReturnUsing(function ($params) use (&$capturedParams) {
                 $capturedParams = $params;
@@ -1253,12 +1259,15 @@ it('toggleBrowseGenre supports multiple genres with OR logic', function () {
 });
 
 it('toggleBrowseGenre deselects a genre and clears when none remain', function () {
+    Livewire::withoutLazyLoading();
+
     ArrIntegration::factory()->radarr()->create(['user_id' => $this->user->id]);
 
     app()->bind(TmdbService::class, function () {
         $mock = Mockery::mock(TmdbService::class)->makePartial();
         $mock->shouldReceive('isConfigured')->andReturn(true);
         $mock->shouldReceive('getWatchProviders')->andReturn([]);
+        $mock->shouldReceive('getTrending', 'getPopularMovies', 'getPopularTv', 'getUpcomingMovies', 'getMovieGenres', 'getTvGenres')->andReturn([]);
         $mock->shouldReceive('discoverMovies')->andReturn(['results' => [], 'total_pages' => 1]);
 
         return $mock;
@@ -1276,6 +1285,8 @@ it('toggleBrowseGenre deselects a genre and clears when none remain', function (
 });
 
 it('clearBrowse resets genre browse state', function () {
+    Livewire::withoutLazyLoading();
+
     Http::fake();
 
     Livewire::test(ArrDiscover::class)

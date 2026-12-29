@@ -31,6 +31,8 @@ beforeEach(function () {
 });
 
 it('locks the fields that decide what the request tool may do', function (string $component, string $field, mixed $value) {
+    Livewire::withoutLazyLoading();
+
     $params = ['guestMode' => true, 'guestIntegrationIds' => [$this->own->id]];
 
     expect(fn () => Livewire::test($component, $params)->set($field, $value))
