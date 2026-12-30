@@ -114,31 +114,31 @@ fn insert(attributes: &mut Attributes, name: &str, value: &Value) -> Result<(), 
     };
     attributes
         .insert(name, value)
-        .map_err(|error| Error::new(ErrorKind::InvalidOperation, error.to_string()))
+        .map_err(|error| super::helper_error(&error))
 }
 
 fn classes(value: &Value) -> Result<Vec<String>, Error> {
     let mut classes = Vec::new();
-    match value.kind() {
-        ValueKind::Map => push_map_classes(value, &mut classes)?,
-        ValueKind::Seq => {
-            for item in value.try_iter()? {
-                match item.kind() {
-                    ValueKind::Map => push_map_classes(&item, &mut classes)?,
-                    ValueKind::Undefined | ValueKind::None => {}
-                    ValueKind::Bool if !item.is_true() => {}
-                    ValueKind::String | ValueKind::Number => classes.push(item.to_string()),
-                    kind => {
-                        return Err(Error::new(
-                            ErrorKind::InvalidOperation,
-                            format!("a class is a string, or a map of classes to conditions, not a {kind}"),
-                        ));
-                    }
-                }
+    if value.kind() == ValueKind::Map {
+        push_map_classes(value, &mut classes)?;
+        return Ok(classes);
+    }
+
+    for item in value.try_iter()? {
+        match item.kind() {
+            ValueKind::Map => push_map_classes(&item, &mut classes)?,
+            ValueKind::Undefined | ValueKind::None => {}
+            ValueKind::Bool if !item.is_true() => {}
+            ValueKind::String | ValueKind::Number => classes.push(item.to_string()),
+            kind => {
+                return Err(Error::new(
+                    ErrorKind::InvalidOperation,
+                    format!("a class is a string, or a map of classes to conditions, not a {kind}"),
+                ));
             }
         }
-        _ => unreachable!("only sequences and maps are passed to `classes`"),
     }
+
     Ok(classes)
 }
 

@@ -7,7 +7,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 
 use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, Route};
@@ -18,6 +18,7 @@ use tower::{Layer as TowerLayer, Service, ServiceExt};
 
 use super::cors::CorsSync;
 use super::limits::Limits;
+use super::proxies::Proxies;
 use super::{
     ConvertEmptyStringsToNull, HandleCors, InvalidProxy, SecurityHeaders, SpoofMethods, TrimStrings, TrustHosts,
     TrustProxies,
@@ -118,6 +119,16 @@ impl Next {
     /// response may be an error page.
     pub async fn run(self, request: Request) -> Response {
         Response::from_http(self.call(request).await)
+    }
+
+    /// Each route middleware has its own layer. Run the selected middleware in that layer.
+    pub(crate) fn through(self, middleware: &ChainLayer) -> Self {
+        debug_assert_eq!(self.index, self.chain.len());
+        Self {
+            chain: Arc::clone(&middleware.chain),
+            index: 0,
+            layer: self.layer,
+        }
     }
 
     fn call(self, request: Request) -> BoxFuture<'static, axum::response::Response> {
@@ -418,25 +429,16 @@ impl Future for ChainFuture {
     type Output = std::result::Result<axum::response::Response, Infallible>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        // SAFETY: we never move `fut` out of `self`; each inner future is structurally pinned.
-        match unsafe { &mut self.get_unchecked_mut().0 } {
-            ChainFutureInner::Immediate(response) => Poll::Ready(Ok(response.take().expect("polled after completion"))),
-            ChainFutureInner::Direct { fut, after } => match unsafe { Pin::new_unchecked(fut) }.poll(cx) {
-                Poll::Pending => Poll::Pending,
-                Poll::Ready(Ok(mut response)) => {
-                    after.apply_reverse(response.headers_mut());
-                    Poll::Ready(Ok(response))
-                }
-                Poll::Ready(Err(never)) => match never {},
-            },
-            ChainFutureInner::Async { fut, after } => match fut.as_mut().poll(cx) {
-                Poll::Pending => Poll::Pending,
-                Poll::Ready(mut response) => {
-                    after.apply_reverse(response.headers_mut());
-                    Poll::Ready(Ok(response))
-                }
-            },
-        }
+        let (mut response, after) = match &mut self.get_mut().0 {
+            ChainFutureInner::Immediate(response) => {
+                return Poll::Ready(Ok(response.take().expect("polled after completion")));
+            }
+            ChainFutureInner::Direct { fut, after } => (ready!(Pin::new(fut).poll(cx))?, after),
+            ChainFutureInner::Async { fut, after } => (ready!(fut.as_mut().poll(cx)), after),
+        };
+
+        after.apply_reverse(response.headers_mut());
+        Poll::Ready(Ok(response))
     }
 }
 
@@ -666,6 +668,21 @@ impl MiddlewareGroup {
             .entries
             .retain(|entry| !entry.ids.iter().any(|id| excluded.contains(id)));
         group
+    }
+
+    pub(crate) fn route_chain(&self, required: &[TypeId]) -> Option<ChainLayer> {
+        let mut chain = Vec::with_capacity(required.len());
+        for id in required {
+            let entry = self.entries.iter().find(|entry| entry.ids.contains(id))?;
+            let ApplyToRouter::Middleware(middleware) = &entry.router else {
+                return None;
+            };
+            chain.push(Arc::clone(middleware));
+        }
+        Some(ChainLayer {
+            chain: chain.into(),
+            sole_global: false,
+        })
     }
 
     /// Replace the middleware of the same type, keeping its position. If the group has no
@@ -1020,8 +1037,25 @@ pub struct MiddlewareConfig {
     pub global: MiddlewareGroup,
     pub(crate) web: MiddlewareGroup,
     pub(crate) api: MiddlewareGroup,
+    pub(crate) stateful_api: Option<Vec<TypeId>>,
     #[doc(hidden)]
     pub proxies: TrustProxies,
+}
+
+/// Framework-only helpers on [`MiddlewareConfig`].
+pub trait MiddlewareConfigInternals {
+    /// Include `M` on stateful API requests if the web group uses it.
+    fn share_with_stateful_api<M: Middleware>(&mut self);
+}
+
+impl MiddlewareConfigInternals for MiddlewareConfig {
+    fn share_with_stateful_api<M: Middleware>(&mut self) {
+        if let Some(middleware) = &mut self.stateful_api
+            && self.web.contains::<M>()
+        {
+            middleware.push(TypeId::of::<M>());
+        }
+    }
 }
 
 impl MiddlewareConfig {
@@ -1044,7 +1078,7 @@ impl MiddlewareConfig {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        self.proxies = TrustProxies::at(proxies);
+        self.proxies.proxies = Proxies::at(proxies);
         self
     }
 
@@ -1070,8 +1104,39 @@ impl MiddlewareConfig {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        self.proxies = TrustProxies::try_at(proxies)?;
+        self.proxies.proxies = Proxies::try_at(proxies)?;
         Ok(self)
+    }
+
+    /// Trust only the given headers from the [trusted proxies](Self::trust_proxies), instead of
+    /// every `X-Forwarded-*` header and `Forwarded`. The kernel removes the others from every
+    /// request.
+    ///
+    /// Use this when a proxy sets some of the headers and passes the rest along as the client sent
+    /// them. For example, a client could otherwise choose the request's host with
+    /// `X-Forwarded-Host`:
+    ///
+    /// ```
+    /// use laravel::http::MiddlewareConfig;
+    ///
+    /// fn configure(middleware: &mut MiddlewareConfig) {
+    ///     middleware.trust_proxies(["10.0.0.0/8"]);
+    ///     middleware.trust_forwarded_headers(["X-Forwarded-For", "X-Forwarded-Proto"]);
+    /// }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when a header isn't `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`,
+    /// `X-Forwarded-Port`, `X-Forwarded-Prefix`, or `X-Forwarded-Proto`.
+    #[track_caller]
+    pub fn trust_forwarded_headers<I, S>(&mut self, headers: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.proxies.only_headers(headers);
+        self
     }
 
     /// Trust requests for only these hosts, instead of the host in `APP_URL` and its subdomains.
@@ -1123,7 +1188,7 @@ impl MiddlewareConfig {
         self
     }
 
-    /// Configure the `api` group, which runs on stateless API routes.
+    /// Configure the `api` group, which runs on API routes.
     pub fn api(&mut self, configure: impl FnOnce(&mut MiddlewareGroup)) -> &mut Self {
         configure(&mut self.api);
         self

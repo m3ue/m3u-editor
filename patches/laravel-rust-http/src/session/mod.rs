@@ -23,7 +23,9 @@ use serde_json::{Map, Value};
 pub use self::drivers::{Drivers, DriversInternals};
 pub use self::forgery::{PreventRequestForgery, TokenMismatch};
 pub use self::middleware::StartSession;
+#[cfg(feature = "inertia")]
 pub(crate) use self::redirect::previous_url;
+pub(crate) use self::redirect::same_origin_referer;
 use self::store::FileStore;
 pub use self::store::{Identity, MemoryStore, SessionStore, Write};
 use crate::config::Config;
@@ -321,8 +323,7 @@ impl Session {
     }
 
     /// The full URL of the last `GET` page this session visited, or `None` before the first visit.
-    /// [`StartSession`] records the URL after each routed `GET` request that isn't an
-    /// `XMLHttpRequest` or a prefetch.
+    /// [`StartSession`] skips API requests, `XMLHttpRequest`s, and prefetches.
     #[must_use]
     pub fn previous_url(&self) -> Option<String> {
         self.get("_previous.url")
@@ -377,7 +378,15 @@ impl Store {
     }
 
     fn put(&mut self, key: &str, value: Value) {
-        insert(&mut self.attributes, key, value);
+        let mut segments = key.split('.');
+        let first = segments.next().unwrap_or_default();
+        let mut slot = self.attributes.entry(first).or_insert(Value::Null);
+
+        for segment in segments {
+            slot = child(slot, segment);
+        }
+
+        *slot = value;
     }
 
     fn remove(&mut self, key: &str) {
@@ -438,18 +447,6 @@ fn push_unique(keys: &mut Vec<String>, key: &str) {
     if !keys.iter().any(|existing| existing == key) {
         keys.push(key.to_owned());
     }
-}
-
-fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
-    let mut segments = key.split('.');
-    let first = segments.next().unwrap_or_default();
-    let mut slot = attributes.entry(first).or_insert(Value::Null);
-
-    for segment in segments {
-        slot = child(slot, segment);
-    }
-
-    *slot = value;
 }
 
 /// The place that a path segment names inside a value, created when it's missing. A list keeps

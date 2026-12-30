@@ -713,7 +713,9 @@ pub fn js(value: impl Serialize) -> Result<Html> {
 }
 
 pub(crate) fn assets(config: &Config) -> ::vite::Vite {
-    ::vite::Vite::with_public_dir(config.app.public_path("")).watch(config.app.debug)
+    ::vite::Vite::with_public_dir(config.app.public_path(""))
+        .asset_url(config.app.asset_url.as_deref().unwrap_or_default())
+        .watch(config.app.debug)
 }
 
 fn assets_for(context: &Context, nonce: Option<&str>) -> ::vite::Vite {

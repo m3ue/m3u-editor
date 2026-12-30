@@ -1,7 +1,6 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::panic::Location;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -26,7 +25,7 @@ use super::model::__Parameter;
 use super::pattern::{Placeholder, Segment, encode_text};
 use super::router::{ANY, Route, ScopedBindings, Target, method_filter};
 use super::url::{Params, encode_path, encode_segment};
-use crate::context::{Context, Internals};
+use crate::context::{Context, Internals, RouteDetails};
 use crate::error::{Error, Result, abort};
 use crate::head::Head;
 use crate::http::middleware::limits::{self, Limits, RouteLimits};
@@ -51,15 +50,12 @@ pub struct CurrentRoute {
 #[derive(Debug)]
 pub(super) struct RouteIdentity {
     handler: Option<HandlerId>,
-    handler_name: String,
-    uri: Arc<str>,
-    domain: Option<String>,
     group: Option<Group>,
     head: Option<Arc<Head>>,
     scoped_bindings: ScopedBindings,
     fields: Vec<(String, String)>,
     extractors: Arc<[TypeId]>,
-    location: &'static Location<'static>,
+    details: Arc<RouteDetails>,
 }
 
 impl CurrentRoute {
@@ -68,7 +64,7 @@ impl CurrentRoute {
     /// `redirect 302 Found → /posts`.
     #[must_use]
     pub fn handler(&self) -> &str {
-        &self.route.handler_name
+        &self.route.details.handler
     }
 
     /// Whether the given handler handles the route, as in `route.is(users::show)`.
@@ -83,7 +79,7 @@ impl CurrentRoute {
     /// The URI pattern, such as `/users/{user}`.
     #[must_use]
     pub fn uri(&self) -> &str {
-        &self.route.uri
+        &self.route.details.uri
     }
 
     /// The domain pattern, such as `{account}.example.com`, or `None` for a route on any host.
@@ -101,7 +97,7 @@ impl CurrentRoute {
     /// ```
     #[must_use]
     pub fn domain(&self) -> Option<&str> {
-        self.route.domain.as_deref()
+        self.route.details.domain.as_deref()
     }
 
     /// The value of the parameter `name`, as it appeared in the request. Returns `None` when the
@@ -741,7 +737,7 @@ fn compile_host<B: BoundaryLayer>(
 fn group_middleware(route: &Route, middleware: &MiddlewareConfig) -> MiddlewareGroup {
     let mut group = match route.group {
         Some(Group::Web) => middleware.web.without(&route.excluded),
-        Some(Group::Api) => middleware.api.without(&route.excluded),
+        Some(Group::Api) => middleware.api_group(&route.excluded),
         None => MiddlewareGroup::new(),
     };
     if route.precognitive {
@@ -800,23 +796,27 @@ pub(super) async fn not_found() -> Error {
 fn identity(route: &Route) -> Arc<RouteIdentity> {
     Arc::new(RouteIdentity {
         handler: route.target.handler(),
-        handler_name: route.target.to_string(),
-        uri: Arc::from(route.uri.as_str()),
-        domain: route.domain.clone(),
         group: route.group,
         head: (!route.head.is_empty()).then(|| Arc::new(route.head.clone())),
         scoped_bindings: route.scoped_bindings,
         fields: super::pattern::fields(&route.uri),
         extractors: Arc::clone(&route.extractors),
-        location: route.location,
+        details: Arc::new(RouteDetails {
+            methods: method_names(&route.methods),
+            domain: route.domain.clone(),
+            uri: route.uri.clone(),
+            handler: route.target.to_string(),
+            location: route.location,
+        }),
     })
 }
 
 fn compile_route<B: BoundaryLayer>(route: &Route, middleware: &MiddlewareConfig, serving: &Serving<B>) -> MethodRouter {
-    let identity = identity(route);
-
     let group_middleware = group_middleware(route, middleware);
-    let limits = route.middleware.limits().or(group_middleware.limits());
+    let current_route = WithCurrentRoute {
+        route: identity(route),
+        limits: route.middleware.limits().or(group_middleware.limits()),
+    };
     let is_fallback = matches!(route.target, Target::Fallback(_));
 
     // Without group or route middleware, as API routes usually are, one `route_layer` holds all three...
@@ -824,10 +824,7 @@ fn compile_route<B: BoundaryLayer>(route: &Route, middleware: &MiddlewareConfig,
     if route.middleware.is_empty() && group_middleware.is_empty() && !is_fallback {
         return route.handler.clone().route_layer(
             tower::ServiceBuilder::new()
-                .layer(WithCurrentRoute {
-                    route: identity,
-                    limits,
-                })
+                .layer(current_route)
                 .layer(serving.leaf_boundary.clone())
                 .layer(limits::Enforce)
                 .into_inner(),
@@ -838,10 +835,6 @@ fn compile_route<B: BoundaryLayer>(route: &Route, middleware: &MiddlewareConfig,
     let handler = route.handler.clone().layer(limits::Enforce);
     let handler = route.middleware.apply_to_route(boundary(handler), &boundary);
     let handler = group_middleware.apply_to_route(handler, &boundary);
-    let current_route = WithCurrentRoute {
-        route: identity,
-        limits,
-    };
 
     // A fallback's other methods skip its middleware but keep its route, so a `404` under the API...
     // prefix renders as JSON...
@@ -863,8 +856,8 @@ impl<S> tower::Layer<S> for WithCurrentRoute {
     type Service = WithCurrentRouteService<S>;
 
     fn layer(&self, inner: S) -> Self::Service {
-        let has_path_params = self.route.uri.contains('{');
-        let static_current_route = (!has_path_params && self.route.domain.is_none()).then(|| {
+        let has_path_params = self.route.details.uri.contains('{');
+        let static_current_route = (!has_path_params && self.route.details.domain.is_none()).then(|| {
             Arc::new(CurrentRoute {
                 route: Arc::clone(&self.route),
                 params: Vec::new(),
@@ -931,7 +924,7 @@ where
     fn call(&mut self, request: axum::extract::Request) -> Self::Future {
         if !self.has_path_params {
             let (mut parts, body) = request.into_parts();
-            let params = if self.route.domain.is_some() {
+            let params = if self.route.details.domain.is_some() {
                 parts
                     .extensions
                     .remove::<DomainParams>()
@@ -973,8 +966,7 @@ pub(super) fn attach_current_route(
     let mut params = Some(params);
     Context::with_current(|context| {
         if let Some(request) = context.request() {
-            request.set_route(Arc::clone(&route.uri));
-            request.set_route_location(route.location);
+            request.set_route(Arc::clone(&route.details));
             let current = match static_current_route {
                 Some(prebuilt) => Arc::clone(prebuilt),
                 None => Arc::new(CurrentRoute {
@@ -991,13 +983,16 @@ pub(super) fn attach_current_route(
         }
     });
     if let Some(span) = parts.extensions.get::<crate::foundation::telemetry::RequestSpan>() {
-        span.0.record("route", route.uri.as_ref());
-        span.0.record("http.route", route.uri.as_ref());
+        let uri = route.details.uri.as_str();
+        span.0.record("route", uri);
+        span.0.record("http.route", uri);
         let method = crate::foundation::telemetry::http_method(parts.method.as_str()).name;
-        crate::foundation::telemetry::rename(&span.0, format!("{method} {}", route.uri));
+        crate::foundation::telemetry::rename(&span.0, format!("{method} {uri}"));
     }
     if !recorded {
-        parts.extensions.insert(crate::container::RouteLocation(route.location));
+        parts
+            .extensions
+            .insert(crate::container::RouteLocation(route.details.location));
         parts.extensions.insert(CurrentRoute {
             route,
             params: params.take().unwrap_or_default(),
@@ -1032,7 +1027,7 @@ where
         Err(_) => Vec::new(),
     };
 
-    if route.domain.is_some()
+    if route.details.domain.is_some()
         && let Some(DomainParams(mut domain)) = parts.extensions.remove::<DomainParams>()
     {
         domain.append(&mut params);

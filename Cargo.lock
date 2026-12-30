@@ -1665,6 +1665,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "h2"
+version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "fnv",
+ "futures-core",
+ "futures-sink",
+ "http",
+ "indexmap 2.14.2",
+ "slab",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1802,7 +1821,9 @@ checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
 dependencies = [
  "atomic-waker",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "httparse",
@@ -2402,15 +2423,15 @@ dependencies = [
 
 [[package]]
 name = "laravel-fortify"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37f6f3e4e859b097e3d10f14f9c1fc013e4223e2f3b8384364ba49e29f8ffb03"
+checksum = "0d751bb950ae36b0b1504b4f17f3acbc6101a48fef27bdc2f312ccac97c4646e"
 dependencies = [
  "hex",
  "laravel-passkey",
  "laravel-rust",
  "md-5",
- "qrcode",
+ "qrcode 0.15.0",
  "serde",
  "serde_json",
  "subtle",
@@ -2419,9 +2440,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-horizon"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd921a81545694e426e88ce01fba4fc6ee1ac09f3b5e00b9ebc85e38ad2f9fb6"
+checksum = "0d222b0f462c00f060cbfb78bd7410b30562ba88ee3f0bd39159d3c865ff7e17"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -2439,9 +2460,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-impersonate"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "944384c45ff90d6e0a5a034c03d6ff27deeebfb1d70ee8b1ace228a052a31df5"
+checksum = "64de6e7ae5b5d6ceee2f76e0c3c80e0f8c3099c5d91e0e22f01fe3fe08f0c251"
 dependencies = [
  "laravel-rust",
  "serde",
@@ -2449,9 +2470,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-openapi"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8b7abbd32bd210062dad2d7737cb79abdcda991880baf0c6994c96bebbc557b"
+checksum = "c7817c76f7d975a12081469f9ebe71baa5e33c69d50282c91304382c521003b8"
 dependencies = [
  "indexmap 2.14.2",
  "laravel-rust",
@@ -2462,9 +2483,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-passkey"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97896161ed21e6ce5674f45402ae6e97396f05f486c1f53725a9952a41627731"
+checksum = "0b237d0e74680fe0e24d92142935c3bd498b746fa5a9b5022c098d79bff6af2c"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -2480,9 +2501,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d99b45fe42abec566dc6fd0495ec19b20056152c2d6bdfa7b02236bdc29aa2f"
+checksum = "3598faaa5f3a0ee4ed8dfe90c395aa125b839404887364040ae8e0f0798bd624"
 dependencies = [
  "anyhow",
  "axum",
@@ -2556,9 +2577,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-ai"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51c4a2719502bf12586a73fd4df3107f6d9057963a69b1a8f94c8dbcbbdda173"
+checksum = "e761237d4978dfdb417300c2da7610c01a7d8ea75fb3d1240cd491c67f606085"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -2587,9 +2608,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-ai-macros"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95167722d1499e4e5715f947002f94a3a0a4e6187a3045ba0012b12a2b3b7b02"
+checksum = "36601417903628312f9036c32da5e9862e9f25fcf7fb50243ba02203f863ce57"
 dependencies = [
  "laravel-rust-macro-support",
  "proc-macro2",
@@ -2599,9 +2620,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-cache"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "883e5063773384fe5d1dfa6806fe4df5b826065be2199834120580727e29750d"
+checksum = "2855c17035fd4de164f7911d564859d47ce03ad6e0ae22e9e4142233ff9efa9e"
 dependencies = [
  "futures-util",
  "getrandom 0.4.3",
@@ -2621,9 +2642,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-client"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cdad8570de7ee6300068881fad583b9a0acbaebbec550f744968408264086fd"
+checksum = "27b8e68fc502620bd3b99ec74ade0f6441bbd312c0d079b10fb2dd2f3efa0a4c"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2647,9 +2668,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-console"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd37466a974a9180b54c3eb4ff87fe46a11c2f1f60bbff6e5d583b3b1ceb8eb6"
+checksum = "033c752aed429d8d37a54d965b48eba573580bfc666c73d2a7ee3fe7f8c98522"
 dependencies = [
  "clap",
  "cliclack",
@@ -2664,6 +2685,7 @@ dependencies = [
  "laravel-rust-core",
  "laravel-rust-macros",
  "log",
+ "shlex",
  "signal-hook",
  "thiserror 2.0.21",
  "tokio",
@@ -2672,9 +2694,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-core"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "590e8add32f36353a93ceaa22ae8c54bd8b6576d2bc55abe7a8afb5c66f6e22e"
+checksum = "1f7281d88fdd8d03f1372bc08515aea2cd0f8971ed17003595648433e53b3ee9"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2698,19 +2720,22 @@ dependencies = [
  "http",
  "http-body",
  "icu_locale_core",
+ "icu_locale_fallback",
  "icu_plurals",
  "idna",
  "indexmap 2.14.2",
  "inventory",
  "jiff 1.1.0",
+ "laravel-rust-inflector",
  "laravel-rust-macros",
  "log",
- "pluralizer",
  "regex",
  "rustls",
  "serde",
  "serde_json",
+ "sha1 0.11.0",
  "sha2",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2723,9 +2748,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-database"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfa5daedf74c2e6810d12937c7b0ca0eb0033e246229b8eb409cada5c0145a62"
+checksum = "dc8cbf6457f855e1813f8dfb45bdd3ac373ba41042e9d8d9c25d54c08479dcb1"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2764,9 +2789,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-database-macros"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f8ab51829a995865c6867d745d1b25350d95958ed36e98bd8859d9fed86a6f0"
+checksum = "c7cadf27bd5c0889f3f5a0c0709f82352f146d381a655c6e27a8a52b3e5b53ec"
 dependencies = [
  "laravel-rust-macro-support",
  "proc-macro2",
@@ -2776,9 +2801,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-events"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60fb02c1f9dac390f6350ec65d310687dfcacc85468ad6dada3ba9b347739030"
+checksum = "e3bbe35dd937330e5073e4006d4e9a2fd9dee332e8523fefcbf3882abf6774de"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -2799,9 +2824,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-feature"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "034def2422b6bd67023956f90efcf141c0437f6b7f1cfda1de337c3d62ec8801"
+checksum = "63f03eecfb20780b9c78c27031f020a6e7965e71da9ae90261e41558570549f9"
 dependencies = [
  "anyhow",
  "axum",
@@ -2819,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-http"
-version = "0.5.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2828,6 +2853,7 @@ dependencies = [
  "bytes",
  "cap-std",
  "cookie",
+ "crc32fast",
  "deunicode",
  "email_address",
  "futures-util",
@@ -2852,11 +2878,13 @@ dependencies = [
  "laravel-rust-redis",
  "laravel-vite-rust",
  "matchit",
+ "md-5",
  "mime_guess",
  "minijinja",
  "multer",
  "num-bigint 0.5.1",
  "percent-encoding",
+ "qrcode 0.14.1",
  "redis",
  "regex",
  "reqwest",
@@ -2880,9 +2908,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-http-macros"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9f8074c32c8d6e9eddb111a02c66046689f40f8e2de586920417dd213ed7121"
+checksum = "f61aa3031b7360ed93129ee9d0bc5fb0753f9b2f8068e8aaa97cdf8880cd2d45"
 dependencies = [
  "laravel-rust-macro-support",
  "proc-macro2",
@@ -2891,10 +2919,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-rust-macro-support"
-version = "0.5.0"
+name = "laravel-rust-inflector"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efc3c13fd0236a1951df32fb294f1d4add4e30b54c9069e049c536c81d181701"
+checksum = "276ed90bf695ae3e71db44fffc1b421e158fa108720232ac9a09736363e27e48"
+dependencies = [
+ "regex",
+]
+
+[[package]]
+name = "laravel-rust-macro-support"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25fe7acbd56bbe1d0a3f83455fd1c039caebcd6ae486675f94fe7c440cef1248"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2903,9 +2940,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-macros"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "160b2c5526f42d45a767b2b73b4880b6bb26e56c4061ad53da1a9e06805d137c"
+checksum = "d9943a500c44f3faf7a82dd3e6242feaf861d7b15418899849cba7ae182a05df"
 dependencies = [
  "laravel-rust-macro-support",
  "proc-macro2",
@@ -2915,12 +2952,12 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-model-macros"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "899e9513061f038e4bbed8c51d9379b2badb778d28dd50a45207236191188759"
+checksum = "6a660f0fafb57667647388bd4e3a1c8acf0c453bc1ef8604f427fa1e9f8d3922"
 dependencies = [
+ "laravel-rust-inflector",
  "laravel-rust-macro-support",
- "pluralizer",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -2928,9 +2965,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-notifications"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e0393eb252b1c0bacc04c8b48bea2a0e38ee35fd32729c833afa52896452a3b"
+checksum = "2ab8adf9bbafd2cdda88d6ee2c5a00279d270bc8bcc03f46d5ca6667b435e236"
 dependencies = [
  "anyhow",
  "axum",
@@ -2956,9 +2993,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-queue"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ee6177885641ce9fe43e3b5cf01edeed12ab1edd6fc1be91727b1436f2cdfd9"
+checksum = "2d0873c7e8057166eb76203cbbe0626ea07a87250c9cbe19adabeb26da408b2a"
 dependencies = [
  "clap",
  "comfy-table",
@@ -2985,9 +3022,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-queue-macros"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbfab13813635417235bedf52952c79b2f48f84b1bafeef1379027aa91f76505"
+checksum = "bc9a5be5881f198059350ed8946d9798b0d5fb17c98a4bca0502a81b225d3750"
 dependencies = [
  "laravel-rust-macro-support",
  "proc-macro2",
@@ -2997,9 +3034,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-redis"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300c8818926cf5cfdccfd6c6f87a690483aebeaafe8baa5806f0edabf35171f0"
+checksum = "5be89f22f1181f2a51a08db8f18b1d2ce90629d30a480559c3fc328701a5b407"
 dependencies = [
  "futures-util",
  "inventory",
@@ -3013,9 +3050,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-reverb"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e68d9809b7d1d690f80842d430cb1cbd258b8412df23d3bde76c75cc8c0c5dc1"
+checksum = "07729d0c3023b937245c5fdb71496ff36e855094439d8feb567e31d547534bd2"
 dependencies = [
  "axum",
  "futures-util",
@@ -3036,9 +3073,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-schedule"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bb6feea97efd7f5c42f3facb0ac941b86beab86bc88cb22a2fd1cd0b1bb33ef"
+checksum = "44df0299431faef1a03b0dd350eef00b094b26f68a84c335bd41e1e5c9951b71"
 dependencies = [
  "bytes",
  "clap",
@@ -3065,9 +3102,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-search"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "884e61c7ba149f39aef76f04ab667882d5c31704f7f0ffe39563f9cf399941ca"
+checksum = "cc6727f3651ee93bf0065057010d854891aa1ceb012ce750f1d2a81ac3bec304"
 dependencies = [
  "futures-util",
  "hex",
@@ -3089,9 +3126,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-validation-macros"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be0487adbf60b6a4a0a55ba5245b81199f59d37f764b4deda1edb82d8c9a547d"
+checksum = "2b840c4bb32e439503d547bf4bade579da8d6e9517ba6805258d006e2b493929"
 dependencies = [
  "jiff 1.1.0",
  "laravel-rust-macro-support",
@@ -3103,9 +3140,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-wayfinder"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "431a1dbe35f9df06d7133d2418feb6d9993c395883ddcdc9163d926368ebbb4c"
+checksum = "b2b1489cab01f7eaae36f0da7325d111ea55635c03894d11ca107de7c85e2ee2"
 dependencies = [
  "icu_normalizer",
  "inventory",
@@ -3130,9 +3167,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-workflow"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1151712d2d6a4506cd1295bcaf5982ddf22169ebd60042cc161d0d45c884c68"
+checksum = "f4ce3a43521108a5022f0a70f1b34218a8d8f2e4f8f96beec66cbc76ca29eb33"
 dependencies = [
  "axum",
  "clap",
@@ -3159,9 +3196,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-sanctum"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec9b074c97d1b2873d4a05eaf59135a50812e2a0071e4a3349785336e368808d"
+checksum = "3c6c069c20405a1f4b4421fea5930c1b68a9292fd9d8dc1cc381d7dd0dd90e02"
 dependencies = [
  "crc32fast",
  "hex",
@@ -3175,9 +3212,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-vite-rust"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45ab6914d5afe7eb6d2e656ea90f3ff4156bbfba9fc891f3e5009f2fa98540dc"
+checksum = "959303953e9a4e13d5ef9b5db57c74a72c109f9c6926be4e8288a310867bb614"
 dependencies = [
  "serde",
  "serde_json",
@@ -3873,16 +3910,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
-name = "pluralizer"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04ce2d0ba56221e6c35e611c313f5cdff3686691d59ff212a042256cc0b93c37"
-dependencies = [
- "once_cell",
- "regex",
-]
-
-[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4017,6 +4044,12 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "qrcode"
@@ -4232,6 +4265,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -4911,9 +4945,9 @@ dependencies = [
 
 [[package]]
 name = "spatie-laravel-backup"
-version = "0.1.10"
+version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba3a2dbe2c7f632f980d96774431accece656df3fcc35c33558f8bed289397ff"
+checksum = "7350aae747e64ea4a92e9370461d6c6659c09c9ea881e8accee0026196598ec0"
 dependencies = [
  "async-trait",
  "chrono",

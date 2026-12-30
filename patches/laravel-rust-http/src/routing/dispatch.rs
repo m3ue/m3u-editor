@@ -80,27 +80,25 @@ pub(super) fn router(routes: Vec<HostRoutes>) -> axum::Router {
 }
 
 async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<Response, Infallible> {
-    // Only the generic host has no domain, so an application without domain routes never needs the host.
+    // Only the generic host has no domain, so an application without domain routes never needs the host...
     let origin = (routes.len() > 1).then(|| crate::http::request::origin(request.headers(), request.uri()));
-    let host = origin.as_deref().map_or("", crate::http::middleware::hosts::host_of);
+    let hostname = origin.as_deref().map_or("", crate::http::middleware::hosts::host_of);
     let hosts = || {
-        routes.iter().filter_map(|routes| match &routes.domain {
-            Some(domain) => domain.captures(host).map(|params| (routes, params)),
-            None => Some((routes, Vec::new())),
+        routes.iter().filter_map(|host| match &host.domain {
+            Some(domain) => domain.captures(hostname).map(|params| (host, params)),
+            None => Some((host, Vec::new())),
         })
     };
     let path = request.uri().path();
     let method = request.method();
 
-    let mut selected = None;
-    for (routes, params) in hosts() {
-        if let Some((order, router)) = routes.match_method(method, path) {
-            let priority = (routes.domain.is_none(), order);
-            if selected.as_ref().is_none_or(|(current, _, _)| priority < *current) {
-                selected = Some((priority, router, params));
-            }
-        }
-    }
+    let selected = hosts()
+        .filter_map(|(host, params)| {
+            let (order, router) = host.match_method(method, path)?;
+            Some(((host.domain.is_none(), order), router, params))
+        })
+        .min_by_key(|(priority, _, _)| *priority);
+
     if let Some((_, router, params)) = selected {
         if !params.is_empty() {
             request.extensions_mut().insert(DomainParams(params));
@@ -110,8 +108,8 @@ async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<
 
     let mut allowed = Vec::new();
     let mut refused = None;
-    for (routes, params) in hosts() {
-        for entry in &routes.methods {
+    for (host, params) in hosts() {
+        for entry in &host.methods {
             let Ok(matched) = entry.paths.at(path) else {
                 continue;
             };
@@ -119,18 +117,13 @@ async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<
             if entry.method == Method::GET {
                 allowed.push(Method::HEAD);
             }
-            let priority = (
-                routes.domain.is_none(),
-                matched.value.api.is_none(),
-                matched.value.order,
-            );
+            let priority = (host.domain.is_none(), matched.value.api.is_none(), matched.value.order);
             if refused.as_ref().is_none_or(|(current, _, _)| priority < *current) {
                 refused = Some((priority, matched, params.clone()));
             }
         }
     }
-    // The host whose route refused the method answers, so an API route's `405` is JSON, and the...
-    // response allows the methods of every host...
+    // An API route's `405` is JSON, but the `Allow` header includes methods from every matching host...
     if let Some((_, matched, mut params)) = refused {
         let options = method == Method::OPTIONS;
         let api = matched.value.api.clone();
@@ -155,29 +148,21 @@ async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<
         return Ok(response);
     }
 
-    let mut generic = None;
-    let mut fallback = None;
-    for (routes, params) in hosts() {
-        if routes.domain.is_none() {
-            generic = Some(routes);
+    let fallback = hosts()
+        .filter_map(|(host, params)| {
+            let matched = host.fallbacks.at(path).ok();
+            let order = matched.map(|matched| *matched.value).or(host.root_fallback)?;
+            Some((order, host, params))
+        })
+        .min_by_key(|(order, host, _)| (host.domain.is_none(), *order));
+
+    let (selected, params) = match fallback {
+        Some((_, host, params)) => (host, params),
+        None => {
+            let generic = routes.iter().find(|host| host.domain.is_none());
+            (generic.expect("a generic router is always compiled"), Vec::new())
         }
-        let fallback_order = routes
-            .fallbacks
-            .at(path)
-            .ok()
-            .map(|matched| *matched.value)
-            .or(routes.root_fallback);
-        if let Some(order) = fallback_order {
-            let priority = (routes.domain.is_none(), order);
-            if fallback.as_ref().is_none_or(|(current, _, _)| priority < *current) {
-                fallback = Some((priority, routes, params));
-            }
-        }
-    }
-    let (selected, params) = fallback.map_or_else(
-        || (generic.expect("a generic router is always compiled"), Vec::new()),
-        |(_, selected, params)| (selected, params),
-    );
+    };
     request.extensions_mut().insert(DomainParams(params));
     selected.fallback.clone().oneshot(request).await
 }

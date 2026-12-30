@@ -82,7 +82,9 @@ impl Middleware for StartSession {
         }
 
         let remember = *request.method() == Method::GET
-            && request.current_route().is_some()
+            && request
+                .current_route()
+                .is_some_and(|route| route.group() != Some(crate::routing::Group::Api))
             && !request.ajax()
             && !request.prefetch();
         let current_url = remember.then(|| request.full_url());
@@ -143,25 +145,26 @@ impl Backend {
     ) -> Result<Session> {
         match self {
             Self::Store(store) => {
-                let stored = match incoming.filter(|id| is_valid_id(id)) {
-                    Some(id) => store.read(&id, *config.lifetime).await?.map(|payload| (id, payload)),
-                    None => None,
-                };
-
-                match stored {
-                    Some((id, payload)) => Session::start(id, decode(&payload, encrypter), Write::Existing),
-                    None => Session::start(try_random(ID_LENGTH)?, Map::new(), Write::New),
+                if let Some(id) = incoming.filter(|id| is_valid_id(id))
+                    && let Some(payload) = store.read(&id, *config.lifetime).await?
+                {
+                    return Session::start(id, decode(payload, encrypter), Write::Existing);
                 }
             }
             Self::Cookie => {
-                let (id, attributes) = match incoming.and_then(|cookie| unexpired(&cookie, now())) {
-                    Some(payload) => (Some(payload.id), payload.data),
-                    None => (None, Map::new()),
-                };
+                if let Some(payload) = incoming.and_then(|cookie| unexpired(&cookie, now())) {
+                    let id = if is_valid_id(&payload.id) {
+                        payload.id
+                    } else {
+                        try_random(ID_LENGTH)?
+                    };
 
-                Session::start(id_or_new(id)?, attributes, Write::New)
+                    return Session::start(id, payload.data, Write::New);
+                }
             }
         }
+
+        Session::start(try_random(ID_LENGTH)?, Map::new(), Write::New)
     }
 
     async fn save(
@@ -220,7 +223,7 @@ impl Backend {
                 let Some(encrypter) = encrypter else {
                     return Ok(Some((value, None)));
                 };
-                let Some(encrypted) = ensure_browsers_keep(&config.session.cookie, &value, encrypter, config)? else {
+                let Some(encrypted) = encrypt_session_cookie(&value, encrypter, config)? else {
                     return Ok(None);
                 };
 
@@ -244,61 +247,53 @@ fn ensure_cookie_is_encrypted(request: &Request, cookie: &str) -> Result<()> {
     }
 }
 
-/// Fail the request in debug mode and tests when browsers would ignore the session cookie, and report the
-/// error elsewhere, because the user's next request would silently start an empty session.
-///
-/// Returns `Some(encrypted)` when the cookie should be sent (which `EncryptCookies` reuses instead
-/// of encrypting again), or `None` in production when the plaintext alone already exceeds the
-/// browser limit so we avoid encrypting and emitting an unusable multi-kilobyte `Set-Cookie` header.
-fn ensure_browsers_keep(
-    name: &str,
+/// `EncryptCookies` reuses the measured ciphertext. Skip encryption if even the plaintext is too large.
+fn encrypt_session_cookie(
     value: &str,
     encrypter: &Encrypter,
     config: &Config,
 ) -> Result<Option<crate::cookie::Encrypted>> {
     if value.len() > BROWSER_COOKIE_LIMIT {
-        let error = crate::error::fail(format!(
-            "the session cookie payload is {} bytes, and browsers ignore cookies over \
-             {BROWSER_COOKIE_LIMIT} bytes, so they won't keep this session: store less in it, \
-             or choose another session driver",
-            value.len()
-        ));
-        if config.app.debug || config.app.env == Environment::Testing {
-            return Err(error);
-        }
-        crate::report(error);
+        report_oversized_cookie(config, "session cookie payload", value.len())?;
         return Ok(None);
     }
 
+    let name = config.session.cookie.as_str();
     let encrypted = crate::cookie::Encrypted::new(name, value, encrypter)?;
     let size = cookie::Cookie::new(name, encrypted.ciphertext.as_str())
         .encoded()
         .to_string()
         .len();
-    if size <= BROWSER_COOKIE_LIMIT {
-        return Ok(Some(encrypted));
+    if size > BROWSER_COOKIE_LIMIT {
+        report_oversized_cookie(config, "encrypted session cookie", size)?;
     }
-
-    let error = crate::error::fail(format!(
-        "the encrypted session cookie is {size} bytes, and browsers ignore cookies over \
-             {BROWSER_COOKIE_LIMIT} bytes, so they won't keep this session: store less in it, \
-             or choose another session driver"
-    ));
-    if config.app.debug || config.app.env == Environment::Testing {
-        return Err(error);
-    }
-    crate::report(error);
 
     Ok(Some(encrypted))
 }
 
-fn decode(payload: &str, encrypter: Option<&Encrypter>) -> Map<String, Value> {
+fn report_oversized_cookie(config: &Config, description: &str, size: usize) -> Result<()> {
+    let error = crate::error::fail(format!(
+        "the {description} is {size} bytes, and browsers ignore cookies over \
+         {BROWSER_COOKIE_LIMIT} bytes, so they won't keep this session: store less in it, \
+         or choose another session driver"
+    ));
+
+    if config.app.debug || config.app.env == Environment::Testing {
+        return Err(error);
+    }
+
+    crate::error::report_from_framework(error);
+
+    Ok(())
+}
+
+fn decode(payload: String, encrypter: Option<&Encrypter>) -> Map<String, Value> {
     let payload = match encrypter {
-        Some(encrypter) => match encrypter.decrypt_string(payload) {
+        Some(encrypter) => match encrypter.decrypt_string(&payload) {
             Ok(payload) => payload,
             Err(_) => return Map::new(),
         },
-        None => payload.to_owned(),
+        None => payload,
     };
 
     serde_json::from_str(&payload).unwrap_or_default()
@@ -317,13 +312,6 @@ fn unexpired(cookie: &str, now: u64) -> Option<CookiePayload> {
     serde_json::from_str::<CookiePayload>(cookie)
         .ok()
         .filter(|payload| payload.expires > now)
-}
-
-fn id_or_new(id: Option<String>) -> Result<String> {
-    match id.filter(|id| is_valid_id(id)) {
-        Some(id) => Ok(id),
-        None => Ok(try_random(ID_LENGTH)?),
-    }
 }
 
 fn is_valid_id(id: &str) -> bool {

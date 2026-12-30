@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use jiff::Timestamp;
-use jiff::civil::Date;
+use jiff::civil::{Date, DateTime, Time};
 use jiff::fmt::strtime::BrokenDownTime;
 
 use super::Field;
@@ -82,10 +82,21 @@ fn instant(value: &Decoded<'_>) -> Option<Timestamp> {
 enum Temporal {
     Calendar(Date),
     Instant(Timestamp),
+    /// A date and time without a UTC offset, which only a `date_format` can describe.
+    DateTime(DateTime),
+    /// A time of day, which only a `date_format` can describe.
+    Time(Time),
 }
 
 impl Temporal {
-    fn parse(raw: Option<&crate::http::input::InputValue>, value: &Decoded<'_>) -> Option<Self> {
+    /// Reads text in the first of `formats` it matches, and any other value in the standard formats.
+    fn parse(raw: Option<&crate::http::input::InputValue>, value: &Decoded<'_>, formats: &[String]) -> Option<Self> {
+        let formatted = value
+            .as_str()
+            .and_then(|text| formats.iter().find_map(|format| Self::parse_format(format, text)));
+        if formatted.is_some() {
+            return formatted;
+        }
         if let Some(raw) = raw {
             let text = raw.as_str()?;
             return calendar_str(text)
@@ -97,10 +108,30 @@ impl Temporal {
             .or_else(|| instant(value).map(Self::Instant))
     }
 
+    fn parse_format(format: &str, text: &str) -> Option<Self> {
+        let parsed = formatted(format, text).ok()?;
+        let has_offset = parsed.offset().is_some();
+
+        match (parsed.to_date().ok(), parsed.hour()) {
+            (Some(_), _) if has_offset => parsed.to_timestamp().ok().map(Self::Instant),
+            (Some(date), None) => Some(Self::Calendar(date)),
+            // A format can spell the UTC offset as a literal `Z`, so the text may still be a timestamp...
+            (Some(date), Some(_)) => match instant_str(text) {
+                Some(timestamp) => Some(Self::Instant(timestamp)),
+                None => Some(Self::DateTime(date.to_datetime(parsed.to_time().ok()?))),
+            },
+            // Without a date, times at different offsets have no order...
+            (None, _) if has_offset => None,
+            (None, _) => parsed.to_time().ok().map(Self::Time),
+        }
+    }
+
     fn compare(self, other: Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Calendar(left), Self::Calendar(right)) => Some(left.cmp(&right)),
             (Self::Instant(left), Self::Instant(right)) => Some(left.cmp(&right)),
+            (Self::DateTime(left), Self::DateTime(right)) => Some(left.cmp(&right)),
+            (Self::Time(left), Self::Time(right)) => Some(left.cmp(&right)),
             _ => None,
         }
     }
@@ -131,7 +162,7 @@ fn fixed_precision(format: &str, precision: u8) -> Option<String> {
     found.then_some(fixed)
 }
 
-pub(super) fn formatted(format: &str, text: &str) -> Result<(), jiff::Error> {
+pub(super) fn formatted(format: &str, text: &str) -> Result<BrokenDownTime, jiff::Error> {
     let parsed = BrokenDownTime::parse(format, text)?;
     let has_date = parsed.year().is_some()
         || parsed.iso_week_year().is_some()
@@ -165,7 +196,7 @@ pub(super) fn formatted(format: &str, text: &str) -> Result<(), jiff::Error> {
             "input does not match the date format exactly"
         )));
     }
-    Ok(())
+    Ok(parsed)
 }
 
 pub(super) fn date(field: &Field<'_>) -> Option<Message> {
@@ -214,12 +245,17 @@ pub(super) fn compare(
     rule: &'static str,
     expected: fn(Ordering) -> bool,
 ) -> Option<Message> {
-    let Some(value) = Temporal::parse(field.value, field.decoded) else {
+    let formats = field.date_formats();
+    let Some(value) = Temporal::parse(field.value, field.decoded, formats) else {
         return Some(Message::rule("date").implied_by_type());
     };
     let order = field
         .other_is_present(other)
-        .then(|| Temporal::parse(field.get(other), &field.other_decoded(other)))
+        .then(|| {
+            let other_formats = field.other_date_formats(other);
+            let other_formats = other_formats.as_deref().unwrap_or(formats);
+            Temporal::parse(field.get(other), &field.other_decoded(other), other_formats)
+        })
         .flatten()
         .and_then(|other| value.compare(other));
     (!order.is_some_and(expected)).then(|| {
@@ -228,12 +264,13 @@ pub(super) fn compare(
     })
 }
 
-/// Compares a date, or a timestamp's date in UTC, with today's date in UTC.
+/// Compares a value's date, taken in UTC for a timestamp, with today's date in UTC.
 pub(super) fn against_today(field: &Field<'_>, rule: &'static str, expected: fn(Ordering) -> bool) -> Option<Message> {
-    let date = match Temporal::parse(field.value, field.decoded) {
+    let date = match Temporal::parse(field.value, field.decoded, field.date_formats()) {
         Some(Temporal::Calendar(date)) => date,
         Some(Temporal::Instant(timestamp)) => jiff::tz::Offset::UTC.to_datetime(timestamp).date(),
-        None => return Some(Message::rule("date").implied_by_type()),
+        Some(Temporal::DateTime(datetime)) => datetime.date(),
+        Some(Temporal::Time(_)) | None => return Some(Message::rule("date").implied_by_type()),
     };
 
     (!expected(date.cmp(&crate::time::today()))).then(|| Message::rule(rule))

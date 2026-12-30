@@ -10,7 +10,7 @@ use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
@@ -431,7 +431,7 @@ pub struct EnforceService<S> {
 pub struct EnforceFuture<F> {
     fut: F,
     after: Option<Duration>,
-    sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    sleep: Option<Pin<Box<tokio::time::Sleep>>>,
 }
 
 impl<F> fmt::Debug for EnforceFuture<F> {
@@ -446,21 +446,19 @@ where
 {
     type Output = Result<HttpResponse, std::convert::Infallible>;
 
-    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
-        // SAFETY: `fut` is structurally pinned and never moved out of `self`.
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `fut` is structurally pinned and never moved out of `self`...
         let this = unsafe { self.get_unchecked_mut() };
-        match unsafe { std::pin::Pin::new_unchecked(&mut this.fut) }.poll(cx) {
-            std::task::Poll::Ready(response) => std::task::Poll::Ready(response),
-            std::task::Poll::Pending => {
-                if let Some(after) = this.after {
-                    let sleep = this.sleep.get_or_insert_with(|| Box::pin(tokio::time::sleep(after)));
-                    if sleep.as_mut().poll(cx).is_ready() {
-                        return std::task::Poll::Ready(Ok(Error::new(503, TimedOut { after }).into_response()));
-                    }
-                }
-                std::task::Poll::Pending
-            }
+        if let Poll::Ready(response) = unsafe { Pin::new_unchecked(&mut this.fut) }.poll(cx) {
+            return Poll::Ready(response);
         }
+
+        let Some(after) = this.after else {
+            return Poll::Pending;
+        };
+        let sleep = this.sleep.get_or_insert_with(|| Box::pin(tokio::time::sleep(after)));
+        ready!(sleep.as_mut().poll(cx));
+        Poll::Ready(Ok(Error::new(503, TimedOut { after }).into_response()))
     }
 }
 
@@ -473,7 +471,7 @@ where
     type Error = std::convert::Infallible;
     type Future = EnforceFuture<S::Future>;
 
-    fn poll_ready(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
     }
 

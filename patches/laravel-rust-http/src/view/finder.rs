@@ -185,7 +185,7 @@ impl ViewFinder {
         }
 
         let extensions: Vec<&str> = self.extensions.iter().map(String::as_str).collect();
-        let found = Arc::new(self.search(name, &extensions)?);
+        let found = Arc::new(self.find_with(name, &extensions)?);
 
         if let Some(cache) = &self.found {
             cache
@@ -203,19 +203,6 @@ impl ViewFinder {
     ///
     /// Fails when the name isn't valid, its namespace isn't registered, or no file matches it.
     pub fn find_with(&self, name: &str, extensions: &[&str]) -> Result<ViewFile, ViewError> {
-        self.search(name, extensions)
-    }
-
-    fn cached(&self, name: &str) -> Option<Arc<ViewFile>> {
-        self.found
-            .as_ref()?
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(name)
-            .cloned()
-    }
-
-    fn search(&self, name: &str, extensions: &[&str]) -> Result<ViewFile, ViewError> {
         let invalid = || ViewError::InvalidName { name: name.to_owned() };
         let (locations, view) = self.locations(name)?;
 
@@ -265,6 +252,15 @@ impl ViewFinder {
             name: name.to_owned(),
             tried,
         })
+    }
+
+    fn cached(&self, name: &str) -> Option<Arc<ViewFile>> {
+        self.found
+            .as_ref()?
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
     }
 
     fn locations<'a>(&'a self, name: &'a str) -> Result<(Vec<Location<'a>>, &'a str), ViewError> {

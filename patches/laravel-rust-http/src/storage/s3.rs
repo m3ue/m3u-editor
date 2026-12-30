@@ -1,16 +1,55 @@
-use super::bucket::{Bucket, Head, ListPage, Object, Range, backend, invalid_response};
+use super::bucket::{
+    Bucket, Head, ListPage, MAX_SERVER_SIDE_COPY_SIZE, Object, Range, backend, invalid_response, refused_delete,
+    should_stream_copy,
+};
 use super::{Metadata, error};
-use crate::Result;
 use crate::config::filesystems::S3Disk;
+use crate::{Error, Result};
 use aws_sdk_s3::{
     Client,
     config::{Credentials, Region, timeout::TimeoutConfig},
+    error::ProvideErrorMetadata,
+    operation::put_object::builders::PutObjectFluentBuilder,
     primitives::{ByteStream as AwsStream, DateTime},
-    types::{CompletedMultipartUpload, CompletedPart},
+    types::{CompletedMultipartUpload, CompletedPart, Delete, ObjectIdentifier},
 };
 use aws_smithy_http_client::tls::{Provider, rustls_provider::CryptoMode};
 use bytes::Bytes;
 use std::{sync::Arc, time::SystemTime};
+
+/// An S3 disk's client and bucket, for sending requests that [`Disk`](super::Disk) has no method
+/// for. [`Disk::s3_bucket`](super::Disk::s3_bucket) returns it.
+#[derive(Clone, Debug)]
+pub struct S3Bucket {
+    /// The client that the disk sends its own requests with.
+    pub client: Client,
+    /// The bucket's name.
+    pub bucket: String,
+    prefix: String,
+}
+
+impl S3Bucket {
+    /// Returns the object key of a path on the disk, which starts with the disk's prefix.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`InvalidPath`](super::InvalidPath) for an invalid path.
+    #[track_caller]
+    pub fn key(&self, path: &str) -> Result<String> {
+        Ok(format!("{}{}", self.prefix, super::disk::normalize(path, false)?))
+    }
+}
+
+/// Sets the disk's encryption and storage class on a request that creates an object.
+macro_rules! with_write_options {
+    ($request:expr, $config:expr) => {
+        $request
+            .set_server_side_encryption($config.server_side_encryption.as_deref().map(Into::into))
+            .set_ssekms_key_id($config.kms_key_id.clone())
+            .set_bucket_key_enabled($config.bucket_key_enabled.then_some(true))
+            .set_storage_class($config.storage_class.as_deref().map(Into::into))
+    };
+}
 
 #[derive(Clone)]
 pub(crate) struct S3 {
@@ -107,36 +146,45 @@ impl S3 {
             .await
     }
 
+    pub async fn bucket(&self) -> S3Bucket {
+        S3Bucket {
+            client: self.client().await.clone(),
+            bucket: self.config.bucket.clone(),
+            prefix: self.config.prefix.clone(),
+        }
+    }
+
+    async fn put_object(&self, path: &str) -> PutObjectFluentBuilder {
+        let request = self
+            .client()
+            .await
+            .put_object()
+            .bucket(&self.config.bucket)
+            .key(self.key(path));
+
+        with_write_options!(request, self.config)
+    }
+
     pub async fn copy_from(&self, source: &Self, path: &str, destination: &str) -> Result<bool> {
         if self.config.endpoint != source.config.endpoint || self.config.region != source.config.region {
             return Ok(false);
         }
-        if source.metadata(path).await?.size > 5 * 1024 * 1024 * 1024 {
+        if source.metadata(path).await?.size > MAX_SERVER_SIDE_COPY_SIZE {
             return Ok(false);
         }
+
         let key = super::web::encode(&source.key(path));
-        let result = self
+        let request = self
             .client()
             .await
             .copy_object()
             .bucket(&self.config.bucket)
             .key(self.key(destination))
-            .copy_source(format!("{}/{key}", source.config.bucket))
-            .send()
-            .await;
-        match result {
+            .copy_source(format!("{}/{key}", source.config.bucket));
+        match with_write_options!(request, self.config).send().await {
             Ok(_) => Ok(true),
-            Err(error) => {
-                use aws_sdk_s3::error::ProvideErrorMetadata;
-                if error
-                    .as_service_error()
-                    .is_some_and(|error| matches!(error.code(), Some("AccessDenied" | "NotImplemented")))
-                {
-                    Ok(false)
-                } else {
-                    Err(backend(error))
-                }
-            }
+            Err(error) if should_stream_copy(error.as_service_error().and_then(|e| e.code())) => Ok(false),
+            Err(error) => Err(backend(error)),
         }
     }
 
@@ -150,12 +198,10 @@ impl S3 {
             .duration_since(SystemTime::now())
             .map_err(|_| error::unsupported("S3 can't sign a URL whose expiration has passed"))?;
         let config = aws_sdk_s3::presigning::PresigningConfig::expires_in(duration).map_err(backend)?;
-        let client = self.client().await;
         let request = match operation {
-            super::web::Operation::Upload(content_type) => client
-                .put_object()
-                .bucket(&self.config.bucket)
-                .key(self.key(path))
+            super::web::Operation::Upload(content_type) => self
+                .put_object(path)
+                .await
                 .set_content_type(content_type.map(str::to_owned))
                 .presigned(config)
                 .await
@@ -163,7 +209,9 @@ impl S3 {
             super::web::Operation::Download {
                 disposition,
                 content_type,
-            } => client
+            } => self
+                .client()
+                .await
                 .get_object()
                 .bucket(&self.config.bucket)
                 .key(self.key(path))
@@ -241,11 +289,8 @@ impl Bucket for S3 {
     }
 
     async fn put(&self, key: &str, body: Bytes) -> Result<()> {
-        self.client()
+        self.put_object(key)
             .await
-            .put_object()
-            .bucket(&self.config.bucket)
-            .key(self.key(key))
             .set_content_type(content_type(key))
             .body(AwsStream::from(body))
             .send()
@@ -264,6 +309,40 @@ impl Bucket for S3 {
             .await
             .map_err(backend)?;
         Ok(())
+    }
+
+    async fn delete_batch(&self, keys: &[String]) -> Result<Vec<(String, Error)>> {
+        let objects = keys
+            .iter()
+            .map(|key| ObjectIdentifier::builder().key(self.key(key)).build())
+            .collect::<std::result::Result<_, _>>()
+            .map_err(backend)?;
+        let delete = Delete::builder()
+            .set_objects(Some(objects))
+            .quiet(true)
+            .build()
+            .map_err(backend)?;
+        let output = self
+            .client()
+            .await
+            .delete_objects()
+            .bucket(&self.config.bucket)
+            .delete(delete)
+            .send()
+            .await
+            .map_err(backend)?;
+        output
+            .errors()
+            .iter()
+            .map(|error| {
+                let key = error.key().and_then(|key| key.strip_prefix(&self.config.prefix));
+                refused_delete(
+                    key.map(str::to_owned),
+                    error.code().unwrap_or_default(),
+                    error.message().unwrap_or_default(),
+                )
+            })
+            .collect()
     }
 
     async fn list_page(&self, prefix: &str, delimiter: bool, max_keys: u16, token: Option<&str>) -> Result<ListPage> {
@@ -302,13 +381,14 @@ impl Bucket for S3 {
     }
 
     async fn start_upload(&self, key: &str) -> Result<String> {
-        let output = self
+        let request = self
             .client()
             .await
             .create_multipart_upload()
             .bucket(&self.config.bucket)
             .key(self.key(key))
-            .set_content_type(content_type(key))
+            .set_content_type(content_type(key));
+        let output = with_write_options!(request, self.config)
             .send()
             .await
             .map_err(backend)?;

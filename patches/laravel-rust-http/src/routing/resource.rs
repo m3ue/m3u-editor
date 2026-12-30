@@ -1,13 +1,13 @@
 use std::collections::HashMap;
-use std::fmt;
+use std::fmt::{self, Write};
 use std::panic::Location;
 
-use super::handler::Handler;
 use http::Method;
 
+use super::handler::Handler;
 use super::router::{Route, Router, join};
 use crate::head::Head;
-use crate::http::{IntoMiddleware, MiddlewareGroup};
+use crate::http::IntoMiddleware;
 use crate::str::Str;
 
 /// One of a resource's conventional actions. The table lists each action's method and URI, both
@@ -292,7 +292,7 @@ impl<'a> ResourceRoutes<'a> {
     /// `.middleware_for(Action::Show, authenticate)` or
     /// `.middleware_for([Action::Store, Action::Update], authenticate)`.
     pub fn middleware_for(&mut self, actions: impl Actions, middleware: impl IntoMiddleware) -> &mut Self {
-        let middleware: MiddlewareGroup = middleware.into_group();
+        let middleware = middleware.into_group();
         for route in self.routes_for(actions) {
             route.middleware(middleware.clone());
         }
@@ -435,30 +435,26 @@ impl<'a> ResourceRoutes<'a> {
     }
 
     fn uri(&self, action: Action) -> String {
-        let segments: Vec<&str> = self.name.split('.').collect();
-        let Some((last, parents)) = segments.split_last() else {
-            return String::new();
-        };
-
-        let own = if action.is_member() && self.shape != Shape::Single {
-            format!("/{last}/{{{}}}", self.parameter(last))
-        } else {
-            format!("/{last}")
-        };
+        let mut parents = self.name.split('.');
+        let resource = parents
+            .next_back()
+            .expect("splitting a name yields at least one segment");
         let shallow = self.shape == Shape::Shallow && action.is_member();
-        let mut uri: Vec<String> = Vec::new();
+        let mut uri = String::new();
+
         if !shallow {
-            uri.extend(
-                parents
-                    .iter()
-                    .map(|segment| format!("/{segment}/{{{}}}", self.parameter(segment))),
-            );
+            for parent in parents {
+                let _ = write!(uri, "/{parent}/{{{}}}", self.parameter(parent));
+            }
         }
 
-        uri.push(own);
-        uri.push(action.suffix().to_owned());
+        let _ = write!(uri, "/{resource}");
+        if action.is_member() && self.shape != Shape::Single {
+            let _ = write!(uri, "/{{{}}}", self.parameter(resource));
+        }
+        uri.push_str(action.suffix());
 
-        uri.concat()
+        uri
     }
 
     fn parameter(&self, segment: &str) -> String {

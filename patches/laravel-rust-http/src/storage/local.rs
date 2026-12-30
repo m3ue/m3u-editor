@@ -11,9 +11,9 @@ use tokio::io::AsyncReadExt;
 
 use super::disk::TEMPORARY_PREFIX;
 use super::{ByteStream, EntryStream, Metadata, ReadFile, error};
-use crate::Result;
 use crate::config::filesystems::LocalDisk;
 use crate::context::Internals;
+use crate::{Error, Result};
 
 pub(crate) struct Local {
     pub root: PathBuf,
@@ -276,6 +276,17 @@ impl Local {
     pub async fn delete(&self, path: &str) -> Result<()> {
         let (dir, path) = self.locate_entry(path).await?;
         crate::task::spawn_blocking(move || ignore_missing(dir.remove_file(path))).await?
+    }
+
+    pub async fn delete_many(&self, paths: &[String]) -> Vec<(String, Error)> {
+        let mut failures = Vec::new();
+        for path in paths {
+            if let Err(error) = self.delete(path).await {
+                failures.push((path.clone(), error));
+            }
+        }
+
+        failures
     }
 
     pub async fn make_directory(&self, path: &str) -> Result<()> {

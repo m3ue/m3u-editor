@@ -114,41 +114,33 @@ impl<T: TransformText> TransformText for Vec<T> {
 
 impl<T: TransformText + Eq + Hash, S: BuildHasher> TransformText for HashSet<T, S> {
     fn transform_text(&mut self, transform: TextTransform) {
-        let items: Vec<T> = self
-            .drain()
-            .map(|mut item| {
-                item.transform_text(transform);
-                item
-            })
-            .collect();
+        let items = transformed_items(self.drain(), |item| item.transform_text(transform));
         self.extend(items);
     }
 }
 
 impl<T: TransformText + Ord> TransformText for BTreeSet<T> {
     fn transform_text(&mut self, transform: TextTransform) {
-        let items: Vec<T> = std::mem::take(self)
-            .into_iter()
-            .map(|mut item| {
-                item.transform_text(transform);
-                item
-            })
-            .collect();
+        let items = transformed_items(std::mem::take(self), |item| item.transform_text(transform));
         self.extend(items);
     }
 }
 
 impl<T: TransformText + Eq + Hash, S: BuildHasher> TransformText for IndexSet<T, S> {
     fn transform_text(&mut self, transform: TextTransform) {
-        let items: Vec<T> = self
-            .drain(..)
-            .map(|mut item| {
-                item.transform_text(transform);
-                item
-            })
-            .collect();
+        let items = transformed_items(self.drain(..), |item| item.transform_text(transform));
         self.extend(items);
     }
+}
+
+fn transformed_items<T>(items: impl IntoIterator<Item = T>, transform: impl Fn(&mut T)) -> Vec<T> {
+    items
+        .into_iter()
+        .map(|mut item| {
+            transform(&mut item);
+            item
+        })
+        .collect()
 }
 
 impl<K, V: TransformText, S> TransformText for HashMap<K, V, S> {
@@ -1505,34 +1497,36 @@ fn project_set<'a, T: Project + DeserializeOwned + Eq + 'a>(
                 get(&item)
             });
 
-        match stored_item {
-            Some(item) => match seen.entry(std::ptr::from_ref(item)) {
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    matched.push((pos, Some((item, entry))));
-                    slot.insert((entry, None));
-                }
-                std::collections::hash_map::Entry::Occupied(mut slot) => {
-                    let check_collision =
-                        T::HAS_TRANSFORM || (ctx.text_transform.is_some() && entry.as_str().is_none());
-                    if check_collision {
-                        let (first_entry, cached_first) = slot.get_mut();
-                        let first_pre = cached_first.get_or_insert_with(|| first_entry.deserialize::<T>().ok());
-                        let current_pre = entry.deserialize::<T>().ok();
-                        if let (Some(first), Some(current)) = (first_pre.as_ref(), current_pre.as_ref())
-                            && first != current
-                        {
-                            drop(seen);
-                            return Decoded::Set(Box::new(DecodedSet {
-                                len,
-                                items: stored.map(|item| item.project(None, ctx)).collect(),
-                                walk: Vec::new(),
-                                has_colliding_items: true,
-                            }));
-                        }
-                    }
-                }
-            },
-            None => matched.push((pos, None)),
+        let Some(item) = stored_item else {
+            matched.push((pos, None));
+            continue;
+        };
+        let mut slot = match seen.entry(std::ptr::from_ref(item)) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                matched.push((pos, Some((item, entry))));
+                slot.insert((entry, None));
+                continue;
+            }
+            std::collections::hash_map::Entry::Occupied(slot) => slot,
+        };
+
+        let check_collision = T::HAS_TRANSFORM || (ctx.text_transform.is_some() && entry.as_str().is_none());
+        if !check_collision {
+            continue;
+        }
+        let (first_entry, cached_first) = slot.get_mut();
+        let first = cached_first.get_or_insert_with(|| first_entry.deserialize::<T>().ok());
+        let current = entry.deserialize::<T>().ok();
+        if let (Some(first), Some(current)) = (first.as_ref(), current.as_ref())
+            && first != current
+        {
+            drop(seen);
+            return Decoded::Set(Box::new(DecodedSet {
+                len,
+                items: stored.map(|item| item.project(None, ctx)).collect(),
+                walk: Vec::new(),
+                has_colliding_items: true,
+            }));
         }
     }
     drop(seen);
@@ -1575,13 +1569,7 @@ impl<T: Project + DeserializeOwned + Eq + Hash, S: BuildHasher> Project for Hash
         if !T::HAS_TRANSFORM {
             return;
         }
-        let items: Vec<T> = self
-            .drain()
-            .map(|mut item| {
-                item.transform();
-                item
-            })
-            .collect();
+        let items = transformed_items(self.drain(), Project::transform);
         self.extend(items);
     }
 }
@@ -1597,13 +1585,7 @@ impl<T: Project + DeserializeOwned + Ord> Project for BTreeSet<T> {
         if !T::HAS_TRANSFORM {
             return;
         }
-        let items: Vec<T> = std::mem::take(self)
-            .into_iter()
-            .map(|mut item| {
-                item.transform();
-                item
-            })
-            .collect();
+        let items = transformed_items(std::mem::take(self), Project::transform);
         self.extend(items);
     }
 }
@@ -1619,13 +1601,7 @@ impl<T: Project + DeserializeOwned + Eq + Hash, S: BuildHasher> Project for Inde
         if !T::HAS_TRANSFORM {
             return;
         }
-        let items: Vec<T> = self
-            .drain(..)
-            .map(|mut item| {
-                item.transform();
-                item
-            })
-            .collect();
+        let items = transformed_items(self.drain(..), Project::transform);
         self.extend(items);
     }
 }
@@ -1929,7 +1905,6 @@ mod tests {
             ),
         ]);
 
-        // Preserves submitted order when keys don't collide.
         let ordered = InputValue::object(InputObject::from_iter([
             (u2.to_owned(), InputValue::string("second")),
             (u1_upper.to_owned(), InputValue::string("first")),
@@ -1942,7 +1917,6 @@ mod tests {
         let keys: Vec<&str> = projected.entries.iter().map(|(k, _, _)| k.as_str()).collect();
         assert_eq!(keys, vec![u2, u1_upper]);
 
-        // Colliding keys alongside an invalid key still detect the collision and project once.
         calls.store(0, Ordering::Relaxed);
         let mixed = InputValue::object(InputObject::from_iter([
             ("not-a-uuid".to_owned(), InputValue::string("bad")),
@@ -1955,7 +1929,6 @@ mod tests {
         assert!(projected.has_colliding_keys);
         assert_eq!(calls.load(Ordering::Relaxed), 2);
 
-        // Many colliding decimal spellings project the single stored value exactly once.
         let dec_calls = Arc::new(AtomicUsize::new(0));
         let dec_map = HashMap::from([(
             "1".parse::<crate::numeric::Decimal>().unwrap(),
@@ -1984,7 +1957,6 @@ mod tests {
     fn project_set_projects_stored_items_once_and_flags_transform_merges() {
         let ctx = ProjectContext::new(false);
 
-        // Identical pre-transform duplicates + invalid entries share one Missing slot and project once.
         let mut raw_entries = vec![item_obj("a", "kept")];
         raw_entries.extend((0..200).map(|_| item_obj("a", "discarded")));
         raw_entries.push(InputValue::string("invalid-1"));
@@ -2005,7 +1977,6 @@ mod tests {
         assert_eq!(s.items, [Decoded::String("kept".into()), Decoded::Missing]);
         assert_eq!(s.walk, [(0, 0), (201, 1), (202, 1)]);
 
-        // Equality is symmetric when one side has a failed entry and identical when clean.
         let canonical = set.project(None, &ctx);
         assert_ne!(canonical, projected);
         assert_ne!(projected, canonical);
@@ -2014,7 +1985,6 @@ mod tests {
         assert_eq!(clean_dup, canonical);
         assert_eq!(decoded_hash(&clean_dup), decoded_hash(&canonical));
 
-        // Distinct pre-transform entries ("a" vs "A") that merge during transform set has_colliding_items.
         let mut btree: BTreeSet<KeyedItem> = BTreeSet::from([
             KeyedItem {
                 code: "a".to_owned(),

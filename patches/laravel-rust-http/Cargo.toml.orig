@@ -17,7 +17,7 @@ name = "laravel"
 doc = false
 
 [features]
-database = ["laravel_core/database", "laravel_cache/database"]
+database = ["laravel_core/database", "laravel_cache/database", "dep:crc32fast"]
 database-mysql = ["database", "laravel_core/database-mysql", "laravel_cache/database-mysql"]
 database-postgres = ["database", "laravel_core/database-postgres", "laravel_cache/database-postgres"]
 database-sqlite = ["database", "laravel_core/database-sqlite", "laravel_cache/database-sqlite"]
@@ -42,6 +42,7 @@ axum.workspace = true
 base64.workspace = true
 bytes.workspace = true
 cookie.workspace = true
+crc32fast = { workspace = true, optional = true }
 deunicode.workspace = true
 email_address.workspace = true
 futures-util.workspace = true
@@ -60,6 +61,7 @@ ipnet.workspace = true
 jiff.workspace = true
 # The version Axum's router uses, so route conflicts are detected exactly as Axum would.
 matchit.workspace = true
+md-5.workspace = true
 mime_guess.workspace = true
 multer.workspace = true
 minijinja = { workspace = true, optional = true }
@@ -67,6 +69,7 @@ laravel-rust-macros.workspace = true
 laravel-rust-http-macros.workspace = true
 num-bigint.workspace = true
 percent-encoding.workspace = true
+qrcode.workspace = true
 redis = { workspace = true, optional = true }
 regex.workspace = true
 reqwest.workspace = true

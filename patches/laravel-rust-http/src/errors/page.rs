@@ -64,7 +64,7 @@ fn diagnostics(error: &Error, base_path: &Path) -> String {
         .flatten()
         .map(|(path, line, source)| ("Application frame", path.display().to_string(), line, Some(source)))
         .or_else(|| {
-            let (file, line) = super::origin(error)?;
+            let (file, line, _) = error.origin()?;
             let title = if error.is::<Panic>() {
                 "Panic location"
             } else {

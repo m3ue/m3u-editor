@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, LazyLock};
 
@@ -544,9 +545,7 @@ pub(crate) fn from_json_map(map: Map<String, Value>) -> InputObject {
 /// default recursion limit.
 const MAX_JSON_DEPTH: usize = 128;
 
-// Charge non-empty JSON containers toward the cumulative key-byte budget so payloads made of
-// hundreds of thousands of tiny objects (`[{"":0},...]`) or arrays (`[[0],...]`) cannot bypass
-// the budget and explode into tens or hundreds of megabytes of `IndexMap`/`BTreeMap`/`Vec` heap.
+// Even tiny non-empty containers allocate, so count them against the key budget too...
 const JSON_OBJECT_OVERHEAD_BYTES: usize = 512;
 const JSON_ARRAY_OVERHEAD_BYTES: usize = 128;
 
@@ -592,9 +591,16 @@ pub(crate) fn validate_raw_json(
         Ok(parent)
     };
 
-    // State machine: `expect_value` is true when positioned before a JSON value (either root or
-    // after `[`, `,` in an array, or `:` in an object). When false, we just finished a value and
-    // must inspect the enclosing container's delimiter (`,` or closing bracket).
+    let read_key = |pos: &mut usize| -> Result<usize, Error> {
+        let len = scan_json_string_unescaped_len(src, pos)?;
+        skip_json_ws(bytes, pos);
+        if bytes.get(*pos) != Some(&b':') {
+            return Err(invalid_json(&"expected `:`"));
+        }
+        *pos += 1;
+        Ok(len)
+    };
+
     let mut expect_value = true;
 
     loop {
@@ -630,34 +636,16 @@ pub(crate) fn validate_raw_json(
                         pos += 1;
                         expect_value = false;
                     } else {
-                        let key_len = scan_json_string_unescaped_len(src, &mut pos)?;
-                        skip_json_ws(bytes, &mut pos);
-                        if bytes.get(pos) != Some(&b':') {
-                            return Err(invalid_json(&"expected `:`"));
-                        }
-                        pos += 1;
+                        let key_len = read_key(&mut pos)?;
                         charge(&mut key_bytes, JSON_OBJECT_OVERHEAD_BYTES)?;
                         let parent_prefix = enter(&mut prefix, &mut key_bytes, key_len)?;
                         stack.push(Frame::Object { parent_prefix });
                     }
                 }
-                Some(b'"') => {
-                    skip_json_string(bytes, &mut pos)?;
+                _ => {
+                    skip_json_value(bytes, &mut pos).map_err(|message| invalid_json(&message))?;
                     expect_value = false;
                 }
-                Some(b'n' | b't') => {
-                    pos += 4;
-                    expect_value = false;
-                }
-                Some(b'f') => {
-                    pos += 5;
-                    expect_value = false;
-                }
-                Some(b'-' | b'0'..=b'9') => {
-                    skip_json_number(bytes, &mut pos);
-                    expect_value = false;
-                }
-                _ => return Err(invalid_json(&"expected value")),
             }
         } else {
             let Some(frame) = stack.last_mut() else {
@@ -691,12 +679,7 @@ pub(crate) fn validate_raw_json(
                         Some(b',') => {
                             pos += 1;
                             skip_json_ws(bytes, &mut pos);
-                            let key_len = scan_json_string_unescaped_len(src, &mut pos)?;
-                            skip_json_ws(bytes, &mut pos);
-                            if bytes.get(pos) != Some(&b':') {
-                                return Err(invalid_json(&"expected `:`"));
-                            }
-                            pos += 1;
+                            let key_len = read_key(&mut pos)?;
                             *parent_prefix = enter(&mut prefix, &mut key_bytes, key_len)?;
                             expect_value = true;
                         }
@@ -735,13 +718,7 @@ pub(crate) fn extract_top_level_string(raw: &str, target: &str) -> Option<String
         if bytes.get(pos) != Some(&b'"') {
             return None;
         }
-        let key_start = pos;
-        let has_escape = skip_json_string(bytes, &mut pos).ok()?;
-        let key_matches = if !has_escape {
-            &raw[key_start + 1..pos - 1] == target
-        } else {
-            serde_json::from_str::<String>(&raw[key_start..pos]).ok().as_deref() == Some(target)
-        };
+        let key_matches = read_json_string(raw, &mut pos).is_ok_and(|key| key == target);
 
         skip_json_ws(bytes, &mut pos);
         if bytes.get(pos) != Some(&b':') {
@@ -750,21 +727,13 @@ pub(crate) fn extract_top_level_string(raw: &str, target: &str) -> Option<String
         pos += 1;
         skip_json_ws(bytes, &mut pos);
 
-        if key_matches {
-            if bytes.get(pos) == Some(&b'"') {
-                let val_start = pos;
-                let val_escaped = skip_json_string(bytes, &mut pos).ok()?;
-                found = if !val_escaped {
-                    Some(raw[val_start + 1..pos - 1].to_owned())
-                } else {
-                    serde_json::from_str(&raw[val_start..pos]).ok()
-                };
-            } else {
-                skip_json_value(bytes, &mut pos).ok()?;
-                found = None;
-            }
+        if key_matches && bytes.get(pos) == Some(&b'"') {
+            found = read_json_string(raw, &mut pos).ok().map(Cow::into_owned);
         } else {
             skip_json_value(bytes, &mut pos).ok()?;
+            if key_matches {
+                found = None;
+            }
         }
 
         skip_json_ws(bytes, &mut pos);
@@ -796,10 +765,20 @@ fn skip_json_number(bytes: &[u8], pos: &mut usize) {
     }
 }
 
+fn read_json_string<'a>(src: &'a str, pos: &mut usize) -> serde_json::Result<Cow<'a, str>> {
+    let start = *pos;
+    let escaped = skip_json_string(src.as_bytes(), pos).map_err(serde::de::Error::custom)?;
+    if escaped {
+        serde_json::from_str(&src[start..*pos]).map(Cow::Owned)
+    } else {
+        Ok(Cow::Borrowed(&src[start + 1..*pos - 1]))
+    }
+}
+
 /// Skips a JSON string starting at `"` and returns whether it contained any `\` escape sequences.
-fn skip_json_string(bytes: &[u8], pos: &mut usize) -> Result<bool, Error> {
+fn skip_json_string(bytes: &[u8], pos: &mut usize) -> Result<bool, &'static str> {
     if bytes.get(*pos) != Some(&b'"') {
-        return Err(invalid_json(&"expected string"));
+        return Err("expected string");
     }
     *pos += 1;
     let mut escaped = false;
@@ -815,7 +794,7 @@ fn skip_json_string(bytes: &[u8], pos: &mut usize) -> Result<bool, Error> {
             return Ok(has_escape);
         }
     }
-    Err(invalid_json(&"EOF while parsing a string"))
+    Err("EOF while parsing a string")
 }
 
 /// Scans a validated JSON string starting at `"` and returns its unescaped UTF-8 byte length
@@ -823,7 +802,7 @@ fn skip_json_string(bytes: &[u8], pos: &mut usize) -> Result<bool, Error> {
 fn scan_json_string_unescaped_len(src: &str, pos: &mut usize) -> Result<usize, Error> {
     let bytes = src.as_bytes();
     let start = *pos;
-    let has_escape = skip_json_string(bytes, pos)?;
+    let has_escape = skip_json_string(bytes, pos).map_err(|message| invalid_json(&message))?;
     if !has_escape {
         return Ok(*pos - start - 2);
     }
@@ -871,7 +850,7 @@ fn scan_json_string_unescaped_len(src: &str, pos: &mut usize) -> Result<usize, E
 }
 
 /// Skips any single validated JSON value iteratively without allocating.
-fn skip_json_value(bytes: &[u8], pos: &mut usize) -> Result<(), Error> {
+fn skip_json_value(bytes: &[u8], pos: &mut usize) -> Result<(), &'static str> {
     match bytes.get(*pos).copied() {
         Some(b'"') => {
             skip_json_string(bytes, pos)?;
@@ -899,7 +878,7 @@ fn skip_json_value(bytes: &[u8], pos: &mut usize) -> Result<(), Error> {
                     _ => *pos += 1,
                 }
             }
-            Err(invalid_json(&"EOF while parsing a value"))
+            Err("EOF while parsing a value")
         }
         Some(b'n' | b't') => {
             *pos += 4;
@@ -913,7 +892,7 @@ fn skip_json_value(bytes: &[u8], pos: &mut usize) -> Result<(), Error> {
             skip_json_number(bytes, pos);
             Ok(())
         }
-        _ => Err(invalid_json(&"expected value")),
+        _ => Err("expected value"),
     }
 }
 
@@ -992,51 +971,15 @@ pub(crate) fn from_raw_json(
                     self.pos += 5;
                     Ok(InputValue::bool(false))
                 }
-                Some(b'"') => self.parse_string_value(),
+                Some(b'"') => match read_json_string(self.src, &mut self.pos)? {
+                    Cow::Borrowed(text) => Ok(InputValue::string(text)),
+                    Cow::Owned(text) => Ok(InputValue::from_owned_string(text)),
+                },
                 Some(b'-' | b'0'..=b'9') => Ok(InputValue::number(self.parse_number()?)),
                 Some(b'[') => self.parse_array(),
                 Some(b'{') => self.parse_object(),
                 _ => Err(invalid("expected value")),
             }
-        }
-
-        fn scan_string_bounds(&mut self) -> serde_json::Result<(usize, usize, bool)> {
-            let start = self.pos;
-            self.pos += 1;
-            let bytes = self.src.as_bytes();
-            let mut escaped = false;
-            let mut has_escape = false;
-            while let Some(&byte) = bytes.get(self.pos) {
-                if escaped {
-                    escaped = false;
-                } else if byte == b'\\' {
-                    escaped = true;
-                    has_escape = true;
-                } else if byte == b'"' {
-                    let end = self.pos;
-                    self.pos += 1;
-                    return Ok((start, end, has_escape));
-                }
-                self.pos += 1;
-            }
-            Err(serde::de::Error::custom("EOF while parsing a string"))
-        }
-
-        fn parse_string(&mut self) -> serde_json::Result<String> {
-            let (start, end, has_escape) = self.scan_string_bounds()?;
-            if !has_escape {
-                return Ok(self.src[start + 1..end].to_owned());
-            }
-            serde_json::from_str(&self.src[start..self.pos])
-        }
-
-        fn parse_string_value(&mut self) -> Result<InputValue, ParseError> {
-            let (start, end, has_escape) = self.scan_string_bounds()?;
-            if !has_escape {
-                return Ok(InputValue::string(&self.src[start + 1..end]));
-            }
-            let text: String = serde_json::from_str(&self.src[start..self.pos])?;
-            Ok(InputValue::from_owned_string(text))
         }
 
         fn parse_number(&mut self) -> serde_json::Result<InputNumber> {
@@ -1121,7 +1064,7 @@ pub(crate) fn from_raw_json(
             if self.peek() != Some(b'"') {
                 return Err(invalid("expected object key string"));
             }
-            let key = self.parse_string()?;
+            let key = read_json_string(self.src, &mut self.pos)?.into_owned();
             self.skip_ws();
             if self.peek() != Some(b':') {
                 return Err(invalid("expected `:`"));

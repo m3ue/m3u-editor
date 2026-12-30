@@ -17,12 +17,16 @@ impl Redirect {
 }
 
 pub(crate) fn previous_url(context: &Context) -> String {
+    same_origin_referer(context)
+        .or_else(|| Session::of(context)?.previous_url())
+        .unwrap_or_else(|| format!("{}/", context.origin()))
+}
+
+pub(crate) fn same_origin_referer(context: &Context) -> Option<String> {
     context
         .request()
         .and_then(|request| request.referer())
         .filter(|referer| is_same_origin(referer, context.origin()))
-        .or_else(|| Session::of(context)?.previous_url())
-        .unwrap_or_else(|| format!("{}/", context.origin()))
 }
 
 fn is_same_origin(url: &str, origin: &str) -> bool {

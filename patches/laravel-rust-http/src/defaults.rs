@@ -24,6 +24,7 @@ impl Default for MiddlewareConfig {
                 .with(StartSession)
                 .with(PreventRequestForgery::default()),
             api: MiddlewareGroup::new(),
+            stateful_api: None,
             proxies: TrustProxies::default(),
         }
     }
@@ -33,6 +34,7 @@ impl Default for Errors {
     fn default() -> Self {
         let mut errors = Self::bare();
         errors.render_any(crate::auth::redirect_guest);
+        errors.render_any(crate::auth::render_challenge);
         errors.render_any(crate::validation::invalid_input::render);
         errors
     }

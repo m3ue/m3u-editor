@@ -1,20 +1,82 @@
+use std::any::TypeId;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use http::request::Parts;
 use http::{Method, StatusCode};
 
 use super::{Auth, AuthCache, Authenticatable, INTENDED, Registry, RequestGuard, RequestUser};
-use crate::error::{Error, Result};
-use crate::http::{Middleware, Next, Redirect, Request, Response};
+use crate::context::{Context, Internals};
+use crate::cookie::EncryptCookies;
+use crate::error::{Error, ErrorInternals as _, Result};
+use crate::http::{ChainLayer, Middleware, MiddlewareConfig, MiddlewareGroup, Next, Redirect, Request, Response};
 use crate::routing::url::route_to;
+use crate::session::{PreventRequestForgery, StartSession};
 
-/// Middleware that lets through only users the session guard logged in.
+impl MiddlewareConfig {
+    /// Let a single-page app use its session on `api` routes. Requests with the session or
+    /// remember cookie run the `web` group's cookie, session, and CSRF middleware first.
+    /// Requests with an `Authorization` header or `Sec-Fetch-Site: cross-site` stay stateless.
+    pub fn stateful_api(&mut self) -> &mut Self {
+        self.stateful_api = Some(vec![
+            TypeId::of::<EncryptCookies>(),
+            TypeId::of::<StartSession>(),
+            TypeId::of::<PreventRequestForgery>(),
+        ]);
+        self
+    }
+
+    pub(crate) fn api_group(&self, excluded: &[TypeId]) -> MiddlewareGroup {
+        let mut group = self.api.without(excluded);
+        if let Some(middleware) = &self.stateful_api {
+            let chain = self.web.route_chain(middleware).expect(
+                "`stateful_api()` needs EncryptCookies, StartSession, and PreventRequestForgery in the `web` group",
+            );
+            group.prepend(StatefulApi(chain));
+        }
+        group
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct StatefulGuest;
+
+struct StatefulApi(ChainLayer);
+
+impl StatefulApi {
+    fn uses_session(request: &Request) -> bool {
+        if request.headers().contains_key(http::header::AUTHORIZATION)
+            || request.header("sec-fetch-site") == Some("cross-site")
+        {
+            return false;
+        }
+        let config = request.shared_config();
+        crate::cookie::parse(request.headers())
+            .any(|cookie| cookie.name() == config.session.cookie || cookie.name() == super::guard::COOKIE)
+    }
+}
+
+impl Middleware for StatefulApi {
+    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
+        if Self::uses_session(&request) {
+            return Ok(next.through(&self.0).run(request).await);
+        }
+        request.extensions_mut().insert(StatefulGuest);
+        Ok(next.run(request).await)
+    }
+}
+
+/// Middleware that requires an authenticated user. When you enable personal access tokens in
+/// `with_auth`, it accepts bearer tokens on `api` routes, and on routes that have neither a group nor
+/// a session. There it answers guests with a `401` and a `WWW-Authenticate: Bearer` challenge. If the
+/// client sent a rejected bearer token, the challenge includes `error="invalid_token"`.
 ///
-/// It sends a guest to the handler marked [`#[laravel::auth::page(login)]`](macro@super::page). For a `GET`
-/// request, the session remembers the page for [`Redirect::intended`]. A request that expects
-/// JSON, or any request in an application without a login page, gets a `401` instead.
+/// On other routes, it sends a guest to the handler marked
+/// [`#[laravel::auth::page(login)]`](macro@super::page). For a `GET` request, the session remembers
+/// the page for [`Redirect::intended`]. A request that expects JSON, or any request in an
+/// application without a login page, gets a `401` instead.
 ///
 /// ```no_run
 /// # use laravel::routing::Router;
@@ -30,13 +92,13 @@ pub struct Authenticate;
 
 impl Middleware for Authenticate {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let registry = registry(&request).await?;
+        let registry = Registry::of(&request).await?;
 
         if registry.guard()?.authenticated(&request).await? {
             return Ok(next.run(request).await);
         }
 
-        Err(unauthenticated())
+        Err(reject_guest(request.parts()))
     }
 }
 
@@ -53,6 +115,41 @@ pub fn unauthenticated() -> Error {
     Error::new(401, Unauthenticated)
 }
 
+/// A request guard supplies its own challenge, even when the application also accepts personal access tokens.
+#[track_caller]
+pub(super) fn reject_guest(parts: &Parts) -> Error {
+    reject_guest_for_scopes(parts, &[])
+}
+
+#[track_caller]
+pub(super) fn reject_guest_for_scopes(parts: &Parts, scopes: &[String]) -> Error {
+    if parts.extensions.get::<super::ErasedGuestUser>().is_none()
+        && built_registry(parts).is_some_and(|registry| registry.accepts_tokens(&parts.extensions))
+    {
+        let error = crate::http::request::bearer_token(&parts.headers).map(|_| "invalid_token");
+
+        return unauthenticated().with_header(http::header::WWW_AUTHENTICATE, super::tokens::challenge(error, scopes));
+    }
+
+    unauthenticated()
+}
+
+fn built_registry(parts: &Parts) -> Option<Arc<Registry>> {
+    super::services(&parts.extensions).ok()?.built::<Registry>()
+}
+
+pub(crate) fn render_challenge(error: &Error, request: &Request, _: StatusCode) -> Option<axum::response::Response> {
+    error.downcast_ref::<super::TwoFactorRequired>()?;
+    if request.expects_json() {
+        return Some(axum::response::IntoResponse::into_response(axum::Json(
+            serde_json::json!({"two_factor": true}),
+        )));
+    }
+    let page = built_registry(request.parts())?.pages.two_factor_challenge?;
+    let redirect = route_to(page.handler, ()).map(Redirect::to);
+    Some(crate::http::IntoResponse::into_response(redirect).into_http())
+}
+
 /// Marks a redirect that [`redirect_guest`] built for an unauthenticated request, so broadcast
 /// channel authorization can turn it into a `403 Forbidden`.
 #[derive(Clone, Copy)]
@@ -65,14 +162,13 @@ pub(crate) fn redirect_guest(
     _status: StatusCode,
 ) -> Option<axum::response::Response> {
     error.downcast_ref::<Unauthenticated>()?;
-    if request.expects_json() {
+    let challenged = error
+        .headers()
+        .is_some_and(|headers| headers.contains_key(http::header::WWW_AUTHENTICATE));
+    if challenged || request.expects_json() {
         return None;
     }
-    let login = super::services(&request.parts().extensions)
-        .ok()?
-        .built::<Registry>()?
-        .pages
-        .login?;
+    let login = built_registry(request.parts())?.pages.login?;
 
     remember_intended(request);
     let redirect = route_to(login.handler, ()).map(Redirect::to);
@@ -352,32 +448,36 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
                     std::any::type_name::<G>(),
                 )));
             }
-            registry(&request).await?.definition::<G::User>()?;
+            Registry::of(&request).await?.definition::<G::User>()?;
         }
 
-        if !request
+        if request
             .extension::<RequestUser<G::User>>()
             .is_some_and(|user| user.acting_as)
         {
-            match self.authenticate(&mut request).await? {
-                Some(user) => {
-                    forget_cached::<G::User>(&request);
-                    RequestUser::insert(request.extensions_mut(), user);
-                }
-                None if self.session => {
-                    if RequestUser::<G::User>::clear(request.extensions_mut()) {
-                        forget_cached::<G::User>(&request);
-                    }
-                    if !self.optional && !Auth::<G::User>::of(request.parts()).await?.check().await? {
-                        return Err(unauthenticated());
-                    }
-                }
-                None if self.optional => {
-                    RequestUser::<G::User>::mark_guest(request.extensions_mut());
-                    forget_cached::<G::User>(&request);
-                }
-                None => return Err(unauthenticated()),
+            return Ok(next.run(request).await);
+        }
+
+        request.extensions_mut().remove::<super::Scopes>();
+
+        match self.authenticate(&mut request).await? {
+            Some(user) => {
+                forget_cached::<G::User>(&request);
+                RequestUser::insert(request.extensions_mut(), user);
             }
+            None if self.session => {
+                if RequestUser::<G::User>::clear(request.extensions_mut()) {
+                    forget_cached::<G::User>(&request);
+                }
+                if !self.optional && !Auth::<G::User>::of(request.parts()).await?.check().await? {
+                    return Err(unauthenticated());
+                }
+            }
+            None if self.optional => {
+                RequestUser::<G::User>::mark_guest(request.extensions_mut());
+                forget_cached::<G::User>(&request);
+            }
+            None => return Err(unauthenticated()),
         }
 
         Ok(next.run(request).await)
@@ -398,7 +498,7 @@ pub struct RedirectIfAuthenticated;
 
 impl Middleware for RedirectIfAuthenticated {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let registry = registry(&request).await?;
+        let registry = Registry::of(&request).await?;
 
         if !registry.guard()?.authenticated(&request).await? {
             return Ok(next.run(request).await);
@@ -436,12 +536,19 @@ pub struct RequireVerifiedEmail;
 
 impl Middleware for RequireVerifiedEmail {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let registry = registry(&request).await?;
+        let registry = Registry::of(&request).await?;
+        let custom_guard = request
+            .extension::<super::ErasedRequestUser>()
+            .is_some_and(|user| !user.acting_as);
+        let token_route = !custom_guard && registry.accepts_tokens(&request.parts().extensions);
 
         let notice = match registry.guard()?.email_verified(&request).await? {
             Some(true) => return Ok(next.run(request).await),
-            None => return Err(unauthenticated()),
-            Some(false) => registry.pages.verification_notice.filter(|_| !request.expects_json()),
+            None => return Err(reject_guest(request.parts())),
+            Some(false) => registry
+                .pages
+                .verification_notice
+                .filter(|_| !token_route && !request.expects_json()),
         };
         let Some(notice) = notice else {
             return Err(crate::abort_with(403, "Your email address is not verified."));
@@ -453,8 +560,79 @@ impl Middleware for RequireVerifiedEmail {
     }
 }
 
-async fn registry(request: &Request) -> Result<Arc<Registry>> {
-    super::services(&request.parts().extensions)?
-        .resolve::<Registry>()
-        .await
+/// Requires a recent password confirmation before a sensitive action. By default, a
+/// confirmation lasts three hours.
+///
+/// Guests must log in first. Users who need to confirm their password go to the handler marked
+/// [`#[laravel::auth::page(confirm_password)]`](macro@super::page). Its form calls
+/// [`Auth::confirm_password`](super::Auth::confirm_password). [`Redirect::intended`] returns
+/// to the requested page for a `GET`, or to a form submitted from the same origin. A request
+/// that expects JSON, or an application without a confirmation page, gets a `423` instead.
+///
+/// ```no_run
+/// # use laravel::routing::Router;
+/// # use laravel::time::ToSpan;
+/// # async fn show() {}
+/// # async fn destroy() {}
+/// use laravel::auth::RequirePassword;
+///
+/// # fn routes(route: &mut Router) {
+/// route.get("/settings/two-factor", show).middleware(RequirePassword::default());
+/// route.delete("/account", destroy).middleware(RequirePassword::within(15.minutes()));
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct RequirePassword {
+    within: std::time::Duration,
+}
+
+impl Default for RequirePassword {
+    /// Lets through users who confirmed their password in the last three hours.
+    fn default() -> Self {
+        Self {
+            within: std::time::Duration::from_secs(3 * 60 * 60),
+        }
+    }
+}
+
+impl RequirePassword {
+    /// Lets through users who confirmed their password within `span`, such as `15.minutes()`.
+    #[must_use]
+    pub fn within(span: impl Into<jiff::ZonedDateTimeArithmetic>) -> Self {
+        Self {
+            within: crate::clock::exact_duration(span),
+        }
+    }
+}
+
+impl Middleware for RequirePassword {
+    async fn handle(&self, request: Request, next: Next) -> Result<Response> {
+        let registry = Registry::of(&request).await?;
+        if !registry.guard()?.authenticated(&request).await? {
+            return Err(reject_guest(request.parts()));
+        }
+
+        let session = request.session()?;
+        let confirmed = session.get::<std::time::SystemTime>(super::PASSWORD_CONFIRMED_AT);
+        if confirmed
+            .and_then(|at| crate::clock::system_now().duration_since(at).ok())
+            .is_some_and(|age| age < self.within)
+        {
+            return Ok(next.run(request).await);
+        }
+
+        let Some(page) = registry.pages.confirm_password.filter(|_| !request.expects_json()) else {
+            return Err(crate::abort_with(423, "Password confirmation required."));
+        };
+
+        if *request.method() == Method::GET {
+            session.put(INTENDED, request.full_url());
+        } else if let Some(form) = crate::session::same_origin_referer(&Context::expect("RequirePassword")) {
+            session.put(INTENDED, form);
+        } else {
+            session.forget(INTENDED);
+        }
+
+        Ok(Response::new(Redirect::to(route_to(page.handler, ())?)))
+    }
 }

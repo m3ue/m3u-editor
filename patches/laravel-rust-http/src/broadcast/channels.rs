@@ -240,30 +240,34 @@ impl Channels {
         if let Some(session) = request.extension::<crate::session::Session>() {
             session.reflash();
         }
-        let socket = request
-            .input("socket_id")
-            .and_then(crate::http::input::InputValue::as_str)
-            .ok_or_else(|| crate::abort_with(400, "Broadcast authorization requires a `socket_id` string."))?;
+
+        let required_string = |field: &str| {
+            request
+                .input(field)
+                .and_then(crate::http::input::InputValue::as_str)
+                .ok_or_else(|| crate::abort_with(400, format!("Broadcast authorization requires a `{field}` string.")))
+        };
+        let socket = required_string("socket_id")?;
         super::validate_socket(socket)?;
-        let wire = request
-            .input("channel_name")
-            .and_then(crate::http::input::InputValue::as_str)
-            .ok_or_else(|| crate::abort_with(400, "Broadcast authorization requires a `channel_name` string."))?;
+        let wire = required_string("channel_name")?;
         let (kind, logical) = requested_channel(wire)?;
+
         let (route, captures) = self
             .routes
             .iter()
             .filter(|route| route.kind == kind)
             .find_map(|route| route.captures(logical).map(|captures| (route, captures)))
             .ok_or_else(|| crate::abort(403))?;
+
         let config = crate::config();
-        let connection = self.connection.as_ref().unwrap_or(&config.broadcasting.default);
-        let settings =
-            match super::connection(&config.broadcasting, connection).map_err(|error| crate::error::fail(error))? {
-                ConnectionConfig::Reverb(settings) => settings,
-                ConnectionConfig::Log | ConnectionConfig::Discard => return Err(crate::abort(403)),
-                _ => unreachable!("every broadcast connection the configuration defines is handled above"),
-            };
+        let name = self.connection.as_ref().unwrap_or(&config.broadcasting.default);
+        let connection = super::connection(&config.broadcasting, name).map_err(|error| crate::error::fail(error))?;
+        let settings = match connection {
+            ConnectionConfig::Reverb(settings) => settings,
+            ConnectionConfig::Log | ConnectionConfig::Discard => return Err(crate::abort(403)),
+            _ => unreachable!("every broadcast connection the configuration defines is handled above"),
+        };
+
         let socket = socket.to_owned();
         let wire = wire.to_owned();
         let mut current = request
@@ -274,6 +278,7 @@ impl Channels {
         current.extractors = Some(Arc::clone(&route.extractors));
         let mut raw = request.into_http();
         raw.extensions_mut().insert(current);
+
         let member = match (route.authorize)(raw).await {
             Ok(member) => member,
             Err(response) => return Ok(response),
@@ -287,6 +292,7 @@ impl Channels {
             })
             .transpose()?;
         let response = super::grant(settings, &socket, &wire, channel_data);
+
         Ok(axum::Json(response).into_response())
     }
 }

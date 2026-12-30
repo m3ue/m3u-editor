@@ -28,8 +28,8 @@ impl Request {
         Auth::<U>::of(self.parts()).await?.user().await
     }
 
-    /// Whether a user is logged in, either through a [request guard](crate::auth::RequestGuard)
-    /// or through the session guard. Unlike [`user`](Self::user), `authenticated` doesn't need the
+    /// Whether a session, personal access token, or [request guard](crate::auth::RequestGuard)
+    /// authenticated the request. Unlike [`user`](Self::user), `authenticated` doesn't need the
     /// user's type.
     ///
     /// ```no_run
@@ -42,7 +42,7 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails when the session guard can't load the user, such as when its provider's query fails.
+    /// Fails when the guard can't load the user, such as when its provider's query fails.
     pub async fn authenticated(&self) -> Result<bool> {
         Ok(crate::http::identity::user_key(self).await?.is_some())
     }

@@ -14,8 +14,10 @@ pub mod web;
 
 use self::disk::{Backend, Store};
 pub use self::disk::{ByteStream, Contents, Disk, EntryStream, Metadata, ReadFile};
-pub use self::error::{InvalidPath, NotFound, TooLarge};
+pub use self::error::{DeleteFailed, InvalidPath, NotFound, TooLarge};
 use self::local::{Fake, Local};
+#[cfg(feature = "s3")]
+pub use self::s3::S3Bucket;
 pub use self::testing::{FakeDisk, fake};
 pub use self::web::{FileResponse, SignedRequest};
 use crate::{
@@ -24,6 +26,10 @@ use crate::{
     container::Inject,
     error::ErrorInternals as _,
 };
+/// The [aws-sdk-s3](https://docs.rs/aws-sdk-s3) crate, for building requests to send with an
+/// [`S3Bucket`]'s client. Needs the `s3` feature.
+#[cfg(feature = "s3")]
+pub use aws_sdk_s3;
 /// The contents of a file, as [`get`] and [`Disk::get`] return them. `Bytes` is a cheaply cloned,
 /// reference-counted byte buffer that dereferences to `[u8]`.
 pub use bytes::Bytes;
@@ -314,6 +320,8 @@ default_disk_operation! {
     fn missing(path: &str) -> Result<bool>;
     /// Deletes a file from the default disk. See [`Disk::delete`].
     fn delete(path: &str) -> Result<()>;
+    /// Deletes several files from the default disk. See [`Disk::delete_many`].
+    fn delete_many(paths: impl IntoIterator<Item: AsRef<str>>) -> Result<()>;
     /// A file's size, MIME type, and modification time on the default disk. See [`Disk::metadata`].
     fn metadata(path: &str) -> Result<Metadata>;
     /// A file's size in bytes on the default disk. See [`Disk::size`].

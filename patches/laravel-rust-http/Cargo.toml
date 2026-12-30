@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.99"
 name = "laravel-rust-http"
-version = "0.5.0"
+version = "0.7.0"
 build = false
 autolib = false
 autobins = false
@@ -31,6 +31,7 @@ repository = "https://github.com/laravel/rust-framework"
 database = [
     "laravel_core/database",
     "laravel_cache/database",
+    "dep:crc32fast",
 ]
 database-mysql = [
     "database",
@@ -124,6 +125,10 @@ version = "4"
 version = "0.18"
 features = ["percent-encode"]
 
+[dependencies.crc32fast]
+version = "1.5"
+optional = true
+
 [dependencies.deunicode]
 version = "1"
 
@@ -187,36 +192,39 @@ features = [
 ]
 
 [dependencies.laravel-rust-http-macros]
-version = "=0.5.0"
+version = "=0.7.0"
 
 [dependencies.laravel-rust-macros]
-version = "=0.5.0"
+version = "=0.7.0"
 
 [dependencies.laravel-vite-rust]
-version = "0.1.1"
+version = "0.1.2"
 
 [dependencies.laravel_cache]
-version = "=0.5.0"
+version = "=0.7.0"
 default-features = false
 package = "laravel-rust-cache"
 
 [dependencies.laravel_client]
-version = "=0.5.0"
+version = "=0.7.0"
 default-features = false
 package = "laravel-rust-client"
 
 [dependencies.laravel_core]
-version = "=0.5.0"
+version = "=0.7.0"
 default-features = false
 package = "laravel-rust-core"
 
 [dependencies.laravel_redis]
-version = "=0.5.0"
+version = "=0.7.0"
 default-features = false
 package = "laravel-rust-redis"
 
 [dependencies.matchit]
 version = "=0.8.4"
+
+[dependencies.md-5]
+version = "0.11"
 
 [dependencies.mime_guess]
 version = "2"
@@ -241,6 +249,11 @@ version = "0.5"
 [dependencies.percent-encoding]
 version = "2"
 
+[dependencies.qrcode]
+version = "0.14"
+features = ["svg"]
+default-features = false
+
 [dependencies.redis]
 version = "1.7"
 features = [
@@ -263,6 +276,7 @@ version = "1"
 version = "0.13"
 features = [
     "rustls-no-provider",
+    "http2",
     "multipart",
     "stream",
 ]

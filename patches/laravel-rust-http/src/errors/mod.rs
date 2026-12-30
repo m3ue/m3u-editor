@@ -229,9 +229,9 @@ impl Errors {
         E: StdError + Send + Sync + 'static,
         R: crate::http::IntoResponse,
     {
-        self.renderers.push(Arc::new(move |error, request, status| {
+        self.render_any(move |error, request, status| {
             render(error.downcast_ref::<E>()?, request, status).map(|response| response.into_response().into_http())
-        }));
+        });
         self
     }
 
@@ -246,12 +246,11 @@ impl Errors {
         &mut self,
         report: impl Fn(&E) + Send + Sync + 'static,
     ) -> &mut Self {
-        self.reporters.push(Arc::new(move |error| {
+        self.report_all(move |error| {
             if let Some(error) = error.downcast_ref::<E>() {
                 report(error);
             }
-        }));
-        self
+        })
     }
 
     /// Report every failure with the given function, whatever the error's type. As with
@@ -359,6 +358,7 @@ impl ErrorHandler {
             std::mem::take(&mut errors.ignored),
             std::mem::take(&mut errors.reporters),
             errors.capture_backtraces,
+            laravel_core::errors::cloud::CloudReporter::new(config),
         );
 
         Self {
@@ -457,7 +457,7 @@ impl ErrorHandler {
 
             if self.debug && is_failure {
                 body["error"] = Value::from(error.type_name());
-                if let Some((file, line)) = origin(error) {
+                if let Some((file, line, _)) = error.origin() {
                     body["file"] = Value::from(file);
                     body["line"] = Value::from(line);
                 }
@@ -475,7 +475,6 @@ impl ErrorHandler {
             return (status, Html(page::debug(error, status, request))).into_response();
         }
 
-        // A page shows the status's reason, except that a `403` shows its message...
         let message = if status == StatusCode::FORBIDDEN {
             message
         } else {
@@ -498,16 +497,6 @@ fn record_status(status: StatusCode) {
     if let Some(context) = crate::context::Context::current() {
         crate::head::change(&context, |request| request.status = Some(status));
     }
-}
-
-fn origin(error: &Error) -> Option<(&str, u32)> {
-    if let Some(location) = error.location() {
-        return Some((location.file(), location.line()));
-    }
-
-    let location = error.downcast_ref::<panic::Panic>()?.location()?;
-
-    Some((&location.file, location.line))
 }
 
 fn error_view(status: StatusCode, message: &str) -> Option<crate::view::Html> {

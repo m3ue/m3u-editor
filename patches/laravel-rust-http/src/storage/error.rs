@@ -99,6 +99,40 @@ impl fmt::Display for TooLarge {
 
 impl std::error::Error for TooLarge {}
 
+/// The error when [`Disk::delete_many`](super::Disk::delete_many) or
+/// [`Disk::delete_directory`](super::Disk::delete_directory) can't delete some of the files. Match
+/// it with `error.downcast_ref::<DeleteFailed>()`, and read the paths that are left with
+/// [`failures`](Self::failures).
+#[derive(Debug)]
+pub struct DeleteFailed {
+    failures: Vec<(String, Error)>,
+}
+
+impl DeleteFailed {
+    /// The path of each file that couldn't be deleted, with the reason.
+    #[must_use]
+    pub fn failures(&self) -> &[(String, Error)] {
+        &self.failures
+    }
+}
+
+impl fmt::Display for DeleteFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} of the files couldn't be deleted", self.failures.len())?;
+        if let Some((path, error)) = self.failures.first() {
+            write!(f, ", including `{}`: {error:#}", path.escape_debug())?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for DeleteFailed {}
+
+#[track_caller]
+pub(crate) fn delete_failed(failures: Vec<(String, Error)>) -> Error {
+    Error::new(500, DeleteFailed { failures })
+}
+
 #[track_caller]
 pub(crate) fn not_found(path: &str) -> Error {
     Error::new(500, NotFound { path: path.to_owned() })

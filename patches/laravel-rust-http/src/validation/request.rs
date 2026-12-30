@@ -153,12 +153,13 @@ impl Request {
 
         let mut outcome = typed::decode_for_validation::<T>(input);
         self.hide_passwords(expand_password_confirmations(input, outcome.passwords));
-        let validation = match &mut outcome.value {
-            Some(decoded) => {
+        let decode_failed = !outcome.errors.is_empty();
+        let mut validation = {
+            let (rules, tree) = if let Some(decoded) = &mut outcome.value {
                 decoded.transform();
                 // A partial check still needs the selected fields' rules while the user is...
                 // filling in other fields. A full submission already fails on any decode error...
-                let rules = if outcome.errors.is_empty() || only.is_some() {
+                let rules = if !decode_failed || only.is_some() {
                     decoded.rules(self, declared).await.map_err(ValidationError::Failed)?
                 } else {
                     if let Ok(rules) = decoded.rules(self, T::declared_rules()).await {
@@ -168,33 +169,24 @@ impl Request {
                 };
                 self.hide_passwords(rules.password_paths(input));
                 let tree = decoded.__project_root(input, &ProjectContext::new(rules.has_confirmed()));
-                rules
-                    .validate_decoded(
-                        &tree,
-                        input,
-                        &outcome.failed_paths,
-                        Some(self),
-                        ValidationMode::Request,
-                        only,
-                    )
-                    .await
-            }
-            None => {
-                declared
-                    .validate_decoded(
-                        &Decoded::Missing,
-                        input,
-                        &outcome.failed_paths,
-                        Some(self),
-                        ValidationMode::Request,
-                        only,
-                    )
-                    .await
-            }
-        };
-        let mut validation = validation.map_err(ValidationError::Failed)?;
+                (rules, tree)
+            } else {
+                (declared, Decoded::Missing)
+            };
 
-        let decode_failed = !outcome.errors.is_empty();
+            rules
+                .validate_decoded(
+                    &tree,
+                    input,
+                    &outcome.failed_paths,
+                    Some(self),
+                    ValidationMode::Request,
+                    only,
+                )
+                .await
+                .map_err(ValidationError::Failed)?
+        };
+
         validation.merge_decode_errors(outcome.errors);
         for conflict in self.conflicts() {
             validation.reject(conflict);

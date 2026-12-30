@@ -28,7 +28,7 @@ fn page(runtime: Head) -> RequestHead {
 }
 
 fn document_for(config: &HeadConfig, request: RequestHead, urls: &Urls<'_>) -> Document {
-    let (document, problems) = render::render(&resolve(config, "Laravel", request), urls);
+    let (document, problems) = render::render(resolve(config, "Laravel", request), urls);
     assert_eq!(problems, [], "no schema problems");
     document
 }
@@ -493,7 +493,7 @@ fn ssr_elements_the_server_owns_are_dropped_even_with_a_rewritten_title() {
 
 #[test]
 fn ssr_titles_stay_when_the_server_renders_none() {
-    let document = render::render(&resolve(&HeadConfig::default(), "", RequestHead::default()), &URLS).0;
+    let document = render::render(resolve(&HeadConfig::default(), "", RequestHead::default()), &URLS).0;
     let ssr = ["<title>From the client</title>".to_owned()];
 
     assert_eq!(

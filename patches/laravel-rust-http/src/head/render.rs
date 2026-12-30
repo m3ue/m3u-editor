@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use super::element::{Element, Key};
+use super::element::Key;
 use super::resolve::Resolved;
-use super::schema::{SchemaEntry, SchemaProblem};
+use super::schema::SchemaProblem;
 use crate::html::escape_into;
 
 /// The URLs that links resolve against when a head renders.
@@ -95,21 +95,17 @@ impl Tag {
         }
     }
 
-    pub(crate) fn link(key: Key, rel: &str, href: &str, attributes: &[(String, Option<String>)]) -> Self {
+    pub(crate) fn link(key: Key, rel: String, href: String, attributes: Vec<(String, Option<String>)>) -> Self {
         Self {
             key,
-            markup: Markup::Link {
-                rel: rel.to_owned(),
-                href: href.to_owned(),
-                attributes: attributes.to_vec(),
-            },
+            markup: Markup::Link { rel, href, attributes },
         }
     }
 
-    pub(crate) fn json_ld(key: Key, json: &str) -> Self {
+    pub(crate) fn json_ld(key: Key, json: String) -> Self {
         Self {
             key,
-            markup: Markup::JsonLd(json.to_owned()),
+            markup: Markup::JsonLd(json),
         }
     }
 
@@ -262,22 +258,20 @@ fn is_title_element(element: &str) -> bool {
 
 /// Renders a resolved head's tags: the title, then each element in family order, keeping
 /// insertion order within a family. Invalid schemas render nothing and are returned as problems.
-pub(crate) fn render(resolved: &Resolved, urls: &Urls<'_>) -> (Document, Vec<SchemaProblem>) {
+pub(crate) fn render(resolved: Resolved, urls: &Urls<'_>) -> (Document, Vec<SchemaProblem>) {
     let mut tags = Vec::new();
     if !resolved.title.is_empty() {
         tags.push(Tag {
             key: Key::title(),
-            markup: Markup::Title(resolved.title.clone()),
+            markup: Markup::Title(resolved.title),
         });
     }
-    let mut problems = Vec::new();
 
-    let mut elements: Vec<_> = resolved.elements.values().collect();
-    elements.sort_by_key(|element| element.family());
-    for element in elements {
-        match element {
-            Element::Schema(SchemaEntry::Invalid(problem)) => problems.push(problem.clone()),
-            element => element.tags(urls, &mut tags),
+    let mut problems = Vec::new();
+    let elements = resolved.elements.sorted_by(|_, a, _, b| a.family().cmp(&b.family()));
+    for (key, element) in elements {
+        if let Err(problem) = element.append_tags(key, urls, &mut tags) {
+            problems.push(problem);
         }
     }
 

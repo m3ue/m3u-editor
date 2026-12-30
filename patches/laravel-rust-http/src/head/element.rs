@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 
 use super::render::{Tag, Urls};
-use super::schema::SchemaEntry;
+use super::schema::{SchemaEntry, SchemaProblem};
 
 /// The identity of an element in the document, which is also its `data-inertia` key. Only
 /// [`Element::key`] derives keys, so an element and its key always agree.
@@ -164,11 +164,7 @@ impl Element {
         }
     }
 
-    /// Appends the element's tags to `out`. Invalid schemas are collected separately by the
-    /// renderer.
-    pub(crate) fn tags(&self, urls: &Urls<'_>, out: &mut Vec<Tag>) {
-        let key = self.key();
-
+    pub(crate) fn append_tags(self, key: Key, urls: &Urls<'_>, out: &mut Vec<Tag>) -> Result<(), SchemaProblem> {
         match self {
             Self::Meta(meta) => out.push(Tag::meta(
                 key,
@@ -178,17 +174,17 @@ impl Element {
                 meta.media.as_ref().map(Media::query),
             )),
             Self::Link(link) => {
-                let href = match &link.href {
+                let href = match link.href {
                     Href::CurrentPage(kept) => match urls.page {
-                        Some(page) => page.url_keeping(kept),
-                        None => return,
+                        Some(page) => page.url_keeping(&kept),
+                        None => return Ok(()),
                     },
-                    Href::Url(href) if link.rel == "canonical" => urls.resolve(href),
-                    Href::Url(href) => href.clone(),
+                    Href::Url(href) if link.rel == "canonical" => urls.resolve(&href),
+                    Href::Url(href) => href,
                 };
-                out.push(Tag::link(key, &link.rel, &href, &link.attributes));
+                out.push(Tag::link(key, link.rel, href, link.attributes));
             }
-            Self::OgMedia(media) => media.tags(&key, urls, out),
+            Self::OgMedia(media) => media.append_tags(&key, urls, out),
             Self::TwitterImage(image) => {
                 let url = urls.resolve(&image.url);
                 out.push(Tag::meta(key.clone(), "name", "twitter:image", &url, None));
@@ -197,8 +193,10 @@ impl Element {
                 }
             }
             Self::Schema(SchemaEntry::Valid(json)) => out.push(Tag::json_ld(key, json)),
-            Self::Schema(SchemaEntry::Invalid(_)) => {}
+            Self::Schema(SchemaEntry::Invalid(problem)) => return Err(problem),
         }
+
+        Ok(())
     }
 }
 
@@ -827,7 +825,7 @@ impl OgMedia {
         }
     }
 
-    fn tags(&self, key: &Key, urls: &Urls<'_>, out: &mut Vec<Tag>) {
+    fn append_tags(&self, key: &Key, urls: &Urls<'_>, out: &mut Vec<Tag>) {
         let property = self.kind.property();
         out.push(Tag::meta(
             key.clone(),

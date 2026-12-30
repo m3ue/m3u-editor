@@ -553,7 +553,7 @@ fn document(context: &Context) -> Result<Document> {
     let config = context.config();
 
     let resolved = resolve::resolve(context.part::<HeadConfig>(), &config.app.name, head);
-    let (document, problems) = render::render(&resolved, &urls);
+    let (document, problems) = render::render(resolved, &urls);
 
     for problem in problems {
         if config.app.debug {

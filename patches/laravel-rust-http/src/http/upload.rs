@@ -259,13 +259,10 @@ fn take_decoding_file() -> Option<UploadedFile> {
 
 const SNIFFED: usize = 8192;
 
-// Cap each multipart part's header block so an attacker cannot bypass `LimitBody` with a
-// multi-megabyte part header (`X-Junk: ...`) or field name before `multer` yields the field.
+// Bound headers before `multer` yields the field and we can enforce `LimitBody`...
 const MAX_PART_HEADERS: u64 = 16 * 1024;
 
-// Slack above `max_input_vars + max_file_uploads` for unnamed or empty file-input parts so normal
-// forms still hit the specific `SERVER_MAX_INPUT_VARS` / `SERVER_MAX_FILE_UPLOADS` errors first,
-// while preventing unbounded empty/unnamed parts from bypassing the part count limit.
+// Allow a few unnamed or empty parts so ordinary forms hit the more specific field or file limit first...
 const EXTRA_PART_SLACK: usize = 64;
 
 /// Read a `multipart/form-data` body. Its text fields (including field names and upload metadata)
@@ -300,6 +297,13 @@ pub async fn read(
     let mut fields = Vec::new();
     let mut files: Vec<(Vec<String>, UploadedFile)> = Vec::new();
     let mut text_read = 0usize;
+    let mut count_text = |bytes| {
+        text_read = text_read.saturating_add(bytes);
+        if text_read > text_limit {
+            return Err(limits::text_fields_too_large(text_limit));
+        }
+        Ok(())
+    };
 
     while let Some(mut field) = multipart
         .next_field()
@@ -314,21 +318,17 @@ pub async fn read(
             if fields.len() >= server.max_input_vars {
                 return Err(input::too_many_fields(server.max_input_vars));
             }
-            text_read = text_read.saturating_add(name.len());
-            if text_read > text_limit {
-                return Err(limits::text_fields_too_large(text_limit));
-            }
+
+            count_text(name.len())?;
             let mut text = Vec::new();
             while let Some(chunk) = next_chunk(&mut field, limit).await? {
-                text_read = text_read.saturating_add(chunk.len());
-                if text_read > text_limit {
-                    return Err(limits::text_fields_too_large(text_limit));
-                }
+                count_text(chunk.len())?;
                 text.extend_from_slice(&chunk);
             }
             fields.push((name, String::from_utf8_lossy(&text).into_owned()));
             continue;
         };
+
         // As with a text field, a file without a name, such as `[x]`, or nested too deeply is dropped...
         let Some(segments) = input::key_segments(&name).filter(|segments| !segments[0].is_empty()) else {
             continue;
@@ -348,14 +348,9 @@ pub async fn read(
             )));
         }
 
-        let meta_len = name
-            .len()
-            .saturating_add(client_name.len())
-            .saturating_add(field.content_type().map_or(0, |ct| ct.as_ref().len()));
-        text_read = text_read.saturating_add(meta_len);
-        if text_read > text_limit {
-            return Err(limits::text_fields_too_large(text_limit));
-        }
+        count_text(name.len())?;
+        count_text(client_name.len())?;
+        count_text(field.content_type().map_or(0, |mime| mime.as_ref().len()))?;
 
         let file = store(field, first_chunk, client_name, limit).await?;
         files.push((segments, file));
@@ -411,19 +406,18 @@ async fn next_chunk(field: &mut multer::Field<'_>, limit: usize) -> Result<Optio
 }
 
 fn multipart_error(error: &multer::Error, limit: usize) -> Error {
-    let too_large = matches!(error, multer::Error::StreamReadFailed(source) if is_over_limit(&***source));
-    let timed_out = matches!(error, multer::Error::StreamReadFailed(source) if is_timed_out(&***source));
-
-    if too_large {
-        limits::too_large(BodyKind::Multipart, limit)
-    } else if timed_out {
-        body_timed_out()
-    } else if let multer::Error::HeaderSizeExceeded { limit, .. } = error {
-        limits::post_too_large(format!("a multipart part header is larger than {limit} bytes"))
-    } else if let multer::Error::TooManyFields { limit } = error {
-        limits::post_too_large(format!("the multipart body has more than {limit} parts"))
-    } else {
-        crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}"))
+    match error {
+        multer::Error::StreamReadFailed(source) if is_over_limit(&***source) => {
+            limits::too_large(BodyKind::Multipart, limit)
+        }
+        multer::Error::StreamReadFailed(source) if is_timed_out(&***source) => body_timed_out(),
+        multer::Error::HeaderSizeExceeded { limit, .. } => {
+            limits::post_too_large(format!("a multipart part header is larger than {limit} bytes"))
+        }
+        multer::Error::TooManyFields { limit } => {
+            limits::post_too_large(format!("the multipart body has more than {limit} parts"))
+        }
+        _ => crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}")),
     }
 }
 

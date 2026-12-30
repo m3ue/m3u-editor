@@ -99,16 +99,10 @@ pub fn to(path: &str) -> String {
 #[must_use]
 pub fn vendor_asset(namespace: &str, path: &str) -> String {
     let context = Context::expect("laravel::url::vendor_asset()");
-    let url = format!(
-        "{}/vendor/{namespace}/{}",
-        context.origin(),
-        path.trim_start_matches('/')
-    );
+    let path = path.trim_start_matches('/');
+    let url = format!("{}/vendor/{namespace}/{path}", context.origin());
 
-    match context
-        .part::<crate::routing::assets::Assets>()
-        .hash(namespace, path.trim_start_matches('/'))
-    {
+    match context.part::<crate::routing::assets::Assets>().hash(namespace, path) {
         Some(hash) => format!("{url}?id={hash}"),
         None => url,
     }

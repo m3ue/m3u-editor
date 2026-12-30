@@ -2,14 +2,19 @@
 //! S3-compatible API. Requests are signed with AWS Signature Version 4 and sent with `reqwest`,
 //! so the driver needs neither the AWS SDK nor a Cargo feature.
 
-use super::bucket::{Bucket, Head, ListPage, Object, Range, backend, invalid_response};
+use super::bucket::{
+    Bucket, Head, ListPage, MAX_SERVER_SIDE_COPY_SIZE, Object, Range, backend, invalid_response, refused_delete,
+    should_stream_copy,
+};
 use super::{Metadata, error};
-use crate::Result;
 use crate::config::filesystems::LaravelCloudDisk;
+use crate::{Error, Result};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use md5::Md5;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -175,9 +180,10 @@ impl LaravelCloud {
         if self.config.endpoint != source.config.endpoint {
             return Ok(false);
         }
-        if source.metadata(path).await?.size > 5 * 1024 * 1024 * 1024 {
+        if source.metadata(path).await?.size > MAX_SERVER_SIDE_COPY_SIZE {
             return Ok(false);
         }
+
         let mut headers = HeaderMap::new();
         let copy_source = format!("/{}/{}", encode(&source.config.bucket), encode_path(path));
         headers.insert(
@@ -190,7 +196,7 @@ impl LaravelCloud {
         };
         match result {
             Ok(()) => Ok(true),
-            Err(error) if matches!(service_code(&error), Some("AccessDenied" | "NotImplemented")) => Ok(false),
+            Err(error) if should_stream_copy(service_code(&error)) => Ok(false),
             Err(error) => Err(error),
         }
     }
@@ -296,6 +302,32 @@ impl Bucket for LaravelCloud {
         self.send(Method::DELETE, key, &[], HeaderMap::new(), Bytes::new())
             .await?;
         Ok(())
+    }
+
+    async fn delete_batch(&self, keys: &[String]) -> Result<Vec<(String, Error)>> {
+        let mut xml = String::from("<Delete><Quiet>true</Quiet>");
+        for key in keys {
+            let _ = write!(xml, "<Object><Key>{}</Key></Object>", escape(key));
+        }
+        xml.push_str("</Delete>");
+        let digest = STANDARD.encode(Md5::digest(&xml));
+        let headers = HeaderMap::from_iter([(
+            header::HeaderName::from_static("content-md5"),
+            HeaderValue::from_str(&digest).map_err(backend)?,
+        )]);
+        let response = self
+            .send(Method::POST, "", &[("delete", "")], headers, xml.into())
+            .await?;
+        let xml = response.text().await.map_err(backend)?;
+        elements(&xml, "Error")
+            .map(|error| {
+                refused_delete(
+                    element(error, "Key"),
+                    &element(error, "Code").unwrap_or_default(),
+                    &element(error, "Message").unwrap_or_default(),
+                )
+            })
+            .collect()
     }
 
     async fn list_page(&self, prefix: &str, delimiter: bool, max_keys: u16, token: Option<&str>) -> Result<ListPage> {
@@ -552,6 +584,8 @@ fn escape(text: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        // XML parsers read a bare carriage return as a line feed, which would name another object...
+        .replace('\r', "&#13;")
 }
 
 #[cfg(test)]

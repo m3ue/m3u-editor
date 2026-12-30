@@ -518,27 +518,27 @@ fn validate(schema_type: &str, document: &Value) -> Result<(), SchemaProblem> {
 
 /// The first null or empty value, depth first, leaving its path in `path`.
 fn find_empty(value: &Value, path: &mut Path) -> Option<&'static str> {
+    let mut descend = |segment, child| {
+        path.0.push(segment);
+        let found = find_empty(child, path);
+        if found.is_none() {
+            path.0.pop();
+        }
+        found
+    };
+
     match value {
         Value::Null => Some("a null value"),
         Value::String(text) if text.is_empty() => Some("an empty string"),
         Value::Array(items) if items.is_empty() => Some("an empty array"),
         Value::Object(properties) if properties.is_empty() => Some("an empty object"),
-        Value::Array(items) => items.iter().enumerate().find_map(|(index, item)| {
-            path.0.push(Segment::Index(index));
-            let found = find_empty(item, path);
-            if found.is_none() {
-                path.0.pop();
-            }
-            found
-        }),
-        Value::Object(properties) => properties.iter().find_map(|(name, property)| {
-            path.0.push(Segment::Property(name.clone()));
-            let found = find_empty(property, path);
-            if found.is_none() {
-                path.0.pop();
-            }
-            found
-        }),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(index, item)| descend(Segment::Index(index), item)),
+        Value::Object(properties) => properties
+            .iter()
+            .find_map(|(name, property)| descend(Segment::Property(name.clone()), property)),
         Value::Bool(_) | Value::Number(_) | Value::String(_) => None,
     }
 }

@@ -237,7 +237,7 @@ fn translate_choice(count: Value, singular: &str, plural: &str, values: Kwargs) 
 fn replacements(values: &Kwargs) -> Result<Vec<(&str, String)>, minijinja::Error> {
     values
         .args()
-        .map(|name| Ok((name, values.get::<Value>(name)?.to_string())))
+        .map(|name| Ok((name, value_text(&values.get::<Value>(name)?))))
         .collect()
 }
 
@@ -495,12 +495,15 @@ fn escape_filter(value: &Value) -> Result<Value, minijinja::Error> {
     if value.is_undefined() {
         return Err(minijinja::Error::from(ErrorKind::UndefinedError));
     }
-    let text = if value.is_none() {
+    Ok(Value::from_safe_string(escape(&value_text(value))))
+}
+
+fn value_text(value: &Value) -> String {
+    if value.is_none() {
         String::new()
     } else {
         value.to_string()
-    };
-    Ok(Value::from_safe_string(escape(&text)))
+    }
 }
 
 fn template_error(error: minijinja::Error, template: &Template<'_>, environment: &Environment<'_>) -> crate::Error {

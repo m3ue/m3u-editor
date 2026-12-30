@@ -1,6 +1,5 @@
 //! `laravel::auth`, which the `laravel-rust` package documents.
 
-pub mod events;
 mod guard;
 mod middleware;
 #[doc(hidden)]
@@ -8,6 +7,7 @@ pub mod pages;
 mod policy;
 mod redirect;
 mod request;
+mod tokens;
 mod verification;
 
 use std::any::{Any, type_name};
@@ -21,19 +21,31 @@ use jiff::ZonedDateTimeArithmetic;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
+pub use self::guard::{
+    Auth, Authenticated, PendingAttempt, PendingLogin, PendingTwoFactor, TwoFactor, TwoFactorRequired,
+};
 #[doc(hidden)]
-pub use self::guard::{AuthCache, RequestUser};
+pub use self::guard::{AuthCache, RequestUser, pending_two_factor_code};
 use self::guard::{ErasedGuestUser, ErasedRequestUser};
 #[doc(hidden)]
 pub use self::middleware::unauthenticated;
-pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated, RequireVerifiedEmail};
-pub(crate) use self::middleware::{GuestRejected, redirect_guest};
+pub use self::middleware::{
+    Authenticate, AuthenticateVia, RedirectIfAuthenticated, RequirePassword, RequireVerifiedEmail,
+};
+pub(crate) use self::middleware::{GuestRejected, redirect_guest, render_challenge};
 #[doc(hidden)]
 pub use self::pages::Pages;
 #[doc(hidden)]
 pub use self::pages::{__Page, __PageKind};
 pub use self::policy::{Ability, Access, Authorizable, Decision};
+#[doc(hidden)]
+pub use self::tokens::limit_scopes;
+#[cfg(feature = "database")]
+#[doc(hidden)]
+pub use self::tokens::{Credential, TokenInsert, TokenStore};
+#[cfg(feature = "database")]
+pub use self::tokens::{NewAccessToken, PendingAccessToken, PersonalAccessToken, TokenConfig};
+pub use self::tokens::{RequireScopes, Scopes};
 #[doc(hidden)]
 pub use self::verification::__VerifiedUser;
 #[doc(hidden)]
@@ -48,7 +60,32 @@ use crate::http::Request;
 use crate::http::identity::Identify;
 use crate::routing::{HandlerId, RouteHandler};
 pub use crate::session::USER_ID_KEY;
-pub use laravel_core::auth::RememberToken;
+pub use laravel_core::auth::{RememberToken, TwoFactorCredentials, events};
+
+#[doc(hidden)]
+pub const PASSWORD_CONFIRMED_AT: &str = "auth.password_confirmed_at";
+
+/// The change a [`UserProvider`] writes when a user manages or uses their second factor.
+#[derive(Debug, Clone, Copy)]
+pub enum TwoFactorUpdate<'a> {
+    /// Store the confirmed credentials or their updated set of unused codes.
+    Store(&'a TwoFactorCredentials),
+    /// Remove the credentials and replace the remember token in the same write.
+    Disable(&'a RememberToken),
+}
+
+/// A user who can pair an authenticator app. Deriving `Authenticatable` implements this
+/// trait for users with a `two_factor` field or one marked `#[auth(two_factor)]`.
+pub trait TwoFactorAuthenticatable: Authenticatable {
+    /// The username or email address to display in the authenticator app.
+    fn two_factor_account(&self) -> &str;
+
+    /// Whether the user has confirmed setup.
+    fn has_two_factor(&self) -> bool {
+        self.two_factor().is_some()
+    }
+}
+
 /// Derives [`Authenticatable`](trait@Authenticatable) from a user's `id`, `password`, and
 /// `remember_token` fields. The trait's docs describe the field types and `#[auth(..)]` markers.
 pub use laravel_rust_http_macros::Authenticatable;
@@ -136,6 +173,9 @@ pub use laravel_rust_http_macros::policy;
 ///   who haven't verified their email. Without it, they get a `403`.
 /// - `#[laravel::auth::page(verify_email)]`: the handler that [`EmailVerification::send_link`]
 ///   links to, which verifies the email. Its route needs `{id}` and `{hash}` parameters.
+/// - `#[laravel::auth::page(two_factor_challenge)]`: where users enter a code to complete login.
+/// - `#[laravel::auth::page(confirm_password)]`: where [`RequirePassword`] sends users to
+///   confirm their password. Without it, they get a `423`.
 ///
 /// ```
 /// #[laravel::auth::page(login)]
@@ -156,6 +196,7 @@ pub use laravel_rust_http_macros::policy;
 /// - A verification page is marked, but the session guard's user type doesn't derive
 ///   [`MustVerifyEmail`](trait@MustVerifyEmail).
 /// - The user type derives `MustVerifyEmail`, but no handler is marked as the `verify_email` page.
+/// - The user type has a two-factor field but no handler is marked as the challenge page.
 ///
 /// Console commands still run in these cases.
 pub use laravel_rust_http_macros::auth_page as page;
@@ -268,6 +309,14 @@ pub trait Authenticatable: Clone + Send + Sync + 'static {
     /// trait yourself for a user who logs in by another field, set it to that field's name.
     const LOGIN_FIELD: &'static str = "email";
 
+    /// The field holding the encrypted credentials, or `None` for user types without two-factor authentication.
+    const TWO_FACTOR_FIELD: Option<&'static str> = None;
+
+    /// The user's confirmed credentials. Returning `Some` requires a code at login.
+    fn two_factor(&self) -> Option<&TwoFactorCredentials> {
+        None
+    }
+
     /// The ID that [`UserProvider::find`] finds the user by.
     fn auth_id(&self) -> Self::Id;
 
@@ -280,6 +329,16 @@ pub trait Authenticatable: Clone + Send + Sync + 'static {
 
     /// The token that the user's remember cookies hold, if the user has one.
     fn remember_token(&self) -> Option<&str>;
+
+    /// Whether the current request's personal access token grants `scope` to this user.
+    ///
+    /// For browser sessions, requests without a token, or calls outside a request, this returns
+    /// `true` so policies can check `user.token_can("orders:update")` for both web and API
+    /// requests.
+    #[must_use]
+    fn token_can(&self, scope: impl AsRef<str>) -> bool {
+        guard::user_token_can(self, scope.as_ref())
+    }
 }
 
 /// Finds and updates an application's users, for a guard.
@@ -401,12 +460,33 @@ pub trait UserProvider: Send + Sync + 'static {
     /// Fails when the hash can't be stored.
     fn update_password(&self, user: &Self::User, password: &PasswordHash) -> impl Future<Output = Result<()>> + Send;
 
-    /// Stores the user's new remember token.
+    /// Stores the user's new remember token. Don't overwrite a token another request has
+    /// replaced since loading `user`, as it may record a change to two-factor authentication.
     ///
     /// # Errors
     ///
     /// Fails when the token can't be stored.
     fn update_remember_token(&self, user: &Self::User, token: &str) -> impl Future<Output = Result<()>> + Send;
+
+    /// Replaces credentials only if they still match `user` and returns the updated user.
+    /// Compare the password hash and two-factor credentials and write atomically so two
+    /// requests can't use the same code. On removal, store the replacement remember token
+    /// in the same write.
+    ///
+    /// # Errors
+    ///
+    /// Return `Ok(None)` for a conflicting write. Fails if storage fails or the provider
+    /// doesn't support two-factor authentication.
+    fn update_two_factor(
+        &self,
+        _user: &Self::User,
+        _update: TwoFactorUpdate<'_>,
+    ) -> impl Future<Output = Result<Option<Self::User>>> + Send {
+        std::future::ready(Err(crate::error::fail(format!(
+            "implement `update_two_factor` in `impl UserProvider for {}`",
+            type_name::<Self>()
+        ))))
+    }
 
     /// Records that the user has verified their email address, such as by setting
     /// `email_verified_at` to the current time. [`EmailVerification::verify`] calls it for a user
@@ -526,8 +606,9 @@ pub trait RequestGuard: Send + Sync + 'static {
 
     /// The user the request authenticates as, or `None` when it doesn't authenticate anyone.
     ///
-    /// Add verified credentials such as token scopes to [`Request::extensions_mut`] only when
-    /// returning `Some`. A fallback guard may authenticate a different user after `None`.
+    /// Attach verified credential data (such as an API key record or claims) to
+    /// [`Request::extensions_mut`] only when returning `Some`. A fallback guard may authenticate a
+    /// different user after `None`.
     ///
     /// # Errors
     ///
@@ -544,6 +625,8 @@ pub trait RequestGuard: Send + Sync + 'static {
 #[derive(Default)]
 pub struct AuthConfig {
     guard: Option<Arc<dyn ErasedGuard>>,
+    #[cfg(feature = "database")]
+    tokens: Option<TokenConfig>,
     marks: pages::Marks,
     remember_for: Option<Duration>,
 }
@@ -575,6 +658,14 @@ impl AuthConfig {
             verified: verification::verified_of::<P::User>(),
         }));
         self
+    }
+
+    /// Accept personal access tokens for the session guard's users on routes in the `api` group, and
+    /// on routes that have neither a group nor a session. Call [`TokenConfig::prefix`] on the
+    /// returned settings to give new tokens a recognizable prefix.
+    #[cfg(feature = "database")]
+    pub fn tokens(&mut self) -> &mut TokenConfig {
+        self.tokens.get_or_insert_with(TokenConfig::default)
     }
 
     /// Sets how long the session guard's remember cookie lasts, such as `30.days()`. The default is
@@ -646,12 +737,23 @@ impl AuthConfigInternals for AuthConfig {
         if !self.marks.conflicts.is_empty() {
             return Err(self.marks.conflicts);
         }
+        #[cfg(feature = "database")]
+        if self.tokens.is_some() && self.guard.is_none() {
+            return Err(vec!["personal access tokens need a user provider: register `auth.session::<Users>()` alongside `auth.tokens()`".into()]);
+        }
 
         let verifies_emails = self.guard.as_ref().is_some_and(|guard| guard.verifies_emails());
-        let problems = self.marks.pages.check_verification(verifies_emails);
+        let mut problems = self.marks.pages.check_verification(verifies_emails);
+        if self.guard.as_ref().is_some_and(|guard| guard.supports_two_factor())
+            && self.marks.pages.two_factor_challenge.is_none()
+        {
+            problems.push("the session guard's users support two-factor authentication: mark the challenge page with `#[laravel::auth::page(two_factor_challenge)]`".to_owned());
+        }
 
         let registry = Registry {
             guard: self.guard,
+            #[cfg(feature = "database")]
+            tokens: self.tokens,
             pages: self.marks.pages,
             remember_for: self.remember_for.unwrap_or(guard::DEFAULT_REMEMBER_LIFETIME),
         };
@@ -673,6 +775,8 @@ impl fmt::Debug for AuthConfig {
 /// The session guard, if the application has one, and the marked pages, as the container holds them.
 pub struct Registry {
     guard: Option<Arc<dyn ErasedGuard>>,
+    #[cfg(feature = "database")]
+    tokens: Option<TokenConfig>,
     pub pages: Pages,
     remember_for: Duration,
 }
@@ -687,6 +791,10 @@ impl fmt::Debug for Registry {
 pub(crate) const SESSION_KEY: &str = "_auth.web";
 
 impl Registry {
+    async fn of(request: &Request) -> Result<Arc<Self>> {
+        services(&request.parts().extensions)?.resolve::<Self>().await
+    }
+
     fn find<U: Authenticatable>(&self) -> Option<Arc<guard::Definition<U>>> {
         let guard = Arc::clone(self.guard.as_ref()?);
 
@@ -702,15 +810,65 @@ impl Registry {
         self.find().ok_or_else(no_session_guard::<U>)
     }
 
-    fn guard(&self) -> Result<&Arc<dyn ErasedGuard>> {
+    fn guard(&self) -> Result<&dyn ErasedGuard> {
         self.guard
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| crate::error::fail("there's no session guard: register one with `with_auth`"))
     }
 
-    fn session_guard(&self, request: &Request) -> Option<&Arc<dyn ErasedGuard>> {
-        request.extension::<crate::session::Session>()?;
-        self.guard.as_ref()
+    #[cfg(feature = "database")]
+    fn tokens<U: Authenticatable>(&self) -> Result<&TokenConfig> {
+        let config = self.tokens.as_ref().ok_or_else(|| {
+            crate::error::fail("personal access tokens are off: turn them on with `auth.tokens()` in `with_auth`")
+        })?;
+        if self.find::<U>().is_none() {
+            return Err(crate::error::fail(format!(
+                "personal access tokens belong to the session guard's users, not `{}`",
+                type_name::<U>()
+            )));
+        }
+        Ok(config)
+    }
+
+    fn accepts_tokens(&self, extensions: &http::Extensions) -> bool {
+        #[cfg(not(feature = "database"))]
+        {
+            let _ = extensions;
+            false
+        }
+        #[cfg(feature = "database")]
+        {
+            use crate::routing::{CurrentRoute, Group};
+            if self.tokens.is_none() || extensions.get::<crate::session::Session>().is_some() {
+                return false;
+            }
+            let group = extensions.get::<CurrentRoute>().map(CurrentRoute::group).or_else(|| {
+                crate::context::Context::with_current(|context| {
+                    let route = context.request()?.current_route()?;
+                    Some(route.downcast_ref::<CurrentRoute>()?.group())
+                })
+                .flatten()
+            });
+            // Global middleware run before the route is known, and a user they load from a token would...
+            // stay logged in on a `web` route...
+            matches!(group, Some(Some(Group::Api) | None))
+        }
+    }
+
+    fn guard_for_request(&self, request: &Request) -> Option<&dyn ErasedGuard> {
+        if !self.accepts_tokens(&request.parts().extensions) {
+            request.extension::<crate::session::Session>()?;
+        }
+
+        self.guard.as_deref()
+    }
+
+    fn guard_for_validation(&self, request: &Request) -> Result<Option<&dyn ErasedGuard>> {
+        if request.extension::<ErasedGuestUser>().is_some() {
+            return Ok(self.guard_for_request(request));
+        }
+
+        self.guard().map(Some)
     }
 }
 
@@ -723,7 +881,7 @@ impl Identify for Registry {
             if let Some(user) = request.extension::<ErasedRequestUser>() {
                 return Ok(Some(format!("{}:{}", user.user_type, user.id)));
             }
-            let Some(guard) = self.session_guard(request) else {
+            let Some(guard) = self.guard_for_request(request) else {
                 return Ok(None);
             };
 
@@ -741,14 +899,11 @@ impl Identify for Registry {
                     None => false,
                 });
             }
-            if let Some(guard) = self.session_guard(request) {
-                return guard.check_password(request, password).await;
-            }
-            if request.extension::<ErasedGuestUser>().is_some() {
-                return Ok(false);
-            }
 
-            self.guard()?.check_password(request, password).await
+            match self.guard_for_validation(request)? {
+                Some(guard) => guard.check_password(request, password).await,
+                None => Ok(false),
+            }
         })
     }
 }
@@ -768,11 +923,14 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// Whether the request's user is logged in, after logging them in from a remember cookie.
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>>;
 
+    fn scopes<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<Scopes>>>;
+
     /// The name of the guard's user type.
     fn user_type(&self) -> &'static str;
 
     /// Whether the user type derives [`MustVerifyEmail`].
     fn verifies_emails(&self) -> bool;
+    fn supports_two_factor(&self) -> bool;
 
     /// The column that holds the users' IDs.
     #[cfg_attr(
@@ -803,7 +961,7 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
 /// authenticated user fails.
 #[cfg(feature = "database")]
 pub async fn user_id(request: &Request) -> Result<Option<(serde_json::Value, &'static str)>> {
-    let registry = services(&request.parts().extensions)?.resolve::<Registry>().await?;
+    let registry = Registry::of(request).await?;
 
     if let Some(user) = request.extension::<ErasedRequestUser>() {
         let column = match &registry.guard {
@@ -813,14 +971,10 @@ pub async fn user_id(request: &Request) -> Result<Option<(serde_json::Value, &'s
 
         return Ok(Some((user.id.clone(), column)));
     }
-    if let Some(guard) = registry.session_guard(request) {
-        return Ok(guard.user_id(request).await?.map(|id| (id, guard.id_column())));
-    }
-    if request.extension::<ErasedGuestUser>().is_some() {
-        return Ok(None);
-    }
 
-    let guard = registry.guard()?;
+    let Some(guard) = registry.guard_for_validation(request)? else {
+        return Ok(None);
+    };
 
     Ok(guard.user_id(request).await?.map(|id| (id, guard.id_column())))
 }
@@ -832,7 +986,7 @@ pub async fn user_id(request: &Request) -> Result<Option<(serde_json::Value, &'s
 pub async fn __authenticated(request: &Request) -> Result<bool> {
     match crate::http::identity::user_key(request).await? {
         Some(_) => Ok(true),
-        None => Err(middleware::unauthenticated()),
+        None => Err(middleware::reject_guest(request.parts())),
     }
 }
 
@@ -869,6 +1023,7 @@ pub trait Provider<U: Authenticatable>: Send + Sync {
     fn find_by_email<'a>(&'a self, email: &'a str) -> BoxFuture<'a, Result<Option<U>>>;
     fn update_password<'a>(&'a self, user: &'a U, password: &'a PasswordHash) -> BoxFuture<'a, Result<()>>;
     fn update_remember_token<'a>(&'a self, user: &'a U, token: &'a str) -> BoxFuture<'a, Result<()>>;
+    fn update_two_factor<'a>(&'a self, user: &'a U, update: TwoFactorUpdate<'a>) -> BoxFuture<'a, Result<Option<U>>>;
     fn mark_email_as_verified<'a>(&'a self, user: &'a U) -> BoxFuture<'a, Result<()>>;
 }
 
@@ -891,6 +1046,14 @@ impl<P: UserProvider> Provider<P::User> for P {
 
     fn update_remember_token<'a>(&'a self, user: &'a P::User, token: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(UserProvider::update_remember_token(self, user, token))
+    }
+
+    fn update_two_factor<'a>(
+        &'a self,
+        user: &'a P::User,
+        update: TwoFactorUpdate<'a>,
+    ) -> BoxFuture<'a, Result<Option<P::User>>> {
+        Box::pin(UserProvider::update_two_factor(self, user, update))
     }
 
     fn mark_email_as_verified<'a>(&'a self, user: &'a P::User) -> BoxFuture<'a, Result<()>> {
@@ -916,9 +1079,10 @@ pub mod __private {
         /// The field that holds the user's email address, if the user has one.
         const EMAIL: Option<&'static str>;
 
-        fn set_password(&mut self, password: PasswordHash);
+        const PASSWORD: &'static str;
+        const REMEMBER_TOKEN: &'static str;
 
-        fn set_remember_token(&mut self, token: String);
+        fn set_password(&mut self, password: PasswordHash);
     }
 
     /// The password field types `#[derive(Authenticatable)]` accepts.
@@ -959,27 +1123,17 @@ pub mod __private {
     )]
     pub trait RememberTokenField {
         fn remember_token(&self) -> Option<&str>;
-
-        fn set_remember_token(&mut self, token: String);
     }
 
     impl RememberTokenField for RememberToken {
         fn remember_token(&self) -> Option<&str> {
             Some(self.as_str())
         }
-
-        fn set_remember_token(&mut self, token: String) {
-            *self = token.into();
-        }
     }
 
     impl RememberTokenField for Option<RememberToken> {
         fn remember_token(&self) -> Option<&str> {
             self.as_ref().map(RememberToken::as_str)
-        }
-
-        fn set_remember_token(&mut self, token: String) {
-            *self = Some(token.into());
         }
     }
 
