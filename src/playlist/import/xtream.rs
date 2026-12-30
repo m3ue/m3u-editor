@@ -633,8 +633,13 @@ async fn import_collections(
                 groups[index].1.push(row);
                 Ok(())
             };
-            // The row builder borrows this loop's state, so the file is read in place...
-            tokio::task::block_in_place(|| provider::for_each_item(&file, &mut on_item))?;
+            // The row builder borrows this loop's state, so the file is read in place. The tests'
+            // single-threaded runtime has no other thread to move its tasks to.
+            let mut read = || provider::for_each_item(&file, &mut on_item);
+            match tokio::runtime::Handle::current().runtime_flavor() {
+                tokio::runtime::RuntimeFlavor::CurrentThread => read(),
+                _ => tokio::task::block_in_place(read),
+            }?;
         }
         if sync_reset::import_was_reset(playlist_id, options.queued_at).await? {
             let _ = std::fs::remove_file(&stage_file);

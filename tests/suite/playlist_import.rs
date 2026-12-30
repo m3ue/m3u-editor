@@ -2,7 +2,7 @@
 //! `ProcessM3uImportComplete` and their `App\Jobs\RustWorker` callbacks): the sync pipeline
 //! the import hands off to, the import's start, what happens once its stages report back,
 //! and the deferred edits to the playlist, its bouquets and its aliases. The stages themselves
-//! aren't covered here (`m3u_import_parity` holds the M3U parsing to its fixture).
+//! are `xtream_import`'s (`m3u_import_parity` holds the M3U parsing to its fixture).
 
 use app::jobs::{
     BackupBeforePlaylistImport, CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries,
