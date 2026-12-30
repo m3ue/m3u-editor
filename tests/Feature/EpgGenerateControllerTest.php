@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\ChannelLogoType;
 use App\Enums\EpgSourceType;
 use App\Events\CustomPlaylistCreated;
 use App\Events\EpgCreated;
@@ -339,6 +340,29 @@ test('epg xml generation preserves albanian characters with explicit utf8 escapi
     } finally {
         ini_set('default_charset', $previousCharset ?: 'UTF-8');
     }
+});
+
+test('epg channel icon uses the custom EPG channel icon', function () {
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create([
+        'dummy_epg' => false,
+    ]);
+    $epgChannel = EpgChannel::factory()->for($user)->create([
+        'icon' => 'https://example.com/provider.png',
+        'icon_custom' => 'https://example.com/custom.png',
+    ]);
+
+    Channel::factory()->for($user)->for($playlist)->create([
+        'enabled' => true,
+        'is_vod' => false,
+        'logo' => null,
+        'logo_type' => ChannelLogoType::Epg,
+        'epg_channel_id' => $epgChannel->id,
+    ]);
+
+    $response = $this->get("/{$playlist->uuid}/epg.xml")->assertOk();
+
+    expect($response->streamedContent())->toContain('<icon src="https://example.com/custom.png"');
 });
 
 test('cached epg generation preserves ordered episode number identities from source xml', function () {

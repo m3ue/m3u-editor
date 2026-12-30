@@ -218,7 +218,7 @@ class EpgGenerateController extends Controller
                     // Logo override takes precedence
                     $icon = $channel->logo;
                 } elseif ($channel->logo_type === ChannelLogoType::Epg) {
-                    $icon = $epgData->icon ?? '';
+                    $icon = $epgData->icon_custom ?: ($epgData->icon ?? '');
                 } elseif ($channel->logo_type === ChannelLogoType::Channel) {
                     $icon = $channel->logo ?? $channel->logo_internal ?? '';
                 }

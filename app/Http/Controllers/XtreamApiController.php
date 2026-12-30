@@ -734,8 +734,8 @@ class XtreamApiController extends Controller
                     $streamIcon = $baseUrl.'/placeholder.png';
                     if ($channel->logo) {
                         $streamIcon = $channel->logo;
-                    } elseif ($channel->logo_type === ChannelLogoType::Epg && $channel->epg_icon) {
-                        $streamIcon = $channel->epg_icon;
+                    } elseif ($channel->logo_type === ChannelLogoType::Epg && ($channel->epg_icon_custom || $channel->epg_icon)) {
+                        $streamIcon = $channel->epg_icon_custom ?: $channel->epg_icon;
                     } elseif ($channel->logo_type === ChannelLogoType::Channel && ($channel->logo || $channel->logo_internal)) {
                         $logo = $channel->logo ?? $channel->logo_internal ?? '';
                         $streamIcon = filter_var($logo, FILTER_VALIDATE_URL) ? $logo : $baseUrl."/$logo";
@@ -923,8 +923,8 @@ class XtreamApiController extends Controller
                     $streamIcon = $baseUrl.'/placeholder.png';
                     if ($channel->logo) {
                         $streamIcon = $channel->logo;
-                    } elseif ($channel->logo_type === ChannelLogoType::Epg && $channel->epg_icon) {
-                        $streamIcon = $channel->epg_icon;
+                    } elseif ($channel->logo_type === ChannelLogoType::Epg && ($channel->epg_icon_custom || $channel->epg_icon)) {
+                        $streamIcon = $channel->epg_icon_custom ?: $channel->epg_icon;
                     } elseif ($channel->logo_type === ChannelLogoType::Channel && ($channel->logo || $channel->logo_internal)) {
                         $logo = $channel->logo ?? $channel->logo_internal ?? '';
                         $streamIcon = filter_var($logo, FILTER_VALIDATE_URL) ? $logo : $baseUrl."/$logo";
