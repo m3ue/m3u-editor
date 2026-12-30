@@ -1,4 +1,4 @@
-//! The channel import shared by the `epg:import` command and the `ImportEpgChannels` job.
+//! The channel import the `ImportEpgChannels` job runs.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ pub struct ImportedEpg {
 }
 
 /// The EPG's channels replaced with its file's, or none of it when the sync was reset after
-/// `queued_at` (`microtime(true)`, none for the console's): dropping channels clears the
+/// `queued_at` (`microtime(true)`): dropping channels clears the
 /// mappings to them.
 pub async fn import(
     epg_id: i64,

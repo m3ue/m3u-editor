@@ -125,10 +125,6 @@ pub struct Options {
     /// The job's stats so far.
     #[serde(default)]
     pub stats: Stats,
-    /// The moment to sync at (RFC 3339), standing in for `now()`. The app
-    /// never sends it; the console command's options may.
-    #[serde(default)]
-    pub now: Option<String>,
 }
 
 /// `$this->stats`.
@@ -209,7 +205,6 @@ impl Unlisted {
 struct Sync<'a> {
     options: &'a Options,
     timezone: &'a TimeZone,
-    fixed_now: Option<Timestamp>,
     app_key: String,
     stats: Stats,
     failed_movies: i64,
@@ -234,7 +229,6 @@ impl<'a> Sync<'a> {
         Sync {
             options,
             timezone,
-            fixed_now: None,
             app_key: laravel::config().app.key.clone().unwrap_or_default(),
             stats: Stats::default(),
             failed_movies: 0,
@@ -253,17 +247,9 @@ impl<'a> Sync<'a> {
 
 /// The sync from the movies on.
 pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Outcome> {
-    let fixed_now = match &options.now {
-        Some(now) => Some(
-            now.parse::<Timestamp>()
-                .map_err(|error| laravel::Error::msg(error.to_string()))?,
-        ),
-        None => None,
-    };
     let mut run = Sync {
         options,
         timezone,
-        fixed_now,
         app_key: laravel::config().app.key.clone().unwrap_or_default(),
         stats: options.stats.clone(),
         failed_movies: 0,
@@ -326,14 +312,12 @@ impl Sync<'_> {
 
     /// `now()`, as the editor writes it into a `timestamp(0)` column.
     fn stamp(&self) -> Timestamp {
-        let now = self.fixed_now.unwrap_or_else(app_time::instant);
-        app_time::to_second(app_time::wall_clock(now, self.timezone))
+        app_time::to_second(app_time::wall_clock(app_time::instant(), self.timezone))
     }
 
     /// `date('Y')` in the editor's timezone (the torrent name parser's year bound).
     fn current_year(&self) -> i64 {
-        let now = self.fixed_now.unwrap_or_else(app_time::instant);
-        i64::from(now.to_zoned_datetime(self.timezone.clone()).year())
+        i64::from(app_time::instant().to_zoned_datetime(self.timezone.clone()).year())
     }
 
     /// `syncTargetWasDeleted()`.
@@ -2058,7 +2042,6 @@ mod tests {
         let sync = Sync {
             options: &options,
             timezone: &timezone,
-            fixed_now: None,
             app_key: "base64:dGVzdGtleXRlc3RrZXl0ZXN0a2V5dGVzdGtleTEyMzQ=".into(),
             stats: Stats::default(),
             failed_movies: 0,

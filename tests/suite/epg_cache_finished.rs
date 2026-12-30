@@ -201,31 +201,3 @@ async fn populates_the_dvr_programmes_before_completing(_app: Application) -> la
     std::fs::remove_dir_all(&fixture.cache_root)?;
     Ok(())
 }
-
-#[laravel::test]
-async fn only_completes_the_progress_when_the_dvr_rows_were_repopulated_alone(
-    _app: Application,
-) -> laravel::Result<()> {
-    let queue = queue::fake().only::<PopulateDvrProgrammes>();
-    let _hooks = plugin_hooks::fake().await?;
-    let fixture = fixture().await?;
-    build(&fixture, true, false).dispatch_sync().await?;
-    let populate = queue.pushed::<PopulateDvrProgrammes>()[0].job().store.clone();
-    drop(queue);
-
-    PopulateDvrProgrammes {
-        epg_id: fixture.epg_id,
-        store: populate,
-        timezone: "UTC".into(),
-        estimated_total: 0,
-        context: json!({ "has_dvr": true, "notify": false, "started_at": 1.0, "standalone": true }),
-    }
-    .dispatch_sync()
-    .await?;
-
-    let (status, _, progress, _, cache_time) = state(&fixture).await?;
-    assert_eq!((status.as_str(), progress, cache_time), ("processing", 100.0, 12.5));
-
-    std::fs::remove_dir_all(&fixture.cache_root)?;
-    Ok(())
-}

@@ -35,7 +35,7 @@ pub struct Options {
     #[serde(default)]
     pub force_reset: bool,
     /// The moment to generate from (RFC 3339), standing in for `Carbon::now()`. The
-    /// app never sends it; the console command's options may.
+    /// app never sends it; tests do.
     #[serde(default)]
     pub now: Option<String>,
 }

@@ -6,7 +6,7 @@
 use laravel::db::{self, Values, col};
 use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::rules::UrlRule;
 use super::series::SeriesCategory;
@@ -433,22 +433,6 @@ async fn queue_staging(job: &Start, playlist: &Playlist, sync_run_id: i64) -> la
         }
     }
     Ok(())
-}
-
-/// The staging job's options for a playlist, as the import would queue them (the M3U ones
-/// with the `chunk_options` its context carries), for the console's
-/// `playlist:import-options`.
-pub async fn import_options(playlist_id: i64) -> laravel::Result<Option<Value>> {
-    let Some(playlist) = playlist(playlist_id).await? else {
-        return Ok(None);
-    };
-    Ok(Some(if playlist.xtream {
-        json!(xtream_options(&playlist).await?)
-    } else {
-        let mut options = json!(m3u_options(&playlist).await?);
-        options["chunk_options"] = json!(chunk_options(&playlist));
-        options
-    }))
 }
 
 /// The constructor's channel defaults: on unless the playlist's import preferences turn them
@@ -1031,24 +1015,6 @@ async fn completion_options(
         timezone: Some(settings.timezone_name()),
         queued_at,
     })
-}
-
-/// A run's completion, as the import queues it, and its outcome after the editor's steps
-/// (for the console's `playlist:import-complete`).
-pub async fn complete_now(
-    playlist_id: i64,
-    batch_no: &str,
-    started_at: f64,
-    is_new: bool,
-    completion: Completion,
-) -> laravel::Result<Option<complete::Outcome>> {
-    let Some(playlist) = playlist(playlist_id).await? else {
-        return Ok(None);
-    };
-    let options = completion_options(&playlist, batch_no, started_at, is_new, None, completion.clone()).await?;
-    let outcome = complete::complete(&options).await?;
-    finish_completion(&playlist, outcome.clone(), None, &completion).await?;
-    Ok(Some(outcome))
 }
 
 /// `PlaylistImportCompleted`: the provider EPG, the playlist's status and notifications, the

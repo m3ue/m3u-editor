@@ -51,8 +51,8 @@ pub(super) async fn form_options(
     options(integration, Some(connection), None, String::new()).await
 }
 
-fn stamp(now: Option<Timestamp>, timezone: &TimeZone) -> Timestamp {
-    app_time::to_second(app_time::wall_clock(now.unwrap_or_else(app_time::instant), timezone))
+fn stamp(timezone: &TimeZone) -> Timestamp {
+    app_time::to_second(app_time::wall_clock(app_time::instant(), timezone))
 }
 
 /// `SyncMediaServer::handle()`: the integration marked processing and its playlist set up,
@@ -94,7 +94,7 @@ pub async fn start(integration_id: i64, batch_no: String, timezone: &TimeZone) -
     if dirty {
         db::table("media_server_integrations")
             .filter(col("id").eq(integration_id))
-            .update(values.set("updated_at", stamp(None, timezone)))
+            .update(values.set("updated_at", stamp(timezone)))
             .await?;
     }
 
@@ -125,7 +125,7 @@ async fn fail_start(
         errors: vec![message.clone()],
         ..Stats::default()
     };
-    sync_failed(integration, playlist, &stats, &message, None, timezone).await
+    sync_failed(integration, playlist, &stats, &message, timezone).await
 }
 
 /// `getOrCreatePlaylist()` for an integration by id (the AIOStreams library add), `None` when
@@ -158,7 +158,7 @@ async fn ensure_playlist(integration: &MediaServerSyncSettings, timezone: &TimeZ
     } else {
         connection_base_url(integration)
     };
-    let now = stamp(None, timezone);
+    let now = stamp(timezone);
     let playlist_id: i64 = db::table("playlists")
         .insert_get_id(
             Values::new()
@@ -397,7 +397,6 @@ async fn options(
         proxy_base_url: proxy_base_url(&settings),
         url_version: crate::config::editor().media_server_url_version(),
         stats: Stats::default(),
-        now: None,
     };
     match kind {
         "emby" | "jellyfin" | "plex" => {
@@ -513,11 +512,10 @@ pub async fn finish(options: &Options, outcome: &Outcome, timezone: &TimeZone) -
         );
         return Ok(());
     };
-    let now = options.now.as_deref().and_then(|now| now.parse::<Timestamp>().ok());
     if let Some(error) = &outcome.error {
-        return sync_failed(integration, Some(&playlist), &outcome.stats, error, now, timezone).await;
+        return sync_failed(integration, Some(&playlist), &outcome.stats, error, timezone).await;
     }
-    completed(integration, &playlist, options, outcome, now, timezone).await
+    completed(integration, &playlist, options, outcome, timezone).await
 }
 
 /// `completed()`: the statuses, the owner's notification, then the follow-up jobs.
@@ -526,11 +524,10 @@ async fn completed(
     playlist: &Playlist,
     options: &Options,
     outcome: &Outcome,
-    now: Option<Timestamp>,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
     let stats = &outcome.stats;
-    let stamp = stamp(now, timezone);
+    let stamp = stamp(timezone);
     db::table("media_server_integrations")
         .filter(col("id").eq(integration.id))
         .update(
@@ -703,10 +700,9 @@ async fn sync_failed(
     playlist: Option<&Playlist>,
     stats: &Stats,
     message: &str,
-    now: Option<Timestamp>,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
-    let stamp = stamp(now, timezone);
+    let stamp = stamp(timezone);
     db::table("media_server_integrations")
         .filter(col("id").eq(integration.id))
         .update(
@@ -773,7 +769,7 @@ pub async fn job_failed(integration_id: i64, message: &str, timezone: &TimeZone)
         if dirty {
             db::table("media_server_integrations")
                 .filter(col("id").eq(integration_id))
-                .update(values.set("updated_at", stamp(None, timezone)))
+                .update(values.set("updated_at", stamp(timezone)))
                 .await?;
         }
         if let Some(user_id) = existing_user(Some(integration.user_id)).await? {

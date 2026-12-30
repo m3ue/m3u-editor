@@ -37,7 +37,7 @@ pub async fn was_reset(model: &str, id: i64, queued_at: f64) -> laravel::Result<
 }
 
 /// Whether the import queued at `queued_at` lost its playlist to a reset. One without a time
-/// (the console's) can't be.
+/// can't be.
 pub async fn import_was_reset(playlist_id: i64, queued_at: Option<f64>) -> laravel::Result<bool> {
     match queued_at {
         Some(queued_at) => was_reset("Playlist", playlist_id, queued_at).await,

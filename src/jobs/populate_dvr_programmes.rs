@@ -21,7 +21,7 @@ const BATCH_SIZE: usize = 500;
 const PROGRESS_START: f64 = 60.0;
 
 /// `writeDvrProgrammes()`, queued by `GenerateEpgCache` when the EPG feeds a DVR-enabled
-/// playlist (it then finishes the cache) and by the `epg:populate-dvr` command (`standalone`).
+/// playlist; it then finishes the cache.
 #[derive(Queueable)]
 pub struct PopulateDvrProgrammes {
     pub epg_id: i64,
@@ -31,7 +31,7 @@ pub struct PopulateDvrProgrammes {
     pub timezone: String,
     /// The cached programme count, the progress denominator.
     pub estimated_total: i64,
-    /// The build's `has_dvr`, `notify` and `started_at`, and `standalone` from the command.
+    /// The build's `has_dvr`, `notify` and `started_at`.
     #[serde(default)]
     pub context: Value,
 }
@@ -55,16 +55,13 @@ impl PopulateDvrProgrammes {
             "EPG programmes populated for DVR"
         );
 
-        // The editor's `EpgDvrProgrammesPopulated`: the cache's progress completed and, unless
-        // the rows were repopulated on their own (`epg:populate-dvr`), the build finished
+        // The editor's `EpgDvrProgrammesPopulated`: the cache's progress completed and the
+        // build finished
         if !Epg::query().filter(Epg::id.eq(self.epg_id)).exists().await? {
             return Ok(());
         }
         super::generate_epg_cache::finish_dvr_population(self.epg_id, &timezone).await?;
-        if !self.context.get("standalone").and_then(Value::as_bool).unwrap_or(false) {
-            super::generate_epg_cache::cache_generated(self.epg_id, &self.context, &timezone).await?;
-        }
-        Ok(())
+        super::generate_epg_cache::cache_generated(self.epg_id, &self.context, &timezone).await
     }
 
     /// Fails the cache, as an exception from `writeDvrProgrammes()` fails `cacheEpgData()`.
