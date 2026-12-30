@@ -1617,6 +1617,82 @@ async fn a_webdav_folder_that_fails_removes_nothing(_app: Application) -> larave
 }
 
 #[laravel::test]
+async fn a_webdav_library_folder_that_is_gone_keeps_its_items(_app: Application) -> laravel::Result<()> {
+    let server = server("webdav", webdav_values()).await?;
+    server.synced("one", &webdav_library()).await?;
+    let before = server.titles().await?;
+
+    // Not found, or (as a drive the server hasn't mounted) empty
+    for (batch, path, entries) in [
+        ("two", "/Shows", Value::Null),
+        ("three", "/Shows", json!([])),
+        ("four", "/Films", Value::Null),
+        ("five", "/Films", json!([])),
+    ] {
+        let outcome = server
+            .sync(batch, &with(webdav_library(), json!({path: entries})))
+            .await?;
+        assert_eq!(server.titles().await?, before, "{batch}");
+        assert_eq!(
+            (outcome.error, outcome.unlisted),
+            (
+                None,
+                vec![format!("Folder '{path}' couldn't be listed: it's missing or empty")]
+            )
+        );
+    }
+
+    // Out of the settings, its items go; an empty folder nothing came from holds nothing back
+    server
+        .configure(Values::new().set(
+            "local_media_paths",
+            json!([
+                {"path": "/Films", "name": "My Films", "type": "movies"},
+                {"path": "/New", "name": "New", "type": "both"},
+            ]),
+        ))
+        .await?;
+    let outcome = server.synced("six", &webdav_library()).await?;
+    assert_eq!(outcome.stats.series_removed, 2);
+    assert_eq!(server.titles().await?[0], before[0]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn reads_a_webdav_server_under_a_base_path(_app: Application) -> laravel::Result<()> {
+    let server = server("webdav", webdav_values().set("webdav_base_path", "/remote.php/webdav")).await?;
+    // The server lists its folders by their whole path
+    let feed: Value = webdav_library()
+        .as_object()
+        .expect("the feed")
+        .iter()
+        .map(|(path, entries)| (format!("/remote.php/webdav{path}"), entries.clone()))
+        .chain([("/remote.php/webdav".to_owned(), json!(["Films/", "Shows/"]))])
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+
+    let outcome = server.synced("one", &feed).await?;
+
+    assert_eq!(outcome.unlisted, Vec::<String>::new());
+    assert_eq!(
+        server.titles().await?.map(|titles| titles.join(", ")),
+        [
+            "Alpha, Beta",
+            "First Show, Second Show",
+            "Season 1, Season 1",
+            "Episode 5, Next, Pilot"
+        ]
+    );
+    // Its folder is empty: kept, its items being under the base path too
+    let outcome = server
+        .sync("two", &with(feed, json!({"/remote.php/webdav/Films": []})))
+        .await?;
+    assert_eq!(outcome.unlisted.len(), 1);
+    assert_eq!(server.rows("channels").await?.len(), 2);
+    Ok(())
+}
+
+#[laravel::test]
 async fn groups_the_torrent_folders_of_a_webdav_server(_app: Application) -> laravel::Result<()> {
     let server = server("webdav", webdav_values().set("use_torrent_parser", true)).await?;
     let feed = json!({

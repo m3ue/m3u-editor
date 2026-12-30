@@ -67,11 +67,11 @@ fn scannable(path: &str, unlisted: &Unlisted) -> bool {
         return false;
     }
     if !is_directory(path) {
-        unlisted.note(path, "it's missing");
+        unlisted.note_if_held(path, "it's missing");
         return false;
     }
     if fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none()) {
-        unlisted.note(path, "it's empty");
+        unlisted.note_if_held(path, "it's empty");
     }
     true
 }
@@ -81,7 +81,7 @@ fn list(directory: &str, unlisted: &Unlisted) -> Vec<Listed> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) => {
-            unlisted.note(directory, error.to_string());
+            unlisted.note_if_held(directory, error.to_string());
             return Vec::new();
         }
     };
@@ -90,7 +90,7 @@ fn list(directory: &str, unlisted: &Unlisted) -> Vec<Listed> {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
-                unlisted.note(directory, error.to_string());
+                unlisted.note_if_held(directory, error.to_string());
                 break;
             }
         };

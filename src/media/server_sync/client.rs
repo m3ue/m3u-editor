@@ -378,7 +378,7 @@ impl Sync<'_> {
                 config.kind.as_str()
             };
             let count = if webdav {
-                self.webdav_list(path).await.len()
+                self.webdav_list(&self.webdav_folder(path)).await.len()
             } else {
                 local::video_files(options, path, options.scan_recursive, &Unlisted::default()).len()
             };

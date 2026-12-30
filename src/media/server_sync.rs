@@ -161,21 +161,43 @@ pub struct Outcome {
     pub unlisted: Vec<String>,
 }
 
-/// Folders of local media or a WebDAV server a scan couldn't read, each with why. What they hold
-/// may still be there, so the cleanup mustn't take it for gone.
+/// A folder a scan couldn't read.
+struct UnlistedFolder {
+    path: String,
+    reason: String,
+    /// It matters only while the library has files from it.
+    only_if_held: bool,
+}
+
+/// Folders of local media or a WebDAV server a scan couldn't read. What they hold may still be
+/// there, so the cleanup mustn't take it for gone.
 #[derive(Default)]
-struct Unlisted(Mutex<Vec<(String, String)>>);
+struct Unlisted(Mutex<Vec<UnlistedFolder>>);
 
 impl Unlisted {
     fn note(&self, path: &str, reason: impl Into<String>) {
+        self.push(path, reason.into(), false);
+    }
+
+    /// Notes a folder that only counts while the library has files from it: a drive's own
+    /// unreadable `lost+found`, or a library folder nothing was put in yet, doesn't.
+    fn note_if_held(&self, path: &str, reason: impl Into<String>) {
+        self.push(path, reason.into(), true);
+    }
+
+    fn push(&self, path: &str, reason: String, only_if_held: bool) {
         let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         // A TV folder is listed again for each of its shows
-        if !noted.iter().any(|(known, _)| known == path) {
-            noted.push((path.to_owned(), reason.into()));
+        if !noted.iter().any(|known| known.path == path) {
+            noted.push(UnlistedFolder {
+                path: path.to_owned(),
+                reason,
+                only_if_held,
+            });
         }
     }
 
-    fn take(&self) -> Vec<(String, String)> {
+    fn take(&self) -> Vec<UnlistedFolder> {
         std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
@@ -1336,12 +1358,16 @@ impl Sync<'_> {
     // Cleanup
 
     /// How many folders since the last call hold back the cleanup of `table`'s rows, each added
-    /// to the stats' errors. A local folder does only while the library has files from it, so
-    /// one that never had any (an unmounted drive's own `lost+found`) doesn't.
+    /// to the stats' errors.
     async fn take_unlisted(&mut self, table: &'static str) -> laravel::Result<i64> {
         let mut held = 0;
-        for (path, reason) in self.unlisted.take() {
-            if self.options.kind == "local" && !self.has_files_from(table, &path).await? {
+        for folder in self.unlisted.take() {
+            let UnlistedFolder {
+                path,
+                reason,
+                only_if_held,
+            } = folder;
+            if only_if_held && !self.has_files_from(table, &path).await? {
                 tracing::warn!(
                     path,
                     reason,

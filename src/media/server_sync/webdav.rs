@@ -191,11 +191,29 @@ impl Sync<'_> {
         (options, connection)
     }
 
-    /// `pathToUrl()`: the server URL of a path, each segment encoded.
+    /// The server's URL without the integration's base path, and that path (empty without one).
+    fn webdav_origin(&self) -> (&str, &str) {
+        let url = self.webdav().1.base_url.trim_end_matches('/');
+        let host = url.find("://").map_or(0, |scheme| scheme + 3);
+        match url[host..].find('/') {
+            Some(slash) => url.split_at(host + slash),
+            None => (url, ""),
+        }
+    }
+
+    /// A library folder's path on the server: under the integration's base path, as the paths
+    /// the server lists are.
+    pub(super) fn webdav_folder(&self, configured: &str) -> String {
+        let (_, base_path) = self.webdav_origin();
+        // The base path may be entered encoded; a `+` in it is itself
+        let base_path = scrub(&urldecode(&base_path.replace('+', "%2B")));
+        format!("{base_path}/{}", configured.trim_matches('/'))
+    }
+
+    /// `pathToUrl()`: the server URL of a path on it, each segment encoded.
     fn webdav_url(&self, path: &str) -> String {
-        let (_, connection) = self.webdav();
         let encoded: Vec<String> = path.trim_start_matches('/').split('/').map(rawurlencode).collect();
-        format!("{}/{}", connection.base_url.trim_end_matches('/'), encoded.join("/"))
+        format!("{}/{}", self.webdav_origin().0, encoded.join("/"))
     }
 
     pub(super) fn webdav_request(&self, method: Method, url: String) -> laravel::http::client::PendingRequest {
@@ -217,6 +235,19 @@ impl Sync<'_> {
     /// `listWebDavDirectory()`: a folder's entries, or none (with the folder noted as unlisted,
     /// so the cleanup keeps what it held) when the server fails.
     pub(super) async fn webdav_list(&self, path: &str) -> Vec<FileEntry> {
+        let entries = self.webdav_entries(path).await;
+        // A library folder that is missing or empty may be a drive the server hasn't mounted
+        let is_library = || {
+            let library = &self.webdav().0.paths;
+            library.iter().any(|config| self.webdav_folder(&config.path) == path)
+        };
+        if entries.is_empty() && is_library() {
+            self.unlisted.note_if_held(path, "it's missing or empty");
+        }
+        entries
+    }
+
+    async fn webdav_entries(&self, path: &str) -> Vec<FileEntry> {
         let mut url = self.webdav_url(path);
         if !url.ends_with('/') {
             url.push('/');
@@ -312,10 +343,10 @@ impl Sync<'_> {
         let mut scan_count = 0usize;
 
         for config in options.paths_for("movies") {
-            let path = &config.path;
-            if path.is_empty() {
+            if config.path.is_empty() {
                 continue;
             }
+            let path = &self.webdav_folder(&config.path);
             let genre = config.genre();
             let both = config.kind == "both";
             let scan_path = path.trim_end_matches('/');
@@ -396,10 +427,10 @@ impl Sync<'_> {
         let mut scan_count = 0usize;
 
         for config in options.paths_for("tvshows") {
-            let path = &config.path;
-            if path.is_empty() {
+            if config.path.is_empty() {
                 continue;
             }
+            let path = &self.webdav_folder(&config.path);
             let genre = config.genre();
             if options.use_torrent_parser {
                 self.webdav_torrent_series(path, &mut map, &genre, &mut scan_count)
@@ -570,7 +601,7 @@ impl Sync<'_> {
             None => {
                 let (options, _) = self.webdav();
                 for config in options.paths_for("tvshows") {
-                    for folder in self.webdav_list(&config.path).await {
+                    for folder in self.webdav_list(&self.webdav_folder(&config.path)).await {
                         if folder.is_directory && hash::md5(&folder.path) == series_id {
                             return self.webdav_seasons_in(&folder.path).await;
                         }
@@ -629,7 +660,7 @@ impl Sync<'_> {
                 let use_parser = options.use_torrent_parser;
                 let mut episodes = Vec::new();
                 for config in options.paths_for("tvshows") {
-                    for folder in self.webdav_list(&config.path).await {
+                    for folder in self.webdav_list(&self.webdav_folder(&config.path)).await {
                         if !folder.is_directory || hash::md5(&folder.path) != series_id {
                             continue;
                         }
