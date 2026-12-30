@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::library::basename;
 use super::preflight::AioManifest;
-use super::{Options, Sync, lifecycle, list, local};
+use super::{Options, Sync, Unlisted, lifecycle, list, local};
 use crate::models::{MediaServerConnection, MediaServerIntegration};
 use crate::support::{hash, json, network_guard, strings};
 
@@ -136,7 +136,7 @@ fn local_test(options: &Options) -> ConnectionTest {
             errors.push(format!("Path not readable: {}", config.path));
         } else {
             valid += 1;
-            files += local::video_files(library, &config.path, library.scan_recursive).len();
+            files += local::video_files(library, &config.path, library.scan_recursive, &Unlisted::default()).len();
         }
     }
     if valid == 0 {
@@ -380,7 +380,7 @@ impl Sync<'_> {
             let count = if webdav {
                 self.webdav_list(path).await.len()
             } else {
-                local::video_files(options, path, options.scan_recursive).len()
+                local::video_files(options, path, options.scan_recursive, &Unlisted::default()).len()
             };
             let mut entry = library(json!(hash::md5(path)), json!(name), kind, json!(count));
             entry["path"] = json!(path);

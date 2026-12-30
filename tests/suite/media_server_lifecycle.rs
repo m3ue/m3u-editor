@@ -87,6 +87,7 @@ fn outcome(stats: Stats) -> Outcome {
         error: None,
         enabled_changed: false,
         connected: false,
+        unlisted: Vec::new(),
     }
 }
 
@@ -312,6 +313,33 @@ async fn completes_a_sync_and_rematches_provider_playlists(_app: Application) ->
         .map(|pushed| pushed.job().playlist_id)
         .collect();
     assert_eq!(matched, [provider]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn warns_of_folders_the_sync_could_not_read(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let _broadcasts = broadcast::fake();
+    let fixture = fixture().await?;
+    let integration_id = fixture
+        .integration("webdav", Values::new().set("host", "media.test"))
+        .await?;
+    let options = started(integration_id).await?;
+
+    server_sync::finish(
+        &options,
+        &Outcome {
+            unlisted: vec!["Folder '/Films' couldn't be listed: HTTP 500".to_owned()],
+            ..outcome(Stats::default())
+        },
+        &app_time::timezone(None),
+    )
+    .await?;
+
+    assert_eq!(
+        fixture.bell().await?[0].1,
+        "Synced 0 movies and 0 series from Home Server. Warning: some folders couldn't be read, so nothing of their type was removed. Folder '/Films' couldn't be listed: HTTP 500"
+    );
     Ok(())
 }
 

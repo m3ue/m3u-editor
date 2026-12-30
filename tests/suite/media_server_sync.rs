@@ -1410,6 +1410,123 @@ async fn local_folders_out_of_reach_remove_nothing(_app: Application) -> laravel
     Ok(())
 }
 
+/// Two movie folders and a TV folder of local media, and the integration over them.
+async fn local_library() -> laravel::Result<(tempfile::TempDir, Server)> {
+    let folder = tempfile::tempdir()?;
+    for path in [
+        "Films/Alpha (2020).mkv",
+        "Films/Gone (2021).mkv",
+        "Drive/Sub/Beta (2019).mkv",
+        "Shows/First Show/Season 1/First Show S01E01 - Pilot.mkv",
+    ] {
+        let path = folder.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder"))?;
+        std::fs::write(path, b"video")?;
+    }
+    let paths: Vec<Value> = [("Films", "movies"), ("Drive", "movies"), ("Shows", "tvshows")]
+        .iter()
+        .map(|(name, kind)| json!({"path": folder.path().join(name), "name": name, "type": kind}))
+        .collect();
+    let server = server("local", Values::new().set("local_media_paths", json!(paths))).await?;
+    server.synced("one", &json!({})).await?;
+    Ok((folder, server))
+}
+
+#[laravel::test]
+async fn a_local_drive_that_is_not_mounted_keeps_its_items(_app: Application) -> laravel::Result<()> {
+    let (folder, server) = local_library().await?;
+    let before = server.titles().await?;
+    std::fs::remove_file(folder.path().join("Films/Gone (2021).mkv"))?;
+
+    // Its folder is missing, or (as a mount point) empty
+    for (batch, name, reason) in [
+        ("two", "Drive", "it's missing"),
+        ("three", "Drive", "it's empty"),
+        ("four", "Shows", "it's missing"),
+        ("five", "Shows", "it's empty"),
+    ] {
+        let path = folder.path().join(name);
+        let aside = folder.path().join("Aside");
+        std::fs::rename(&path, &aside)?;
+        if reason == "it's empty" {
+            std::fs::create_dir(&path)?;
+        }
+        let outcome = server.sync(batch, &json!({})).await?;
+
+        let message = format!("Folder '{}' couldn't be listed: {reason}", path.display());
+        assert_eq!(
+            (outcome.error, outcome.stats.errors, outcome.unlisted),
+            (None, vec![message.clone()], vec![message])
+        );
+        let [movies, series, seasons, episodes] = server.titles().await?;
+        assert_eq!([&series, &seasons, &episodes], [&before[1], &before[2], &before[3]]);
+        // The other type is still cleaned up: Gone goes with the first sync that reads every movie
+        let expected = if name == "Drive" {
+            "Alpha, Beta, Gone"
+        } else {
+            "Alpha, Beta"
+        };
+        assert_eq!(movies.join(", "), expected, "{batch}");
+
+        if reason == "it's empty" {
+            std::fs::remove_dir(&path)?;
+        }
+        std::fs::rename(&aside, &path)?;
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_local_folder_taken_out_of_the_settings_loses_its_items(_app: Application) -> laravel::Result<()> {
+    let (folder, server) = local_library().await?;
+    std::fs::remove_dir_all(folder.path().join("Drive"))?;
+    // An empty folder nothing came from holds nothing back
+    std::fs::create_dir(folder.path().join("New"))?;
+    let paths = json!([
+        {"path": folder.path().join("Films"), "name": "Films", "type": "movies"},
+        {"path": folder.path().join("New"), "name": "New", "type": "both"},
+        {"path": folder.path().join("Shows"), "name": "Shows", "type": "tvshows"},
+    ]);
+    server.configure(Values::new().set("local_media_paths", paths)).await?;
+
+    let outcome = server.synced("two", &json!({})).await?;
+
+    assert_eq!(outcome.stats.movies_removed, 1);
+    assert_eq!(server.titles().await?[0].join(", "), "Alpha, Gone");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[laravel::test]
+async fn an_unreadable_local_folder_keeps_only_what_came_from_it(_app: Application) -> laravel::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (folder, server) = local_library().await?;
+    let mode = |path: &str, mode: u32| {
+        std::fs::set_permissions(folder.path().join(path), std::fs::Permissions::from_mode(mode))
+    };
+    // As a drive's `lost+found` is
+    std::fs::create_dir(folder.path().join("Films/lost+found"))?;
+    mode("Films/lost+found", 0o000)?;
+    if std::fs::read_dir(folder.path().join("Films/lost+found")).is_ok() {
+        // root reads anything
+        return Ok(());
+    }
+    std::fs::remove_file(folder.path().join("Films/Gone (2021).mkv"))?;
+
+    let outcome = server.synced("two", &json!({})).await;
+    mode("Drive/Sub", 0o000)?;
+    let unreadable = server.sync("three", &json!({})).await;
+    // Readable again whatever happened, for the folder to be removed
+    mode("Films/lost+found", 0o755)?;
+    mode("Drive/Sub", 0o755)?;
+
+    assert_eq!(outcome?.stats.movies_removed, 1);
+    assert_eq!(unreadable?.stats.errors.len(), 1);
+    assert_eq!(server.titles().await?[0].join(", "), "Alpha, Beta");
+    Ok(())
+}
+
 // WebDAV
 
 fn webdav_values() -> Values {

@@ -11,7 +11,7 @@
 //! the rows are written as the job's Eloquent saves write them.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -156,6 +156,28 @@ pub struct Outcome {
     pub enabled_changed: bool,
     /// An AIOStreams sync, finished once it connected (the editor has nothing left to do).
     pub connected: bool,
+    /// The folders that couldn't be read, whose items the sync kept.
+    #[serde(default)]
+    pub unlisted: Vec<String>,
+}
+
+/// Folders of local media or a WebDAV server a scan couldn't read, each with why. What they hold
+/// may still be there, so the cleanup mustn't take it for gone.
+#[derive(Default)]
+struct Unlisted(Mutex<Vec<(String, String)>>);
+
+impl Unlisted {
+    fn note(&self, path: &str, reason: impl Into<String>) {
+        let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // A TV folder is listed again for each of its shows
+        if !noted.iter().any(|(known, _)| known == path) {
+            noted.push((path.to_owned(), reason.into()));
+        }
+    }
+
+    fn take(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 struct Sync<'a> {
@@ -174,8 +196,10 @@ struct Sync<'a> {
     progress: HashMap<&'static str, i32>,
     /// WebDAV's torrent-grouped series, from the series listing (`$torrentSeriesCache`).
     torrent_series: HashMap<String, webdav::TorrentSeries>,
-    /// WebDAV's folders that couldn't be listed since `take_unlisted()`, each with why.
-    unlisted: Mutex<Vec<(String, String)>>,
+    /// The folders that couldn't be read since `take_unlisted()`.
+    unlisted: Unlisted,
+    /// Every one of them that held back a cleanup, for the outcome.
+    kept_folders: Vec<String>,
 }
 
 impl<'a> Sync<'a> {
@@ -195,7 +219,8 @@ impl<'a> Sync<'a> {
             user_id: None,
             progress: HashMap::new(),
             torrent_series: HashMap::new(),
-            unlisted: Mutex::default(),
+            unlisted: Unlisted::default(),
+            kept_folders: Vec::new(),
         }
     }
 }
@@ -223,7 +248,8 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         user_id: None,
         progress: HashMap::new(),
         torrent_series: HashMap::new(),
-        unlisted: Mutex::default(),
+        unlisted: Unlisted::default(),
+        kept_folders: Vec::new(),
     };
 
     let error = match run.run().await {
@@ -246,6 +272,7 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         error,
         enabled_changed: run.enabled_changed,
         connected: run.connected,
+        unlisted: run.kept_folders,
     })
 }
 
@@ -363,7 +390,7 @@ impl Sync<'_> {
 
         let movies = match self.options.kind.as_str() {
             "plex" => self.plex_items("movie", "movies").await?,
-            "local" => local::movies(self.library()),
+            "local" => local::movies(self.library(), &self.unlisted),
             "webdav" => self.webdav_movies().await?,
             _ => {
                 self.fetch_library_items(
@@ -381,8 +408,8 @@ impl Sync<'_> {
             }
         };
 
-        // What a folder that couldn't be listed holds may still be there: no cleanup
-        self.failed_movies += self.take_unlisted();
+        // What a folder that couldn't be read holds may still be there: no cleanup
+        self.failed_movies += self.take_unlisted("channels").await?;
 
         let total = movies.len();
         tracing::info!(
@@ -729,7 +756,7 @@ impl Sync<'_> {
 
         let list = match self.options.kind.as_str() {
             "plex" => self.plex_items("show", "series").await?,
-            "local" => local::series(self.library()),
+            "local" => local::series(self.library(), &self.unlisted),
             "webdav" => self.webdav_series().await?,
             _ => {
                 self.fetch_library_items(
@@ -776,7 +803,7 @@ impl Sync<'_> {
         }
 
         // The seasons and episodes were listed along the way
-        self.failed_series += self.take_unlisted();
+        self.failed_series += self.take_unlisted("episodes").await?;
 
         self.set_progress("series_progress", 100).await
     }
@@ -1308,6 +1335,52 @@ impl Sync<'_> {
 
     // Cleanup
 
+    /// How many folders since the last call hold back the cleanup of `table`'s rows, each added
+    /// to the stats' errors. A local folder does only while the library has files from it, so
+    /// one that never had any (an unmounted drive's own `lost+found`) doesn't.
+    async fn take_unlisted(&mut self, table: &'static str) -> laravel::Result<i64> {
+        let mut held = 0;
+        for (path, reason) in self.unlisted.take() {
+            if self.options.kind == "local" && !self.has_files_from(table, &path).await? {
+                tracing::warn!(
+                    path,
+                    reason,
+                    "SyncMediaServer: Folder without synced files couldn't be read"
+                );
+                continue;
+            }
+            held += 1;
+            let message = format!("Folder '{path}' couldn't be listed: {reason}");
+            self.stats.errors.push(message.clone());
+            // A folder of both types is scanned for each
+            if !self.kept_folders.contains(&message) {
+                self.kept_folders.push(message);
+            }
+        }
+        Ok(held)
+    }
+
+    /// Whether a synced movie (`channels`) or episode (`episodes`) is a file under `folder`: a
+    /// file's id is its path in base64, so the folder's own is what its files' ids start with.
+    async fn has_files_from(&self, table: &'static str, folder: &str) -> laravel::Result<bool> {
+        let mut prefix = format!("{}/", folder.trim_end_matches('/')).into_bytes();
+        // Whole base64 groups only: the last one also encodes what follows
+        prefix.truncate(prefix.len() / 3 * 3);
+        let id = hash::base64_encode(&prefix);
+        let rows = laravel::db::table(table)
+            .filter(col("playlist_id").eq(self.options.playlist_id) & col("is_custom").eq(false));
+        if table == "channels" {
+            let source_id = format!("media-server-{}-{id}%", self.options.integration_id);
+            rows.filter(col("source_id").like_case_sensitive(source_id))
+                .exists()
+                .await
+        } else {
+            rows.filter(col("info->media_server_id").like_case_sensitive(format!("{id}%")))
+                .exists()
+                .await
+        }
+    }
+
     /// `cleanupStaleRecords()`: what this sync didn't touch, for the content types that
     /// synced without failures.
     async fn cleanup_stale_records(&mut self) -> laravel::Result<()> {
@@ -1458,7 +1531,7 @@ impl Sync<'_> {
     async fn fetch_seasons(&self, series_id: &str) -> laravel::Result<Vec<Value>> {
         match self.options.kind.as_str() {
             "plex" => self.plex_children(series_id, "seasons").await,
-            "local" => Ok(local::seasons(self.library(), series_id)),
+            "local" => Ok(local::seasons(self.library(), series_id, &self.unlisted)),
             "webdav" => Ok(self.webdav_seasons(series_id).await),
             _ => self.emby_seasons(series_id).await,
         }
@@ -1469,7 +1542,7 @@ impl Sync<'_> {
         match self.options.kind.as_str() {
             "plex" if strings::falsy(season_id) => self.plex_leaves(series_id).await,
             "plex" => self.plex_children(season_id, "episodes").await,
-            "local" => Ok(local::episodes(self.library(), series_id, season_id)),
+            "local" => Ok(local::episodes(self.library(), series_id, season_id, &self.unlisted)),
             "webdav" => Ok(self.webdav_episodes(series_id, season_id).await),
             _ => self.emby_episodes(series_id, season_id).await,
         }
@@ -1908,7 +1981,8 @@ mod tests {
             user_id: None,
             progress: HashMap::new(),
             torrent_series: HashMap::new(),
-            unlisted: Mutex::default(),
+            unlisted: Unlisted::default(),
+            kept_folders: Vec::new(),
         };
         assert_eq!(
             sync.stream_url("a1b2c3d4e5", "mkv"),

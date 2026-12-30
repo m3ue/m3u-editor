@@ -517,7 +517,7 @@ pub async fn finish(options: &Options, outcome: &Outcome, timezone: &TimeZone) -
     if let Some(error) = &outcome.error {
         return sync_failed(integration, Some(&playlist), &outcome.stats, error, now, timezone).await;
     }
-    completed(integration, &playlist, options, &outcome.stats, now, timezone).await
+    completed(integration, &playlist, options, outcome, now, timezone).await
 }
 
 /// `completed()`: the statuses, the owner's notification, then the follow-up jobs.
@@ -525,10 +525,11 @@ async fn completed(
     integration: &MediaServerSyncSettings,
     playlist: &Playlist,
     options: &Options,
-    stats: &Stats,
+    outcome: &Outcome,
     now: Option<Timestamp>,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
+    let stats = &outcome.stats;
     let stamp = stamp(now, timezone);
     db::table("media_server_integrations")
         .filter(col("id").eq(integration.id))
@@ -568,6 +569,12 @@ async fn completed(
             body.push_str(". Warning: ");
             body.push_str(&warnings.join(" "));
         }
+    }
+    if !outcome.unlisted.is_empty() {
+        body.push_str(&format!(
+            ". Warning: some folders couldn't be read, so nothing of their type was removed. {}",
+            outcome.unlisted.join("; ")
+        ));
     }
     if let Some(user_id) = existing_user(Some(integration.user_id)).await? {
         Notification::success()

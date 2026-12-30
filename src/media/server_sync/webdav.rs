@@ -3,7 +3,7 @@
 //! torrent-name mode, which groups episode and season-pack folders into one series per show.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, PoisonError};
+use std::sync::LazyLock;
 
 use laravel::http::Method;
 use laravel::time::ToSpan;
@@ -229,7 +229,7 @@ impl Sync<'_> {
         let status = match request.send().await {
             Ok(response) if response.status().as_u16() == 207 || response.successful() => {
                 return parse_propfind(response.bytes(), path).unwrap_or_else(|| {
-                    self.note_unlisted(path, "the server's answer isn't a WebDAV listing".into());
+                    self.unlisted.note(path, "the server's answer isn't a WebDAV listing");
                     Vec::new()
                 });
             }
@@ -237,35 +237,16 @@ impl Sync<'_> {
             Err(laravel::http::client::Error::Status(response)) => response.status().as_u16(),
             Err(error) => {
                 tracing::error!(path, %error, "WebDavMediaService: Error listing directory");
-                self.note_unlisted(path, error.to_string());
+                self.unlisted.note(path, error.to_string());
                 return Vec::new();
             }
         };
         tracing::warn!(path, status, "WebDavMediaService: Failed to list directory");
         // A folder that's gone holds nothing any more
         if status != 404 {
-            self.note_unlisted(path, format!("HTTP {status}"));
+            self.unlisted.note(path, format!("HTTP {status}"));
         }
         Vec::new()
-    }
-
-    fn note_unlisted(&self, path: &str, reason: String) {
-        let mut unlisted = self.unlisted.lock().unwrap_or_else(PoisonError::into_inner);
-        // A TV folder is listed again for each of its shows
-        if !unlisted.iter().any(|(noted, _)| noted == path) {
-            unlisted.push((path.to_owned(), reason));
-        }
-    }
-
-    /// How many folders couldn't be listed since the last call, each added to the stats' errors.
-    pub(super) fn take_unlisted(&mut self) -> i64 {
-        let unlisted = std::mem::take(self.unlisted.get_mut().unwrap_or_else(PoisonError::into_inner));
-        for (path, reason) in &unlisted {
-            self.stats
-                .errors
-                .push(format!("Folder '{path}' couldn't be listed: {reason}"));
-        }
-        unlisted.len() as i64
     }
 
     /// `scanWebDavDirectoryForVideoFiles()`: depth first, in the server's order.
