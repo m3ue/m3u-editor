@@ -1252,8 +1252,13 @@ pub fn parse_client_providers(value: Option<&Value>) -> Vec<String> {
 }
 
 /// `WatchHistoryScrobbler::itemFor()`: how the services identify the movie or episode a
-/// progress row is for, or `None` when the library has no external id for it.
-pub async fn item_for(progress: &ViewerWatchProgress, timezone: &TimeZone) -> laravel::Result<Option<Item>> {
+/// progress row is for, or `None` when the library of `owner`, whose account it goes to, has no
+/// external id for it.
+pub async fn item_for(
+    progress: &ViewerWatchProgress,
+    owner: i64,
+    timezone: &TimeZone,
+) -> laravel::Result<Option<Item>> {
     let percent = match progress.duration_seconds.filter(|duration| *duration > 0) {
         Some(duration) => Some((f64::from(progress.position_seconds) / f64::from(duration) * 100.0).min(100.0)),
         None => progress.completed.then_some(100.0),
@@ -1266,7 +1271,9 @@ pub async fn item_for(progress: &ViewerWatchProgress, timezone: &TimeZone) -> la
     match progress.content_type.as_str() {
         "vod" => {
             let Some(channel) = Channel::query()
-                .filter(Channel::id.eq(stream_id) & Channel::is_aio_failover_clone.eq(false))
+                .filter(
+                    Channel::id.eq(stream_id) & Channel::user_id.eq(owner) & Channel::is_aio_failover_clone.eq(false),
+                )
                 .first()
                 .await?
             else {
@@ -1303,7 +1310,9 @@ pub async fn item_for(progress: &ViewerWatchProgress, timezone: &TimeZone) -> la
         }
         "episode" => {
             let Some(episode) = Episode::query()
-                .filter(Episode::id.eq(stream_id) & Episode::is_aio_failover_clone.eq(false))
+                .filter(
+                    Episode::id.eq(stream_id) & Episode::user_id.eq(owner) & Episode::is_aio_failover_clone.eq(false),
+                )
                 .first()
                 .await?
             else {
@@ -1348,7 +1357,7 @@ pub async fn item_for(progress: &ViewerWatchProgress, timezone: &TimeZone) -> la
 /// `WatchHistoryScrobbler::push()`: what changed since the last push sent. The action sent
 /// (`stop`, `pause`) or why nothing was (`unidentified`, `unchanged`).
 pub async fn push(client: &mut Client, progress: &ViewerWatchProgress, timezone: &TimeZone) -> Result<&'static str> {
-    let Some(item) = item_for(progress, timezone).await? else {
+    let Some(item) = item_for(progress, client.integration().user_id, timezone).await? else {
         return Ok("unidentified");
     };
     let integration_id = client.integration().id;
@@ -1785,7 +1794,7 @@ async fn export(client: &mut Client, viewer_ids: &[i64], remote_watched: &[Item]
     let mut pages = query.chunk(LOOKUP_CHUNK_SIZE as u64);
     while let Some(page) = pages.try_next().await? {
         for row in page {
-            let Some(item) = item_for(&row, &timezone).await? else {
+            let Some(item) = item_for(&row, client.integration().user_id, &timezone).await? else {
                 continue;
             };
             let keys = item.match_keys();

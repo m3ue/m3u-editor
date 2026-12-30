@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::viewers::{context_viewer, now};
 use super::{Context, Reply};
 use crate::models::{PlaylistViewer, ViewerFavorite};
+use crate::playlist::output::{Playlist, channels};
 use crate::support::{json as php, numbers};
 
 const CONTENT_TYPES: [&str; 4] = ["live", "vod", "series", "aiostreams"];
@@ -167,8 +168,10 @@ async fn save(viewer_id: i64, key: &Key, attributes: Attributes, now: Timestamp)
 }
 
 /// `resolveFavoriteCrossReference()`: movies' and series' ids from their own rows (never the
-/// client's), an AIOStreams item's from its id when it is an IMDb id, else the client's.
+/// client's) when the playlist has them, an AIOStreams item's from its id when it is an IMDb id,
+/// else the client's.
 async fn cross_reference(
+    playlist: &Playlist,
     content_type: &str,
     stream_id: Option<i64>,
     aio_item_id: Option<&str>,
@@ -184,9 +187,15 @@ async fn cross_reference(
                 info: Option<Value>,
                 movie_data: Option<Value>,
             }
-            let found: Option<Ids> = db::table("channels")
-                .filter(col("id").eq(id) & col("is_aio_failover_clone").eq(false))
-                .select(["tmdb_id", "imdb_id", "info", "movie_data"])
+            let found: Option<Ids> = channels::related(playlist)
+                .await?
+                .filter(col("channels.id").eq(id))
+                .select([
+                    "channels.tmdb_id",
+                    "channels.imdb_id",
+                    "channels.info",
+                    "channels.movie_data",
+                ])
                 .first()
                 .await?;
             let Some(ids) = found else {
@@ -224,9 +233,10 @@ async fn cross_reference(
                 imdb_id: Option<String>,
                 metadata: Option<Value>,
             }
-            let found: Option<Ids> = db::table("series")
-                .filter(col("id").eq(id))
-                .select(["tmdb_id", "imdb_id", "metadata"])
+            let found: Option<Ids> = super::streams_series_relation(playlist, channels::is_custom_context(playlist))
+                .await?
+                .filter(col("series.id").eq(id))
+                .select(["series.tmdb_id", "series.imdb_id", "series.metadata"])
                 .first()
                 .await?;
             let Some(ids) = found else {
@@ -321,6 +331,7 @@ pub async fn toggle(context: &Context) -> laravel::Result<Reply> {
             return Ok(Reply::server_error());
         };
         let (imdb_id, tmdb_id) = cross_reference(
+            &context.login.playlist,
             content_type,
             stream_id,
             aio_item_id.as_deref(),
@@ -451,6 +462,7 @@ pub async fn sync(context: &Context) -> laravel::Result<Reply> {
         };
         let string = |key: &str| item.get(key).and_then(Value::as_str).map(str::to_owned);
         let (imdb_id, tmdb_id) = cross_reference(
+            &context.login.playlist,
             content_type,
             stream_id,
             aio_item_id.as_deref(),

@@ -234,7 +234,8 @@ struct Linked {
 }
 
 impl Linked {
-    async fn load(rows: &[ViewerWatchProgress], tab: &str) -> laravel::Result<Self> {
+    /// The items the entries point at, of the user's library (an entry can name any id).
+    async fn load(rows: &[ViewerWatchProgress], tab: &str, user_id: i64) -> laravel::Result<Self> {
         let mut linked = Self::default();
         let ids: Vec<i64> = rows.iter().filter_map(|row| row.stream_id).collect();
         if ids.is_empty() {
@@ -242,7 +243,10 @@ impl Linked {
         }
         match tab {
             "episode" => {
-                let episodes = Episode::query().filter(Episode::id.is_in(ids)).get().await?;
+                let episodes = Episode::query()
+                    .filter(Episode::id.is_in(ids) & Episode::user_id.eq(user_id))
+                    .get()
+                    .await?;
                 let series_ids: Vec<i64> = episodes.iter().filter_map(|episode| episode.series_id).collect();
                 if !series_ids.is_empty() {
                     linked.series = Series::query()
@@ -258,7 +262,7 @@ impl Linked {
             "dvr_recording" => {
                 let recordings: Vec<Recording> = db::table("dvr_recordings")
                     .select(["id", "title", "season", "episode", "subtitle", "epg_programme_data"])
-                    .filter(col("id").is_in(ids.clone()))
+                    .filter(col("id").is_in(ids.clone()) & col("user_id").eq(user_id))
                     .get()
                     .await?;
                 linked.recordings = recordings
@@ -269,7 +273,7 @@ impl Linked {
                 // What the library filed each recording as, for its poster (each `hasOne`, so the
                 // first by id)
                 let episodes = Episode::query()
-                    .filter(Episode::dvr_recording_id.is_in(ids.clone()))
+                    .filter(Episode::dvr_recording_id.is_in(ids.clone()) & Episode::user_id.eq(user_id))
                     .order_by(Episode::id.asc())
                     .get()
                     .await?;
@@ -292,7 +296,7 @@ impl Linked {
                     }
                 }
                 let channels = Channel::query()
-                    .filter(Channel::dvr_recording_id.is_in(ids))
+                    .filter(Channel::dvr_recording_id.is_in(ids) & Channel::user_id.eq(user_id))
                     .order_by(Channel::id.asc())
                     .get()
                     .await?;
@@ -304,7 +308,10 @@ impl Linked {
             }
             "aiostreams" => {}
             _ => {
-                let channels = Channel::query().filter(Channel::id.is_in(ids)).get().await?;
+                let channels = Channel::query()
+                    .filter(Channel::id.is_in(ids) & Channel::user_id.eq(user_id))
+                    .get()
+                    .await?;
                 let playlist_ids: Vec<i64> = channels.iter().filter_map(|channel| channel.playlist_id).collect();
                 if !playlist_ids.is_empty() {
                     let names: Vec<(i64, String)> = db::table("playlists")
@@ -531,7 +538,7 @@ pub async fn show(
         page: query.page,
     };
     if let Some(search) = page_query.search().map(str::to_owned) {
-        records = records.filter(search_condition(&tab, &search).await?);
+        records = records.filter(search_condition(&tab, &search, user.id));
         page_query.search = None;
     }
     let (rows, sort, pagination) = resource::paginate(
@@ -549,7 +556,7 @@ pub async fn show(
     let logos = Logos {
         environment: &environment,
     };
-    let linked = Linked::load(&rows, &tab).await?;
+    let linked = Linked::load(&rows, &tab, user.id).await?;
     let now = app_time::instant();
     let mut table_rows = Vec::with_capacity(rows.len());
     for progress in &rows {
@@ -695,31 +702,32 @@ fn page_query_search(query: &ProgressQuery) -> Option<String> {
     query.search.clone().filter(|search| !search.trim().is_empty())
 }
 
-/// `applySearch()`: the linked titles, or the entry's own for unlinked and AIOStreams ones.
-async fn search_condition(tab: &str, search: &str) -> laravel::Result<db::Condition> {
+/// `applySearch()`: the linked titles of the user's library, or the entry's own for unlinked and
+/// AIOStreams ones.
+fn search_condition(tab: &str, search: &str, user_id: i64) -> db::Condition {
     let channels = || {
         Channel::query()
+            .filter(Channel::user_id.eq(user_id))
             .filter(db::any([col("title").contains(search), col("name").contains(search)]))
-            .pluck(Channel::id)
+            .select_column(Channel::id)
     };
-    Ok(match tab {
-        "live" => ViewerWatchProgress::stream_id.is_in(channels().await?),
+    match tab {
+        "live" => ViewerWatchProgress::stream_id.is_in(channels()),
         "vod" => db::any([
-            ViewerWatchProgress::stream_id.is_in(channels().await?),
+            ViewerWatchProgress::stream_id.is_in(channels()),
             col("title").contains(search),
         ]),
         "episode" => {
-            let series: Vec<i64> = Series::query()
-                .filter(col("name").contains(search))
-                .pluck(Series::id)
-                .await?;
-            let episodes: Vec<i64> = Episode::query()
+            let series = Series::query()
+                .filter(Series::user_id.eq(user_id) & col("name").contains(search))
+                .select_column(Series::id);
+            let episodes = Episode::query()
+                .filter(Episode::user_id.eq(user_id))
                 .filter(db::any([
                     col("title").contains(search),
                     Episode::series_id.is_in(series),
                 ]))
-                .pluck(Episode::id)
-                .await?;
+                .select_column(Episode::id);
             db::any([
                 ViewerWatchProgress::stream_id.is_in(episodes),
                 col("title").contains(search),
@@ -727,14 +735,13 @@ async fn search_condition(tab: &str, search: &str) -> laravel::Result<db::Condit
             ])
         }
         "dvr_recording" => {
-            let recordings: Vec<i64> = db::table("dvr_recordings")
-                .filter(col("title").contains(search))
-                .pluck("id")
-                .await?;
+            let recordings = db::table("dvr_recordings")
+                .filter(col("user_id").eq(user_id) & col("title").contains(search))
+                .select(["id"]);
             ViewerWatchProgress::stream_id.is_in(recordings)
         }
         _ => db::any([col("title").contains(search), col("aio_item_id").contains(search)]),
-    })
+    }
 }
 
 /// The user's entries the ids name (`OwnsViewers`): each through a viewer of the user's.

@@ -1,6 +1,10 @@
 //! `LogoService`: the logo URL a channel, series or episode shows, proxied through the logo
 //! proxy when its playlist asks for that.
 
+use std::collections::{HashMap, HashSet};
+
+use laravel::db::{self, col};
+
 use crate::models::{Channel, Episode, Series};
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::output::{self, Kind};
@@ -14,28 +18,42 @@ pub struct Logos<'a> {
 impl Logos<'_> {
     /// `LogoService::getChannelLogoUrl()`.
     pub async fn channel_logo_url(&self, channel: &Channel) -> laravel::Result<String> {
-        let logo = preferred_channel_logo(channel).await?;
-        if logo.is_empty() {
-            let kind = if channel.is_vod.unwrap_or(false) {
-                "poster"
-            } else {
-                "logo"
-            };
-            return Ok(self.environment.placeholder(kind));
-        }
-        if self.is_local(&logo) {
-            return Ok(logo);
-        }
-        let proxied = match channel.playlist_id {
-            Some(id) => logo_proxy_enabled(Kind::Standard, id).await?,
-            None => None,
-        };
-        let proxied = match (proxied, channel.custom_playlist_id) {
-            (Some(enabled), _) => enabled,
-            (None, Some(id)) => logo_proxy_enabled(Kind::Custom, id).await?.unwrap_or(false),
-            (None, None) => false,
-        };
-        Ok(self.proxied(logo, proxied))
+        let mut urls = self.channel_logo_urls(std::slice::from_ref(channel)).await?;
+        Ok(urls.pop().unwrap_or_default())
+    }
+
+    /// [`Logos::channel_logo_url`] of each channel of a list, what they read (their EPG channels
+    /// and playlists) loaded at once.
+    pub async fn channel_logo_urls(&self, channels: &[Channel]) -> laravel::Result<Vec<String>> {
+        let icons = epg_icons(channels).await?;
+        let playlists = logo_proxies("playlists", channels.iter().filter_map(|channel| channel.playlist_id)).await?;
+        let customs = logo_proxies(
+            "custom_playlists",
+            channels.iter().filter_map(|channel| channel.custom_playlist_id),
+        )
+        .await?;
+        Ok(channels
+            .iter()
+            .map(|channel| {
+                let logo = preferred_logo(channel, icons_of(channel, &icons));
+                if logo.is_empty() {
+                    let kind = if channel.is_vod.unwrap_or(false) {
+                        "poster"
+                    } else {
+                        "logo"
+                    };
+                    return self.environment.placeholder(kind);
+                }
+                if self.is_local(&logo) {
+                    return logo;
+                }
+                let proxied = channel
+                    .playlist_id
+                    .and_then(|id| playlists.get(&id))
+                    .or_else(|| channel.custom_playlist_id.and_then(|id| customs.get(&id)));
+                self.proxied(logo, proxied.copied().unwrap_or(false))
+            })
+            .collect())
     }
 
     /// `LogoService::getSeriesLogoUrl()`.
@@ -85,14 +103,12 @@ impl Logos<'_> {
     }
 }
 
+/// An EPG channel's `icon_custom` and `icon`.
+type Icons = (Option<String>, Option<String>);
+
 /// `LogoService::preferredChannelLogo()`: the logo override, then the logo the logo type
 /// prefers, then any other.
-pub async fn preferred_channel_logo(channel: &Channel) -> laravel::Result<String> {
-    let epg = match channel.epg_channel_id {
-        Some(id) => epg_icons(id).await?,
-        None => (None, None),
-    };
-    let (icon_custom, icon) = epg;
+fn preferred_logo(channel: &Channel, (icon_custom, icon): Icons) -> String {
     let logo = if channel.logo.as_deref().is_some_and(php_truthy_str) {
         channel.logo.clone()
     } else if channel.logo_type.as_deref() == Some("channel") {
@@ -104,28 +120,22 @@ pub async fn preferred_channel_logo(channel: &Channel) -> laravel::Result<String
             .or_else(|| channel.logo.clone())
             .or_else(|| channel.logo_internal.clone())
     };
-    if logo.as_deref().is_some_and(|logo| !logo.is_empty() && logo != "0") {
-        return Ok(logo.unwrap_or_default());
-    }
-    Ok(channel
-        .logo
-        .clone()
+    logo.filter(|logo| php_truthy_str(logo))
+        .or_else(|| channel.logo.clone())
         .or_else(|| channel.logo_internal.clone())
         .or(icon_custom)
         .or(icon)
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 /// `LogoService::channelLogoCandidates()`: the channel's logos in the order the app prefers
 /// them (the preferred one, the override, the provider's, the EPG's), blanks and repeats left out.
 pub async fn channel_logo_candidates(channel: &Channel) -> laravel::Result<Vec<String>> {
-    let (icon_custom, icon) = match channel.epg_channel_id {
-        Some(id) => epg_icons(id).await?,
-        None => (None, None),
-    };
+    let icons = epg_icons(std::slice::from_ref(channel)).await?;
+    let (icon_custom, icon) = icons_of(channel, &icons);
     let mut candidates: Vec<String> = Vec::new();
     let logos = [
-        Some(preferred_channel_logo(channel).await?),
+        Some(preferred_logo(channel, (icon_custom.clone(), icon.clone()))),
         channel.logo.clone(),
         channel.logo_internal.clone(),
         icon_custom,
@@ -139,12 +149,43 @@ pub async fn channel_logo_candidates(channel: &Channel) -> laravel::Result<Vec<S
     Ok(candidates)
 }
 
-/// The channel's EPG channel's `icon_custom` and `icon`.
-async fn epg_icons(epg_channel_id: i64) -> laravel::Result<(Option<String>, Option<String>)> {
-    let Some(row) = crate::models::EpgChannelCustom::query().find(epg_channel_id).await? else {
-        return Ok((None, None));
-    };
-    Ok((row.icon_custom, row.icon))
+/// The icons of the channels' EPG channels, by its id.
+async fn epg_icons(channels: &[Channel]) -> laravel::Result<HashMap<i64, Icons>> {
+    let ids: HashSet<i64> = channels.iter().filter_map(|channel| channel.epg_channel_id).collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(db::table("epg_channels")
+        .filter(col("id").is_in(ids))
+        .select(["id", "icon_custom", "icon"])
+        .get::<(i64, Option<String>, Option<String>)>()
+        .await?
+        .into_iter()
+        .map(|(id, icon_custom, icon)| (id, (icon_custom, icon)))
+        .collect())
+}
+
+fn icons_of(channel: &Channel, icons: &HashMap<i64, Icons>) -> Icons {
+    channel
+        .epg_channel_id
+        .and_then(|id| icons.get(&id))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The `enable_logo_proxy` of the table's playlists with these ids.
+async fn logo_proxies(table: &str, ids: impl Iterator<Item = i64>) -> laravel::Result<HashMap<i64, bool>> {
+    let ids: HashSet<i64> = ids.collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(db::table(table)
+        .filter(col("id").is_in(ids))
+        .select(["id", "enable_logo_proxy"])
+        .get::<(i64, bool)>()
+        .await?
+        .into_iter()
+        .collect())
 }
 
 /// A playlist's `enable_logo_proxy`, or `None` when it's gone.

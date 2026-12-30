@@ -1,8 +1,9 @@
 //! The editor's `PrivateNetworkGuard`: outbound requests to operator-controlled URLs may only
 //! reach public http(s) destinations, and each redirect hop is held to the same rule.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
+use futures_util::StreamExt;
 use laravel::http::client;
 use laravel::http::client::reqwest::Url;
 use laravel::time::ToSpan;
@@ -33,6 +34,9 @@ pub fn ip_is_private(ip: IpAddr) -> bool {
                 || (segments[0] & 0xfe00) == 0xfc00
                 || (segments[0] & 0xffc0) == 0xfe80
                 || (segments[0] & 0xff00) == 0xff00
+                // NAT64 64:ff9b::/96, which its gateway passes on to the IPv4 address it ends in
+                || (segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+                    && ip_is_private(Ipv4Addr::from_bits(ip.to_bits() as u32).into()))
         }
     }
 }
@@ -100,40 +104,37 @@ async fn verdict(url: &str, exempt: &[IpAddr]) -> Verdict {
     Verdict::Public(ip)
 }
 
-/// `PrivateNetworkGuard::get($url, fn () => Http::timeout(10))`: each hop checked and pinned
-/// to the address that passed, with the given user agent (the logo proxy's) or the client's
-/// own. `None` when a hop is refused or fails.
-pub async fn get(url: &str, user_agent: Option<&str>) -> Option<client::Response> {
-    let mut current = url.to_owned();
-    for _ in 0..=5 {
-        let ip = assert_url_safe(&current, &[]).await.ok()?;
-        let parsed = Url::parse(&current).ok()?;
-        let host = parsed
-            .host_str()
-            .unwrap_or_default()
-            .trim_matches(['[', ']'])
-            .to_owned();
-        let pinned = std::net::SocketAddr::new(ip, parsed.port_or_known_default().unwrap_or(80));
-        let mut request = client::get(current.clone()).timeout(10.seconds());
-        if let Some(user_agent) = user_agent {
-            request = request.user_agent(user_agent);
+/// A file [`get`] read whole.
+pub struct Fetched {
+    pub content_type: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+/// `PrivateNetworkGuard::get($url, fn () => Http::timeout(10))`: a file within ten seconds, each
+/// hop checked as [`stream`] does, with the given user agent (the logo proxy's) or the client's
+/// own. `None` when a hop is refused or fails, the answer isn't a success, or the file is over
+/// `max_bytes`: anyone can name the URL the logo proxy fetches, so a larger one is never held.
+pub async fn get(url: &str, user_agent: Option<&str>, max_bytes: usize) -> Option<Fetched> {
+    let headers = user_agent.map(|user_agent| ("User-Agent", user_agent));
+    let read = async {
+        let Stream::Response(response) = stream(url, headers.as_slice(), false).await else {
+            return None;
+        };
+        if !response.successful() {
+            return None;
         }
-        let response = request
-            .configure_transport(move |transport| {
-                transport
-                    .redirect(client::reqwest::redirect::Policy::none())
-                    .resolve(&host, pinned)
-            })
-            .await
-            .ok()?;
-        match response.header("Location").map(str::to_owned) {
-            Some(location) if response.redirect() && !location.is_empty() => {
-                current = parsed.join(&location).ok()?.to_string();
+        let content_type = response.header("Content-Type").map(str::to_owned);
+        let mut bytes = Vec::new();
+        let mut chunks = response.chunks();
+        while let Some(chunk) = chunks.next().await {
+            bytes.extend_from_slice(&chunk.ok()?);
+            if bytes.len() > max_bytes {
+                return None;
             }
-            _ => return Some(response),
         }
-    }
-    None
+        Some(Fetched { content_type, bytes })
+    };
+    laravel::task::timeout(10.seconds(), read).await.ok().flatten()
 }
 
 /// How a guarded streamed GET ended.
@@ -146,9 +147,9 @@ pub enum Stream {
     Failed,
 }
 
-/// A streamed GET for a media relay, held to the guard as [`get`] is (each hop checked and
-/// pinned to the address that passed) unless `reach_private`, with `headers` on every hop and
-/// no timeout on the body.
+/// A streamed GET for a media relay, held to the guard (each hop checked and pinned to the
+/// address that passed) unless `reach_private`, with `headers` on every hop and no timeout on
+/// the body.
 pub async fn stream(url: &str, headers: &[(&str, &str)], reach_private: bool) -> Stream {
     let mut current = url.to_owned();
     for _ in 0..=5 {
@@ -592,6 +593,20 @@ mod tests {
     fn classifies_addresses_like_php() {
         for (ip, private) in PHP_VERDICTS {
             assert_eq!(ip_is_private(ip.parse().unwrap()), *private, "{ip}");
+        }
+    }
+
+    /// Not one of PHP's: a NAT64 gateway passes these on to the IPv4 address they end in.
+    #[test]
+    fn a_nat64_address_is_as_private_as_the_ipv4_one_in_it() {
+        for (ip, private) in [
+            ("64:ff9b::127.0.0.1", true),
+            ("64:ff9b::192.168.1.10", true),
+            ("64:ff9b::a9fe:a9fe", true),
+            ("64:ff9b::8.8.8.8", false),
+            ("64:ff9b:1::7f00:1", false),
+        ] {
+            assert_eq!(ip_is_private(ip.parse().unwrap()), private, "{ip}");
         }
     }
 

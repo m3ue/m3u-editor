@@ -292,11 +292,12 @@ async fn cached_content(
     if uuid.is_empty() {
         return Ok(exceptions::route_not_found(&request));
     }
-    let now = app_time::instant();
+    let settings = GeneralSettings::load().await?;
+    // A login's expiry is kept in the editor's wall clock
+    let now = app_time::now(&settings.timezone());
     let Some(playlist) = crate::xtream::login::resolve_credentials(&username, &password, now).await? else {
         return Ok(exceptions::abort(&request, 401, "Invalid credentials"));
     };
-    let settings = GeneralSettings::load().await?;
     if !crate::proxy::cached::is_enabled(&settings) || playlist.kind != Kind::Standard {
         return Ok(exceptions::abort(&request, 404, "Cached file not found"));
     }

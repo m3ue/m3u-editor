@@ -801,10 +801,9 @@ pub async fn test_titles(
         .filter(Episode::is_custom.eq(true))
         .filter(Episode::aio_item_id.is_not_null());
     if !search.is_empty() {
-        let series: Vec<i64> = Series::query()
-            .filter(col("name").contains(search.as_str()))
-            .pluck(Series::id)
-            .await?;
+        let series = Series::query()
+            .filter(Series::user_id.eq(user.id) & col("name").contains(search.as_str()))
+            .select_column(Series::id);
         episodes = episodes.filter(db::any([
             col("title").contains(search.as_str()),
             Episode::series_id.is_in(series),

@@ -142,9 +142,22 @@ async fn prefer_media_episode(
     }
 }
 
+/// Runs to its end though the player leaves meanwhile, which would drop it with the request: the
+/// provider account's slot it reserves is only given back, or handed to the stream, at the end.
+async fn finish(playing: impl Future<Output = Played> + Send + 'static) -> Played {
+    match laravel::task::spawn(playing).await {
+        Ok(played) => played,
+        Err(error) => Played::Error(laravel::Error::msg(error.to_string())),
+    }
+}
+
 /// `channel()` (external clients: the channel's, else the playlist's profile) and
 /// `channelPlayer()` (the in-app player: the channel's, else the global default).
-pub async fn channel(mut request: StreamRequest, call: ProxyCall, player: bool) -> Played {
+pub async fn channel(request: StreamRequest, call: ProxyCall, player: bool) -> Played {
+    finish(play_channel(request, call, player)).await
+}
+
+async fn play_channel(mut request: StreamRequest, call: ProxyCall, player: bool) -> Played {
     let outcome = async {
         let Some(channel) = StreamChannel::find(call.id, false).await? else {
             return Ok::<_, laravel::Error>(Played::NotFound("Channel", call.id));
@@ -210,7 +223,11 @@ pub async fn channel(mut request: StreamRequest, call: ProxyCall, player: bool) 
 }
 
 /// `episode()` (the playlist's VOD profile) and `episodePlayer()` (the global VOD default).
-pub async fn episode(mut request: StreamRequest, call: ProxyCall, player: bool) -> Played {
+pub async fn episode(request: StreamRequest, call: ProxyCall, player: bool) -> Played {
+    finish(play_episode(request, call, player)).await
+}
+
+async fn play_episode(mut request: StreamRequest, call: ProxyCall, player: bool) -> Played {
     let outcome = async {
         let Some(episode) = StreamEpisode::find(call.id).await? else {
             return Ok::<_, laravel::Error>(Played::NotFound("Episode", call.id));

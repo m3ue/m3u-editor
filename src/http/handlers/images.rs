@@ -3,9 +3,11 @@
 //! (`LogoRepositoryController`). Artwork is cached on the editor's local disk by
 //! `media::logo_cache`, shared with the editor.
 
+use std::collections::HashSet;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
+use futures_util::TryStreamExt;
 use laravel::http::client;
 use laravel::http::{HeaderValue, header};
 use laravel::prelude::*;
@@ -163,15 +165,8 @@ fn placeholder(root_url: &str, settings: &GeneralSettings) -> Response {
 /// `fetchRemoteLogo()`: a public image of at most `MAX_IMAGE_BYTES` and the pixel limit, its
 /// type sniffed when the server doesn't say, SVG sanitized.
 async fn fetch_remote_logo(url: &str) -> Option<(Vec<u8>, String)> {
-    let response = network_guard::get(url, Some(LOGO_USER_AGENT)).await?;
-    if !response.successful() {
-        return None;
-    }
-    let content_type = response.header("Content-Type").map(str::to_owned);
-    let bytes = response.bytes().to_vec();
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return None;
-    }
+    let network_guard::Fetched { content_type, bytes } =
+        network_guard::get(url, Some(LOGO_USER_AGENT), MAX_IMAGE_BYTES).await?;
     if let Some((width, height)) = logo_cache::dimensions(&bytes)
         && !logo_cache::within_pixel_limit(width, height)
     {
@@ -581,61 +576,63 @@ async fn fresh_index(root_url: &str, settings: &GeneralSettings) -> laravel::Res
         environment: &environment,
     };
     let placeholder = environment.placeholder("logo");
-    let channels = Channel::query()
+    let mut pages = Channel::query()
         .filter(Channel::enabled.eq(true) & Channel::is_vod.eq(false) & Channel::is_aio_failover_clone.eq(false))
-        .get()
-        .await?;
-    let mut used = Vec::new();
+        .chunk_by_id(1000);
+    let mut used = HashSet::new();
     let mut entries = Vec::new();
-    for channel in channels {
-        let mut logo = logos.channel_logo_url(&channel).await?;
-        if logo.is_empty() || logo == placeholder {
-            continue;
+    while let Some(channels) = pages.try_next().await? {
+        let urls = logos.channel_logo_urls(&channels).await?;
+        for (channel, logo) in channels.iter().zip(urls) {
+            entries.extend(index_entry(root_url, &placeholder, channel, logo, &mut used));
         }
-        if !php_url::is_valid(&logo) {
-            if logo.starts_with('/') {
-                logo = format!("{root_url}{logo}");
-            } else {
-                continue;
-            }
-        }
-        let mut slugs: Vec<String> = Vec::new();
-        for candidate in [
-            channel.name_custom.clone(),
-            channel.name.clone(),
-            channel.title.clone(),
-            Some(channel.stream_id.clone().unwrap_or_default()),
-            Some(String::new()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|value| !value.is_empty())
-        {
-            let slug = normalize_slug(&candidate);
-            if !slug.is_empty() && !slugs.contains(&slug) {
-                slugs.push(slug);
-            }
-        }
-        let Some(primary) = slugs.first().cloned() else {
-            continue;
-        };
-        let mut filename = format!("{primary}.png");
-        let mut counter = 2;
-        while used.contains(&filename) {
-            filename = format!("{primary}-{counter}.png");
-            counter += 1;
-        }
-        used.push(filename.clone());
-        entries.push(json!({
-            "filename": filename,
-            "logo": logo,
-            "name": channel.name_custom.clone().or_else(|| channel.name.clone()),
-            "channel_id": channel.id,
-            "aliases": slugs,
-            "repository_url": format!("{root_url}/logo-repository/logos/{}", crate::support::url::rawurlencode(&filename)),
-        }));
     }
     Ok(entries)
+}
+
+/// A channel's entry, under a file name none before it has `used`, or `None` when it has no logo
+/// or no name to file it under.
+fn index_entry(
+    root_url: &str,
+    placeholder: &str,
+    channel: &Channel,
+    mut logo: String,
+    used: &mut HashSet<String>,
+) -> Option<Value> {
+    if logo.is_empty() || logo == placeholder {
+        return None;
+    }
+    if !php_url::is_valid(&logo) {
+        if !logo.starts_with('/') {
+            return None;
+        }
+        logo = format!("{root_url}{logo}");
+    }
+    let mut slugs: Vec<String> = Vec::new();
+    for candidate in [&channel.name_custom, &channel.name, &channel.title, &channel.stream_id]
+        .into_iter()
+        .flatten()
+    {
+        let slug = normalize_slug(candidate);
+        if !slug.is_empty() && !slugs.contains(&slug) {
+            slugs.push(slug);
+        }
+    }
+    let primary = slugs.first()?;
+    let mut filename = format!("{primary}.png");
+    let mut counter = 2;
+    while !used.insert(filename.clone()) {
+        filename = format!("{primary}-{counter}.png");
+        counter += 1;
+    }
+    Some(json!({
+        "filename": filename,
+        "logo": logo,
+        "name": channel.name_custom.as_ref().or(channel.name.as_ref()),
+        "channel_id": channel.id,
+        "aliases": slugs,
+        "repository_url": format!("{root_url}/logo-repository/logos/{}", crate::support::url::rawurlencode(&filename)),
+    }))
 }
 
 /// `normalizeSlug()`.

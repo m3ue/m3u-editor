@@ -14,8 +14,9 @@ use super::playlist::NetworkRow;
 use crate::http::exceptions;
 use crate::jobs::ControlNetworkBroadcast;
 use crate::models::{BroadcastNetwork, NetworkProgramme};
+use crate::network::broadcast::content_integration;
 use crate::proxy::media_server::Integration;
-use crate::support::{app_time, json as php_json, numbers};
+use crate::support::{app_time, json as php_json};
 
 fn m3u_response(body: String, filename: &str) -> Response {
     let streamed = Streamed::new(futures_util::stream::once(async move { body }))
@@ -94,6 +95,7 @@ fn offset_seconds(programme: &NetworkProgramme, timezone: &laravel::time::tz::Ti
 /// A programme's content row: an episode's or a channel's columns the stream reads.
 struct Content {
     kind: &'static str,
+    user_id: Option<i64>,
     title: Option<String>,
     item_id: Option<String>,
     info: Value,
@@ -104,14 +106,20 @@ async fn content(programme: &NetworkProgramme) -> laravel::Result<Option<Content
     match programme.contentable_type.as_str() {
         "App\\Models\\Episode" => {
             let row = laravel::db::table("episodes")
-                .select(["title", "source_episode_id", "info"])
+                .select(["user_id", "title", "source_episode_id", "info"])
                 .filter(col("id").eq(id))
-                .first::<(Option<String>, Option<i64>, Option<laravel::db::Json<Value>>)>()
+                .first::<(
+                    Option<i64>,
+                    Option<String>,
+                    Option<i64>,
+                    Option<laravel::db::Json<Value>>,
+                )>()
                 .await?;
-            Ok(row.map(|(title, source, info)| {
+            Ok(row.map(|(user_id, title, source, info)| {
                 let info = info.map_or(Value::Null, |info| info.0);
                 Content {
                     kind: "Episode",
+                    user_id,
                     title,
                     item_id: source
                         .map(|source| source.to_string())
@@ -122,20 +130,22 @@ async fn content(programme: &NetworkProgramme) -> laravel::Result<Option<Content
         }
         "App\\Models\\Channel" => {
             let row = laravel::db::table("channels")
-                .select(["name", "title", "info", "movie_data"])
+                .select(["user_id", "name", "title", "info", "movie_data"])
                 .filter(col("id").eq(id))
                 .first::<(
+                    Option<i64>,
                     Option<String>,
                     Option<String>,
                     Option<laravel::db::Json<Value>>,
                     Option<laravel::db::Json<Value>>,
                 )>()
                 .await?;
-            Ok(row.map(|(name, title, info, movie_data)| {
+            Ok(row.map(|(user_id, name, title, info, movie_data)| {
                 let info = info.map_or(Value::Null, |info| info.0);
                 let movie_data = movie_data.map_or(Value::Null, |data| data.0);
                 Content {
                     kind: "Channel",
+                    user_id,
                     title: name.or(title),
                     item_id: info_item_id(&info, &movie_data),
                     info,
@@ -185,20 +195,7 @@ pub(super) async fn stream(
         None => None,
     };
     if integration.is_none() {
-        // `getIntegrationIdFromContent()`: the id in the cover's media server URL
-        static COVER: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new(r"/media-server/(\d+)/").expect("valid"));
-        let cover = ["cover_big", "movie_image"]
-            .iter()
-            .find_map(|key| content.info.get(*key).filter(|value| !value.is_null()))
-            .map(php_json::to_string);
-        if let Some(id) = cover
-            .as_deref()
-            .and_then(|cover| COVER.captures(cover))
-            .map(|captures| numbers::int(&captures[1]))
-        {
-            integration = Integration::query().filter(Integration::id.eq(id)).first().await?;
-        }
+        integration = content_integration(&content.info, content.user_id).await?;
     }
     let Some(integration) = integration else {
         return Ok(exceptions::abort(

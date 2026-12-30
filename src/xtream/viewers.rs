@@ -2,7 +2,9 @@
 //! `update_progress`, `get_series_progress`, `get_recently_watched`), and the viewer a request
 //! acts for (`resolveContextViewer()`).
 
-use laravel::db::col;
+use std::collections::{BTreeMap, HashMap};
+
+use laravel::db::{self, Builder, col};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
@@ -20,7 +22,7 @@ pub(super) fn now(context: &Context) -> Timestamp {
 }
 
 /// The viewers of the request's playlist.
-fn of_playlist(context: &Context) -> laravel::db::Builder<PlaylistViewer> {
+fn of_playlist(context: &Context) -> Builder<PlaylistViewer> {
     let playlist = &context.login.playlist;
     PlaylistViewer::query().filter(
         PlaylistViewer::viewerable_type.eq(playlist.kind.morph()) & PlaylistViewer::viewerable_id.eq(playlist.id),
@@ -568,32 +570,67 @@ async fn can_reach_recording(context: &Context, recording_id: i64) -> laravel::R
     if setting_ids.is_empty() {
         return Ok(false);
     }
-    let mut query = laravel::db::table("dvr_recordings")
-        .filter(laravel::db::col("id").eq(recording_id) & laravel::db::col("dvr_setting_id").is_in(setting_ids));
+    let mut query =
+        db::table("dvr_recordings").filter(col("id").eq(recording_id) & col("dvr_setting_id").is_in(setting_ids));
     if context.login.is_guest()
         && let Some(auth) = &context.login.playlist_auth
     {
-        query = query.filter(laravel::db::col("playlist_auth_id").eq(auth.id));
+        query = query.filter(col("playlist_auth_id").eq(auth.id));
     }
     query.exists().await
+}
+
+/// Whose items a progress row may point at: what a login's playlist serves or, for the sweeps
+/// over a user's playlists, their whole library. A row can name any id, so what it shows, and
+/// what it's relinked to, is looked up through this.
+enum Library<'a> {
+    Playlist(&'a Playlist),
+    Owner(i64),
+}
+
+impl Library<'_> {
+    /// Its channels and movies.
+    async fn channels(&self) -> laravel::Result<Builder> {
+        Ok(match self {
+            Self::Playlist(playlist) => channels::related(playlist).await?,
+            Self::Owner(user_id) => db::table("channels")
+                .filter(col("channels.user_id").eq(*user_id) & col("channels.is_aio_failover_clone").eq(false)),
+        })
+    }
+
+    /// The ids of its series.
+    async fn series_ids(&self) -> laravel::Result<Builder> {
+        let series = match self {
+            Self::Playlist(playlist) => {
+                super::streams_series_relation(playlist, channels::is_custom_context(playlist)).await?
+            }
+            Self::Owner(user_id) => db::table("series").filter(col("series.user_id").eq(*user_id)),
+        };
+        Ok(series.select(["series.id"]))
+    }
+
+    /// Its episodes.
+    async fn episodes(&self) -> laravel::Result<Builder<Episode>> {
+        Ok(Episode::query()
+            .filter(Episode::is_aio_failover_clone.eq(false) & Episode::series_id.is_in(self.series_ids().await?)))
+    }
 }
 
 /// Whether an id names a channel or episode that isn't one of the playlist's. An id that no
 /// longer exists isn't outside: its row is relinked to the item's new id (`ensure_linked`).
 async fn is_outside_playlist(playlist: &Playlist, content_type: &str, stream_id: i64) -> laravel::Result<bool> {
+    let library = Library::Playlist(playlist);
     if content_type == "episode" {
-        let Some(series_id) = episode(stream_id).await?.and_then(|episode| episode.series_id) else {
-            return Ok(false);
-        };
-        let custom = channels::is_custom_context(playlist);
-        let listed = super::streams_series_relation(playlist, custom)
-            .await?
-            .filter(col("series.id").eq(series_id))
-            .exists()
-            .await?;
-        return Ok(!listed);
+        return Ok(episode(stream_id).await?.is_some()
+            && !library
+                .episodes()
+                .await?
+                .filter(Episode::id.eq(stream_id))
+                .exists()
+                .await?);
     }
-    let listed = channels::related(playlist)
+    let listed = library
+        .channels()
         .await?
         .filter(col("channels.id").eq(stream_id))
         .exists()
@@ -607,14 +644,14 @@ async fn is_outside_playlist(playlist: &Playlist, content_type: &str, stream_id:
 
 /// `Channel::getTmdbId()` of a movie by id (`null` when the channel is gone).
 async fn channel_tmdb_id(channel_id: i64) -> laravel::Result<Option<i64>> {
-    #[derive(laravel::db::FromRow)]
+    #[derive(db::FromRow)]
     struct Ids {
         tmdb_id: Option<String>,
         info: Option<Value>,
         movie_data: Option<Value>,
     }
-    let found: Option<Ids> = laravel::db::table("channels")
-        .filter(laravel::db::col("id").eq(channel_id) & laravel::db::col("is_aio_failover_clone").eq(false))
+    let found: Option<Ids> = db::table("channels")
+        .filter(col("id").eq(channel_id) & col("is_aio_failover_clone").eq(false))
         .select(["tmdb_id", "info", "movie_data"])
         .first()
         .await?;
@@ -705,8 +742,9 @@ pub async fn series_progress(context: &Context) -> laravel::Result<Reply> {
 }
 
 /// A movie or live channel as recently watched reads it.
-#[derive(laravel::db::FromRow)]
+#[derive(Clone, db::FromRow)]
 struct WatchedChannel {
+    id: i64,
     title: Option<String>,
     name: Option<String>,
     logo: Option<String>,
@@ -714,14 +752,6 @@ struct WatchedChannel {
     rating: Option<String>,
     year: Option<String>,
     info: Option<Value>,
-}
-
-async fn watched_channel(id: i64) -> laravel::Result<Option<WatchedChannel>> {
-    laravel::db::table("channels")
-        .filter(laravel::db::col("id").eq(id) & laravel::db::col("is_aio_failover_clone").eq(false))
-        .select(["title", "name", "logo", "logo_internal", "rating", "year", "info"])
-        .first()
-        .await
 }
 
 /// A progress row with the items it points at.
@@ -733,30 +763,75 @@ struct Watched {
 }
 
 impl Watched {
-    async fn load(progress: ViewerWatchProgress) -> laravel::Result<Self> {
-        let mut watched = Self {
-            progress,
-            channel: None,
-            episode: None,
-            series: None,
-        };
-        watched.load_items().await?;
-        Ok(watched)
+    /// The rows with their items, as far as the library has them.
+    async fn load(rows: Vec<ViewerWatchProgress>, library: &Library<'_>) -> laravel::Result<Vec<Self>> {
+        let (mut channel_ids, mut episode_ids) = (Vec::new(), Vec::new());
+        for row in &rows {
+            match row.content_type.as_str() {
+                "aiostreams" | "dvr_recording" => {}
+                "episode" => episode_ids.extend(row.stream_id),
+                _ => channel_ids.extend(row.stream_id),
+            }
+        }
+        let mut channels = HashMap::new();
+        if !channel_ids.is_empty() {
+            let found: Vec<WatchedChannel> = library
+                .channels()
+                .await?
+                .filter(col("channels.id").is_in(channel_ids))
+                .select([
+                    "channels.id",
+                    "channels.title",
+                    "channels.name",
+                    "channels.logo",
+                    "channels.logo_internal",
+                    "channels.rating",
+                    "channels.year",
+                    "channels.info",
+                ])
+                .get()
+                .await?;
+            channels.extend(found.into_iter().map(|channel| (channel.id, channel)));
+        }
+        let mut episodes = HashMap::new();
+        let mut series = HashMap::new();
+        if !episode_ids.is_empty() {
+            let found = library
+                .episodes()
+                .await?
+                .filter(Episode::id.is_in(episode_ids))
+                .get()
+                .await?;
+            let series_ids: Vec<i64> = found.iter().filter_map(|episode| episode.series_id).collect();
+            let shows = Series::query().filter(Series::id.is_in(series_ids)).get().await?;
+            episodes.extend(found.into_iter().map(|episode| (episode.id, episode)));
+            series.extend(shows.into_iter().map(|series| (series.id, series)));
+        }
+        Ok(rows
+            .into_iter()
+            .map(|progress| {
+                let is_episode = progress.content_type == "episode";
+                let id = progress.stream_id.unwrap_or(0);
+                let episode = episodes.get(&id).filter(|_| is_episode).cloned();
+                Self {
+                    channel: channels.get(&id).filter(|_| !is_episode).cloned(),
+                    series: episode
+                        .as_ref()
+                        .and_then(|episode| episode.series_id)
+                        .and_then(|id| series.get(&id))
+                        .cloned(),
+                    episode,
+                    progress,
+                }
+            })
+            .collect())
     }
 
-    async fn load_items(&mut self) -> laravel::Result<()> {
-        self.channel = match self.progress.stream_id {
-            Some(id) => watched_channel(id).await?,
-            None => None,
-        };
-        self.episode = match self.progress.stream_id {
-            Some(id) => episode(id).await?,
-            None => None,
-        };
-        self.series = match self.episode.as_ref().and_then(|episode| episode.series_id) {
-            Some(id) => Series::query().filter(Series::id.eq(id)).first().await?,
-            None => None,
-        };
+    /// The row's items again, once it points at another one.
+    async fn reload(&mut self, library: &Library<'_>) -> laravel::Result<()> {
+        if let Some(fresh) = Self::load(vec![self.progress.clone()], library).await?.pop() {
+            *self = fresh;
+        }
         Ok(())
     }
 
@@ -786,38 +861,32 @@ impl Replacement {
     }
 }
 
-async fn find_replacement(progress: &ViewerWatchProgress, user_id: i64) -> laravel::Result<Option<Replacement>> {
+async fn find_replacement(
+    progress: &ViewerWatchProgress,
+    library: &Library<'_>,
+) -> laravel::Result<Option<Replacement>> {
     let tmdb_id = progress.tmdb_id.filter(|id| *id != 0);
     match progress.content_type.as_str() {
         "vod" => {
             let Some(tmdb_id) = tmdb_id else {
                 return Ok(None);
             };
-            #[derive(laravel::db::FromRow)]
-            struct Found {
-                id: i64,
-            }
-            let found: Option<Found> = laravel::db::table("channels")
-                .filter(
-                    laravel::db::col("user_id").eq(user_id)
-                        & laravel::db::col("is_vod").eq(true)
-                        & laravel::db::col("tmdb_id").eq(tmdb_id.to_string())
-                        & laravel::db::col("is_aio_failover_clone").eq(false),
-                )
-                .select(["id"])
+            let found: Option<(i64,)> = library
+                .channels()
+                .await?
+                .filter(col("channels.is_vod").eq(true) & col("channels.tmdb_id").eq(tmdb_id.to_string()))
+                .select(["channels.id"])
                 .first()
                 .await?;
-            Ok(found.map(|found| Replacement::Channel(found.id)))
+            Ok(found.map(|(id,)| Replacement::Channel(id)))
         }
         "episode" => {
             let mut found = match tmdb_id {
                 Some(tmdb_id) => {
-                    Episode::query()
-                        .filter(
-                            Episode::user_id.eq(user_id)
-                                & Episode::tmdb_id.eq(tmdb_id as i32)
-                                & Episode::is_aio_failover_clone.eq(false),
-                        )
+                    library
+                        .episodes()
+                        .await?
+                        .filter(Episode::tmdb_id.eq(tmdb_id as i32))
                         .first()
                         .await?
                 }
@@ -830,13 +899,13 @@ async fn find_replacement(progress: &ViewerWatchProgress, user_id: i64) -> larav
                     progress.episode_number,
                 )
             {
-                found = Episode::query()
+                found = library
+                    .episodes()
+                    .await?
                     .filter(
-                        Episode::user_id.eq(user_id)
-                            & Episode::series_id.eq(series_id)
+                        Episode::series_id.eq(series_id)
                             & Episode::season.eq(i32::from(season))
-                            & Episode::episode_num.eq(i32::from(number))
-                            & Episode::is_aio_failover_clone.eq(false),
+                            & Episode::episode_num.eq(i32::from(number)),
                     )
                     .first()
                     .await?;
@@ -847,9 +916,10 @@ async fn find_replacement(progress: &ViewerWatchProgress, user_id: i64) -> larav
     }
 }
 
-/// `WatchProgressLinker::ensureLinked()`: a movie or episode row whose item is gone points at
-/// the item that replaced it (by TMDB id, or for an episode its series and numbers).
-async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> laravel::Result<()> {
+/// `WatchProgressLinker::ensureLinked()`: a movie or episode row whose item is gone from the
+/// library points at the item that replaced it (by TMDB id, or for an episode its series and
+/// numbers).
+async fn ensure_linked(watched: &mut Watched, library: &Library<'_>, now: Timestamp) -> laravel::Result<()> {
     let progress = &mut watched.progress;
     match progress.content_type.as_str() {
         "episode" if watched.episode.is_some() => {
@@ -870,7 +940,7 @@ async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> l
             }
         }
         "vod" if watched.channel.is_none() => {
-            let Some(Replacement::Channel(found)) = find_replacement(progress, user_id).await? else {
+            let Some(Replacement::Channel(found)) = find_replacement(progress, library).await? else {
                 return Ok(());
             };
             if conflicts(progress, found).await? {
@@ -883,10 +953,10 @@ async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> l
             .await?;
             progress.stream_id = Some(found);
             progress.updated_at = Some(now);
-            watched.load_items().await?;
+            watched.reload(library).await?;
         }
         "episode" => {
-            let Some(Replacement::Episode(found)) = find_replacement(progress, user_id).await? else {
+            let Some(Replacement::Episode(found)) = find_replacement(progress, library).await? else {
                 return Ok(());
             };
             if conflicts(progress, found.id).await? {
@@ -909,7 +979,7 @@ async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> l
             progress.season_number = season;
             progress.episode_number = number;
             progress.updated_at = Some(now);
-            watched.load_items().await?;
+            watched.reload(library).await?;
         }
         _ => {}
     }
@@ -926,8 +996,8 @@ pub struct RelinkCounts {
 }
 
 /// `resolveOrphanAction()`: what a sweep does with a row `ensure_linked()` couldn't fix.
-async fn orphan_action(progress: &ViewerWatchProgress, user_id: i64) -> laravel::Result<&'static str> {
-    Ok(match find_replacement(progress, user_id).await? {
+async fn orphan_action(progress: &ViewerWatchProgress, library: &Library<'_>) -> laravel::Result<&'static str> {
+    Ok(match find_replacement(progress, library).await? {
         Some(found) if conflicts(progress, found.id()).await? => "delete",
         Some(_) => "relink",
         None if progress.stream_id.is_none() => "keep",
@@ -940,7 +1010,7 @@ async fn orphan_action(progress: &ViewerWatchProgress, user_id: i64) -> laravel:
 /// row that resolves, relink a stale one, and delete one that can't be relinked (keeping a row
 /// added by hand for a title not in the library yet).
 pub async fn relink_watch_progress(
-    viewers: &std::collections::HashMap<i64, i64>,
+    viewers: &HashMap<i64, i64>,
     apply: bool,
     now: Timestamp,
 ) -> laravel::Result<RelinkCounts> {
@@ -963,40 +1033,57 @@ pub async fn relink_watch_progress(
             break;
         };
         after = last.id;
+        counts.checked += page.len();
+        let mut by_owner: BTreeMap<i64, Vec<ViewerWatchProgress>> = BTreeMap::new();
         for progress in page {
-            counts.checked += 1;
-            let Some(&user_id) = viewers.get(&progress.playlist_viewer_id) else {
-                continue;
-            };
-            let missing_tmdb = progress.tmdb_id.is_none_or(|id| id == 0);
-            let mut watched = Watched::load(progress).await?;
-            if watched.resolvable() {
-                if missing_tmdb && (!apply || backfill_tmdb_id(&watched.progress, now).await?.is_some()) {
-                    counts.backfilled += 1;
-                }
-                continue;
+            if let Some(&user_id) = viewers.get(&progress.playlist_viewer_id) {
+                by_owner.entry(user_id).or_default().push(progress);
             }
-            if !apply {
-                match orphan_action(&watched.progress, user_id).await? {
-                    "relink" => counts.relinked += 1,
-                    "delete" => counts.deleted += 1,
-                    _ => {}
-                }
-                continue;
-            }
-            ensure_linked(&mut watched, user_id, now).await?;
-            if watched.resolvable() {
-                counts.relinked += 1;
-            } else if orphan_action(&watched.progress, user_id).await? != "keep" {
-                ViewerWatchProgress::query()
-                    .filter(ViewerWatchProgress::id.eq(watched.progress.id))
-                    .delete()
-                    .await?;
-                counts.deleted += 1;
+        }
+        for (user_id, rows) in by_owner {
+            let library = Library::Owner(user_id);
+            for watched in Watched::load(rows, &library).await? {
+                relink(watched, &library, apply, now, &mut counts).await?;
             }
         }
     }
     Ok(counts)
+}
+
+/// One row of the sweep.
+async fn relink(
+    mut watched: Watched,
+    library: &Library<'_>,
+    apply: bool,
+    now: Timestamp,
+    counts: &mut RelinkCounts,
+) -> laravel::Result<()> {
+    if watched.resolvable() {
+        let missing_tmdb = watched.progress.tmdb_id.is_none_or(|id| id == 0);
+        if missing_tmdb && (!apply || backfill_tmdb_id(&watched.progress, now).await?.is_some()) {
+            counts.backfilled += 1;
+        }
+        return Ok(());
+    }
+    if !apply {
+        match orphan_action(&watched.progress, library).await? {
+            "relink" => counts.relinked += 1,
+            "delete" => counts.deleted += 1,
+            _ => {}
+        }
+        return Ok(());
+    }
+    ensure_linked(&mut watched, library, now).await?;
+    if watched.resolvable() {
+        counts.relinked += 1;
+    } else if orphan_action(&watched.progress, library).await? != "keep" {
+        ViewerWatchProgress::query()
+            .filter(ViewerWatchProgress::id.eq(watched.progress.id))
+            .delete()
+            .await?;
+        counts.deleted += 1;
+    }
+    Ok(())
 }
 
 /// `conflictsWithExistingRow()`: the viewer already has a row for that item.
@@ -1060,11 +1147,10 @@ pub async fn recently_watched(context: &Context) -> laravel::Result<Reply> {
 
     let playlist = &context.login.playlist;
     let now = now(context);
-    let mut results = Vec::with_capacity(rows.len());
-    for row in rows {
-        let mut watched = Watched::load(row).await?;
-        ensure_linked(&mut watched, playlist.user_id, now).await?;
-        results.push(watched);
+    let library = Library::Playlist(playlist);
+    let mut results = Watched::load(rows, &library).await?;
+    for watched in &mut results {
+        ensure_linked(watched, &library, now).await?;
     }
 
     let environment = Environment::new(context.root_url.clone(), context.settings.clone());
@@ -1341,7 +1427,7 @@ async fn up_next(
     candidates.retain(|(next, _)| !tracked.iter().any(|row| row.stream_id == Some(next.id)));
 
     for (next, source) in &candidates {
-        enriched.push(up_next_entry(next, source, timezone, proxy).await?);
+        enriched.push(up_next_entry(next, source, timezone, proxy));
     }
 
     // `sortByDesc('last_watched_at')`: the ISO strings, ties kept in order
@@ -1364,27 +1450,24 @@ async fn next_in_series(current: &Episode) -> laravel::Result<Option<Episode>> {
     }
 }
 
-/// `buildUpNextEntry()`.
-async fn up_next_entry(
+/// `buildUpNextEntry()`: the episode after `source`'s, so of the same series.
+fn up_next_entry(
     next: &Episode,
     source: &Watched,
     timezone: &laravel::time::tz::TimeZone,
     proxy: &(dyn Fn(Value) -> Value + Sync),
-) -> laravel::Result<Map<String, Value>> {
-    let series = match next.series_id {
-        Some(id) => Series::query().filter(Series::id.eq(id)).first().await?,
-        None => None,
-    };
+) -> Map<String, Value> {
+    let series = source.series.as_ref();
     let info = next.info.as_ref().filter(|info| info.is_object());
     let mut backdrop = field(info, "movie_image").or_else(|| field(info, "cover_big"));
     if !backdrop.as_ref().is_some_and(php::truthy) {
-        backdrop = first_url(series.as_ref().and_then(|series| series.backdrop_path.as_ref()));
+        backdrop = first_url(series.and_then(|series| series.backdrop_path.as_ref()));
     }
     let backdrop = match backdrop {
         Some(url) if php::truthy(&url) => proxy(url),
         other => other.unwrap_or(Value::Null),
     };
-    let series_name = series.as_ref().and_then(|series| series.name.clone());
+    let series_name = series.and_then(|series| series.name.clone());
     let mut entry = Map::new();
     entry.insert("id".into(), Value::Null);
     entry.insert("playlist_viewer_id".into(), json!(source.progress.playlist_viewer_id));
@@ -1413,7 +1496,7 @@ async fn up_next_entry(
         json!(
             next.cover
                 .clone()
-                .or_else(|| series.as_ref().and_then(|series| series.cover.clone()))
+                .or_else(|| series.and_then(|series| series.cover.clone()))
         ),
     );
     entry.insert("backdrop_url".into(), backdrop);
@@ -1424,5 +1507,5 @@ async fn up_next_entry(
             .map_or(Value::Null, |rating| json!(php::to_string(rating))),
     );
     entry.insert("runtime".into(), field(info, "duration").unwrap_or(Value::Null));
-    Ok(entry)
+    entry
 }

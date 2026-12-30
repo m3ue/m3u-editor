@@ -390,6 +390,7 @@ impl Request {
 /// (`PrivateNetworkGuard::connectGuardOptions()`), every hop's address is checked and the
 /// connection pinned to it, so DNS rebinding can't reach a private address either.
 async fn send(mut request: Request, headers: &[(String, String)], guarded: bool) -> Result<client::Response, String> {
+    let mut headers = merged_headers(headers);
     let mut redirects = 0;
     loop {
         let parsed = reqwest::Url::parse(&request.url).map_err(|error| error.to_string())?;
@@ -417,8 +418,8 @@ async fn send(mut request: Request, headers: &[(String, String)], guarded: bool)
                     None => transport,
                 }
             });
-        for (name, value) in merged_headers(headers) {
-            pending = pending.header(&name, value);
+        for (name, value) in &headers {
+            pending = pending.header(name, value);
         }
         if let Body::Raw(body, content_type) = &request.body {
             pending = pending.body(body.clone(), content_type);
@@ -442,6 +443,14 @@ async fn send(mut request: Request, headers: &[(String, String)], guarded: bool)
         if matches!(response.status().as_u16(), 301..=303) && request.method != reqwest::Method::GET {
             request.method = reqwest::Method::GET;
             request.body = Body::None;
+        }
+        // The credentials are for the webhook's own origin
+        if !network_guard::same_origin(&request.url, next.as_str()) {
+            headers.retain(|(name, _)| {
+                !["authorization", "cookie"]
+                    .iter()
+                    .any(|credential| name.eq_ignore_ascii_case(credential))
+            });
         }
         request.url = next.to_string();
     }

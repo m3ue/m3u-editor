@@ -290,7 +290,7 @@ async fn arr_webhook(request: Request, secret: String) -> laravel::Result<Respon
     }
     let user_id = integration.user_id.unwrap_or(0);
     if let Err(error) = broadcast::private(format!("arr-queue.{user_id}"))
-        .send_now("queue.updated", json!([]))
+        .send_now("queue.updated", json!({}))
         .await
     {
         tracing::warn!("Failed to broadcast the Arr queue update: {error}");

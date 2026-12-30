@@ -195,6 +195,29 @@ pub(super) fn operations() -> Vec<Doc> {
                         }
                     }
                 },
+                "403": {
+                    "description": "",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "success": {
+                                        "type": "boolean"
+                                    },
+                                    "message": {
+                                        "type": "string",
+                                        "const": "You do not have permission to access this playlist"
+                                    }
+                                },
+                                "required": [
+                                    "success",
+                                    "message"
+                                ]
+                            }
+                        }
+                    }
+                },
                 "404": {
                     "description": "",
                     "content": {

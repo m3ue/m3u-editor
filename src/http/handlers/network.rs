@@ -8,6 +8,7 @@ use flate2::write::GzEncoder;
 use laravel::db::col;
 use laravel::http::{HeaderValue, Streamed, header};
 use laravel::prelude::*;
+use laravel::str::Uuid;
 
 use crate::http::exceptions;
 use crate::network::epg::{Guide, GuideNetwork, networks};
@@ -35,39 +36,28 @@ async fn guide(request: &Request) -> laravel::Result<Guide> {
     })
 }
 
-/// `Network::resolveRouteBinding()` finding nothing: a uuid's `firstOrFail()`, an id's
-/// implicit binding (its 404 names the id), or a query error for anything else (the id
-/// column can't hold it).
+/// The UUID a `/network/{network}` path names (`Network::resolveRouteBinding()`). These routes
+/// have no auth, so the unguessable UUID is all that gates them: a sequential id never names a
+/// network (`None` is [`binding_missed`]).
+pub(super) fn route_uuid(value: &str) -> Option<Uuid> {
+    // The parser reads a UUID's other forms too (no dashes, in braces), which no link has
+    (value.len() == 36).then(|| Uuid::try_parse(value).ok()).flatten()
+}
+
+/// `Network::resolveRouteBinding()` finding nothing: a uuid's `firstOrFail()`, else a 404 that
+/// names what isn't a uuid.
 pub(super) fn binding_missed(request: &Request, value: &str) -> Response {
-    if value.len() == 36 && laravel::str::Uuid::try_parse(value).is_ok() {
-        exceptions::model_not_found(request, "Network", &[])
-    } else if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        exceptions::model_not_found(request, "Network", &[value])
-    } else {
-        exceptions::server_error(request)
-    }
+    let named: &[&str] = if route_uuid(value).is_some() { &[] } else { &[value] };
+    exceptions::model_not_found(request, "Network", named)
 }
 
 /// `show()` and `compressed()`: an enabled network's guide.
 async fn network_guide(value: String, compressed: bool, request: Request) -> laravel::Result<Response> {
-    // `Network::resolveRouteBinding()`: a uuid, else the id
-    let is_uuid = value.len() == 36
-        && value.char_indices().all(|(index, character)| match index {
-            8 | 13 | 18 | 23 => character == '-',
-            _ => character.is_ascii_hexdigit(),
-        });
-    let found = if is_uuid {
-        let uuid = laravel::str::Uuid::try_parse(&value).map_err(|error| laravel::Error::msg(error.to_string()))?;
-        networks(col("uuid").eq(uuid)).await?
-    } else if let Some(id) = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| value.parse::<i64>().ok())
-        .flatten()
-    {
-        networks(col("id").eq(id)).await?
-    } else {
-        return Ok(binding_missed(&request, &value));
+    let found = match route_uuid(&value) {
+        Some(uuid) => networks(col("uuid").eq(uuid)).await?.into_iter().next(),
+        None => None,
     };
-    let Some(network) = found.into_iter().next() else {
+    let Some(network) = found else {
         return Ok(binding_missed(&request, &value));
     };
     if !network.enabled {

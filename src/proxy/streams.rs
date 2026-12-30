@@ -878,6 +878,36 @@ pub async fn channel_url(
     playlist_auth_id: Option<i64>,
     reuse_dvr_recording: bool,
 ) -> Outcome {
+    let mut selected = None;
+    let outcome = open_channel(
+        request,
+        playlist,
+        channel,
+        profile,
+        username,
+        playlist_auth_id,
+        reuse_dvr_recording,
+        &mut selected,
+    )
+    .await;
+    // The slot kept for a stream that isn't opened, whatever refused it
+    if outcome.is_err() {
+        cancel(&selected).await;
+    }
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn open_channel(
+    request: &StreamRequest,
+    playlist: Streaming,
+    channel: StreamChannel,
+    profile: Option<StreamProfile>,
+    username: Option<&str>,
+    playlist_auth_id: Option<i64>,
+    reuse_dvr_recording: bool,
+    selected: &mut Option<(PlaylistProfile, String)>,
+) -> Outcome {
     let proxy = Settings::load(&request.settings);
     let settings = &request.settings;
     let id = channel.id();
@@ -945,7 +975,6 @@ pub async fn channel_url(
         }
     }
 
-    let mut selected: Option<(PlaylistProfile, String)> = None;
     if let Some(profile) = &profile {
         let existing = find_pooled(
             settings,
@@ -968,7 +997,7 @@ pub async fn channel_url(
         if let Some(pool) = &pool {
             let force = pool.bypass_provider_limits;
             let channel_key = Some((original_channel_id, original_uuid.as_str()));
-            selected = profiles::select_and_reserve(pool, channel_key, force, client_id.as_deref(), "channel").await?;
+            *selected = profiles::select_and_reserve(pool, channel_key, force, client_id.as_deref(), "channel").await?;
             if selected.is_none() {
                 if profiles::is_channel_stream_active(original_channel_id, &original_uuid, "channel").await {
                     let existing = find_pooled(
@@ -988,7 +1017,7 @@ pub async fn channel_url(
                     }
                     profiles::clear_channel_stream_mapping(original_channel_id, &original_uuid, "channel").await;
                 }
-                selected =
+                *selected =
                     profiles::select_and_reserve(pool, channel_key, force, client_id.as_deref(), "channel").await?;
             }
             if selected.is_none() {
@@ -1089,7 +1118,7 @@ pub async fn channel_url(
     {
         let force = pool.bypass_provider_limits;
         let channel_key = Some((original_channel_id, original_uuid.as_str()));
-        selected = profiles::select_and_reserve(pool, channel_key, force, client_id.as_deref(), "channel").await?;
+        *selected = profiles::select_and_reserve(pool, channel_key, force, client_id.as_deref(), "channel").await?;
         if selected.is_none() {
             if profiles::is_channel_stream_active(original_channel_id, &original_uuid, "channel").await {
                 let existing = find_pooled(
@@ -1114,7 +1143,7 @@ pub async fn channel_url(
             if proxy.stop_oldest_on_limit
                 && client::stop_oldest_by_metadata("playlist_uuid", playlist.uuid(), Some(id)).await > 0
             {
-                selected = reselect_after_eviction(pool, channel_key, force, client_id.as_deref(), "channel").await?;
+                *selected = reselect_after_eviction(pool, channel_key, force, client_id.as_deref(), "channel").await?;
             }
             if selected.is_none() {
                 return Err(Failure::Unavailable(PROFILES_FULL));
@@ -1125,7 +1154,7 @@ pub async fn channel_url(
     let channel_playlist = channel.effective_playlist().await?;
     let primary_url = match primary_url {
         Some(url) => url,
-        None => match (&selected, &pool) {
+        None => match (&*selected, &pool) {
             (Some((selected, _)), Some(pool)) => {
                 let url = source::profile_channel_url(&channel, selected, pool, &request.root_url).await?;
                 apply_alias_provider_url(url, &playlist, channel_playlist.as_ref()).await
@@ -1187,7 +1216,7 @@ pub async fn channel_url(
         let mut urls = Vec::new();
         for failover in StreamChannel::failovers(channel.id()).await? {
             let failover = failover.as_selected_failover();
-            let url = match (&selected, &pool) {
+            let url = match (&*selected, &pool) {
                 (Some((selected, _)), Some(pool)) => {
                     let url = source::profile_channel_url(&failover, selected, pool, &request.root_url).await?;
                     let failover_playlist = failover.effective_playlist().await?;
@@ -1243,7 +1272,7 @@ pub async fn channel_url(
     if let Some(uuid) = actual_source_uuid {
         metadata.insert("source_playlist_uuid".into(), Value::String(uuid));
     }
-    if let Some((selected, _)) = &selected {
+    if let Some((selected, _)) = &*selected {
         metadata.insert("provider_profile_id".into(), Value::from(selected.id));
     }
     if let Some(auth_id) = playlist_auth_id {
@@ -1287,12 +1316,9 @@ pub async fn channel_url(
     };
     let stream_id = match created {
         Ok(stream_id) => stream_id,
-        Err(error) => {
-            cancel(&selected).await;
-            return Err(Failure::Error(error));
-        }
+        Err(error) => return Err(Failure::Error(error)),
     };
-    if let Some((selected, reservation)) = &selected {
+    if let Some((selected, reservation)) = &*selected {
         profiles::finalize_reservation(
             selected.id,
             reservation,
@@ -1329,6 +1355,34 @@ pub async fn episode_url(
     profile: Option<StreamProfile>,
     username: Option<&str>,
     playlist_auth_id: Option<i64>,
+) -> Outcome {
+    let mut selected = None;
+    let outcome = open_episode(
+        request,
+        playlist,
+        episode,
+        profile,
+        username,
+        playlist_auth_id,
+        &mut selected,
+    )
+    .await;
+    // The slot kept for a stream that isn't opened, whatever refused it
+    if outcome.is_err() {
+        cancel(&selected).await;
+    }
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn open_episode(
+    request: &StreamRequest,
+    playlist: Streaming,
+    episode: StreamEpisode,
+    profile: Option<StreamProfile>,
+    username: Option<&str>,
+    playlist_auth_id: Option<i64>,
+    selected: &mut Option<(PlaylistProfile, String)>,
 ) -> Outcome {
     let proxy = Settings::load(&request.settings);
     let settings = &request.settings;
@@ -1450,11 +1504,10 @@ pub async fn episode_url(
         Failovers::Urls(urls)
     };
 
-    let mut selected: Option<(PlaylistProfile, String)> = None;
     if let Some(pool) = &pool {
         let force = pool.bypass_provider_limits;
         let key = Some((original_episode_id, original_uuid.as_str()));
-        selected = profiles::select_and_reserve(pool, key, force, client_id.as_deref(), "episode").await?;
+        *selected = profiles::select_and_reserve(pool, key, force, client_id.as_deref(), "episode").await?;
         if selected.is_none() {
             if profiles::is_channel_stream_active(original_episode_id, &original_uuid, "episode").await {
                 let profile_id = profile.as_ref().map(|profile| profile.id);
@@ -1486,18 +1539,18 @@ pub async fn episode_url(
                 }
                 profiles::clear_channel_stream_mapping(original_episode_id, &original_uuid, "episode").await;
             }
-            selected = profiles::select_and_reserve(pool, key, force, client_id.as_deref(), "episode").await?;
+            *selected = profiles::select_and_reserve(pool, key, force, client_id.as_deref(), "episode").await?;
             if selected.is_none()
                 && proxy.stop_oldest_on_limit
                 && client::stop_oldest_by_metadata("playlist_uuid", playlist.uuid(), Some(id)).await > 0
             {
-                selected = reselect_after_eviction(pool, key, force, client_id.as_deref(), "episode").await?;
+                *selected = reselect_after_eviction(pool, key, force, client_id.as_deref(), "episode").await?;
             }
             if selected.is_none() {
                 return Err(Failure::Unavailable(PROFILES_FULL));
             }
         }
-        if let Some((selected, _)) = &selected {
+        if let Some((selected, _)) = &*selected {
             let transformed = source::profile_episode_url(&episode, selected, pool, &request.root_url).await?;
             let episode_playlist = episode.playlist().await?;
             url = apply_alias_provider_url(transformed, &playlist, episode_playlist.as_ref()).await;
@@ -1533,7 +1586,7 @@ pub async fn episode_url(
     if let Some(uuid) = actual_source_uuid {
         metadata.insert("source_playlist_uuid".into(), Value::String(uuid));
     }
-    if let Some((selected, _)) = &selected {
+    if let Some((selected, _)) = &*selected {
         metadata.insert("provider_profile_id".into(), Value::from(selected.id));
     }
     if let Some(auth_id) = playlist_auth_id {
@@ -1553,7 +1606,7 @@ pub async fn episode_url(
         )
         .await
         {
-            cancel(&selected).await;
+            cancel(selected).await;
             return Ok(proxy_url(
                 request,
                 &proxy,
@@ -1576,12 +1629,9 @@ pub async fn episode_url(
         .await
         {
             Ok(stream_id) => stream_id,
-            Err(error) => {
-                cancel(&selected).await;
-                return Err(Failure::Error(error));
-            }
+            Err(error) => return Err(Failure::Error(error)),
         };
-        if let Some((selected, reservation)) = &selected {
+        if let Some((selected, reservation)) = &*selected {
             profiles::finalize_reservation(
                 selected.id,
                 reservation,
@@ -1614,12 +1664,9 @@ pub async fn episode_url(
     .await
     {
         Ok(stream_id) => stream_id,
-        Err(error) => {
-            cancel(&selected).await;
-            return Err(Failure::Error(error));
-        }
+        Err(error) => return Err(Failure::Error(error)),
     };
-    if let Some((selected, reservation)) = &selected {
+    if let Some((selected, reservation)) = &*selected {
         profiles::finalize_reservation(
             selected.id,
             reservation,

@@ -861,7 +861,19 @@ async fn dispatcharr_stream(request: Request, uuid: String) -> laravel::Result<R
         // `($payload['exp'] ?? 0) >= time()`, on the real clock
         && payload.get("exp").map_or(0, php::int) >= laravel::time::Timestamp::now().as_second()
     {
-        playlist = super::dispatcharr::payload_playlist(&payload).await?;
+        // Only for a channel it serves: another's plays as its own playlist has it play
+        playlist = match super::dispatcharr::payload_playlist(&payload).await? {
+            Some(token_playlist)
+                if channels::related(&token_playlist)
+                    .await?
+                    .filter(col("channels.id").eq(channel_id))
+                    .exists()
+                    .await? =>
+            {
+                Some(token_playlist)
+            }
+            _ => None,
+        };
     }
     if playlist.is_none()
         && let Some(id) = own_playlist_id

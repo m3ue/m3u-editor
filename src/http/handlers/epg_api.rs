@@ -43,6 +43,14 @@ pub(super) fn routes(router: &mut Router) {
     );
 }
 
+/// The days either side of today a longer range is cut to, further than any guide reaches.
+const MAX_DAYS: i32 = 31;
+
+/// The most channels times days a page covers: the default 50 channels over the longest range.
+/// A page's programmes are all in memory at once, and nothing ends a request that asks for too
+/// many, as PHP's memory limit did.
+const MAX_CHANNEL_DAYS: i64 = 50 * (2 * MAX_DAYS as i64 + 1);
+
 /// The group's `throttle:60,1,epg-api`, one allowance for all three routes.
 async fn limited(request: &Request) -> Option<Response> {
     throttle(request, 60, 1, "epg-api").await
@@ -68,10 +76,15 @@ struct Paging {
 }
 
 impl Paging {
-    fn read(input: &Input) -> Result<Self, ()> {
+    fn read(input: &Input, dates: Option<(Date, Date)>) -> Result<Self, ()> {
         let int_or = |key: &str, default: i64| -> Result<i64, ()> { Ok(scalar(input, key)?.map_or(default, php::int)) };
         let page = int_or("page", 1)?;
-        let per_page = int_or("per_page", 50)?;
+        let days = dates.map_or(1, |(start, end)| i64::from((end - start).get_days()) + 1);
+        let most = MAX_CHANNEL_DAYS / days.max(1);
+        // A negative limit is no limit
+        let per_page = Some(int_or("per_page", 50)?)
+            .filter(|per_page| (0..=most).contains(per_page))
+            .unwrap_or(most);
         let search = scalar(input, "search")?
             .filter(|search| php::truthy(search))
             .map(|search| php::to_string(search).to_lowercase());
@@ -83,13 +96,11 @@ impl Paging {
         })
     }
 
-    /// `->limit($perPage)->offset($skip)`: a negative limit is no limit.
+    /// `->limit($perPage)->offset($skip)`.
     fn window(&self, query: Builder) -> Builder {
-        let query = query.offset(u64::try_from(self.skip).unwrap_or(0));
-        match u64::try_from(self.per_page) {
-            Ok(per_page) => query.limit(per_page),
-            Err(_) => query,
-        }
+        query
+            .offset(u64::try_from(self.skip).unwrap_or(0))
+            .limit(u64::try_from(self.per_page).unwrap_or(0))
     }
 
     /// The `pagination` block, from where the page ends (`$end`) and the total.
@@ -107,7 +118,8 @@ impl Paging {
 }
 
 /// `parseDateRange()`: the requested dates (today by default, the end the start), swapped
-/// when backwards and widened a day either side when the same. `None` where Carbon throws.
+/// when backwards, widened a day either side when the same and cut when too long. `None` where
+/// Carbon throws.
 fn date_range(input: &Input, now: Timestamp, timezone: &TimeZone) -> Option<(Date, Date)> {
     let text = |value: Option<&Value>| -> Option<String> {
         match value {
@@ -134,6 +146,13 @@ fn date_range(input: &Input, now: Timestamp, timezone: &TimeZone) -> Option<(Dat
     if start.timestamp() >= end.timestamp() {
         start_date = start_date.yesterday().ok()?;
         end_date = end_date.tomorrow().ok()?;
+    }
+    if (end_date - start_date).get_days() > 2 * MAX_DAYS {
+        let today = now.to_zoned_datetime(timezone.clone()).date();
+        let month = Span::new().days(MAX_DAYS);
+        let (earliest, latest) = (today.saturating_sub(month), today.saturating_add(month));
+        start_date = start_date.clamp(earliest, latest);
+        end_date = end_date.clamp(earliest, latest);
     }
     Some((start_date, end_date))
 }
@@ -303,7 +322,8 @@ async fn epg_data(uuid: String, request: Request) -> laravel::Result<Response> {
         Ok(None) => return Ok(exceptions::model_not_found(&request, "Epg", &[])),
         Err(_) => return Ok(exceptions::server_error(&request)),
     };
-    let (Ok(paging), Some((start, end))) = (Paging::read(&input), date_range(&input, now, &timezone)) else {
+    let dates = date_range(&input, now, &timezone);
+    let (Ok(paging), Some((start, end))) = (Paging::read(&input, dates), dates) else {
         return Ok(exceptions::server_error(&request));
     };
     if !epg.is_cached && !epg.is_merged {
@@ -585,8 +605,8 @@ pub(crate) async fn playlist_data(Params(uuid): Params<String>, request: Request
         return Ok(php_json(404, &json!({ "Error": "Playlist Not Found" })));
     };
     let root_url = crate::http::root_url(&request);
-    let paging = Paging::read(&input);
     let dates = date_range(&input, now, &timezone);
+    let paging = Paging::read(&input, dates);
     if playlist.kind == Kind::Standard && playlist.is_network_playlist {
         // `parseDateRange()` throws before the `try`; a search that isn't text throws in it
         let (Ok(paging), Some((start, end))) = (paging, dates) else {
@@ -1172,9 +1192,9 @@ async fn guide(
         let (Some(window_start), Some(window_end)) = (start_of_day(start, timezone), end_of_day(end, timezone)) else {
             return Ok(None);
         };
-        // `max(1, ceil(now()->diffInDays($end)))`
+        // `max(1, ceil(now()->diffInDays($end)))`, which a sports profile's games are read by
         let days_ahead = (window_end.timestamp().as_millisecond() - now.as_millisecond()) as f64 / 86_400_000.0;
-        let aed_days = (days_ahead.ceil() as i64).max(1);
+        let aed_days = (days_ahead.ceil() as i64).clamp(1, i64::from(MAX_DAYS));
         let length = Span::new().minutes(playlist.dummy_epg.length);
         for channel in &dummy_channels {
             let category_fallback = playlist

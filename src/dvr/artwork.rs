@@ -84,18 +84,8 @@ async fn logo_bytes(settings: &GeneralSettings, timezone: &TimeZone, logo_url: &
     if let Some(cached) = logo_cache::find_any_copy(&source_key) {
         return std::fs::read(storage::local_disk().join(cached)).ok();
     }
-    let response = network_guard::get(logo_url, None).await?;
-    let bytes = if response.successful() {
-        response.bytes().to_vec()
-    } else {
-        Vec::new()
-    };
-    let mime_type = if bytes.len() <= MAX_IMAGE_BYTES {
-        raster_mime_type(&bytes)
-    } else {
-        None
-    };
-    let mime_type = mime_type?;
+    let bytes = network_guard::get(logo_url, None, MAX_IMAGE_BYTES).await?.bytes;
+    let mime_type = raster_mime_type(&bytes)?;
     let cache = Cache { settings, timezone };
     cache.store_image(&source_key, &bytes, Some(mime_type), None, None);
     Some(bytes)

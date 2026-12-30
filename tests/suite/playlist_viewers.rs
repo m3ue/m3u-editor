@@ -231,6 +231,36 @@ async fn a_viewers_watch_progress_is_listed_edited_and_marked(app: Application) 
     assert_eq!(row(unlinked)["cells"]["title"], "Lost Film");
     assert_eq!(row(unlinked)["cells"]["link_status"], "Not in playlist");
 
+    // An entry can name any id: another user's movie shows and searches as no title at all
+    let hidden: i64 = db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Secret")
+                .set("title", "Eve's Secret")
+                .set("user_id", eve.id)
+                .set("is_vod", true),
+            "id",
+        )
+        .await?;
+    let stray = progress(viewer, Some(hidden), None).await?;
+    let rows_of = async |search: &str| {
+        let response = app
+            .get(format!("/playlist-viewers/{viewer}?activeTab=vod&search={search}"))
+            .acting_as(&bob)
+            .await;
+        response.assert_ok().assert_dont_see("Eve's Secret");
+        response.assert_inertia().page().props["table"]["rows"].clone()
+    };
+    assert_eq!(rows_of("").await.as_array().map(Vec::len), Some(3));
+    assert_eq!(rows_of("Secret").await, json!([]));
+    let found = rows_of("Movie").await;
+    assert_eq!(found.as_array().map(Vec::len), Some(1));
+    assert_eq!(found[0]["key"], json!(watched.to_string()));
+    db::table("viewer_watch_progress")
+        .filter(col("id").eq(stray))
+        .delete()
+        .await?;
+
     // Edit: the position clamped to the duration
     app.put(format!("/watch-progress/{watched}"))
         .acting_as(&bob)

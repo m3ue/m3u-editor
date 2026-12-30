@@ -897,11 +897,13 @@ async fn a_users_connection_tests_reach_only_public_allowed_addresses(app: Appli
                 .set("payload", json!(["http://lists.example.test*"])),
         )
         .await?;
-    let response = test("http://203.0.113.10").await;
-    toast_after(&app, &alice, news, &response).await.flash(
-        "toast.description",
-        "URL is not an allowed domain. Please enter a URL from an allowed domains list.",
-    );
+    for url in ["http://203.0.113.10", "HTTP://203.0.113.10"] {
+        let response = test(url).await;
+        toast_after(&app, &alice, news, &response).await.flash(
+            "toast.description",
+            "URL is not an allowed domain. Please enter a URL from an allowed domains list.",
+        );
+    }
     http.assert_sent_count(1);
     Ok(())
 }

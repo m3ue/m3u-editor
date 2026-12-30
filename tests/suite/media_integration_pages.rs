@@ -801,6 +801,45 @@ async fn an_aiostreams_profile_is_tested_on_a_title_before_saving(app: Applicati
         .assert_json_path("0.value", format!("channel:{movie}"))
         .assert_json_path("0.label", "Movie: The Odyssey");
 
+    // And an episode by its series' name or its own title
+    let item = |values: Values| {
+        values
+            .set("user_id", alice.id)
+            .set("playlist_id", playlist)
+            .set("import_batch_no", "batch")
+    };
+    let series: i64 = db::table("series")
+        .insert_get_id(item(Values::new().set("name", "Severance")), "id")
+        .await?;
+    let season: i64 = db::table("seasons")
+        .insert_get_id(
+            item(Values::new().set("name", "Season 1").set("series_id", series)),
+            "id",
+        )
+        .await?;
+    let episode: i64 = db::table("episodes")
+        .insert_get_id(
+            item(Values::new())
+                .set("title", "Good News About Hell")
+                .set("season", 1)
+                .set("episode_num", 1)
+                .set("series_id", series)
+                .set("season_id", season)
+                .set("is_custom", true)
+                .set("aio_item_id", "tt11280740:1:1"),
+            "id",
+        )
+        .await?;
+    for search in ["sever", "hell"] {
+        app.get(format!("{PATH}/test-titles?search={search}"))
+            .acting_as(&alice)
+            .await
+            .assert_ok()
+            .assert_json_count(1)
+            .assert_json_path("0.value", format!("episode:{episode}"))
+            .assert_json_path("0.label", "Severance S01E01");
+    }
+
     // The form's unsaved rules: HDR is skipped, the rest rank primary then failover
     app.post(format!("{PATH}/test"))
         .acting_as(&alice)

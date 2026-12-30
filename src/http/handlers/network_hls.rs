@@ -38,26 +38,15 @@ pub(super) fn routes(router: &mut Router) {
     );
 }
 
-/// `Network::resolveRouteBinding()`: a uuid, else the id (`None` is
-/// [`super::network::binding_missed`]).
+/// The network a path names by its UUID (`None` is [`super::network::binding_missed`]).
 async fn bound(value: &str) -> laravel::Result<Option<BroadcastNetwork>> {
-    let is_uuid = value.len() == 36
-        && value.char_indices().all(|(index, character)| match index {
-            8 | 13 | 18 | 23 => character == '-',
-            _ => character.is_ascii_hexdigit(),
-        });
-    if is_uuid {
-        let uuid = laravel::str::Uuid::try_parse(value).map_err(|error| laravel::Error::msg(error.to_string()))?;
-        return BroadcastNetwork::query()
-            .filter(BroadcastNetwork::uuid.eq(uuid))
-            .first()
-            .await;
-    }
-    match (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| value.parse::<i64>().ok())
-        .flatten()
-    {
-        Some(id) => Broadcaster::find(id).await,
+    match super::network::route_uuid(value) {
+        Some(uuid) => {
+            BroadcastNetwork::query()
+                .filter(BroadcastNetwork::uuid.eq(uuid))
+                .first()
+                .await
+        }
         None => Ok(None),
     }
 }

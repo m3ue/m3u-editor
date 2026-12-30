@@ -3,6 +3,7 @@
 //! (`DispatcharrAuthMiddleware`, lcobucci/jwt signed with the app key).
 
 use hmac::{Hmac, KeyInit, Mac};
+use laravel::crypt;
 use laravel::db::{self, col};
 use laravel::http::HeaderValue;
 use laravel::prelude::*;
@@ -15,7 +16,7 @@ use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind, Playlist, alias, numbering};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, hash, json as php};
-use crate::xtream::login;
+use crate::xtream::login::{self, Login};
 
 /// Access token lifetime: 1 hour.
 const ACCESS_TTL: i64 = 3600;
@@ -57,19 +58,14 @@ async fn token(request: Request) -> laravel::Result<Response> {
     else {
         return Ok(exceptions::server_error(&request));
     };
-    let timezone = GeneralSettings::load().await?.timezone();
-    let now = app_time::wall_clock(app_time::instant(), &timezone);
-    let Some(login) = login::credentials(username, password, now).await? else {
-        return Ok(detail(401, "No active account found with the given credentials"));
-    };
-    let mut payload = Map::new();
-    payload.insert("playlist_id".into(), Value::from(login.playlist.id));
-    payload.insert("playlist_type".into(), Value::from(class_name(login.playlist.kind)));
-    payload.insert("user_id".into(), Value::from(login.playlist.user_id));
-    Ok(token_pair(&request, payload))
+    match current_login(username, password).await? {
+        Some(login) => token_pair(&request, &login),
+        None => Ok(detail(401, "No active account found with the given credentials")),
+    }
 }
 
-/// `refresh()`: a valid, unexpired refresh token traded for a new pair.
+/// `refresh()`: a valid, unexpired refresh token traded for a new pair, while the login it was
+/// given for still works (one from before tokens carried their login takes a new login).
 async fn refresh(request: Request) -> laravel::Result<Response> {
     let input = super::xtream::input(&request);
     if let Err(errors) = crate::http::validation::check(input.all(), &[("refresh", "required|string")], 0).await? {
@@ -78,29 +74,53 @@ async fn refresh(request: Request) -> laravel::Result<Response> {
     let Some(Value::String(refresh)) = input.get("refresh") else {
         return Ok(exceptions::server_error(&request));
     };
-    let Some(mut payload) = verify_token(refresh) else {
-        return Ok(detail(401, "Token is invalid or expired"));
+    let login = match verify_token(refresh)
+        .filter(|payload| is_refresh(payload) && !expired(payload))
+        .and_then(|payload| carried_login(&payload))
+    {
+        Some((username, password)) => current_login(&username, &password).await?,
+        None => None,
     };
-    if payload.get("type").and_then(Value::as_str) != Some("refresh") || expired(&payload) {
-        return Ok(detail(401, "Token is invalid or expired"));
+    match login {
+        Some(login) => token_pair(&request, &login),
+        None => Ok(detail(401, "Token is invalid or expired")),
     }
-    for claim in ["type", "exp", "iat"] {
-        payload.shift_remove(claim);
-    }
-    Ok(token_pair(&request, payload))
 }
 
-fn token_pair(request: &Request, payload: Map<String, Value>) -> Response {
+async fn current_login(username: &str, password: &str) -> laravel::Result<Option<Login>> {
+    let timezone = GeneralSettings::load().await?.timezone();
+    login::credentials(username, password, app_time::now(&timezone)).await
+}
+
+/// The login a refresh token carries in its `login` claim, encrypted with the app key.
+fn carried_login(payload: &Map<String, Value>) -> Option<(String, String)> {
+    let login = crypt::decrypt_string(payload.get("login")?.as_str()?).ok()?;
+    serde_json::from_str(&login).ok()
+}
+
+fn is_refresh(payload: &Map<String, Value>) -> bool {
+    payload.get("type").and_then(Value::as_str) == Some("refresh")
+}
+
+fn token_pair(request: &Request, login: &Login) -> laravel::Result<Response> {
+    let mut payload = Map::new();
+    payload.insert("playlist_id".into(), Value::from(login.playlist.id));
+    payload.insert("playlist_type".into(), Value::from(class_name(login.playlist.kind)));
+    payload.insert("user_id".into(), Value::from(login.playlist.user_id));
+    let carried = serde_json::to_string(&(&login.username, &login.password))?;
     let mut refresh_payload = payload.clone();
     refresh_payload.insert("type".into(), Value::from("refresh"));
-    match (
-        create_token(&payload, ACCESS_TTL),
-        create_token(&refresh_payload, REFRESH_TTL),
-    ) {
-        (Some(access), Some(refresh)) => php_json(200, &json!({ "access": access, "refresh": refresh })),
-        // The signer rejects an app key shorter than 256 bits: the editor's 500
-        _ => exceptions::server_error(request),
-    }
+    refresh_payload.insert("login".into(), Value::from(crypt::encrypt_string(&carried)?));
+    Ok(
+        match (
+            create_token(&payload, ACCESS_TTL),
+            create_token(&refresh_payload, REFRESH_TTL),
+        ) {
+            (Some(access), Some(refresh)) => php_json(200, &json!({ "access": access, "refresh": refresh })),
+            // The signer rejects an app key shorter than 256 bits: the editor's 500
+            _ => exceptions::server_error(request),
+        },
+    )
 }
 
 /// `get_class($playlist)`.
@@ -147,7 +167,7 @@ async fn authenticated(request: &Request) -> laravel::Result<Result<Option<Playl
     let Some(bearer) = bearer_token(request) else {
         return Ok(Err(detail(401, "Authentication credentials were not provided.")));
     };
-    let Some(payload) = verify_token(&bearer) else {
+    let Some(payload) = verify_token(&bearer).filter(|payload| !is_refresh(payload)) else {
         return Ok(Err(detail(401, "Given token not valid for any token type.")));
     };
     if expired(&payload) {

@@ -309,7 +309,14 @@ impl Extractor {
         }
 
         if let Some(title) = post_event_title(profile, channel_title, &event) {
-            let mut cursor = end.clone();
+            // From the slot the window starts in, or an event long before it would pad all the
+            // time between them
+            let slot_seconds = event.duration_minutes.max(1) * 60;
+            let since = window_start.timestamp().as_second() - end.timestamp().as_second();
+            let mut cursor = slot
+                .checked_mul((since / slot_seconds).max(0))
+                .and_then(|passed| end.checked_add(passed))
+                .map_err(|error| laravel::Error::msg(error.to_string()))?;
             while cursor < *window_end {
                 let slot_end = add(&cursor)?.min(window_end.clone());
                 programmes.push(programme(&cursor, &slot_end, title.clone(), Some(title.clone())));

@@ -113,6 +113,49 @@ async fn an_svg_logo_is_sanitized_whatever_its_content_type_says(app: Applicatio
     Ok(())
 }
 
+/// Anyone can name the URL the logo proxy fetches, so a file over the limit is dropped, not kept.
+#[laravel::test]
+async fn an_oversized_logo_is_the_placeholder(app: Application) -> laravel::Result<()> {
+    let png = |size: usize| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(size, 0);
+        client::response().header("Content-Type", "image/png").body(bytes)
+    };
+    let http = client::fake()
+        .with("http://8.8.8.8/large.png", png(5 * 1024 * 1024 + 1))
+        .with("http://8.8.8.8/missing.png", png(64).status(404))
+        .with(
+            "http://8.8.8.8/private.png",
+            client::response()
+                .status(302)
+                .header("Location", "http://127.0.0.1/a.png"),
+        )
+        .with(
+            "http://8.8.8.8/moved.png",
+            client::response().status(302).header("Location", "/small.png"),
+        )
+        .with("http://8.8.8.8/small.png", png(64))
+        .prevent_stray_requests();
+
+    // Only a fetched logo is sandboxed
+    for refused in ["large", "missing", "private"] {
+        let response = app.get(logo_url(&format!("http://8.8.8.8/{refused}.png"))).await;
+        response
+            .assert_ok()
+            .assert_header("content-type", "image/png")
+            .assert_header_missing("content-security-policy");
+    }
+    http.assert_not_sent(|request| request.url().contains("127.0.0.1"));
+    for served in ["small", "moved"] {
+        app.get(logo_url(&format!("http://8.8.8.8/{served}.png")))
+            .await
+            .assert_ok()
+            .assert_header("content-type", "image/png")
+            .assert_header("x-content-type-options", "nosniff");
+    }
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_webdav_url_resolves_only_when_signed_and_the_owners(_app: Application) -> laravel::Result<()> {
     let alice = guard_user("alice@example.com", true).await?;

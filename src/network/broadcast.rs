@@ -1022,25 +1022,6 @@ impl Broadcaster {
         })
     }
 
-    /// `getIntegrationFromContent()`: the integration in the content's image proxy URL. (The
-    /// playlist fallback reads a column playlists don't have, so it never matches.)
-    async fn integration_from_content(&self, content: &Content) -> laravel::Result<Option<Integration>> {
-        let cover = ["cover_big", "movie_image"]
-            .iter()
-            .find_map(|key| content.info.get(*key).filter(|value| !value.is_null()))
-            .map(php::to_string);
-        let Some(id) = cover
-            .filter(|cover| php::truthy(&json!(cover)))
-            .and_then(|cover| pattern("#/media-server/(\\d+)/#").first_group(&cover))
-        else {
-            return Ok(None);
-        };
-        // The content's owner can write its cover URL, so it only names their own servers
-        Ok(find_integration(crate::support::numbers::int(&id))
-            .await?
-            .filter(|integration| content.user_id == Some(integration.user_id)))
-    }
-
     async fn integration_for(
         &self,
         network: &BroadcastNetwork,
@@ -1048,7 +1029,7 @@ impl Broadcaster {
     ) -> laravel::Result<Option<Integration>> {
         Ok(match self.network_integration(network).await? {
             Some(integration) => Some(integration),
-            None => self.integration_from_content(content).await?,
+            None => content_integration(&content.info, content.user_id).await?,
         })
     }
 
@@ -1887,6 +1868,25 @@ fn gmdate_time(seconds: i64) -> String {
 
 async fn find_integration(id: i64) -> laravel::Result<Option<Integration>> {
     Integration::query().filter(Integration::id.eq(id)).first().await
+}
+
+/// `getIntegrationFromContent()`: the integration in the image proxy URL of a content's `info`.
+/// The content's `owner` can write that URL, so it only names their own servers. (The playlist
+/// fallback reads a column playlists don't have, so it never matches.)
+pub async fn content_integration(info: &Value, owner: Option<i64>) -> laravel::Result<Option<Integration>> {
+    let cover = ["cover_big", "movie_image"]
+        .iter()
+        .find_map(|key| info.get(*key).filter(|value| !value.is_null()))
+        .map(php::to_string);
+    let Some(id) = cover
+        .filter(|cover| php::truthy(&json!(cover)))
+        .and_then(|cover| pattern("#/media-server/(\\d+)/#").first_group(&cover))
+    else {
+        return Ok(None);
+    };
+    Ok(find_integration(crate::support::numbers::int(&id))
+        .await?
+        .filter(|integration| owner == Some(integration.user_id)))
 }
 
 #[cfg(test)]

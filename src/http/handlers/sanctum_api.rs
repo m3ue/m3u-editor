@@ -1441,6 +1441,9 @@ async fn playlist_stats(call: &Call<'_>, uuid: &str) -> laravel::Result<Response
     let Some(playlist) = output::resolve(uuid).await? else {
         return Ok(not_found("Playlist not found"));
     };
+    if playlist.user_id != call.user_id {
+        return Ok(forbidden("You do not have permission to access this playlist"));
+    }
     if playlist.kind != Kind::Standard {
         // `channels()` adds its pivot or through key to the aggregate, which Postgres refuses
         return Ok(server_error());

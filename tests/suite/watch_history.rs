@@ -459,6 +459,45 @@ async fn skips_titles_the_library_has_no_external_id_for(_app: Application) -> l
     Ok(())
 }
 
+/// A progress row can name any id, so another user's title is never sent to the account.
+#[laravel::test]
+async fn never_sends_another_users_title(_app: Application) -> laravel::Result<()> {
+    let http = trakt_history(json!([]), json!([]), json!([]));
+    let fixture = Fixture::new().await?;
+    let trakt = fixture.account("trakt").await?;
+    let viewer = fixture.viewer().await?;
+    let movie = fixture.movie(Some("603"), None).await?;
+    let series = fixture.series("1396", None).await?;
+    let episode = fixture.episode(series, 1, 2).await?;
+    let stranger: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", "stranger")
+                .set("email", "stranger@example.test")
+                .set("password", "secret"),
+            "id",
+        )
+        .await?;
+    for (table, id) in [("channels", movie), ("episodes", episode)] {
+        db::table(table)
+            .filter(col("id").eq(id))
+            .update(Values::new().set("user_id", stranger))
+            .await?;
+    }
+    let mut client = fixture.client(trakt).await?;
+    for (content_type, id) in [("vod", movie), ("episode", episode)] {
+        let row = fixture
+            .progress(viewer, content_type, id, 120, |values| values.set("completed", true))
+            .await?;
+        let action = watch_history::push(&mut client, &row, &fixture.timezone).await;
+        assert_eq!(action.ok(), Some("unidentified"), "{content_type}");
+    }
+    http.assert_nothing_sent();
+
+    assert_eq!(fixture.sync(trakt, "export").await?.exported, 0);
+    Ok(())
+}
+
 #[laravel::test]
 async fn retries_after_the_simkl_write_lock(_app: Application) -> laravel::Result<()> {
     let _http = client::fake().with(

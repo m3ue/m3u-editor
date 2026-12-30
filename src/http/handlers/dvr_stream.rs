@@ -88,7 +88,8 @@ struct Viewer {
 }
 
 async fn resolve_viewer(username: &str, password: &str) -> laravel::Result<Option<Viewer>> {
-    let now = app_time::instant();
+    // A login's expiry is kept in the editor's wall clock
+    let now = app_time::now(&GeneralSettings::load().await?.timezone());
     if let Some(auth) = crate::xtream::login::active_playlist_auth(username, password, now).await? {
         // A guest whose login has no playlist has no owner (the editor's 401)
         let playlist = crate::xtream::login::assigned_playlist(auth.id).await?;

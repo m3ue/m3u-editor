@@ -849,16 +849,6 @@ pub async fn complete_sync_phases(phases: PathBuf, console: &mut Console) -> lar
     Ok(())
 }
 
-/// The merges as PHP's `MergeChannels` had them, for the goldens: without the playlist that owns
-/// their links.
-fn php_merges(merges: &[crate::playlist::channel_merge::Options]) -> Vec<crate::playlist::channel_merge::Options> {
-    let mut merges = merges.to_vec();
-    for merge in &mut merges {
-        merge.auto_merge_playlist_id = None;
-    }
-    merges
-}
-
 /// Dispatch sync run phases now, with the queue faked (for local testing): prints a summary
 /// of each job the worker would queue, one JSON line per job. The file holds a list of
 /// `{sync_run_id, phase}` whose phases the worker dispatches itself.
@@ -976,7 +966,7 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         }
         for pushed in queue.pushed::<MergePlaylistChannels>() {
             let job = pushed.job();
-            lines.push(json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": php_merges(&job.merges), "timezone": job.timezone, "context": job.context}));
+            lines.push(json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": &job.merges, "timezone": job.timezone, "context": job.context}));
         }
         for pushed in queue.pushed::<MergePlaylistSeries>() {
             let job = pushed.job();
@@ -1065,17 +1055,15 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "complete", "sync_run_id": job.sync_run_id, "phase": job.phase}));
         }
-        // After the phase's completion, as the suite's PHP side runs the queued event job last
         for pushed in queue.pushed::<crate::jobs::RunPostProcess>() {
             let job = pushed.job();
             lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
         }
-        // The scrubbers the Live Probe phase runs, as the suite prints the ones PHP queued
+        // The scrubbers the Live Probe phase runs
         for pushed in queue.pushed::<crate::jobs::ProcessChannelScrubber>() {
             lines.push(json!({"job": "scrubber", "channel_scrubber_id": pushed.job().channel_scrubber_id}));
         }
-        // The media server refreshes a STRM pass queued, as the suite prints the ones PHP
-        // queued (their unique locks held for the rest of the run, as PHP's are)
+        // The media server refreshes a STRM pass queued
         for pushed in queue.pushed::<crate::jobs::RefreshMediaServerLibrary>() {
             let job = pushed.job();
             lines.push(json!({"job": "media-server-refresh", "integration_id": job.integration_id, "notify": job.notify, "delay": pushed.delay().as_secs()}));
@@ -1083,7 +1071,6 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<crate::jobs::SyncPlexDvr>() {
             lines.push(json!({"job": "plex-dvr-sync", "trigger": pushed.job().trigger}));
         }
-        // Printed as the editor's QueueDynamicGroupCacheDownloads, the line the golden recorded
         for pushed in queue.pushed::<crate::jobs::QueueDynamicGroupCacheDownloads>() {
             lines.push(json!({"job": "dynamic-cache", "dynamic_group_id": pushed.job().dynamic_group_id}));
         }
@@ -1209,7 +1196,7 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
         json!({"job": "playlist.find-replace-rules", "playlist_id": job.playlist_id, "user_id": job.user_id, "rules": job.rules.len(), "sort_rules": job.sort_rules.len(), "timezone": job.timezone, "context": job.context})
     }
     fn channel_merge(job: &MergePlaylistChannels) -> Value {
-        json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": php_merges(&job.merges), "timezone": job.timezone, "context": job.context})
+        json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": &job.merges, "timezone": job.timezone, "context": job.context})
     }
     fn probe(job: &ProbeLiveStreams) -> Value {
         json!({"job": "playlist.probe-live-streams", "options": job.options, "timezone": job.timezone, "context": job.context})
@@ -1217,8 +1204,7 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     fn request(job: &str, data: &Value) -> Value {
         json!({"job": "request", "request": job, "data": data})
     }
-    // Printed as the editor request it replaced (`process_channel_scrubber`), the line the
-    // golden recorded
+    // Printed as the editor request it replaced (`process_channel_scrubber`)
     fn scrubber(job: &ProcessChannelScrubber) -> Value {
         request(
             "process_channel_scrubber",
@@ -1285,8 +1271,7 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
             let job = pushed.job();
             lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
         }
-        // As the editor requests they replaced (`generate_epg_cache`, `plex_dvr_sync`), the
-        // lines the golden recorded
+        // As the editor requests they replaced (`generate_epg_cache`, `plex_dvr_sync`)
         for pushed in queue.pushed::<StartEpgCache>() {
             lines.push(request("generate_epg_cache", &json!({"uuid": pushed.job().uuid})));
         }

@@ -55,7 +55,9 @@ pub const NOT_ALLOWED: &str = "URL is not an allowed domain. Please enter a URL 
 
 /// Whether an `http` URL is on the allowed list, when there is one.
 pub async fn url_is_allowed(url: &str) -> laravel::Result<bool> {
-    if !url.starts_with("http") {
+    // As the client reads it too, which takes a scheme in any case and skips blanks before it
+    let requested = Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+    if !requested && !url.starts_with("http") {
         return Ok(true);
     }
     let Some(allowed) = GeneralSettings::load().await?.allowed_urls() else {

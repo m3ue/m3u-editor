@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{AssertSqlSafe, Connection, Row, Transaction};
+use laravel::db::{AssertSqlSafe, Row, Transaction};
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
@@ -84,7 +84,7 @@ pub async fn duplicate(options: &Options, timezone: &TimeZone) -> Result<Copied,
     let connection = sql::connection().map_err(|error| error.to_string())?;
     let mut tx = connection.begin().await.map_err(|error| error.to_string())?;
     let now = wall_clock(app_time::instant(), timezone);
-    let copied = copy_playlist(&connection, &mut tx, options, &now).await?;
+    let copied = copy_playlist(&mut tx, options, &now).await?;
     tx.commit().await.map_err(|error| error.to_string())?;
     Ok(copied)
 }
@@ -93,14 +93,8 @@ fn db_error(error: laravel::Error) -> Failure {
     error.to_string()
 }
 
-async fn copy_playlist(
-    connection: &Connection,
-    tx: &mut Transaction<'_>,
-    options: &Options,
-    now: &str,
-) -> Result<Copied, Failure> {
+async fn copy_playlist(tx: &mut Transaction<'_>, options: &Options, now: &str) -> Result<Copied, Failure> {
     let mut copier = Copier {
-        connection,
         columns: HashMap::new(),
         now: now.to_string(),
     };
@@ -492,19 +486,17 @@ enum Value {
     Sql(String),
 }
 
-struct Copier<'a> {
-    connection: &'a Connection,
+struct Copier {
     columns: HashMap<String, Vec<String>>,
     now: String,
 }
 
-impl Copier<'_> {
-    async fn table_columns(&mut self, table: &str) -> Result<Vec<String>, Failure> {
+impl Copier {
+    async fn table_columns(&mut self, tx: &mut Transaction<'_>, table: &str) -> Result<Vec<String>, Failure> {
         if let Some(columns) = self.columns.get(table) {
             return Ok(columns.clone());
         }
-        let columns: Vec<String> = self
-            .connection
+        let columns: Vec<String> = tx
             .query("select column_name::text from information_schema.columns where table_schema = current_schema() and table_name = $1 order by ordinal_position")
             .bind(table)
             .select()
@@ -537,7 +529,7 @@ impl Copier<'_> {
                 || except.contains(&column)
                 || values.iter().any(|(name, _)| *name == column)
         };
-        let all_columns = self.table_columns(table).await?;
+        let all_columns = self.table_columns(tx, table).await?;
         let copied: Vec<&String> = all_columns.iter().filter(|column| !skipped(column)).collect();
 
         let mut targets: Vec<String> = copied.iter().map(|column| format!("\"{column}\"")).collect();
