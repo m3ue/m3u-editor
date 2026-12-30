@@ -588,10 +588,11 @@ async fn groups_by_every_genre_or_only_the_first(_app: Application) -> laravel::
     assert_eq!(server.table("series", ["genre"]).await?, json!([["Crime"]]));
 
     server.configure(Values::new().set("genre_handling", "all")).await?;
-    // A synced movie keeps its genre, so a new one shows it
-    let film = with(movie("m3", "Gamma", ""), json!({"Genres": ["Drama", "War"]}));
-    server.synced("two", &json!({"movies": [film]})).await?;
-    assert_eq!(genres(server.rows("channels").await?), json!(["Drama, War"]));
+    server.synced("two", &feed).await?;
+    assert_eq!(
+        genres(server.rows("channels").await?),
+        json!(["Drama, War", "Uncategorized"])
+    );
     Ok(())
 }
 
@@ -964,6 +965,166 @@ async fn keeps_a_series_and_an_episode_tmdb_enriched(_app: Application) -> larav
     Ok(())
 }
 
+/// One movie and one show of a genre each.
+fn of_genre(film: Value, series: Value) -> Value {
+    json!({
+        "movies": [with(movie("m1", "Alpha", ""), json!({"Genres": film}))],
+        "series": [with(show("s1", "First Show", ""), json!({"Genres": series}))],
+    })
+}
+
+impl Server {
+    /// Alpha's group and genre, then First Show's category and genre.
+    async fn genres(&self) -> laravel::Result<Value> {
+        let film = self.row("channels", "Alpha").await?;
+        let series = self.row("series", "First Show").await?;
+        let categories = self.rows("categories").await?;
+        let groups = self.rows("groups").await?;
+        let named = |rows: &[Value], id: &Value| {
+            let row = rows.iter().find(|row| row["id"] == *id).expect("its group");
+            row["name"].clone()
+        };
+        assert_eq!(film["group"], named(&groups, &film["group_id"]));
+        Ok(json!([
+            film["group"],
+            film["info"]["genre"],
+            named(&categories, &series["category_id"]),
+            series["genre"]
+        ]))
+    }
+}
+
+#[laravel::test]
+async fn follows_a_genre_changed_on_the_server(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new().set("genre_handling", "all")).await?;
+    server
+        .synced("one", &of_genre(json!(["Drama", "War"]), json!(["Crime"])))
+        .await?;
+    // As synced before the sync kept the server's genres
+    for (table, column) in [("channels", "info"), ("series", "metadata")] {
+        for row in server.rows(table).await? {
+            let mut kept = row[column].clone();
+            kept.as_object_mut().expect("an object").remove("media_server_genre");
+            db::table(table)
+                .filter(col("id").eq(row["id"].as_i64()))
+                .update(Values::new().set(column, kept))
+                .await?;
+        }
+    }
+
+    let outcome = server
+        .synced("two", &of_genre(json!(["Comedy"]), json!(["Noir", "Crime"])))
+        .await?;
+
+    assert_eq!(
+        server.genres().await?,
+        json!(["Comedy", "Comedy", "Noir", "Noir, Crime"])
+    );
+    // Nothing is left in the old ones
+    assert_eq!((outcome.stats.groups_removed, outcome.stats.categories_removed), (1, 1));
+
+    // Listed without genres, they stay, and follow the next ones
+    server.synced("three", &of_genre(json!([]), json!([]))).await?;
+    assert_eq!(
+        server.genres().await?,
+        json!(["Comedy", "Comedy", "Noir", "Noir, Crime"])
+    );
+    server
+        .synced("four", &of_genre(json!(["Horror"]), json!(["Drama"])))
+        .await?;
+    assert_eq!(server.genres().await?, json!(["Horror", "Horror", "Drama", "Drama"]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn keeps_a_genre_or_group_someone_else_set(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    let playlist = of_genre(json!(["Drama"]), json!(["Crime"]));
+    let others = json!({
+        "movies": [movie("m1", "Alpha", "Drama"), movie("m2", "Beta", "Comedy")],
+        "series": [show("s1", "First Show", "Crime"), show("s2", "Second Show", "Noir")],
+    });
+    server.synced("one", &others).await?;
+
+    // The user's own move: only the group and the category change
+    let comedy = server.row("groups", "Comedy").await?["id"].as_i64();
+    let noir = server.row("categories", "Noir").await?["id"].as_i64();
+    server
+        .set(
+            "channels",
+            "Alpha",
+            Values::new().set("group", "Comedy").set("group_id", comedy),
+        )
+        .await?;
+    server
+        .set("series", "First Show", Values::new().set("category_id", noir))
+        .await?;
+    for (batch, feed) in [
+        ("two", &playlist),
+        ("three", &of_genre(json!(["War"]), json!(["Western"]))),
+    ] {
+        server.synced(batch, feed).await?;
+        let genres = server.genres().await?;
+        assert_eq!(json!([genres[0], genres[2]]), json!(["Comedy", "Noir"]), "{batch}");
+    }
+
+    // TMDB's genres, on rows synced before the sync kept the server's
+    let film = server.row("channels", "Alpha").await?;
+    let mut info = with(
+        film["info"].clone(),
+        json!({"genre": "Comedy, Romance", "related_tmdb": []}),
+    );
+    info.as_object_mut().expect("the info").remove("media_server_genre");
+    server.set("channels", "Alpha", Values::new().set("info", info)).await?;
+    let series = server.row("series", "First Show").await?;
+    let mut metadata = with(series["metadata"].clone(), json!({"tmdb_genre_checked": "Noir"}));
+    metadata
+        .as_object_mut()
+        .expect("the metadata")
+        .remove("media_server_genre");
+    server
+        .set(
+            "series",
+            "First Show",
+            Values::new().set("genre", "Noir").set("metadata", metadata),
+        )
+        .await?;
+    server
+        .synced("four", &of_genre(json!(["Horror"]), json!(["Drama"])))
+        .await?;
+    assert_eq!(
+        server.genres().await?,
+        json!(["Comedy", "Comedy, Romance", "Noir", "Noir"])
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_genre_never_moves_a_movie_into_a_merged_group(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server
+        .synced("one", &of_genre(json!(["Drama"]), json!(["Crime"])))
+        .await?;
+    db::table("groups")
+        .insert(
+            Values::new()
+                .set("name", "War")
+                .set("name_internal", "War")
+                .set("playlist_id", server.playlist_id().await?)
+                .set("user_id", server.user_id)
+                .set("type", "vod")
+                .set("is_merged", true),
+        )
+        .await?;
+
+    server
+        .synced("two", &of_genre(json!(["War"]), json!(["Crime"])))
+        .await?;
+
+    assert_eq!(server.genres().await?, json!(["Drama", "Drama", "Crime", "Crime"]));
+    Ok(())
+}
+
 // What the cleanup removes, and when it doesn't
 
 #[laravel::test]
@@ -1021,17 +1182,20 @@ async fn removes_what_the_server_no_longer_lists(_app: Application) -> laravel::
 async fn keeps_a_category_with_series_in_it(_app: Application) -> laravel::Result<()> {
     let server = server("emby", Values::new()).await?;
     server.synced("one", &library()).await?;
-    // A synced series keeps its genre and category, though the server moved it
-    let moved = with(
-        library(),
-        json!({"series": [show("s1", "First Show", "Drama"), show("s2", "Second Show", "Sci-Fi")]}),
+    // The user moved Second Show into Crime, whose own show the server drops
+    let crime = server.row("categories", "Crime").await?["id"].as_i64();
+    server
+        .set("series", "Second Show", Values::new().set("category_id", crime))
+        .await?;
+    let changed = with(library(), json!({"series": [show("s2", "Second Show", "Sci-Fi")]}));
+
+    let outcome = server.synced("two", &changed).await?;
+
+    assert_eq!((outcome.stats.series_removed, outcome.stats.categories_removed), (1, 0));
+    assert_eq!(
+        server.row("series", "Second Show").await?["category_id"].as_i64(),
+        crime
     );
-
-    let outcome = server.synced("two", &moved).await?;
-
-    assert_eq!(outcome.stats.categories_removed, 0);
-    let crime = server.row("categories", "Crime").await?;
-    assert_eq!(server.row("series", "First Show").await?["category_id"], crime["id"]);
     Ok(())
 }
 

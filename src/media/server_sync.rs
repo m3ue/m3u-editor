@@ -54,6 +54,10 @@ const SERIES_FIELDS: &str = "Genres,Overview,CommunityRating,OfficialRating,Prod
 const SERIES_DETAIL_FIELDS: &str =
     "Genres,Overview,CommunityRating,OfficialRating,ProductionYear,People,ProviderIds,ExternalUrls,Studios";
 
+/// The `info` / `metadata` key holding the genres the server last sent, which tell its own genre
+/// from one TMDB or the user set since.
+const SERVER_GENRE_KEY: &str = "media_server_genre";
+
 /// What the editor queued: the integration's settings the sync reads, resolved by PHP.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -476,6 +480,7 @@ impl Sync<'_> {
         let container = self.container_extension(movie);
 
         let group = self.ensure_group(&genres[0]).await?;
+        let has_genres = !list(movie.get("Genres")).is_empty();
 
         let stream_url = self.stream_url(&item_id, &container);
         let image_url = self.image_url(&item_id, "Primary");
@@ -568,15 +573,30 @@ impl Sync<'_> {
             .first()
             .await?;
 
+        // A TMDB-enriched movie, or one the user moved, keeps its genre and group
+        let keeps_genre = match &existing {
+            None => false,
+            Some(channel) if options.uses_local_path_config => channel.last_metadata_fetch.is_some(),
+            Some(channel) => {
+                let info = as_object(channel.info.as_ref());
+                let genre = info.get("genre").map(json::to_string);
+                // Nor does the server's change move one into a merged group, which takes no channels
+                !(has_genres && follows_server_genre(&info, genre.as_deref(), channel.group.as_deref()))
+                    || (channel.group_id != Some(group.id) && self.group_is_merged(group.id).await?)
+            }
+        };
+        if has_genres && !options.uses_local_path_config {
+            sync_info.insert(SERVER_GENRE_KEY.into(), json!(genres.join(", ")));
+        }
+
         let info = match &existing {
             None => sync_info,
             Some(channel) => {
                 let existing_info = as_object(channel.info.as_ref());
                 let mut info = existing_info.clone();
                 for (key, value) in &sync_info {
-                    // A TMDB-enriched genre is kept
                     if key == "genre"
-                        && channel.last_metadata_fetch.is_some()
+                        && keeps_genre
                         && existing_info
                             .get(key)
                             .is_some_and(|existing| !existing.is_null() && existing != value)
@@ -598,9 +618,8 @@ impl Sync<'_> {
             }
         };
 
-        // A TMDB-enriched channel keeps its TMDB group
         let keeps_group = existing.as_ref().is_some_and(|channel| {
-            channel.last_metadata_fetch.is_some()
+            keeps_genre
                 && channel
                     .group
                     .as_deref()
@@ -845,6 +864,7 @@ impl Sync<'_> {
 
         let genres = self.extract_genres(&data);
         let category = self.ensure_category(&genres[0]).await?;
+        let has_genres = !list(data.get("Genres")).is_empty();
 
         let people = list(data.get("People"));
         let actors: Vec<String> = names_of(&people, "Actor").into_iter().take(10).collect();
@@ -921,6 +941,13 @@ impl Sync<'_> {
         }
 
         let existing_metadata = as_object(existing.as_ref().and_then(|series| series.metadata.as_ref()));
+        if !options.uses_local_path_config {
+            if has_genres {
+                metadata.insert(SERVER_GENRE_KEY.into(), json!(genres.join(", ")));
+            } else if let Some(sent) = existing_metadata.get(SERVER_GENRE_KEY) {
+                metadata.insert(SERVER_GENRE_KEY.into(), sent.clone());
+            }
+        }
         let tmdb_checked = existing_metadata.contains_key("related_tmdb");
         let preferred: &[&str] = if tmdb_checked {
             &enrichment::MEDIA_SERVER_PREFERRED_SERIES_METADATA_KEYS
@@ -931,14 +958,29 @@ impl Sync<'_> {
             enrichment::preserve_on_provider_refresh(&existing_metadata, Some(metadata), preferred).unwrap_or_default();
 
         let genre = genres.join(", ");
-        let keeps_genre = existing.as_ref().is_some_and(|series| {
-            series.last_metadata_fetch.is_some()
-                && series
-                    .genre
-                    .as_deref()
-                    .is_some_and(|value| !value.is_empty() && value != "0")
-                && series.genre.as_deref() != Some(genre.as_str())
-        });
+        // A TMDB-enriched series, or one the user moved, keeps its genre and category
+        let keeps_genre = match &existing {
+            Some(series) if series.genre.as_deref().is_some_and(|genre| !strings::falsy(genre)) => {
+                if options.uses_local_path_config {
+                    series.last_metadata_fetch.is_some() && series.genre.as_deref() != Some(genre.as_str())
+                } else {
+                    let current = Category::query()
+                        .filter(Category::id.eq(series.category_id.unwrap_or_default()))
+                        .first()
+                        .await?;
+                    // One whose category is gone needs the server's
+                    current.is_some_and(|current| {
+                        !(has_genres
+                            && follows_server_genre(
+                                &existing_metadata,
+                                series.genre.as_deref(),
+                                current.name.as_deref(),
+                            ))
+                    })
+                }
+            }
+            _ => false,
+        };
         let (category_id, source_category_id, genre) = match (&existing, keeps_genre) {
             (Some(series), true) => (
                 series.category_id,
@@ -1958,6 +2000,26 @@ fn as_object(value: Option<&Value>) -> Map<String, Value> {
         },
         _ => Map::new(),
     }
+}
+
+/// Whether an item's `genre` and its `group` (a series' category) are still those the server
+/// gave it, so a change on the server moves it. One TMDB, the user or the genre reclassify
+/// changed stays where they put it.
+fn follows_server_genre(metadata: &Map<String, Value>, genre: Option<&str>, group: Option<&str>) -> bool {
+    let sent = match metadata.get(SERVER_GENRE_KEY).and_then(Value::as_str) {
+        Some(sent) => Some(sent),
+        // Synced before the server's genres were kept: its own, unless TMDB may have set it
+        None if metadata.contains_key("related_tmdb") || metadata.contains_key("tmdb_genre_checked") => None,
+        None => genre,
+    };
+    let (Some(sent), Some(genre), Some(group)) = (sent, genre, group) else {
+        return false;
+    };
+    // The group is the first genre's
+    genre == sent
+        && sent
+            .strip_prefix(group)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(", "))
 }
 
 /// `$value ?? $fallback`.
