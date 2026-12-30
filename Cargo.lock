@@ -3348,6 +3348,7 @@ dependencies = [
 name = "m3ue-worker"
 version = "1.0.0"
 dependencies = [
+ "aes",
  "bzip2",
  "chrono",
  "chrono-tz",

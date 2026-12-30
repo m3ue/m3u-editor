@@ -20,6 +20,7 @@ mod panel;
 pub(crate) mod requests;
 mod series_info;
 pub(crate) mod sports;
+pub mod stream_id;
 mod stream_stats;
 pub(crate) mod streams;
 pub(crate) mod validation;

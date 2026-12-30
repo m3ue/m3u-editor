@@ -8,7 +8,7 @@ pub(super) fn operations() -> Vec<Doc> {
     vec![
         Doc::new("get", "/proxy/ts/stream/{uuid}", "dispatcharr.proxy.stream", "Dispatcharr")
             .summary("Stream a channel")
-            .description("Dispatcharr-compatible stream endpoint used by the emby-xtream plugin. Looks up the\nchannel by its stable UUID and resolves the playlist from the optional Dispatcharr\nbearer token (falling back to the channel's own playlist), then streams through\nm3u-proxy when the playlist has the proxy enabled, or redirects to the stream URL.")
+            .description("Dispatcharr-compatible stream endpoint used by the emby-xtream plugin. Takes the\n`uuid` a login got from `/api/channels/channels/` or `/api/vod/movies/{streamId}/`, which\nplays only while that login works and its playlist has the channel. Streams through\nm3u-proxy when the playlist has the proxy enabled, or redirects to the stream URL.")
             .public()
             .parameters(json!([
                 {
@@ -30,10 +30,7 @@ pub(super) fn operations() -> Vec<Doc> {
                                 "properties": {
                                     "error": {
                                         "type": "string",
-                                        "enum": [
-                                            "Channel not found",
-                                            "Playlist not found"
-                                        ]
+                                        "const": "Channel not found"
                                     }
                                 },
                                 "required": [

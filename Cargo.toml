@@ -9,6 +9,7 @@ publish = false
 name = "app"
 
 [dependencies]
+aes = "0.9.4"
 flate2 = "1.1.11"
 futures-util = "0.3"
 hex = "0.4.3"

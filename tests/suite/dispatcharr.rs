@@ -72,12 +72,18 @@ async fn channel(owner: i64, playlist: i64, name: &str, values: Values) -> larav
     .await
 }
 
-async fn uuid_of(channel: i64) -> laravel::Result<String> {
-    db::table("channels")
-        .filter(col("id").eq(channel))
-        .value("uuid")
-        .await?
-        .or_abort(404)
+/// The stream URL a login's listing gives a channel.
+async fn stream_url(app: &Application, username: &str, channel: i64) -> String {
+    let (access, _) = tokens(app, username).await;
+    let channels = listed(app, "/api/channels/channels", &access).await;
+    let uuid = channels
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["id"] == json!(channel))
+        .and_then(|entry| entry["uuid"].as_str())
+        .unwrap_or_default();
+    format!("/proxy/ts/stream/{uuid}")
 }
 
 /// The access and refresh tokens a login is traded for.
@@ -296,17 +302,20 @@ async fn channels_are_listed_by_number_with_their_groups(app: Application) -> la
     );
 
     // A movie by its own id or its provider's, only the playlist's
-    let uuid = uuid_of(movie).await?;
+    let mut uuids = Vec::new();
     for id in [movie, 7001] {
-        assert_eq!(
-            listed(&app, &format!("/api/vod/movies/{id}/"), &access).await,
-            json!({"id": movie, "uuid": uuid})
-        );
+        let detail = listed(&app, &format!("/api/vod/movies/{id}/"), &access).await;
+        assert_eq!(detail["id"], json!(movie));
+        uuids.push(detail["uuid"].as_str().unwrap_or_default().to_owned());
         assert_eq!(
             listed(&app, &format!("/api/vod/movies/{id}/providers/"), &access).await,
             json!([{"id": movie, "stream_id": 7001, "name": "Movie"}])
         );
     }
+    assert_eq!(uuids[0], uuids[1]);
+    app.get(format!("/proxy/ts/stream/{}", uuids[0]))
+        .await
+        .assert_redirect_to("http://203.0.113.10/live/u/p/Movie.ts");
     for id in [their_movie, first] {
         app.get(format!("/api/vod/movies/{id}"))
             .header("Authorization", format!("Bearer {access}"))
@@ -321,52 +330,156 @@ async fn channels_are_listed_by_number_with_their_groups(app: Application) -> la
     Ok(())
 }
 
-/// A token names the playlist a channel plays through, but only one that serves the channel:
-/// through another, the channel would play with that playlist's proxy, headers and limits.
+/// The stream URL takes no other credentials, so its id is the login's: it plays through the
+/// login's playlist, and only what that serves.
 #[laravel::test]
-async fn a_token_streams_through_its_playlist_only_what_it_serves(app: Application) -> laravel::Result<()> {
+async fn a_channel_streams_through_the_playlist_of_the_login_it_was_listed_to(app: Application) -> laravel::Result<()> {
     let http = client::fake().with("*/streams*", json!({"stream_id": "stream-1"}));
     let owner = user("owner").await?;
     let provider = playlist(owner, "playlists", "Provider", Values::new()).await?;
+    login(owner, "playlist", provider, "provider").await?;
     let news = channel(owner, provider, "News", Values::new()).await?;
-    let own_url = "http://203.0.113.10/live/u/p/News.ts";
-    let stream = format!("/proxy/ts/stream/{}", uuid_of(news).await?);
-
-    // Without a token, as its own playlist has it: straight from the provider
-    app.get(stream.as_str()).await.assert_redirect_to(own_url);
-
-    // A custom playlist that proxies its streams
-    let proxied = || Values::new().set("enable_proxy", true);
-    let custom = playlist(owner, "custom_playlists", "Den", proxied()).await?;
-    login(owner, "custom_playlist", custom, "den").await?;
-    let stranger = user("stranger").await?;
-    let theirs = playlist(stranger, "playlists", "Theirs", proxied()).await?;
-    login(stranger, "playlist", theirs, "stranger").await?;
-    for username in ["den", "stranger"] {
-        let (access, _) = tokens(&app, username).await;
-        app.get(stream.as_str())
-            .header("Authorization", format!("Bearer {access}"))
-            .await
-            .assert_redirect_to(own_url);
-    }
-    http.assert_nothing_sent();
-
+    let custom = playlist(
+        owner,
+        "custom_playlists",
+        "Den",
+        Values::new().set("enable_proxy", true),
+    )
+    .await?;
+    let den = login(owner, "custom_playlist", custom, "den").await?;
     db::table("channel_custom_playlist")
         .insert(Values::new().set("channel_id", news).set("custom_playlist_id", custom))
         .await?;
-    let (access, _) = tokens(&app, "den").await;
-    app.get(stream.as_str())
-        .header("Authorization", format!("Bearer {access}"))
-        .await
-        .assert_redirect_contains("stream-1");
 
-    app.get(format!("/proxy/ts/stream/{}", laravel::str::uuid()))
+    let direct = stream_url(&app, "provider", news).await;
+    let proxied = stream_url(&app, "den", news).await;
+    assert_ne!(direct, proxied);
+    assert_eq!(direct, stream_url(&app, "provider", news).await, "clients keep the ids");
+
+    app.get(direct.as_str())
         .await
-        .assert_status(404);
+        .assert_redirect_to("http://203.0.113.10/live/u/p/News.ts");
+    http.assert_nothing_sent();
+    // Its limits and history are the login's, whoever the request says it is
+    app.get(format!("{proxied}?username=other&playlist_auth_id=1"))
+        .await
+        .assert_redirect_contains("stream-1")
+        .assert_redirect_contains("username=den");
+    http.assert_sent(|request| {
+        let body: Value = request.json().unwrap_or_default();
+        body["metadata"]["playlist_auth_id"] == json!(den.to_string())
+    });
+
+    // The channel's own UUID, and one nobody was given
+    let own: Option<String> = db::table("channels").filter(col("id").eq(news)).value("uuid").await?;
+    for id in [own.unwrap_or_default(), laravel::str::uuid().to_string()] {
+        app.get(format!("/proxy/ts/stream/{id}"))
+            .await
+            .assert_status(404)
+            .assert_json_path("error", "Channel not found");
+    }
+
+    db::table("channel_custom_playlist")
+        .filter(col("custom_playlist_id").eq(custom))
+        .delete()
+        .await?;
+    app.get(proxied.as_str()).await.assert_status(404);
     db::table("channels")
         .filter(col("id").eq(news))
         .update(Values::new().set("enabled", false))
         .await?;
-    app.get(stream.as_str()).await.assert_status(404);
+    app.get(direct.as_str()).await.assert_status(404);
+    Ok(())
+}
+
+/// A guest who kept a stream URL or an access token loses both with the login.
+#[laravel::test]
+async fn stream_urls_and_access_tokens_stop_working_with_their_login(app: Application) -> laravel::Result<()> {
+    let owner = user("owner").await?;
+    let provider = playlist(owner, "playlists", "Provider", Values::new()).await?;
+    let auth = login(owner, "playlist", provider, "den").await?;
+    let news = channel(owner, provider, "News", Values::new()).await?;
+    let stream = stream_url(&app, "den", news).await;
+    let (access, _) = tokens(&app, "den").await;
+    let works = async || {
+        let played = app.get(stream.as_str()).await.status().as_u16();
+        let listed = app
+            .get("/api/channels/channels")
+            .header("Authorization", format!("Bearer {access}"))
+            .await;
+        (played, listed.status().as_u16())
+    };
+    let change = async |values: Values| {
+        db::table("playlist_auths")
+            .filter(col("id").eq(auth))
+            .update(values)
+            .await
+    };
+
+    assert_eq!(works().await, (302, 200));
+    for (broken, restored) in [
+        (Values::new().set("enabled", false), Values::new().set("enabled", true)),
+        (
+            Values::new().set("password", "changed"),
+            Values::new().set("password", "secret"),
+        ),
+        (
+            Values::new().set("expires_at", "2020-01-01 00:00:00"),
+            Values::new().set("expires_at", None::<String>),
+        ),
+    ] {
+        change(broken).await?;
+        assert_eq!(works().await, (404, 401));
+        change(restored).await?;
+        assert_eq!(works().await, (302, 200));
+    }
+    db::table("playlist_auths").filter(col("id").eq(auth)).delete().await?;
+    assert_eq!(works().await, (404, 401));
+    Ok(())
+}
+
+/// The owner's default login and an alias's own login list and play like a guest's.
+#[laravel::test]
+async fn default_and_alias_logins_have_ids_of_their_own(app: Application) -> laravel::Result<()> {
+    let owner = user("owner").await?;
+    let provider = playlist(owner, "playlists", "Provider", Values::new()).await?;
+    let news = channel(owner, provider, "News", Values::new()).await?;
+    let alias = playlist(
+        owner,
+        "playlist_aliases",
+        "Alias",
+        Values::new()
+            .set("playlist_id", provider)
+            .set("username", "alias")
+            .set("password", "secret"),
+    )
+    .await?;
+    db::table("playlists")
+        .filter(col("id").eq(provider))
+        .update(
+            Values::new()
+                .set("default_auth_mode", "custom")
+                .set("default_auth_password", "secret"),
+        )
+        .await?;
+
+    let default = stream_url(&app, "owner", news).await;
+    let aliased = stream_url(&app, "alias", news).await;
+    assert_ne!(default, aliased);
+    for stream in [&default, &aliased] {
+        app.get(stream.as_str()).await.assert_status(302);
+    }
+
+    db::table("playlists")
+        .filter(col("id").eq(provider))
+        .update(Values::new().set("default_auth_mode", "disabled"))
+        .await?;
+    app.get(default.as_str()).await.assert_status(404);
+    app.get(aliased.as_str()).await.assert_status(302);
+    db::table("playlist_aliases")
+        .filter(col("id").eq(alias))
+        .update(Values::new().set("expires_at", "2020-01-01 00:00:00"))
+        .await?;
+    app.get(aliased.as_str()).await.assert_status(404);
     Ok(())
 }

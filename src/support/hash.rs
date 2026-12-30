@@ -110,6 +110,15 @@ pub fn base64_decode(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// The app key's bytes (`base64:` keys decoded).
+pub fn app_key_bytes() -> Vec<u8> {
+    let key = laravel::config().app.key.clone().unwrap_or_default();
+    match key.strip_prefix("base64:") {
+        Some(encoded) => base64_decode(encoded),
+        None => key.into_bytes(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

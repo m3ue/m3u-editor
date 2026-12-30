@@ -13,10 +13,11 @@ use sha2::Sha256;
 use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::playlist::output::channels;
-use crate::playlist::output::{self, Kind, Playlist, alias, numbering};
+use crate::playlist::output::{Kind, Playlist, alias, numbering};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, hash, json as php};
 use crate::xtream::login::{self, Login};
+use crate::xtream::stream_id::StreamIds;
 
 /// Access token lifetime: 1 hour.
 const ACCESS_TTL: i64 = 3600;
@@ -92,7 +93,7 @@ async fn current_login(username: &str, password: &str) -> laravel::Result<Option
     login::credentials(username, password, app_time::now(&timezone)).await
 }
 
-/// The login a refresh token carries in its `login` claim, encrypted with the app key.
+/// The login a token carries in its `login` claim, encrypted with the app key.
 fn carried_login(payload: &Map<String, Value>) -> Option<(String, String)> {
     let login = crypt::decrypt_string(payload.get("login")?.as_str()?).ok()?;
     serde_json::from_str(&login).ok()
@@ -108,9 +109,9 @@ fn token_pair(request: &Request, login: &Login) -> laravel::Result<Response> {
     payload.insert("playlist_type".into(), Value::from(class_name(login.playlist.kind)));
     payload.insert("user_id".into(), Value::from(login.playlist.user_id));
     let carried = serde_json::to_string(&(&login.username, &login.password))?;
+    payload.insert("login".into(), Value::from(crypt::encrypt_string(&carried)?));
     let mut refresh_payload = payload.clone();
     refresh_payload.insert("type".into(), Value::from("refresh"));
-    refresh_payload.insert("login".into(), Value::from(crypt::encrypt_string(&carried)?));
     Ok(
         match (
             create_token(&payload, ACCESS_TTL),
@@ -139,19 +140,6 @@ fn expired(payload: &Map<String, Value>) -> bool {
     exp < laravel::time::Timestamp::now().as_second()
 }
 
-/// `resolvePlaylistFromPayload()`.
-pub(super) async fn payload_playlist(payload: &Map<String, Value>) -> laravel::Result<Option<Playlist>> {
-    let kind = match payload.get("playlist_type").and_then(Value::as_str) {
-        Some("App\\Models\\Playlist") => Kind::Standard,
-        Some("App\\Models\\CustomPlaylist") => Kind::Custom,
-        Some("App\\Models\\MergedPlaylist") => Kind::Merged,
-        Some("App\\Models\\PlaylistAlias") => Kind::Alias,
-        _ => return Ok(None),
-    };
-    let id = payload.get("playlist_id").map_or(0, php::int);
-    output::find(kind, id).await
-}
-
 /// `Request::bearerToken()`.
 pub(super) fn bearer_token(request: &Request) -> Option<String> {
     let header = request.header("authorization").unwrap_or("");
@@ -161,27 +149,33 @@ pub(super) fn bearer_token(request: &Request) -> Option<String> {
     (!token.is_empty()).then(|| token.to_owned())
 }
 
-/// `DispatcharrAuthMiddleware::handle()` then `resolvePlaylist()`: the token's playlist, or
-/// the response refusing the request.
-async fn authenticated(request: &Request) -> laravel::Result<Result<Option<Playlist>, Response>> {
+/// `DispatcharrAuthMiddleware::handle()`: the login the token was given to, or the response
+/// refusing the request (also once that login stops working).
+async fn authenticated(request: &Request) -> laravel::Result<Result<Login, Response>> {
     let Some(bearer) = bearer_token(request) else {
         return Ok(Err(detail(401, "Authentication credentials were not provided.")));
     };
+    let invalid = || Ok(Err(detail(401, "Given token not valid for any token type.")));
     let Some(payload) = verify_token(&bearer).filter(|payload| !is_refresh(payload)) else {
-        return Ok(Err(detail(401, "Given token not valid for any token type.")));
+        return invalid();
     };
     if expired(&payload) {
         return Ok(Err(detail(401, "Token has expired.")));
     }
-    Ok(Ok(payload_playlist(&payload).await?))
+    let Some((username, password)) = carried_login(&payload) else {
+        return invalid();
+    };
+    match current_login(&username, &password).await? {
+        Some(login) => Ok(Ok(login)),
+        None => invalid(),
+    }
 }
 
-/// The token's playlist, the refusal, or `Playlist not found`.
-macro_rules! playlist_or_respond {
+/// The token's login, or the refusal.
+macro_rules! login_or_respond {
     ($request:expr) => {
         match authenticated(&$request).await? {
-            Ok(Some(playlist)) => playlist,
-            Ok(None) => return Ok(detail(404, "Playlist not found")),
+            Ok(login) => login,
             Err(response) => return Ok(response),
         }
     };
@@ -190,7 +184,7 @@ macro_rules! playlist_or_respond {
 /// `profiles()`: the playlist's live groups (a custom playlist's tags) with their enabled
 /// live channel ids.
 async fn profiles(request: Request) -> laravel::Result<Response> {
-    let playlist = playlist_or_respond!(request);
+    let Login { playlist, .. } = login_or_respond!(request);
     let custom = match (&playlist.kind, &playlist.alias) {
         (Kind::Custom, _) => Some((playlist.id, playlist.uuid.clone())),
         (Kind::Alias, Some(alias)) => alias
@@ -319,20 +313,21 @@ async fn custom_profiles(playlist: &Playlist, custom_playlist_id: i64, tag_type:
 /// `channels()`: the playlist's enabled live channels by number, a page at a time, with
 /// their streams and probe stats on request, and the total in `X-Total-Count`.
 async fn channel_list(request: Request) -> laravel::Result<Response> {
-    let playlist = playlist_or_respond!(request);
+    let login = login_or_respond!(request);
+    let playlist = &login.playlist;
+    let stream_ids = StreamIds::of(&login);
     let input = super::xtream::input(&request);
     let limit = input.get("limit").map_or(2000, php::int).min(10_000);
     let offset = input.get("offset").map_or(0, php::int).max(0);
     let include_streams = input.boolean("include_streams");
 
-    let live = channels::related(&playlist)
+    let live = channels::related(playlist)
         .await?
         .filter(col("channels.enabled").eq(true) & col("channels.is_vod").eq(false));
     let total = i64::try_from(live.count().await?).unwrap_or(i64::MAX);
     let rows = live
         .select([
             "channels.id",
-            "channels.uuid",
             "channels.name",
             "channels.name_custom",
             "channels.channel",
@@ -375,7 +370,7 @@ async fn channel_list(request: Request) -> laravel::Result<Response> {
         };
         let mut entry = json!({
             "id": id,
-            "uuid": row.uuid,
+            "uuid": stream_ids.as_ref().map(|ids| ids.id(id)),
             "name": name,
             "channel_number": channel_number,
             "tvg_id": source_id.clone().or(stream_id).unwrap_or_else(|| id.to_string()),
@@ -403,7 +398,6 @@ async fn channel_list(request: Request) -> laravel::Result<Response> {
 #[derive(db::FromRow)]
 struct ListedChannel {
     id: i64,
-    uuid: Option<String>,
     name: Option<String>,
     name_custom: Option<String>,
     channel: Option<i32>,
@@ -433,7 +427,7 @@ fn stream_id(segment: &str) -> Option<i64> {
 async fn vod_channel(
     playlist: &Playlist,
     stream_id: i64,
-) -> laravel::Result<Option<(i64, Option<String>, Option<String>, Option<String>)>> {
+) -> laravel::Result<Option<(i64, Option<String>, Option<String>)>> {
     for by_id in [true, false] {
         let matches = if by_id {
             col("channels.id").eq(stream_id)
@@ -444,29 +438,31 @@ async fn vod_channel(
             .await?
             .select([
                 "channels.id",
-                "channels.uuid",
                 "channels.name",
                 "channels.name_custom",
                 "channels.source_id",
             ])
             .filter(col("channels.is_vod").eq(true) & col("channels.enabled").eq(true) & matches)
-            .first::<(i64, Option<String>, Option<String>, Option<String>, Option<String>)>()
+            .first::<(i64, Option<String>, Option<String>, Option<String>)>()
             .await?;
-        if let Some((id, uuid, name, name_custom, source_id)) = found {
-            return Ok(Some((id, uuid, name_custom.or(name), source_id)));
+        if let Some((id, name, name_custom, source_id)) = found {
+            return Ok(Some((id, name_custom.or(name), source_id)));
         }
     }
     Ok(None)
 }
 
-/// `vodMovieDetail()`: a movie's id and UUID.
+/// `vodMovieDetail()`: a movie's id and its stream id for the login.
 async fn movie_detail(request: Request, segment: String) -> laravel::Result<Response> {
     let Some(stream_id) = stream_id(&segment) else {
         return Ok(exceptions::route_not_found(&request));
     };
-    let playlist = playlist_or_respond!(request);
-    match vod_channel(&playlist, stream_id).await? {
-        Some((id, uuid, _, _)) => Ok(php_json(200, &json!({ "id": id, "uuid": uuid }))),
+    let login = login_or_respond!(request);
+    match vod_channel(&login.playlist, stream_id).await? {
+        Some((id, _, _)) => {
+            let uuid = StreamIds::of(&login).map(|ids| ids.id(id));
+            Ok(php_json(200, &json!({ "id": id, "uuid": uuid })))
+        }
         None => Ok(detail(404, "Movie not found")),
     }
 }
@@ -476,9 +472,9 @@ async fn movie_providers(request: Request, segment: String) -> laravel::Result<R
     let Some(stream_id) = stream_id(&segment) else {
         return Ok(exceptions::route_not_found(&request));
     };
-    let playlist = playlist_or_respond!(request);
+    let Login { playlist, .. } = login_or_respond!(request);
     match vod_channel(&playlist, stream_id).await? {
-        Some((id, _, name, source_id)) => Ok(php_json(
+        Some((id, name, source_id)) => Ok(php_json(
             200,
             &json!([{ "id": id, "stream_id": provider_stream_id(source_id.as_deref(), id), "name": name }]),
         )),
@@ -486,18 +482,9 @@ async fn movie_providers(request: Request, segment: String) -> laravel::Result<R
     }
 }
 
-/// The app key as lcobucci's `InMemory` holds it (`base64:` keys decoded).
-fn signing_key() -> Vec<u8> {
-    let key = laravel::config().app.key.clone().unwrap_or_default();
-    match key.strip_prefix("base64:") {
-        Some(encoded) => hash::base64_decode(encoded),
-        None => key.into_bytes(),
-    }
-}
-
 /// HS256 refuses keys shorter than 256 bits (`InvalidKeyProvided::tooShort()`).
 fn hmac() -> Option<Hmac<Sha256>> {
-    let key = signing_key();
+    let key = hash::app_key_bytes();
     (key.len() >= 32).then(|| <Hmac<Sha256> as KeyInit>::new_from_slice(&key).expect("HMAC takes any key length"))
 }
 
