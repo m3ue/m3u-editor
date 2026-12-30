@@ -1,7 +1,7 @@
 //! A media server sync's own steps (in place of the editor's `SyncMediaServer` and its
 //! `MediaServerSynced` callback): the start (the playlist set up, the options the library sync
 //! reads) and the finish (the statuses, the notifications and the follow-up jobs). The library
-//! syncs themselves aren't covered here.
+//! syncs themselves are `media_server_sync`'s.
 
 use app::jobs::{MatchPlaylistMediaSources, RunFollowUps, StartMediaServerSync, SyncMediaServer};
 use app::media::server_sync::{self, Options, Outcome, Stats};

@@ -3,7 +3,7 @@
 //! torrent-name mode, which groups episode and season-pack folders into one series per show.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, PoisonError};
 
 use laravel::http::Method;
 use laravel::time::ToSpan;
@@ -214,7 +214,8 @@ impl Sync<'_> {
         request
     }
 
-    /// `listWebDavDirectory()`: a folder's entries, or none when the server refuses.
+    /// `listWebDavDirectory()`: a folder's entries, or none (with the folder noted as unlisted,
+    /// so the cleanup keeps what it held) when the server fails.
     pub(super) async fn webdav_list(&self, path: &str) -> Vec<FileEntry> {
         let mut url = self.webdav_url(path);
         if !url.ends_with('/') {
@@ -225,31 +226,46 @@ impl Sync<'_> {
             .webdav_request(propfind, url)
             .header("Depth", "1")
             .body(PROPFIND_BODY, "application/xml");
-        match request.send().await {
+        let status = match request.send().await {
             Ok(response) if response.status().as_u16() == 207 || response.successful() => {
-                parse_propfind(response.bytes(), path)
+                return parse_propfind(response.bytes(), path).unwrap_or_else(|| {
+                    self.note_unlisted(path, "the server's answer isn't a WebDAV listing".into());
+                    Vec::new()
+                });
             }
-            Ok(response) => {
-                tracing::warn!(
-                    path,
-                    status = response.status().as_u16(),
-                    "WebDavMediaService: Failed to list directory"
-                );
-                Vec::new()
-            }
-            Err(laravel::http::client::Error::Status(response)) => {
-                tracing::warn!(
-                    path,
-                    status = response.status().as_u16(),
-                    "WebDavMediaService: Failed to list directory"
-                );
-                Vec::new()
-            }
+            Ok(response) => response.status().as_u16(),
+            Err(laravel::http::client::Error::Status(response)) => response.status().as_u16(),
             Err(error) => {
                 tracing::error!(path, %error, "WebDavMediaService: Error listing directory");
-                Vec::new()
+                self.note_unlisted(path, error.to_string());
+                return Vec::new();
             }
+        };
+        tracing::warn!(path, status, "WebDavMediaService: Failed to list directory");
+        // A folder that's gone holds nothing any more
+        if status != 404 {
+            self.note_unlisted(path, format!("HTTP {status}"));
         }
+        Vec::new()
+    }
+
+    fn note_unlisted(&self, path: &str, reason: String) {
+        let mut unlisted = self.unlisted.lock().unwrap_or_else(PoisonError::into_inner);
+        // A TV folder is listed again for each of its shows
+        if !unlisted.iter().any(|(noted, _)| noted == path) {
+            unlisted.push((path.to_owned(), reason));
+        }
+    }
+
+    /// How many folders couldn't be listed since the last call, each added to the stats' errors.
+    pub(super) fn take_unlisted(&mut self) -> i64 {
+        let unlisted = std::mem::take(self.unlisted.get_mut().unwrap_or_else(PoisonError::into_inner));
+        for (path, reason) in &unlisted {
+            self.stats
+                .errors
+                .push(format!("Folder '{path}' couldn't be listed: {reason}"));
+        }
+        unlisted.len() as i64
     }
 
     /// `scanWebDavDirectoryForVideoFiles()`: depth first, in the server's order.
@@ -800,8 +816,8 @@ fn seasons_from_episode_folders(folders: &[EpisodeFolder]) -> Vec<Value> {
 }
 
 /// `parseWebDavResponse()`: the `DAV:` responses of a `PROPFIND` body, without the listed
-/// folder itself. A body that isn't XML lists nothing.
-fn parse_propfind(xml: &[u8], base_path: &str) -> Vec<FileEntry> {
+/// folder itself. `None` for a body that isn't one: a listing always holds its own folder.
+fn parse_propfind(xml: &[u8], base_path: &str) -> Option<Vec<FileEntry>> {
     struct Response {
         href: Option<String>,
         is_directory: bool,
@@ -820,7 +836,7 @@ fn parse_propfind(xml: &[u8], base_path: &str) -> Vec<FileEntry> {
             Ok(event) => event,
             Err(error) => {
                 tracing::error!(%error, "WebDavMediaService: Invalid XML response from WebDAV server.");
-                return Vec::new();
+                return None;
             }
         };
         match event {
@@ -905,6 +921,10 @@ fn parse_propfind(xml: &[u8], base_path: &str) -> Vec<FileEntry> {
         buffer.clear();
     }
 
+    if responses.is_empty() {
+        return None;
+    }
+
     let base = format!("/{}", base_path.trim_start_matches('/'));
     let base = base.trim_end_matches('/');
     let mut items = Vec::new();
@@ -941,7 +961,7 @@ fn parse_propfind(xml: &[u8], base_path: &str) -> Vec<FileEntry> {
             size: response.size,
         });
     }
-    items
+    Some(items)
 }
 
 /// An XML entity reference's text.
@@ -988,7 +1008,7 @@ mod tests {
   <d:response><d:href>/Movies/A%20Film%20(2020).mkv</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1234</d:getcontentlength></d:prop></d:propstat></d:response>
   <d:response><d:href>http://host/Movies/Sub+Dir/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
 </d:multistatus>"#;
-        let items = parse_propfind(xml, "Movies");
+        let items = parse_propfind(xml, "Movies").expect("a listing");
 
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].name, "A Film (2020).mkv");
@@ -998,6 +1018,7 @@ mod tests {
         assert_eq!(items[1].path, "/Movies/Sub Dir");
         assert!(items[1].is_directory);
         assert_eq!(items[1].size, None);
+        assert!(parse_propfind(b"<html>Down</html>", "Movies").is_none());
     }
 
     #[test]

@@ -74,6 +74,7 @@ mod m3u_import_parity;
 mod media_integration_pages;
 mod media_proxy_guard;
 mod media_server_lifecycle;
+mod media_server_sync;
 mod media_servers;
 mod merged_epgs;
 mod merged_playlists;

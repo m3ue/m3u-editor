@@ -11,6 +11,7 @@
 //! the rows are written as the job's Eloquent saves write them.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -173,6 +174,8 @@ struct Sync<'a> {
     progress: HashMap<&'static str, i32>,
     /// WebDAV's torrent-grouped series, from the series listing (`$torrentSeriesCache`).
     torrent_series: HashMap<String, webdav::TorrentSeries>,
+    /// WebDAV's folders that couldn't be listed since `take_unlisted()`, each with why.
+    unlisted: Mutex<Vec<(String, String)>>,
 }
 
 impl<'a> Sync<'a> {
@@ -192,6 +195,7 @@ impl<'a> Sync<'a> {
             user_id: None,
             progress: HashMap::new(),
             torrent_series: HashMap::new(),
+            unlisted: Mutex::default(),
         }
     }
 }
@@ -219,6 +223,7 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         user_id: None,
         progress: HashMap::new(),
         torrent_series: HashMap::new(),
+        unlisted: Mutex::default(),
     };
 
     let error = match run.run().await {
@@ -375,6 +380,9 @@ impl Sync<'_> {
                 .await?
             }
         };
+
+        // What a folder that couldn't be listed holds may still be there: no cleanup
+        self.failed_movies += self.take_unlisted();
 
         let total = movies.len();
         tracing::info!(
@@ -766,6 +774,9 @@ impl Sync<'_> {
                 }
             }
         }
+
+        // The seasons and episodes were listed along the way
+        self.failed_series += self.take_unlisted();
 
         self.set_progress("series_progress", 100).await
     }
@@ -1568,8 +1579,9 @@ impl Sync<'_> {
         query
     }
 
-    /// `client()->get()` (`retry(2, 1000)`): the decoded body (null when it isn't JSON), or
-    /// the failure as PHP's exception words it.
+    /// `client()->get()` (`retry(2, 1000)`): the decoded body, or the failure as PHP's
+    /// exception words it. A body that isn't JSON (a reverse proxy's own page) is a failure too:
+    /// read as an empty listing, it would have the cleanup remove the library.
     async fn get(&self, path: &str, query: &[(String, String)]) -> Result<Value, String> {
         let url = format!(
             "{}/{}",
@@ -1587,9 +1599,10 @@ impl Sync<'_> {
             }
             request = request.header("Accept", "application/json");
             let outcome = match request.send().await {
-                Ok(response) if response.successful() => {
-                    return Ok(serde_json::from_slice(response.bytes()).unwrap_or(Value::Null));
-                }
+                Ok(response) if response.successful() => match serde_json::from_slice(response.bytes()) {
+                    Ok(data) => return Ok(data),
+                    Err(error) => format!("The server's answer isn't JSON: {error}"),
+                },
                 Ok(response) => request_exception(response.status().as_u16(), response.bytes()),
                 Err(laravel::http::client::Error::Status(response)) => {
                     request_exception(response.status().as_u16(), response.bytes())
@@ -1895,6 +1908,7 @@ mod tests {
             user_id: None,
             progress: HashMap::new(),
             torrent_series: HashMap::new(),
+            unlisted: Mutex::default(),
         };
         assert_eq!(
             sync.stream_url("a1b2c3d4e5", "mkv"),

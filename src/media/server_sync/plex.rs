@@ -148,15 +148,14 @@ fn gmdate_iso(seconds: i64) -> String {
 
 impl Sync<'_> {
     /// `fetchPlexLibraries()`: the sections of a type (`movie` or `show`), only the selected
-    /// ones when the integration has a selection. A failed listing has no sections.
-    async fn plex_sections(&self, kind: &str) -> Vec<Value> {
-        let sections = match self.get("/library/sections", &[]).await {
-            Ok(data) => list(data.pointer("/MediaContainer/Directory")),
-            Err(error) => {
-                tracing::error!(integration_id = self.options.integration_id, %error, "PlexService: Error fetching libraries");
-                return Vec::new();
-            }
-        };
+    /// ones when the integration has a selection. A failed listing fails the sync, since the
+    /// cleanup would remove what no section lists.
+    async fn plex_sections(&self, kind: &str) -> laravel::Result<Vec<Value>> {
+        let data = self.get("/library/sections", &[]).await.map_err(|error| {
+            tracing::error!(integration_id = self.options.integration_id, %error, "PlexService: Error fetching libraries");
+            laravel::Error::msg(format!("Failed to fetch libraries from the media server: {error}"))
+        })?;
+        let sections = list(data.pointer("/MediaContainer/Directory"));
         let selected = self.options.plex_libraries.as_ref().map(|libraries| {
             if kind == "movie" {
                 &libraries.movies
@@ -164,7 +163,7 @@ impl Sync<'_> {
                 &libraries.tvshows
             }
         });
-        sections
+        Ok(sections
             .into_iter()
             .filter(|section| {
                 section
@@ -178,14 +177,14 @@ impl Sync<'_> {
                 }
                 None => true,
             })
-            .collect()
+            .collect())
     }
 
     /// `fetchMovies()` / `fetchSeries()`: every item of the sections; a failed section fails
     /// the sync, since a partial list would remove what it misses.
     pub(super) async fn plex_items(&self, kind: &str, label: &str) -> laravel::Result<Vec<Value>> {
         let mut items = Vec::new();
-        for section in self.plex_sections(kind).await {
+        for section in self.plex_sections(kind).await? {
             let key = json::to_string(section.get("key").unwrap_or(&Value::Null));
             let data = self
                 .get(&format!("/library/sections/{key}/all"), &[("includeGuids".into(), "1".into())])
