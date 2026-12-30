@@ -221,7 +221,7 @@ class DvrRequestsAiostreamsTabs
                     ->schema([
                         Toggle::make('request_enabled')
                             ->label(__('Enable Content Requests'))
-                            ->helperText(__('When enabled, guests on this playlist will see the Request Content page and can submit requests to your configured Sonarr/Radarr integrations.'))
+                            ->helperText(__('When enabled, guests on this playlist can submit content requests to your configured Sonarr/Radarr integrations from M3U TV.'))
                             ->default(false)
                             ->inline(false),
                     ]),

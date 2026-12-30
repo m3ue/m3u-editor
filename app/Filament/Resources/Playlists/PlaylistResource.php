@@ -3286,7 +3286,8 @@ class PlaylistResource extends Resource implements CopilotResource
                                                 ->mapWithKeys(fn (Channel $channel): array => [$channel->id => $channel->title_custom ?? $channel->title ?? $channel->name_custom ?? $channel->name])
                                                 ->toArray();
                                         })
-                                        ->getOptionLabelsUsing(fn (array $values): array => Channel::whereIn('id', $values)
+                                        ->getOptionLabelsUsing(fn (array $values, ?Playlist $record): array => Channel::where('playlist_id', $record?->id)
+                                            ->whereIn('id', $values)
                                             ->get(['id', 'title', 'title_custom', 'name', 'name_custom'])
                                             ->mapWithKeys(fn (Channel $channel): array => [$channel->id => $channel->title_custom ?? $channel->title ?? $channel->name_custom ?? $channel->name])
                                             ->toArray()
@@ -3835,32 +3836,8 @@ class PlaylistResource extends Resource implements CopilotResource
                     tooltip: __('Only unassigned auths are available. Each auth can only be assigned to one playlist at a time. You will also be able to access the Xtream API using any assigned auths.')
                 )
                 ->helperText(__('Simple authentication for playlist access.'))
-                ->afterStateUpdated(function ($state, $record) {
-                    if (! $record) {
-                        return;
-                    }
-
-                    $currentAuthIds = $record->playlistAuths()->pluck('playlist_auths.id')->toArray();
-                    $newAuthIds = $state ? (is_array($state) ? $state : [$state]) : [];
-
-                    // Find auths to remove (currently assigned but not in new selection)
-                    $authsToRemove = array_diff($currentAuthIds, $newAuthIds);
-                    foreach ($authsToRemove as $authId) {
-                        $auth = PlaylistAuth::find($authId);
-                        if ($auth) {
-                            $auth->clearAssignment();
-                        }
-                    }
-
-                    // Find auths to add (in new selection but not currently assigned)
-                    $authsToAdd = array_diff($newAuthIds, $currentAuthIds);
-                    foreach ($authsToAdd as $authId) {
-                        $auth = PlaylistAuth::find($authId);
-                        if ($auth) {
-                            $auth->assignTo($record);
-                        }
-                    }
-                })->dehydrated(false), // Don't save this field directly
+                ->saveRelationshipsUsing(fn (Playlist $record, ?array $state) => PlaylistAuth::syncAssignments($record, $state ?? []))
+                ->dehydrated(false), // Don't save this field directly
             ...DefaultAuthFields::schema(),
         ];
 
@@ -4633,12 +4610,6 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->url(fn ($record) => PlaylistFacade::getUrls($record)['hdhr'])
                     ->openUrlInNewTab()
                     ->hidden(fn ($record): bool => $record->is_network_playlist || $record->source_type === PlaylistSourceType::AIOStreams),
-                Action::make('Public URL')
-                    ->label(__('Public URL'))
-                    ->icon('heroicon-o-arrow-top-right-on-square')
-                    ->url(fn ($record) => '/playlist/v/'.$record->uuid)
-                    ->openUrlInNewTab()
-                    ->hidden(fn ($record): bool => $record->source_type === PlaylistSourceType::AIOStreams),
             ]),
 
             // -- MediaFlow Proxy --

@@ -165,8 +165,7 @@
             <div class="space-y-4 px-4 pb-4">
                 {{-- Interactive Search (admin-only, library items only; or any Sonarr item when doing episode-level search) --}}
                 @if (
-                    ! $guestMode &&
-                        ($detailInLibrary || ! empty($detailReleasesLabel)) &&
+                    ($detailInLibrary || ! empty($detailReleasesLabel)) &&
                         ($detailIntegration?->isSonarr() || $detailIntegration?->isRadarr()))
                     <div
                         x-data="{ open: @js(! empty($detailReleases) || $releasesLoading) }"
@@ -329,10 +328,7 @@
                                             // as a TMDB personId resolves the wrong person. Use 0 so the
                                             // filmography page falls back to a name-based TMDB search instead.
                                             $personId = $detailIsSonarr ? 0 : (int) ($member['id'] ?? 0);
-                                            $filmographyPage = $guestMode
-                                                ? \App\Filament\GuestPanel\Pages\GuestActorFilmography::class
-                                                : \App\Filament\Pages\ActorFilmography::class;
-                                            $filmographyUrl = $filmographyPage::getUrl([
+                                            $filmographyUrl = \App\Filament\Pages\ActorFilmography::getUrl([
                                                 'personId' => $personId,
                                                 'name' => $actorName,
                                             ]);
@@ -547,20 +543,18 @@
                                                                     />
                                                                 </button>
                                                             @endif
-                                                            @if (! $guestMode)
-                                                                <button
-                                                                    wire:click="loadEpisodeReleases({{ $seasonNum }}, {{ $episode['episodeNumber'] }})"
-                                                                    wire:loading.attr="disabled"
-                                                                    wire:target="loadEpisodeReleases,requestEpisode"
-                                                                    title="{{ __('Pick a specific release for this episode') }}"
-                                                                    class="hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 flex-shrink-0 rounded p-1 text-gray-300 transition-colors disabled:opacity-40 dark:text-gray-600"
-                                                                >
-                                                                    <x-filament::icon
-                                                                        icon="heroicon-o-magnifying-glass"
-                                                                        class="h-3.5 w-3.5"
-                                                                    />
-                                                                </button>
-                                                            @endif
+                                                            <button
+                                                                wire:click="loadEpisodeReleases({{ $seasonNum }}, {{ $episode['episodeNumber'] }})"
+                                                                wire:loading.attr="disabled"
+                                                                wire:target="loadEpisodeReleases,requestEpisode"
+                                                                title="{{ __('Pick a specific release for this episode') }}"
+                                                                class="hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 flex-shrink-0 rounded p-1 text-gray-300 transition-colors disabled:opacity-40 dark:text-gray-600"
+                                                            >
+                                                                <x-filament::icon
+                                                                    icon="heroicon-o-magnifying-glass"
+                                                                    class="h-3.5 w-3.5"
+                                                                />
+                                                            </button>
                                                         </div>
                                                     @endforeach
                                                 </div>
@@ -621,33 +615,31 @@
                             </div>
                         @endif
                     </div>
-                    @if (! $guestMode)
-                        <div class="flex gap-2">
-                            <x-filament::button
-                                wire:click="triggerAutomaticSearch"
-                                wire:loading.attr="disabled"
-                                wire:target="triggerAutomaticSearch"
-                                color="gray"
-                                icon="heroicon-o-magnifying-glass"
-                                class="flex-1"
-                            >
-                                {{ __('Auto Search') }}
-                            </x-filament::button>
-                            <x-filament::button
-                                wire:click="requestDetail"
-                                wire:loading.attr="disabled"
-                                :disabled="$monitoredCount === 0"
-                                icon="heroicon-o-arrow-path"
-                                class="flex-1"
-                            >
-                                @if ($monitoredCount > 0)
-                                    {{ __('Re-request :n Season(s)', ['n' => $monitoredCount]) }}
-                                @else
-                                    {{ __('Select Seasons') }}
-                                @endif
-                            </x-filament::button>
-                        </div>
-                    @endif
+                    <div class="flex gap-2">
+                        <x-filament::button
+                            wire:click="triggerAutomaticSearch"
+                            wire:loading.attr="disabled"
+                            wire:target="triggerAutomaticSearch"
+                            color="gray"
+                            icon="heroicon-o-magnifying-glass"
+                            class="flex-1"
+                        >
+                            {{ __('Auto Search') }}
+                        </x-filament::button>
+                        <x-filament::button
+                            wire:click="requestDetail"
+                            wire:loading.attr="disabled"
+                            :disabled="$monitoredCount === 0"
+                            icon="heroicon-o-arrow-path"
+                            class="flex-1"
+                        >
+                            @if ($monitoredCount > 0)
+                                {{ __('Re-request :n Season(s)', ['n' => $monitoredCount]) }}
+                            @else
+                                {{ __('Select Seasons') }}
+                            @endif
+                        </x-filament::button>
+                    </div>
                 </div>
             @elseif ($detailIsDownloaded)
                 {{-- Radarr downloaded --}}
@@ -676,18 +668,16 @@
                             </div>
                         @endif
                     </div>
-                    @if (! $guestMode)
-                        <x-filament::button
-                            wire:click="triggerAutomaticSearch"
-                            wire:loading.attr="disabled"
-                            wire:target="triggerAutomaticSearch"
-                            color="gray"
-                            icon="heroicon-o-magnifying-glass"
-                            class="w-full"
-                        >
-                            {{ __('Trigger Automatic Search') }}
-                        </x-filament::button>
-                    @endif
+                    <x-filament::button
+                        wire:click="triggerAutomaticSearch"
+                        wire:loading.attr="disabled"
+                        wire:target="triggerAutomaticSearch"
+                        color="gray"
+                        icon="heroicon-o-magnifying-glass"
+                        class="w-full"
+                    >
+                        {{ __('Trigger Automatic Search') }}
+                    </x-filament::button>
                 </div>
             @elseif ($detailInLibrary)
                 {{-- Radarr monitored (not yet downloaded) --}}
@@ -696,18 +686,16 @@
                         <x-filament::icon icon="heroicon-s-bookmark" class="h-5 w-5" />
                         {{ __('This title is monitored and searching for releases.') }}
                     </div>
-                    @if (! $guestMode)
-                        <x-filament::button
-                            wire:click="triggerAutomaticSearch"
-                            wire:loading.attr="disabled"
-                            wire:target="triggerAutomaticSearch"
-                            color="gray"
-                            icon="heroicon-o-magnifying-glass"
-                            class="w-full"
-                        >
-                            {{ __('Trigger Automatic Search') }}
-                        </x-filament::button>
-                    @endif
+                    <x-filament::button
+                        wire:click="triggerAutomaticSearch"
+                        wire:loading.attr="disabled"
+                        wire:target="triggerAutomaticSearch"
+                        color="gray"
+                        icon="heroicon-o-magnifying-glass"
+                        class="w-full"
+                    >
+                        {{ __('Trigger Automatic Search') }}
+                    </x-filament::button>
                 </div>
             @elseif ($detailIsSonarr)
                 {{-- Sonarr not in library — initial request --}}
@@ -737,18 +725,16 @@
                     >
                         {{ __('Request') }}
                     </x-filament::button>
-                    @if (! $guestMode)
-                        <x-filament::button
-                            wire:click="addForInteractiveSearch"
-                            wire:loading.attr="disabled"
-                            wire:target="request,addForInteractiveSearch"
-                            color="gray"
-                            icon="heroicon-o-list-bullet"
-                            class="flex-1"
-                        >
-                            {{ __('Pick Release') }}
-                        </x-filament::button>
-                    @endif
+                    <x-filament::button
+                        wire:click="addForInteractiveSearch"
+                        wire:loading.attr="disabled"
+                        wire:target="request,addForInteractiveSearch"
+                        color="gray"
+                        icon="heroicon-o-list-bullet"
+                        class="flex-1"
+                    >
+                        {{ __('Pick Release') }}
+                    </x-filament::button>
                 </div>
             @endif
         </div>

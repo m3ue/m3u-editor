@@ -30,13 +30,7 @@ class ListPlaylistAuths extends ListRecords
                     $data['user_id'] = auth()->id();
                     $record = $model::create($data);
 
-                    if ($assignedPlaylist) {
-                        [$modelClass, $modelId] = explode('|', $assignedPlaylist, 2);
-                        $playlistModel = $modelClass::find($modelId);
-                        if ($playlistModel) {
-                            $record->assignTo($playlistModel);
-                        }
-                    }
+                    PlaylistAuthResource::assignPlaylist($record, $assignedPlaylist);
 
                     return $record;
                 })

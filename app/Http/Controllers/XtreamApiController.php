@@ -3499,6 +3499,10 @@ class XtreamApiController extends Controller
             return response()->json(['error' => 'Viewer not found'], 404);
         }
 
+        if (! $isAio && $contentType !== 'dvr_recording' && $this->isOutsidePlaylist($playlist, $contentType, $streamId)) {
+            return response()->json(['error' => 'Item not found'], 404);
+        }
+
         $positionSeconds = (int) $request->input('position_seconds', 0);
         $durationSeconds = $request->input('duration_seconds') !== null
             ? (int) $request->input('duration_seconds')
@@ -3604,7 +3608,24 @@ class XtreamApiController extends Controller
             }
         }
 
-        return response()->json($progress);
+        // Never the channel or episode the steps above loaded, which holds the provider login
+        return response()->json($progress->withoutRelations());
+    }
+
+    /**
+     * Whether an id names a channel or episode that isn't one of this playlist's. An id that
+     * no longer exists isn't outside: WatchProgressLinker relinks its row to the item's new id.
+     */
+    private function isOutsidePlaylist(Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist, string $contentType, int $streamId): bool
+    {
+        if ($contentType === 'episode') {
+            $episode = Episode::query()->withoutEagerLoads()->find($streamId, ['id', 'series_id']);
+
+            return $episode && ! $playlist->series()->where('series.id', $episode->series_id)->exists();
+        }
+
+        return ! $playlist->channels()->where('channels.id', $streamId)->exists()
+            && Channel::whereKey($streamId)->exists();
     }
 
     /**

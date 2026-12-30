@@ -746,7 +746,7 @@ class AedProfileResource extends Resource implements CopilotResource
                     if (! $state) {
                         return null;
                     }
-                    $channel = Channel::find($state);
+                    $channel = Channel::findViewable($state);
                     if (! $channel) {
                         return null;
                     }
@@ -786,7 +786,7 @@ class AedProfileResource extends Resource implements CopilotResource
                         $set($field, $value);
                     }
                     if ($state) {
-                        $channel = Channel::find($state);
+                        $channel = Channel::findViewable($state);
                         $set('samples', $channel?->title ?? $channel?->name ?? '');
                     }
                 }),

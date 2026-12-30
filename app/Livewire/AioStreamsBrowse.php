@@ -13,7 +13,6 @@ use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
-use App\Models\PlaylistAuth;
 use App\Models\PlaylistViewer;
 use App\Models\Series;
 use App\Models\ViewerWatchProgress;
@@ -37,8 +36,7 @@ use Livewire\Component;
 
 /**
  * Browse/watch UI for a single AIOStreams (Stremio addon) integration.
- * Reused unchanged by the admin "Browse Catalog" page and the guest panel,
- * mirroring how ArrSearch is shared between RequestContent and GuestRequestContent.
+ * Shown by the "Browse Catalog" page.
  */
 class AioStreamsBrowse extends Component implements HasActions, HasSchemas
 {
@@ -47,12 +45,6 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
 
     #[Locked]
     public int $integrationId;
-
-    #[Locked]
-    public bool $guestMode = false;
-
-    #[Locked]
-    public ?int $playlistAuthId = null;
 
     public string $searchTerm = '';
 
@@ -127,11 +119,9 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
      */
     public ?string $resumeEpisodeTitle = null;
 
-    public function mount(int $integrationId, bool $guestMode = false, ?int $playlistAuthId = null): void
+    public function mount(int $integrationId): void
     {
         $this->integrationId = $integrationId;
-        $this->guestMode = $guestMode;
-        $this->playlistAuthId = $playlistAuthId;
     }
 
     public function getIntegrationProperty(): ?MediaServerIntegration
@@ -486,7 +476,6 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
                 'resumeSeason' => $this->resumeSeason,
                 'resumeEpisode' => $this->resumeEpisode,
                 'resumeEpisodeTitle' => $this->resumeEpisodeTitle,
-                'guestMode' => $this->guestMode,
                 'selectedEpisodes' => $this->selectedEpisodes,
             ]))
             ->modalSubmitAction(false)
@@ -634,7 +623,7 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
             ->outlined()
             ->extraAttributes(fn (): array => $this->detailType === 'series' ? ['class' => 'w-full'] : [])
             // Only movies and series can be stored; other addon types (tv, channel, ...) can only be browsed.
-            ->hidden(fn (): bool => $this->guestMode || ! in_array($this->detailType, ['movie', 'series'], true))
+            ->hidden(fn (): bool => ! in_array($this->detailType, ['movie', 'series'], true))
             ->modalHeading(fn (): string => __('Add ":name" to Library', ['name' => $this->detailResult['name'] ?? __('Unknown')]))
             ->modalWidth(Width::Medium)
             ->modalHidden(fn (): bool => ! $this->hasMatchProfiles())
@@ -662,7 +651,6 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
     public function bulkAddToLibraryAction(): Action
     {
         return Action::make('bulkAddToLibrary')
-            ->hidden(fn (): bool => $this->guestMode)
             ->modalHeading(function (array $arguments): string {
                 $count = count($this->bulkItemsFromArguments($arguments));
 
@@ -765,16 +753,10 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
 
     /**
      * Add the currently-viewed movie to the integration's library playlist as
-     * a custom VOD channel, then kick off async stream resolution. Admin-only:
-     * adding content to a shared playlist is a different trust level than
-     * browsing/watching, which guests can already do.
+     * a custom VOD channel, then kick off async stream resolution.
      */
     public function addMovieToLibrary(?int $profileId = null): void
     {
-        if ($this->guestMode) {
-            return;
-        }
-
         $integration = $this->integration;
         if (! $integration || $this->detailType !== 'movie' || ! $this->detailId || ! $this->detailResult) {
             return;
@@ -802,10 +784,6 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
      */
     public function addSeriesToLibrary(?int $profileId = null): void
     {
-        if ($this->guestMode) {
-            return;
-        }
-
         $integration = $this->integration;
         if (! $integration || $this->detailType !== 'series' || ! $this->detailId || ! $this->detailResult) {
             return;
@@ -831,10 +809,6 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
      */
     public function addEpisodeToLibrary(int $season, int $episode): void
     {
-        if ($this->guestMode) {
-            return;
-        }
-
         $integration = $this->integration;
         if (! $integration || $this->detailType !== 'series' || ! $this->detailId || ! $this->detailResult) {
             return;
@@ -905,10 +879,6 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
      */
     public function addSelectedEpisodesToLibrary(): void
     {
-        if ($this->guestMode) {
-            return;
-        }
-
         $integration = $this->integration;
         if (! $integration || $this->detailType !== 'series' || ! $this->detailId || ! $this->detailResult || empty($this->selectedEpisodes)) {
             return;
@@ -1097,22 +1067,6 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
 
         if (! $playlist) {
             return null;
-        }
-
-        if ($this->guestMode) {
-            if (! $this->playlistAuthId) {
-                return null;
-            }
-
-            $auth = PlaylistAuth::find($this->playlistAuthId);
-            if (! $auth) {
-                return null;
-            }
-
-            return PlaylistViewer::where('playlist_auth_id', $auth->id)
-                ->where('viewerable_type', $playlist->getMorphClass())
-                ->where('viewerable_id', $playlist->id)
-                ->first();
         }
 
         if (! auth()->check()) {

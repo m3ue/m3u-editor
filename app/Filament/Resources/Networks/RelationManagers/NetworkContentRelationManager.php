@@ -195,13 +195,14 @@ class NetworkContentRelationManager extends RelationManager
                                 ->button(),
                         )
                         ->getOptionLabelFromRecordUsing(fn ($record) => $record->title)
-                        ->getOptionLabelsUsing(function (array $values): array {
-                            return Channel::whereIn('id', $values)
+                        ->getOptionLabelsUsing(function (array $values) use ($playlistId): array {
+                            return Channel::where('playlist_id', $playlistId)
+                                ->whereIn('id', $values)
                                 ->pluck('title', 'id')
                                 ->toArray();
                         }),
                 ])
-                ->action(function (array $data) use ($network): void {
+                ->action(function (array $data) use ($network, $playlistId): void {
                     $movieIds = $data['movies'] ?? [];
 
                     if (empty($movieIds)) {
@@ -213,7 +214,7 @@ class NetworkContentRelationManager extends RelationManager
 
                     // Add selected movies to the network
                     foreach ($movieIds as $index => $movieId) {
-                        $movie = Channel::find($movieId);
+                        $movie = Channel::where('playlist_id', $playlistId)->find($movieId);
                         if ($movie) {
                             $network->networkContent()->create([
                                 'contentable_type' => Channel::class,
@@ -255,13 +256,14 @@ class NetworkContentRelationManager extends RelationManager
                                 ->button(),
                         )
                         ->getOptionLabelFromRecordUsing(fn ($record) => $record->title)
-                        ->getOptionLabelsUsing(function (array $values): array {
-                            return Episode::whereIn('id', $values)
+                        ->getOptionLabelsUsing(function (array $values) use ($playlistId): array {
+                            return Episode::where('playlist_id', $playlistId)
+                                ->whereIn('id', $values)
                                 ->pluck('title', 'id')
                                 ->toArray();
                         }),
                 ])
-                ->action(function (array $data) use ($network): void {
+                ->action(function (array $data) use ($network, $playlistId): void {
                     $episodeIds = $data['episodes'] ?? [];
 
                     if (empty($episodeIds)) {
@@ -273,7 +275,7 @@ class NetworkContentRelationManager extends RelationManager
 
                     // Add selected episodes to the network
                     foreach ($episodeIds as $index => $episodeId) {
-                        $episode = Episode::find($episodeId);
+                        $episode = Episode::where('playlist_id', $playlistId)->find($episodeId);
                         if ($episode) {
                             $network->networkContent()->create([
                                 'contentable_type' => Episode::class,

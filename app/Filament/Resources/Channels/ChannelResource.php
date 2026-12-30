@@ -2197,7 +2197,7 @@ class ChannelResource extends Resource implements CopilotResource
                                     if (! $state) {
                                         return [];
                                     }
-                                    $channel = Channel::find($state);
+                                    $channel = Channel::findViewable($state);
                                     if (! $channel) {
                                         return [];
                                     }

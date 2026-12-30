@@ -56,7 +56,7 @@ trait HasBrowseShowsFiltersForm
 
     /**
      * Searchable channel picker, server-side filtered.
-     * Reads $this->getCachedDvrSetting() so it works in both auth and guest panels.
+     * Reads $this->getCachedDvrSetting().
      * Callers may chain ->disabled() for panels where dvr_setting_id is selectable.
      */
     protected function channelFilterField(): Select

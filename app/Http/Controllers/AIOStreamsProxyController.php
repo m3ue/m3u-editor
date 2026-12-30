@@ -207,7 +207,7 @@ class AIOStreamsProxyController extends Controller
         // AIOStreams instance has no metadata addon configured and 404s the
         // request, then (when enabled) enriches the meta object with TMDB
         // cast_list / clearlogo / season metadata. Keeps this proxy path and the
-        // admin/guest browse UI on one implementation.
+        // browse UI on one implementation.
         $data = Cache::remember($cacheKey, 300, function () use ($integration, $type, $id) {
             return AIOStreamsService::make($integration)->fetchMeta($type, $id);
         });

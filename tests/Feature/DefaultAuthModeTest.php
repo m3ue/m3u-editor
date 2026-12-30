@@ -9,8 +9,6 @@
 
 use App\Enums\DefaultAuthMode;
 use App\Facades\PlaylistFacade;
-use App\Filament\GuestPanel\Resources\DvrRecordings\GuestDvrRecordingResource;
-use App\Filament\GuestPanel\Resources\Vods\VodResource as GuestVodResource;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
@@ -64,18 +62,6 @@ function defaultAuthAttachGuest(Playlist $playlist): PlaylistAuth
     $playlist->playlistAuths()->attach($auth);
 
     return $auth;
-}
-
-/**
- * Sign the session into the guest panel for the playlist, the way HasGuestAuth stores it.
- */
-function defaultAuthGuestSession(Playlist $playlist, string $username, string $password): void
-{
-    request()->attributes->set('playlist_uuid', $playlist->uuid);
-
-    $prefix = base64_encode($playlist->uuid).'_';
-    session()->put("{$prefix}guest_auth_username", $username);
-    session()->put("{$prefix}guest_auth_password", $password);
 }
 
 // --- Credential resolution ---
@@ -346,38 +332,6 @@ it('keeps the internal token when the playlist form is saved without login chang
         ->assertHasNoFormErrors();
 
     expect($this->playlist->fresh()->getInternalAuthToken())->toBe($token);
-});
-
-// --- Guest panel playback ---
-
-it('plays guest VOD with the guest\'s own credentials, never the owner\'s', function () {
-    defaultAuthAttachGuest($this->playlist);
-    defaultAuthSetMode($this->playlist, DefaultAuthMode::Disabled);
-    $group = Group::factory()->for($this->playlist)->for($this->user)->create();
-    $movie = Channel::factory()->for($this->user)->for($this->playlist)->for($group)->create(['enabled' => true, 'is_vod' => true]);
-    defaultAuthGuestSession($this->playlist, 'guest-1', 'guest-pass');
-
-    expect(GuestVodResource::playerAttributes($movie)['url'])
-        ->toContain("/movie/guest-1/guest-pass/{$movie->id}")
-        ->not->toContain('/owner/');
-});
-
-it('plays a guest\'s own DVR recording with the guest\'s credentials, never the owner\'s', function () {
-    Storage::fake('dvr');
-    Storage::disk('dvr')->put('recordings/show/episode.ts', str_repeat('x', 1024));
-    defaultAuthAttachGuest($this->playlist)->update(['dvr_enabled' => true]);
-    defaultAuthSetMode($this->playlist, DefaultAuthMode::Disabled);
-    $setting = DvrSetting::factory()->enabled()->for($this->user)->for($this->playlist)->create();
-    $recording = DvrRecording::factory()->completed()->for($setting, 'dvrSetting')->for($this->user)->create([
-        'playlist_auth_id' => PlaylistAuth::where('username', 'guest-1')->value('id'),
-        'file_path' => 'recordings/show/episode.ts',
-    ]);
-    defaultAuthGuestSession($this->playlist, 'guest-1', 'guest-pass');
-
-    $url = GuestDvrRecordingResource::playerAttributes($recording)['url'];
-
-    expect($url)->toContain("/dvr/guest-1/guest-pass/{$recording->uuid}.")->not->toContain('/owner/');
-    $this->get($url)->assertOk();
 });
 
 // --- STRM files ---

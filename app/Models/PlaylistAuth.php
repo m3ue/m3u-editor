@@ -292,6 +292,25 @@ class PlaylistAuth extends Model
     }
 
     /**
+     * Make these the playlist's logins: the user's own ones picked are assigned to it, and
+     * its others are cleared.
+     *
+     * @param  array<int|string>  $authIds
+     */
+    public static function syncAssignments(Playlist|CustomPlaylist|MergedPlaylist $playlist, array $authIds): void
+    {
+        $current = $playlist->playlistAuths()->pluck('playlist_auths.id')->all();
+
+        self::whereIn('id', array_diff($current, $authIds))->get()
+            ->each(fn (self $auth) => $auth->clearAssignment());
+
+        self::where('user_id', auth()->id())
+            ->whereIn('id', array_diff($authIds, $current))
+            ->get()
+            ->each(fn (self $auth) => $auth->assignTo($playlist));
+    }
+
+    /**
      * Clear any existing assignment
      */
     public function clearAssignment(): void

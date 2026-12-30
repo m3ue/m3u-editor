@@ -180,12 +180,7 @@ it('stores tmdb_id when recording vod watch progress', function () {
         'tmdb_id' => 550,
     ]);
 
-    $prefix = base64_encode($this->playlist->uuid).'_';
-    $response = test()
-        ->withSession([
-            "{$prefix}guest_auth_username" => 'testuser',
-            "{$prefix}guest_auth_password" => 'testpass',
-        ])
+    $response = $this->actingAs($this->user)
         ->postJson('/api/watch-progress', [
             'content_type' => 'vod',
             'stream_id' => $channel->id,

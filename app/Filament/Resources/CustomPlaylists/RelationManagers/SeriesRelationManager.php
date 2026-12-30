@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\CustomPlaylists\RelationManagers;
 
+use App\Filament\Resources\CustomPlaylists\RelationManagers\Concerns\AuthorizesItemCells;
 use App\Filament\Resources\CustomPlaylists\RelationManagers\Concerns\ReordersCustomPlaylistPivotSort;
 use App\Filament\Resources\Series\SeriesResource;
 use App\Jobs\AddItemsToCustomPlaylist;
@@ -32,6 +33,7 @@ use Illuminate\Support\Facades\DB;
 class SeriesRelationManager extends RelationManager
 {
     use AppliesTmdbSelection;
+    use AuthorizesItemCells;
     use ReordersCustomPlaylistPivotSort;
 
     protected static string $relationship = 'series';
@@ -195,6 +197,7 @@ class SeriesRelationManager extends RelationManager
             ])
             ->headerActions([
                 AttachAction::make()
+                    ->recordSelectOptionsQuery(fn (Builder $query) => $query->where('series.user_id', auth()->id()))
                     ->schema(fn (AttachAction $action): array => [
                         $action
                             ->getRecordSelect()

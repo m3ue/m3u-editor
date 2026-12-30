@@ -235,8 +235,8 @@ class PlaylistAlias extends Model
      * Restrict a channels ('live' / 'vod') or series query to what this alias delivers
      * for that content type: the allow-list, minus everything a block bouquet hides.
      *
-     * The one place alias filtering is decided. The channels() and series() relations,
-     * the Xtream category lists and the guest panel all apply it, so they can't drift.
+     * The one place alias filtering is decided. The channels() and series() relations
+     * and the Xtream category lists all apply it, so they can't drift.
      */
     public function applyContentFilter($query, string $type): void
     {

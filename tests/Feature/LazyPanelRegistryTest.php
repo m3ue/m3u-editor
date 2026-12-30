@@ -112,7 +112,7 @@ it('builds the app panels at boot outside background commands', function () {
 
     expect($registry)->toBeInstanceOf(LazyPanelRegistry::class)
         ->and($registry->hasPendingPanels())->toBeFalse()
-        ->and(array_keys($registry->panels))->toContain('admin', 'playlist');
+        ->and(array_keys($registry->panels))->toContain('admin');
 });
 
 it('builds the deferred app panels on first use, so Resource URLs still resolve', function () {
@@ -126,6 +126,5 @@ it('builds the deferred app panels on first use, so Resource URLs still resolve'
 
     expect(PlaylistResource::getUrl('index'))->toEndWith('/playlists')
         ->and($registry->hasPendingPanels())->toBeFalse()
-        ->and(Filament::getDefaultPanel()->getId())->toBe('admin')
-        ->and(Filament::getPanel('playlist')?->getId())->toBe('playlist');
+        ->and(Filament::getDefaultPanel()->getId())->toBe('admin');
 });

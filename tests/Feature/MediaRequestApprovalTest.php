@@ -1,7 +1,6 @@
 <?php
 
 use App\Livewire\ArrQueueMonitor;
-use App\Livewire\ArrSearch;
 use App\Models\ArrIntegration;
 use App\Models\MediaRequest;
 use App\Models\PlaylistAuth;
@@ -36,102 +35,6 @@ it('playlist auth can enable auto_approve_requests', function () {
         'auto_approve_requests' => true,
     ]);
     expect($auth->auto_approve_requests)->toBeTrue();
-});
-
-// ── ArrSearch guest gate ───────────────────────────────────────────────────
-
-it('sends request directly to arr when auto_approve_requests is true', function () {
-    $auth = PlaylistAuth::factory()->create([
-        'user_id' => $this->adminUser->id,
-        'auto_approve_requests' => true,
-    ]);
-
-    Http::fake([
-        '*/api/v3/series*' => Http::response(['id' => 1, 'title' => 'Dark'], 201),
-    ]);
-
-    $component = Livewire::test(ArrSearch::class, [
-        'guestIntegrationIds' => [$this->integration->id],
-        'guestMode' => true,
-        'playlistAuthId' => $auth->id,
-        'results' => [[
-            'integrationId' => $this->integration->id,
-            'title' => 'Dark',
-            'titleSlug' => 'dark',
-            'tvdbId' => 12345,
-            'images' => [],
-        ]],
-    ]);
-
-    $component->call('request', 0);
-
-    expect(MediaRequest::count())->toBe(0);
-    Http::assertSentCount(1);
-});
-
-it('creates a pending MediaRequest when auto_approve_requests is false', function () {
-    $auth = PlaylistAuth::factory()->create([
-        'user_id' => $this->adminUser->id,
-        'auto_approve_requests' => false,
-    ]);
-
-    $component = Livewire::test(ArrSearch::class, [
-        'guestIntegrationIds' => [$this->integration->id],
-        'guestMode' => true,
-        'playlistAuthId' => $auth->id,
-        'results' => [[
-            'integrationId' => $this->integration->id,
-            'title' => 'Dark',
-            'titleSlug' => 'dark',
-            'tvdbId' => 12345,
-            'images' => [],
-        ]],
-    ]);
-
-    $component->call('request', 0);
-
-    expect(MediaRequest::count())->toBe(1);
-
-    $request = MediaRequest::first();
-    expect($request->title)->toBe('Dark')
-        ->and($request->status)->toBe('pending')
-        ->and($request->request_type)->toBe('series')
-        ->and($request->playlist_auth_id)->toBe($auth->id)
-        ->and($request->arr_integration_id)->toBe($this->integration->id);
-
-    // No HTTP call to Arr API.
-    Http::assertNothingSent();
-});
-
-it('creates a pending episode MediaRequest when auto_approve_requests is false', function () {
-    $auth = PlaylistAuth::factory()->create([
-        'user_id' => $this->adminUser->id,
-        'auto_approve_requests' => false,
-    ]);
-
-    $component = Livewire::test(ArrSearch::class, [
-        'guestIntegrationIds' => [$this->integration->id],
-        'guestMode' => true,
-        'playlistAuthId' => $auth->id,
-        'detailResult' => [
-            'integrationId' => $this->integration->id,
-            'title' => 'Severance',
-            'tvdbId' => 99999,
-        ],
-        'detailIntegrationId' => $this->integration->id,
-    ]);
-
-    $component->call('requestEpisode', 1, 3);
-
-    expect(MediaRequest::count())->toBe(1);
-
-    $request = MediaRequest::first();
-    expect($request->request_type)->toBe('episode')
-        ->and($request->season_number)->toBe(1)
-        ->and($request->episode_number)->toBe(3)
-        ->and($request->status)->toBe('pending');
-
-    Http::assertNothingSent();
 });
 
 // ── ArrQueueMonitor approve/reject ─────────────────────────────────────────

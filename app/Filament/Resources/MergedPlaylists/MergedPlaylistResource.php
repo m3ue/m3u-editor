@@ -608,32 +608,7 @@ class MergedPlaylistResource extends Resource implements CopilotResource
                                                     }
                                                 })
                                                 ->helperText(__('Only unassigned auths are available. Each auth can only be assigned to one playlist at a time.'))
-                                                ->afterStateUpdated(function ($state, $record) {
-                                                    if (! $record) {
-                                                        return;
-                                                    }
-
-                                                    $currentAuthIds = $record->playlistAuths()->pluck('playlist_auths.id')->toArray();
-                                                    $newAuthIds = $state ? (is_array($state) ? $state : [$state]) : [];
-
-                                                    // Find auths to remove (currently assigned but not in new selection)
-                                                    $authsToRemove = array_diff($currentAuthIds, $newAuthIds);
-                                                    foreach ($authsToRemove as $authId) {
-                                                        $auth = PlaylistAuth::find($authId);
-                                                        if ($auth) {
-                                                            $auth->clearAssignment();
-                                                        }
-                                                    }
-
-                                                    // Find auths to add (in new selection but not currently assigned)
-                                                    $authsToAdd = array_diff($newAuthIds, $currentAuthIds);
-                                                    foreach ($authsToAdd as $authId) {
-                                                        $auth = PlaylistAuth::find($authId);
-                                                        if ($auth) {
-                                                            $auth->assignTo($record);
-                                                        }
-                                                    }
-                                                })
+                                                ->saveRelationshipsUsing(fn (MergedPlaylist $record, ?array $state) => PlaylistAuth::syncAssignments($record, $state ?? []))
                                                 ->dehydrated(false), // Don't save this field directly
                                             ...DefaultAuthFields::schema(),
                                         ]),

@@ -1,4 +1,4 @@
-<div @if ($guestMode && $queuePolling) wire:poll.{{ $this->queuePollInterval }}s="loadQueue" @endif>
+<div>
     @if (! $detailOnly)
         @if ($this->integrationsForSearch->isNotEmpty())
             <div class="space-y-6">
@@ -212,7 +212,7 @@
 
                 {{-- ── Discover Sections ────────────────────────────────────────── --}}
                 @if ($tmdbConfigured && strlen(trim($searchTerm)) < 2)
-                    <livewire:arr-discover :guestMode="$guestMode" :guestIntegrationIds="$guestIntegrationIds" />
+                    <livewire:arr-discover />
                 @elseif (! $tmdbConfigured && strlen(trim($searchTerm)) < 2)
                     {{-- No TMDB: search prompt --}}
                     <div class="flex flex-col items-center justify-center py-12 text-center">
@@ -229,58 +229,15 @@
                     </div>
                 @endif
             </div>
-
-            {{-- ── Guest Download Queue ─────────────────────────────────────── --}}
-            @if ($queue && $guestMode)
-                <div class="mt-6">
-                    <h3 class="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
-                        <x-heroicon-o-arrow-down-tray class="h-4 w-4" />
-                        {{ __('Download Queue') }}
-                    </h3>
-                    <div class="space-y-2">
-                        @foreach ($queue as $item)
-                            <div class="rounded-md border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800">
-                                <div class="flex items-center justify-between">
-                                    <div class="min-w-0 flex-1">
-                                        <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100">
-                                            {{ $item['title'] ?? __('Unknown') }}
-                                        </p>
-                                        <p class="text-xs text-gray-500 dark:text-gray-400">
-                                            {{ $item['status'] ?? '' }}
-                                            @if ($item['timeLeft'] ?? null)
-                                                · {{ __(':time left', ['time' => $item['timeLeft']]) }}
-                                            @endif
-                                            @if (! empty($item['server']))
-                                                · {{ $item['server'] }}
-                                            @endif
-                                        </p>
-                                    </div>
-                                    <span class="text-primary-600 dark:text-primary-400 ml-3 text-xs font-medium">
-                                        {{ $item['progress'] ?? 0 }}%
-                                    </span>
-                                </div>
-                                <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
-                                    <div
-                                        class="bg-primary-600 h-1.5 rounded-full transition-all duration-300"
-                                        style="width: {{ $item['progress'] ?? 0 }}%"
-                                    ></div>
-                                </div>
-                            </div>
-                        @endforeach
-                    </div>
-                </div>
-            @endif
         @else
             <div class="flex flex-col items-center justify-center py-12 text-center">
                 <x-heroicon-o-magnifying-glass-circle class="h-12 w-12 text-gray-300 dark:text-gray-600" />
                 <h4 class="mt-2 text-sm font-medium text-gray-900 dark:text-gray-100">
-                    {{ $guestMode ? __('No integrations available') : __('No Sonarr or Radarr integrations configured') }}
+                    {{ __('No Sonarr or Radarr integrations configured') }}
                 </h4>
-                @unless ($guestMode)
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        {{ __('Add a Sonarr or Radarr integration in Settings to start requesting content.') }}
-                    </p>
-                @endunless
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {{ __('Add a Sonarr or Radarr integration in Settings to start requesting content.') }}
+                </p>
             </div>
 
         @endif

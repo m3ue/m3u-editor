@@ -2473,6 +2473,16 @@ class M3uProxyService
                     return isset($stream['metadata']['playlist_uuid']) && in_array($stream['metadata']['playlist_uuid'], $playlistUuids);
                 });
 
+                // The callback URL carries the shared proxy token (withCallbackToken()), and
+                // these streams are shown to their user
+                $streams = array_map(function (array $stream): array {
+                    if (isset($stream['failover_resolver_url'])) {
+                        $stream['failover_resolver_url'] = strtok($stream['failover_resolver_url'], '?');
+                    }
+
+                    return $stream;
+                }, $streams);
+
                 return [
                     'success' => true,
                     'streams' => $streams ?? [],

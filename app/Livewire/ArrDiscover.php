@@ -9,7 +9,6 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 use Livewire\Attributes\Lazy;
-use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -23,13 +22,6 @@ use Livewire\Component;
 #[Lazy]
 class ArrDiscover extends Component
 {
-    #[Locked]
-    public bool $guestMode = false;
-
-    /** @var array<int> */
-    #[Locked]
-    public array $guestIntegrationIds = [];
-
     /** @var array<int, array<string, mixed>> */
     public array $trendingItems = [];
 
@@ -93,11 +85,8 @@ class ArrDiscover extends Component
     /** @var array<int, array{id: int, name: string, logo: string|null}> */
     public array $availableProviders = [];
 
-    public function mount(bool $guestMode = false, array $guestIntegrationIds = []): void
+    public function mount(): void
     {
-        $this->guestMode = $guestMode;
-        $this->guestIntegrationIds = $guestIntegrationIds;
-
         $this->fetchDiscover();
     }
 
@@ -144,17 +133,6 @@ class ArrDiscover extends Component
      */
     public function getIntegrationsProperty(): Collection
     {
-        if ($this->guestMode) {
-            if (empty($this->guestIntegrationIds)) {
-                return collect();
-            }
-
-            return ArrIntegration::whereIn('id', $this->guestIntegrationIds)
-                ->where('enabled', true)
-                ->orderBy('name')
-                ->get();
-        }
-
         return ArrIntegration::query()
             ->where('user_id', auth()->id())
             ->where('enabled', true)

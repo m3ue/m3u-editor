@@ -157,7 +157,7 @@ class DvrRecordingRuleResource extends Resource
                     })
                     ->getOptionLabelUsing(fn (mixed $value): ?string => ((int) $value === 0)
                         ? __('From Original Source')
-                        : (Channel::find($value)?->title ?: Channel::find($value)?->name))
+                        : (($channel = Channel::findViewable($value))?->title ?: $channel?->name))
                     ->disabled(fn (Get $get): bool => ! $get('dvr_setting_id'))
                     ->nullable()
                     ->live(onBlur: true)

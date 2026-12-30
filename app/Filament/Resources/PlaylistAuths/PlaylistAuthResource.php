@@ -154,8 +154,10 @@ class PlaylistAuthResource extends Resource implements CopilotResource
                 ActionGroup::make([
                     EditAction::make()
                         ->using(function (PlaylistAuth $record, array $data): PlaylistAuth {
+                            $assignedPlaylist = $data['assigned_playlist'] ?? null;
                             unset($data['assigned_playlist']);
                             $record->update($data);
+                            self::assignPlaylist($record, $assignedPlaylist);
 
                             return $record;
                         }),
@@ -167,6 +169,27 @@ class PlaylistAuthResource extends Resource implements CopilotResource
                     DeleteBulkAction::make(),
                 ]),
             ]);
+    }
+
+    /**
+     * Assigns the login to the playlist picked in the form (`class|id`), or clears its
+     * assignment. Call it once the form is validated, which limits the pick to the field's
+     * options (GHSA-76fp-fchw-q9gj).
+     */
+    public static function assignPlaylist(PlaylistAuth $record, ?string $picked): void
+    {
+        if (blank($picked)) {
+            $record->clearAssignment();
+
+            return;
+        }
+
+        [$modelClass, $modelId] = explode('|', $picked, 2);
+        $playlist = $modelClass::find($modelId);
+
+        if ($playlist?->user_id === $record->user_id && ! $record->getAssignedModel()?->is($playlist)) {
+            $record->assignTo($playlist);
+        }
     }
 
     public static function getRelations(): array
@@ -493,22 +516,6 @@ class PlaylistAuthResource extends Resource implements CopilotResource
                                 if ($assignedModel) {
                                     $component->state(get_class($assignedModel).'|'.$assignedModel->id);
                                 }
-                            }
-                        })
-                        ->afterStateUpdated(function ($state, $record) {
-                            if (! $record) {
-                                return;
-                            }
-
-                            if ($state) {
-                                [$modelClass, $modelId] = explode('|', $state, 2);
-                                $model = $modelClass::find($modelId);
-
-                                if ($model) {
-                                    $record->assignTo($model);
-                                }
-                            } else {
-                                $record->clearAssignment();
                             }
                         })
                         ->columnSpan(2),

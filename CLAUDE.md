@@ -448,7 +448,6 @@ Before opening or finalizing a pull request in `m3u-editor`, all of the followin
 
 ## Repo Architecture (project-specific, not covered by Boost)
 
-- Filament admin panel plus a separate guest panel (`app/Filament/GuestPanel/`) with its own Resources/Pages/Widgets. Admin-panel query scoping does not automatically protect guest-panel routes.
 - Scope both `getEloquentQuery()` and `getGlobalSearchEloquentQuery()` on a Resource — they run down separate code paths, so scoping one and not the other leaks records into global search. Canonical: `app/Filament/Resources/DvrRecordings/DvrRecordingResource.php`.
 - Horizon supervisor `dvr-queue` (`config/horizon.php`) owns the `dvr`, `dvr-post`, and `dvr-meta` queues. Jobs dispatched onto these queues must stay on them; don't repurpose a queue name here without checking the supervisor config.
 - The Xtream API surface is `app/Http/Controllers/XtreamApiController.php` (routed in `routes/web.php` as `/player_api.php`, `/get.php`, `/xmltv.php`), not a separate namespace or package.
