@@ -37,13 +37,33 @@ const CONTENT_WIDTHS: Record<string, string> = {
     full: 'none',
 };
 
+const SIDEBAR_COLLAPSED_KEY = 'sidebar_collapsed';
+
+/**
+ * Whether the sidebar is open: as the user left it, remembered across visits. Below the `nav`
+ * breakpoint it stays its icon rail, so the page keeps the room, and the choice made on a wider
+ * window comes back when it's wide again (a phone's sheet is its own).
+ */
+function useSidebarOpen() {
+    const fits = useMinWidth(SIDEBAR_EXPANDS_AT);
+    const [open, setOpen] = useState(() => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) !== '1');
+
+    const change = (next: boolean) => {
+        // Only a choice made where there is one
+        if (!fits) {
+            return;
+        }
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '0' : '1');
+        setOpen(next);
+    };
+
+    return [fits && open, change] as const;
+}
+
 /** The app shell: the sidebar, a header with the page's title and actions, and its content. */
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { flash, props } = usePage();
-    // Below the `nav` breakpoint the sidebar stays its icon rail, so the page keeps the room; the
-    // choice made on a wider window comes back when it's wide again (a phone's sheet is its own)
-    const sidebarFits = useMinWidth(SIDEBAR_EXPANDS_AT);
-    const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
     const contentWidth = CONTENT_WIDTHS[props.content_width] ?? CONTENT_WIDTHS['screen-2xl'];
 
     useSaveShortcut();
@@ -62,7 +82,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <NotificationsProvider>
             <CopilotProvider>
                 <LiveStatusProvider>
-                    <SidebarProvider open={sidebarFits && sidebarOpen} onOpenChange={(open) => sidebarFits && setSidebarOpen(open)}>
+                    <SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen}>
                         <AppSidebar />
                         {/*
                          * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
