@@ -221,7 +221,7 @@ class WatchHistorySyncService
             ->cursor();
 
         foreach ($rows as $row) {
-            $item = $this->scrobbler->itemFor($row);
+            $item = $this->scrobbler->itemFor($row, $integration->user_id);
             if (! $item || array_intersect_key($onAccount, array_flip($item->matchKeys())) !== []) {
                 continue;
             }

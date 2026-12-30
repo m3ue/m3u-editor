@@ -247,6 +247,14 @@ it('skips titles the library has no external id for', function () {
     Http::assertNothingSent();
 });
 
+it('does not send titles of another user\'s library', function () {
+    $foreign = Channel::factory()->create(['is_vod' => true, 'tmdb_id' => 550]);
+    $progress = watchHistoryProgress(['stream_id' => $foreign->id, 'completed' => true]);
+
+    expect(app(WatchHistoryScrobbler::class)->push($this->trakt, $progress))->toBe('unidentified');
+    Http::assertNothingSent();
+});
+
 it('retries after SIMKL\'s write lock', function () {
     Http::fake(['api.simkl.com/scrobble/*' => Http::response(['error' => 'RATE_LIMIT'], 400)]);
     $simkl = WatchHistoryIntegration::factory()->simkl()->for($this->user)->create();

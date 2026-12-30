@@ -38,6 +38,7 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
@@ -106,10 +107,10 @@ class WatchProgressRelationManager extends RelationManager
             ->filtersTriggerAction(fn ($action) => $action->button()->label(__('Filters')))
             ->deferLoading()
             ->modifyQueryUsing(fn ($query) => match ($this->activeTab()) {
-                'episode' => $query->with(['episode', 'episode.series.playlist', 'episode.playlist']),
-                'dvr_recording' => $query->with(['dvrRecording', 'dvrRecording.dvrSetting.playlist', 'dvrRecording.user', 'dvrRecording.vodEpisode.series.playlist', 'dvrRecording.vodChannel.playlist']),
+                'episode' => $query->with(['episode' => $this->ownedByUser(...), 'episode.series.playlist', 'episode.playlist']),
+                'dvr_recording' => $query->with(['dvrRecording' => $this->ownedByUser(...), 'dvrRecording.dvrSetting.playlist', 'dvrRecording.user', 'dvrRecording.vodEpisode.series.playlist', 'dvrRecording.vodChannel.playlist']),
                 'aiostreams' => $query,
-                default => $query->with(['channel', 'channel.epgChannel', 'channel.playlist']),
+                default => $query->with(['channel' => $this->ownedByUser(...), 'channel.epgChannel', 'channel.playlist']),
             })
             ->paginated([10, 25, 50, 100])
             ->defaultPaginationPageOption(25)
@@ -498,20 +499,35 @@ class WatchProgressRelationManager extends RelationManager
         return $this->activeTab ?? 'live';
     }
 
+    /**
+     * Limit linked items to the user's own library: a progress row can name any id.
+     *
+     * @template TQuery of Builder|Relation
+     *
+     * @param  TQuery  $query
+     * @return TQuery
+     */
+    private function ownedByUser(Builder|Relation $query): Builder|Relation
+    {
+        return $query->where('user_id', auth()->id());
+    }
+
     private function applySearch(Builder $query, string $search): Builder
     {
         $term = '%'.mb_strtolower($search).'%';
-        $channelMatch = fn (Builder $q) => $q->whereRaw('LOWER(title) LIKE ?', [$term])->orWhereRaw('LOWER(name) LIKE ?', [$term]);
+        $channelMatch = fn (Builder $q) => $this->ownedByUser($q)->where(
+            fn (Builder $c) => $c->whereRaw('LOWER(title) LIKE ?', [$term])->orWhereRaw('LOWER(name) LIKE ?', [$term])
+        );
 
         return $query->where(fn (Builder $q) => match ($this->activeTab()) {
             'live' => $q->whereHas('channel', $channelMatch),
             'vod' => $q->whereHas('channel', $channelMatch)
                 ->orWhereRaw('LOWER(viewer_watch_progress.title) LIKE ?', [$term]),
-            'episode' => $q->whereHas('episode.series', fn (Builder $s) => $s->whereRaw('LOWER(name) LIKE ?', [$term]))
-                ->orWhereHas('episode', fn (Builder $e) => $e->whereRaw('LOWER(title) LIKE ?', [$term]))
+            'episode' => $q->whereHas('episode.series', fn (Builder $s) => $this->ownedByUser($s)->whereRaw('LOWER(name) LIKE ?', [$term]))
+                ->orWhereHas('episode', fn (Builder $e) => $this->ownedByUser($e)->whereRaw('LOWER(title) LIKE ?', [$term]))
                 ->orWhereRaw('LOWER(viewer_watch_progress.title) LIKE ?', [$term])
                 ->orWhereRaw('LOWER(viewer_watch_progress.episode_title) LIKE ?', [$term]),
-            'dvr_recording' => $q->whereHas('dvrRecording', fn (Builder $d) => $d->whereRaw('LOWER(title) LIKE ?', [$term])),
+            'dvr_recording' => $q->whereHas('dvrRecording', fn (Builder $d) => $this->ownedByUser($d)->whereRaw('LOWER(title) LIKE ?', [$term])),
             'aiostreams' => $q->whereRaw('LOWER(title) LIKE ?', [$term])
                 ->orWhereRaw('LOWER(aio_item_id) LIKE ?', [$term]),
             default => $q,

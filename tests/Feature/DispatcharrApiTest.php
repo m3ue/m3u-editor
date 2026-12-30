@@ -104,6 +104,53 @@ it('rejects an access token used as refresh', function () {
     ])->assertStatus(401);
 });
 
+it('stops refreshing once the login no longer works', function (array $change) {
+    $refreshToken = $this->postJson('/api/accounts/token/', [
+        'username' => $this->username,
+        'password' => $this->password,
+    ])->json('refresh');
+
+    PlaylistAuth::where('username', $this->username)->firstOrFail()->update($change);
+
+    $this->postJson('/api/accounts/token/refresh/', ['refresh' => $refreshToken])
+        ->assertStatus(401)
+        ->assertJsonPath('detail', 'Token is invalid or expired');
+})->with([
+    'disabled' => [['enabled' => false]],
+    'new password' => [['password' => 'changed-password']],
+    'expired' => [['expires_at' => '2020-01-01 00:00:00']],
+]);
+
+it('refuses a refresh token that carries no login', function () {
+    $refreshToken = DispatcharrAuthMiddleware::createToken([
+        'playlist_id' => $this->playlist->id,
+        'playlist_type' => Playlist::class,
+        'user_id' => $this->user->id,
+        'type' => 'refresh',
+    ], 3600);
+
+    $this->postJson('/api/accounts/token/refresh/', ['refresh' => $refreshToken])->assertStatus(401);
+});
+
+it('does not expose the login in the refresh token', function () {
+    $refreshToken = $this->postJson('/api/accounts/token/', [
+        'username' => $this->username,
+        'password' => $this->password,
+    ])->json('refresh');
+
+    expect(json_encode(DispatcharrAuthMiddleware::verifyToken($refreshToken)))->not->toContain($this->username);
+});
+
+it('rejects a refresh token used as an access token', function () {
+    $refreshToken = $this->postJson('/api/accounts/token/', [
+        'username' => $this->username,
+        'password' => $this->password,
+    ])->json('refresh');
+
+    $this->getJson('/api/channels/channels/', ['Authorization' => "Bearer {$refreshToken}"])
+        ->assertStatus(401);
+});
+
 // ──────────────────────────────────────────────────────────────────────────────
 // GET /api/channels/profiles/ — Profiles
 // ──────────────────────────────────────────────────────────────────────────────
@@ -489,6 +536,21 @@ it('redirects to stream URL with a valid dispatcharr uuid', function () {
     $response = $this->get("/proxy/ts/stream/{$channel->uuid}");
 
     $response->assertRedirect('http://provider.example.com/live/stream/123.ts');
+});
+
+it('streams a channel through its own playlist when the token\'s playlist does not serve it', function () {
+    $otherPlaylist = Playlist::factory()->for(User::factory()->create())->createQuietly(['enable_proxy' => false]);
+    $channel = Channel::factory()->for($otherPlaylist)->create([
+        'user_id' => $otherPlaylist->user_id,
+        'enabled' => true,
+        'is_vod' => false,
+        'url' => 'http://provider.example.com/live/stream/456.ts',
+    ]);
+    // Through the token's playlist it would go to the proxy
+    $this->playlist->updateQuietly(['enable_proxy' => true]);
+
+    $this->get("/proxy/ts/stream/{$channel->uuid}", ['Authorization' => 'Bearer '.getAccessToken()])
+        ->assertRedirect('http://provider.example.com/live/stream/456.ts');
 });
 
 it('returns 404 for non-existent dispatcharr uuid', function () {

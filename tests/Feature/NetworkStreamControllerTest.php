@@ -150,3 +150,37 @@ it('registers Jellyfin network streams with the ApiKey query parameter and no le
             && empty($body['headers']);
     });
 });
+
+it('only uses the network owner\'s media server when a cover URL names one', function (bool $owned, int $status) {
+    config()->set('proxy.m3u_proxy_host', 'http://test-proxy.example');
+    config()->set('proxy.m3u_proxy_port', null);
+
+    Http::fake(['*/streams' => Http::response(['stream_id' => 'cover1'], 200)]);
+
+    $integration = MediaServerIntegration::factory()->for($owned ? $this->user : User::factory()->create())->create([
+        'type' => 'emby',
+        'host' => 'emby.local',
+        'port' => 8096,
+        'api_key' => 'test-token',
+    ]);
+    $network = Network::factory()->for($this->user)->activeBroadcast()->create(['media_server_integration_id' => null]);
+    $channel = Channel::factory()->for($this->user)->create([
+        'info' => ['media_server_id' => '97255', 'cover_big' => "/media-server/{$integration->id}/image/97255"],
+    ]);
+    NetworkProgramme::create([
+        'network_id' => $network->id,
+        'title' => 'Test Programme',
+        'start_time' => now()->subMinutes(5),
+        'end_time' => now()->addHour(),
+        'duration_seconds' => 3900,
+        'contentable_type' => Channel::class,
+        'contentable_id' => $channel->id,
+    ]);
+
+    $this->get(url("/network/{$network->uuid}/stream.mkv"))->assertStatus($status);
+
+    $owned ? Http::assertSentCount(1) : Http::assertNothingSent();
+})->with([
+    'their own' => [true, 302],
+    'another user\'s' => [false, 404],
+]);

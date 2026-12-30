@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
@@ -145,4 +146,31 @@ it('never touches aiostreams progress rows, scoped or unscoped', function () {
 
     expect(ViewerWatchProgress::find($aioProgress->id))->not->toBeNull();
     expect($aioProgress->fresh()->stream_id)->toBeNull();
+});
+
+it('treats another user\'s item as deleted', function () {
+    $user = User::factory()->create();
+    $viewer = makeViewerFor(Playlist::factory()->for($user)->create(), 'viewer');
+    $other = User::factory()->create();
+    $foreign = Channel::factory()->create([
+        'user_id' => $other->id,
+        'playlist_id' => Playlist::factory()->for($other)->create()->id,
+        'is_vod' => true,
+        'tmdb_id' => 603,
+    ]);
+    $progress = ViewerWatchProgress::create([
+        'playlist_viewer_id' => $viewer->id,
+        'content_type' => 'vod',
+        'stream_id' => $foreign->id,
+        'tmdb_id' => null,
+        'completed' => false,
+        'last_watched_at' => now(),
+    ]);
+
+    $linker = app(WatchProgressLinker::class);
+
+    expect($linker->preview()['items'])->toHaveCount(1)
+        ->and($linker->preview()['items'][0]['action'])->toBe('delete')
+        ->and($linker->pruneOrphaned())->toBe(['checked' => 1, 'backfilled' => 0, 'relinked' => 0, 'deleted' => 1])
+        ->and($progress->fresh())->toBeNull();
 });

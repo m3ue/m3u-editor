@@ -12097,24 +12097,6 @@ parameters:
 			path: app/Services/WatchHistory/WatchHistorySyncService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$channel\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/WatchProgressLinker.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$content_type\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/WatchProgressLinker.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$episode\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/WatchProgressLinker.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$series_id\.$#'
 			identifier: property.notFound
 			count: 1
@@ -12123,43 +12105,13 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$tmdb_id\.$#'
 			identifier: property.notFound
-			count: 3
-			path: app/Services/WatchProgressLinker.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$viewer\.$#'
-			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Services/WatchProgressLinker.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:getTmdbId\(\)\.$#'
 			identifier: method.notFound
 			count: 1
-			path: app/Services/WatchProgressLinker.php
-
-		-
-			message: '#^Parameter \#1 \$progress of method App\\Services\\WatchProgressLinker\:\:backfillTmdbId\(\) expects App\\Models\\ViewerWatchProgress, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/WatchProgressLinker.php
-
-		-
-			message: '#^Parameter \#1 \$progress of method App\\Services\\WatchProgressLinker\:\:describe\(\) expects App\\Models\\ViewerWatchProgress, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
-			path: app/Services/WatchProgressLinker.php
-
-		-
-			message: '#^Parameter \#1 \$progress of method App\\Services\\WatchProgressLinker\:\:ensureLinked\(\) expects App\\Models\\ViewerWatchProgress, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/WatchProgressLinker.php
-
-		-
-			message: '#^Parameter \#1 \$progress of method App\\Services\\WatchProgressLinker\:\:resolveOrphanAction\(\) expects App\\Models\\ViewerWatchProgress, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
 			path: app/Services/WatchProgressLinker.php
 
 		-

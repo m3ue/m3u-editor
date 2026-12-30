@@ -78,7 +78,7 @@ function getRecentlyWatched(PlaylistViewer $viewer, array $extra = []): TestResp
 }
 
 it('surfaces the next episode as up_next when the latest watched episode is completed', function () {
-    $series = Series::factory()->for($this->user)->create();
+    $series = Series::factory()->for($this->user)->for($this->playlist)->create();
     $e1 = makeEpisode($series->id, 1, 1);
     $e2 = makeEpisode($series->id, 1, 2);
 
@@ -95,7 +95,7 @@ it('surfaces the next episode as up_next when the latest watched episode is comp
 });
 
 it('omits up_next entries when the flag is not passed', function () {
-    $series = Series::factory()->for($this->user)->create();
+    $series = Series::factory()->for($this->user)->for($this->playlist)->create();
     $e1 = makeEpisode($series->id, 1, 1);
     makeEpisode($series->id, 1, 2);
 
@@ -107,7 +107,7 @@ it('omits up_next entries when the flag is not passed', function () {
 });
 
 it('does not surface up_next past the last available episode', function () {
-    $series = Series::factory()->for($this->user)->create();
+    $series = Series::factory()->for($this->user)->for($this->playlist)->create();
     $e1 = makeEpisode($series->id, 1, 1);
 
     recordProgress($this->viewer, $e1, completed: true, watchedAt: now()->toDateTimeString());
@@ -118,7 +118,7 @@ it('does not surface up_next past the last available episode', function () {
 });
 
 it('crosses season boundaries for up_next', function () {
-    $series = Series::factory()->for($this->user)->create();
+    $series = Series::factory()->for($this->user)->for($this->playlist)->create();
     $s1e1 = makeEpisode($series->id, 1, 1);
     $s2e1 = makeEpisode($series->id, 2, 1);
 
@@ -133,7 +133,7 @@ it('crosses season boundaries for up_next', function () {
 });
 
 it('does not add an up_next entry when the next episode already has progress', function () {
-    $series = Series::factory()->for($this->user)->create();
+    $series = Series::factory()->for($this->user)->for($this->playlist)->create();
     $e1 = makeEpisode($series->id, 1, 1);
     $e2 = makeEpisode($series->id, 1, 2);
 
@@ -148,10 +148,10 @@ it('does not add an up_next entry when the next episode already has progress', f
 });
 
 it('places the up_next entry in the finished episode recency slot', function () {
-    $series = Series::factory()->for($this->user)->create();
+    $series = Series::factory()->for($this->user)->for($this->playlist)->create();
     $e1 = makeEpisode($series->id, 1, 1);
     $e2 = makeEpisode($series->id, 1, 2);
-    $olderSeries = Series::factory()->for($this->user)->create();
+    $olderSeries = Series::factory()->for($this->user)->for($this->playlist)->create();
     $other = makeEpisode($olderSeries->id, 1, 1);
 
     recordProgress($this->viewer, $other, completed: false, watchedAt: now()->subHours(2)->toDateTimeString());

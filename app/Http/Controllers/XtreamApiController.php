@@ -3675,8 +3675,7 @@ class XtreamApiController extends Controller
             && (! $type || $type === 'episode');
 
         $query = ViewerWatchProgress::where('playlist_viewer_id', $viewer->id)
-            ->orderByDesc('last_watched_at')
-            ->with(['channel', 'episode.series']);
+            ->orderByDesc('last_watched_at');
 
         if (in_array($type, ['live', 'vod', 'episode', 'dvr_recording'], true)) {
             $query->where('content_type', $type);
@@ -3696,6 +3695,7 @@ class XtreamApiController extends Controller
         $results = $query->limit($candidateLimit)->get();
 
         $linker = app(WatchProgressLinker::class);
+        $linker->loadServedItems($results, $playlist);
         // Not an arrow function: each() stops at the first false, and ensureLinked() returns
         // false for an unrecoverable row, which would leave every older row unlinked.
         $results->each(function (ViewerWatchProgress $progress) use ($linker, $playlist): void {
@@ -3990,6 +3990,7 @@ class XtreamApiController extends Controller
 
         if ($favorited) {
             $crossRef = $this->resolveFavoriteCrossReference(
+                $playlist,
                 $contentType,
                 $streamId,
                 $aioItemId,
@@ -4039,8 +4040,8 @@ class XtreamApiController extends Controller
 
     /**
      * Server-side lookup of universal cross-reference ids for a favorite.
-     * vod/series are resolved from the local Channel/Series row — authoritative,
-     * never trusted from the client. AIOStreams items have no local row, so their
+     * vod/series are resolved from the playlist's own Channel/Series row, which is
+     * authoritative, never trusted from the client. AIOStreams items have no local row, so their
      * imdb_id is derived from the addon's own item id when it looks like an IMDb
      * id (the common case for AIOStreams catalogs), falling back to whatever the
      * addon's metadata told the client, since the server can't independently
@@ -4049,6 +4050,7 @@ class XtreamApiController extends Controller
      * @return array{imdb: ?string, tmdb: ?string}
      */
     private function resolveFavoriteCrossReference(
+        Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist,
         string $contentType,
         ?int $streamId,
         ?string $aioItemId,
@@ -4056,7 +4058,9 @@ class XtreamApiController extends Controller
         ?string $clientTmdbId,
     ): array {
         if ($contentType === 'vod' && $streamId) {
-            $channel = Channel::find($streamId);
+            $channel = Channel::whereKey($streamId)
+                ->whereIn('id', $playlist->channels()->select('channels.id'))
+                ->first();
             $tmdbId = $channel?->getTmdbId();
 
             return [
@@ -4066,7 +4070,10 @@ class XtreamApiController extends Controller
         }
 
         if ($contentType === 'series' && $streamId) {
-            $ids = Series::find($streamId)?->getMovieDbIds() ?? [];
+            $series = Series::whereKey($streamId)
+                ->whereIn('id', $playlist->series()->select('series.id'))
+                ->first();
+            $ids = $series?->getMovieDbIds() ?? [];
 
             return [
                 'imdb' => $ids['imdb'] ?? null,
@@ -4128,6 +4135,7 @@ class XtreamApiController extends Controller
                 : ['playlist_viewer_id' => $viewer->id, 'content_type' => $contentType, 'stream_id' => $streamId];
 
             $crossRef = $this->resolveFavoriteCrossReference(
+                $playlist,
                 $contentType,
                 $streamId,
                 $aioItemId,

@@ -14,9 +14,11 @@ use App\Services\PlaylistUrlService;
 use App\Support\ChannelNumber;
 use Dedoc\Scramble\Attributes\Group as ApiGroup;
 use Dedoc\Scramble\Attributes\Response as ApiResponse;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 
@@ -60,23 +62,14 @@ class DispatcharrController extends Controller
             return response()->json(['detail' => 'No active account found with the given credentials'], 401);
         }
 
-        [$playlist, $authMethod] = $result;
-
-        $tokenPayload = $this->buildTokenPayload($playlist);
-
-        return response()->json([
-            'access' => DispatcharrAuthMiddleware::createToken($tokenPayload, self::ACCESS_TTL),
-            'refresh' => DispatcharrAuthMiddleware::createToken(
-                array_merge($tokenPayload, ['type' => 'refresh']),
-                self::REFRESH_TTL
-            ),
-        ]);
+        return $this->tokenPair($result);
     }
 
     /**
      * POST /api/accounts/token/refresh/
      *
-     * Refresh an access token using a valid refresh token.
+     * Refresh an access token using a valid refresh token, while the login it was issued
+     * for still works.
      */
     public function refresh(Request $request): JsonResponse
     {
@@ -84,23 +77,59 @@ class DispatcharrController extends Controller
 
         $payload = DispatcharrAuthMiddleware::verifyToken($request->input('refresh'));
 
-        if (! $payload || ($payload['type'] ?? '') !== 'refresh') {
+        if (! $payload || ! DispatcharrAuthMiddleware::isRefreshToken($payload) || ($payload['exp'] ?? 0) < time()) {
             return response()->json(['detail' => 'Token is invalid or expired'], 401);
         }
 
-        if (($payload['exp'] ?? 0) < time()) {
+        // Tokens issued before they carried their login need a new login
+        $login = $this->loginFromPayload($payload);
+        $result = $login ? PlaylistFacade::authenticate(...$login) : false;
+
+        if (! $result || ($result[1] ?? 'none') === 'none') {
             return response()->json(['detail' => 'Token is invalid or expired'], 401);
         }
 
-        unset($payload['type'], $payload['exp'], $payload['iat']);
+        return $this->tokenPair($result);
+    }
+
+    /**
+     * Issue an access and refresh token for an authenticated login.
+     *
+     * @param  array<int, mixed>  $authentication  The result of PlaylistFacade::authenticate()
+     */
+    private function tokenPair(array $authentication): JsonResponse
+    {
+        [$playlist, , $username, $password] = $authentication;
+
+        $tokenPayload = $this->buildTokenPayload($playlist);
 
         return response()->json([
-            'access' => DispatcharrAuthMiddleware::createToken($payload, self::ACCESS_TTL),
+            'access' => DispatcharrAuthMiddleware::createToken($tokenPayload, self::ACCESS_TTL),
             'refresh' => DispatcharrAuthMiddleware::createToken(
-                array_merge($payload, ['type' => 'refresh']),
+                array_merge($tokenPayload, [
+                    'type' => 'refresh',
+                    'login' => Crypt::encryptString(json_encode([$username, $password])),
+                ]),
                 self::REFRESH_TTL
             ),
         ]);
+    }
+
+    /**
+     * The username and password a refresh token was issued for.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{0: string, 1: string}|null
+     */
+    private function loginFromPayload(array $payload): ?array
+    {
+        try {
+            $login = json_decode(Crypt::decryptString((string) ($payload['login'] ?? '')), true);
+        } catch (DecryptException) {
+            return null;
+        }
+
+        return is_array($login) && count($login) === 2 ? $login : null;
     }
 
     /**
@@ -271,8 +300,13 @@ class DispatcharrController extends Controller
 
         if ($bearer) {
             $payload = DispatcharrAuthMiddleware::verifyToken($bearer);
-            if ($payload && ($payload['exp'] ?? 0) >= time()) {
+            if ($payload && ! DispatcharrAuthMiddleware::isRefreshToken($payload) && ($payload['exp'] ?? 0) >= time()) {
                 $playlist = $this->resolvePlaylistFromPayload($payload);
+            }
+
+            // Only for a channel it serves: any other plays as its own playlist has it play
+            if ($playlist && ! $playlist->channels()->where('channels.id', $channel->id)->exists()) {
+                $playlist = null;
             }
         }
 

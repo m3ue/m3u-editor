@@ -36,7 +36,7 @@ class DispatcharrAuthMiddleware
         }
 
         $payload = static::verifyToken($bearer);
-        if (! $payload) {
+        if (! $payload || static::isRefreshToken($payload)) {
             return response()->json(['detail' => 'Given token not valid for any token type.'], 401);
         }
 
@@ -47,6 +47,16 @@ class DispatcharrAuthMiddleware
         $request->attributes->set('dispatcharr_payload', $payload);
 
         return $next($request);
+    }
+
+    /**
+     * Whether the claims are a refresh token's, which only buys new tokens.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public static function isRefreshToken(array $payload): bool
+    {
+        return ($payload['type'] ?? '') === 'refresh';
     }
 
     /**
