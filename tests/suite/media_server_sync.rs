@@ -337,7 +337,730 @@ fn proxied(value: &Value) -> &str {
     path.splitn(4, '/').last().expect("the item")
 }
 
+// Emby and Jellyfin: what a sync writes
+
+#[laravel::test]
+async fn imports_a_movie_as_a_vod_channel(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    let film = json!({
+        "Id": "m1", "Name": "Alpha", "OriginalTitle": "Alfa", "Genres": ["Drama"],
+        "Overview": "A plot", "ProductionYear": 2021, "CommunityRating": 7.5, "OfficialRating": "PG-13",
+        "PremiereDate": "2021-03-04T00:00:00.0000000Z", "DateCreated": "2026-05-06T07:08:09.0000000Z",
+        "RunTimeTicks": 54_000_000_000_i64, "ProductionLocations": ["France", "Italy"],
+        "MediaSources": [{"Container": "MKV"}], "ImageTags": {"Logo": "tag"},
+        "ProviderIds": {"Tmdb": "42", "Tvdb": "43", "Imdb": "tt44"},
+        "Studios": [{"Name": "Studio One", "Id": 9}],
+        "People": [
+            {"Name": "Ann Actor", "Type": "Actor", "Role": "Lead", "Id": "p1", "PrimaryImageTag": "tag"},
+            {"Name": "Dee Director", "Type": "Director"},
+        ],
+    });
+
+    let outcome = server.synced("one", &json!({"movies": [film]})).await?;
+
+    assert_eq!((outcome.stats.movies_synced, outcome.stats.groups_created), (1, 1));
+    let channel = server.row("channels", "Alpha").await?;
+    let group = server.row("groups", "Drama").await?;
+    assert_eq!(
+        json!([
+            channel["title"],
+            channel["is_vod"],
+            channel["enabled"],
+            channel["group"],
+            channel["group_id"],
+            channel["container_extension"],
+            channel["year"],
+            channel["rating"],
+            channel["user_id"],
+            channel["tmdb_id"],
+            channel["tvdb_id"],
+            channel["imdb_id"],
+            channel["source_added_at"],
+            channel["source_id"],
+            group["type"],
+        ]),
+        json!([
+            "Alpha",
+            true,
+            true,
+            "Drama",
+            group["id"],
+            "mkv",
+            "2021",
+            "7.5",
+            server.user_id,
+            "42",
+            "43",
+            "tt44",
+            "2026-05-06T07:08:09",
+            format!("media-server-{}-m1", server.integration_id),
+            "vod",
+        ])
+    );
+    assert_eq!(proxied(&channel["url"]), "stream/m1.mkv");
+    assert_eq!(proxied(&channel["logo"]), "image/m1/Primary");
+    let info = &channel["info"];
+    assert_eq!(
+        json!([
+            info["o_name"],
+            info["plot"],
+            info["genre"],
+            info["release_date"],
+            info["duration"],
+            info["duration_secs"],
+            info["episode_run_time"],
+            info["country"],
+            info["mpaa_rating"],
+            info["director"],
+            info["actors"],
+            info["studios"],
+        ]),
+        json!([
+            "Alfa", "A plot", "Drama", "2021-03-04", "01:30:00",
+            5400, 90, "France, Italy", "PG-13",
+            "Dee Director", "Ann Actor", [{"id": null, "name": "Studio One", "logo": null}],
+        ])
+    );
+    assert_eq!(proxied(&info["clearlogo"]), "image/m1/Logo");
+    assert_eq!(info["cast_list"][0]["character"], "Lead");
+    assert_eq!(proxied(&info["cast_list"][0]["photo"]), "image/p1/Primary");
+    Ok(())
+}
+
+#[laravel::test]
+async fn imports_a_series_with_its_seasons_and_episodes(_app: Application) -> laravel::Result<()> {
+    let server = server("jellyfin", Values::new()).await?;
+    let feed = with(
+        library(),
+        json!({
+            "movies": [],
+            "series": [show("s1", "First Show", "Crime")],
+            // The details win over the listing
+            "details": {"s1": {
+                "Overview": "A series plot", "CommunityRating": 8.1, "PremiereDate": "2020-01-02T00:00:00Z",
+                "OfficialRating": "TV-MA", "ProviderIds": {"Tmdb": "7", "Tvdb": "8", "Imdb": "tt9"},
+                "Studios": [{"Name": "Network One"}], "BackdropImageTags": ["a", "b"],
+                "People": [{"Name": "Ann Actor", "Type": "Actor"}, {"Name": "Dee Director", "Type": "Director"}],
+            }},
+            "episodes": {"s1-1": [
+                {
+                    "Id": "e11", "Name": "Pilot", "IndexNumber": 1, "Overview": "It starts",
+                    "RunTimeTicks": 27_000_000_000_i64, "PremiereDate": "2020-01-02T00:00:00Z",
+                    "DateCreated": "2026-05-06T07:08:09Z", "ProviderIds": {"Tmdb": "71"},
+                    "MediaSources": [{"Container": "mp4", "Bitrate": 5000}],
+                },
+                {"Id": "e12", "IndexNumber": 2},
+            ]},
+        }),
+    );
+
+    let outcome = server.synced("one", &feed).await?;
+
+    assert_eq!(
+        (
+            outcome.stats.series_synced,
+            outcome.stats.episodes_synced,
+            outcome.stats.categories_created
+        ),
+        (1, 2, 1)
+    );
+    let series = server.row("series", "First Show").await?;
+    let category = server.row("categories", "Crime").await?;
+    assert_eq!(
+        json!([
+            series["enabled"],
+            series["category_id"],
+            series["genre"],
+            series["plot"],
+            series["cast"],
+            series["director"],
+            series["release_date"],
+            series["rating"],
+            series["rating_5based"],
+            series["tmdb_id"],
+            series["tvdb_id"],
+            series["imdb_id"],
+            series["metadata"]["official_rating"],
+            series["metadata"]["networks"][0]["name"],
+        ]),
+        json!([
+            true,
+            category["id"],
+            "Crime",
+            "A series plot",
+            "Ann Actor",
+            "Dee Director",
+            "2020-01-02",
+            "8.1",
+            4.1,
+            "7",
+            "8",
+            "tt9",
+            "TV-MA",
+            "Network One",
+        ])
+    );
+    assert_eq!(series["backdrop_path"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        server.table("seasons", ["name", "season_number", "series_id"]).await?,
+        json!([["Season 1", 1, series["id"]]])
+    );
+    assert_eq!(
+        server
+            .table(
+                "episodes",
+                [
+                    "title",
+                    "season",
+                    "episode_num",
+                    "container_extension",
+                    "plot",
+                    "enabled"
+                ]
+            )
+            .await?,
+        json!([
+            ["Pilot", 1, 1, "mp4", "It starts", true],
+            ["Episode 2", 1, 2, "ts", null, true],
+        ])
+    );
+    let pilot = server.row("episodes", "Pilot").await?;
+    assert_eq!(proxied(&pilot["url"]), "stream/e11.mp4");
+    assert_eq!(
+        json!([
+            pilot["info"]["duration"],
+            pilot["info"]["duration_secs"],
+            pilot["info"]["release_date"],
+            pilot["info"]["bitrate"],
+            pilot["info"]["tmdb_id"],
+            pilot["added"],
+        ]),
+        json!(["00:45:00", 2700, "2020-01-02", 5000, 71, "1778051289"])
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn keeps_an_added_date_at_the_same_moment_in_any_timezone(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    let timezone = TimeZone::get("America/New_York").expect("the timezone");
+    let feed = json!({
+        "movies": [with(movie("m1", "Alpha", "Drama"), json!({"DateCreated": "2026-05-06T02:08:09Z"}))],
+        "series": [show("s1", "First Show", "Crime")],
+        "seasons": {"s1": [numbered("s1-1", "Season 1", 1)]},
+        "episodes": {"s1-1": [with(numbered("e11", "Pilot", 1), json!({"DateCreated": "2026-05-06T02:08:09Z"}))]},
+    });
+
+    let (outcome, _) = server.sync_requests("one", &feed, &timezone).await?;
+
+    assert_eq!(outcome.stats.errors, Vec::<String>::new());
+    // A channel's in the editor's own time, an episode's as a Unix time
+    assert_eq!(
+        server.table("channels", ["source_added_at"]).await?,
+        json!([["2026-05-05T22:08:09"]])
+    );
+    assert_eq!(server.table("episodes", ["added"]).await?, json!([["1778033289"]]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn groups_by_every_genre_or_only_the_first(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new().set("genre_handling", "primary")).await?;
+    let feed = json!({
+        "movies": [
+            with(movie("m1", "Alpha", ""), json!({"Genres": ["Drama", "War"]})),
+            with(movie("m2", "Beta", ""), json!({"Genres": []})),
+        ],
+        "series": [with(show("s1", "First Show", ""), json!({"Genres": ["Crime", "Noir"]}))],
+    });
+
+    server.synced("one", &feed).await?;
+
+    let genres = |rows: Vec<Value>| rows.iter().map(|row| row["info"]["genre"].clone()).collect::<Value>();
+    assert_eq!(
+        server.table("channels", ["name", "group"]).await?,
+        json!([["Alpha", "Drama"], ["Beta", "Uncategorized"]])
+    );
+    assert_eq!(
+        genres(server.rows("channels").await?),
+        json!(["Drama", "Uncategorized"])
+    );
+    assert_eq!(server.table("series", ["genre"]).await?, json!([["Crime"]]));
+
+    server.configure(Values::new().set("genre_handling", "all")).await?;
+    // A synced movie keeps its genre, so a new one shows it
+    let film = with(movie("m3", "Gamma", ""), json!({"Genres": ["Drama", "War"]}));
+    server.synced("two", &json!({"movies": [film]})).await?;
+    assert_eq!(genres(server.rows("channels").await?), json!(["Drama, War"]));
+    Ok(())
+}
+
+// Emby and Jellyfin: what a sync asks for
+
+#[laravel::test]
+async fn reads_a_long_library_page_by_page(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new().set("import_series", false)).await?;
+    let films: Vec<Value> = (0..201)
+        .map(|number| movie(&format!("m{number}"), &format!("Film {number}"), "Drama"))
+        .collect();
+    let feed = json!({"movies": films});
+
+    let (outcome, requested) = server.sync_requests("one", &feed, &app_time::timezone(None)).await?;
+
+    assert_eq!((outcome.error, outcome.stats.movies_synced), (None, 201));
+    let starts: Vec<String> = requested
+        .iter()
+        .filter(|url| url.contains("/Items?"))
+        .map(|url| parameter(url, "StartIndex"))
+        .collect();
+    assert_eq!(starts, ["0", "200"]);
+
+    // A later page that fails fails the sync, and removes nothing
+    let failing = with(feed, json!({"fail": {"StartIndex=200": [500, "down"]}}));
+    let outcome = server.sync("two", &failing).await?;
+
+    let error = outcome.error.expect("the failed page");
+    assert!(
+        error.starts_with("Failed to fetch movies from the media server"),
+        "{error}"
+    );
+    assert_eq!(outcome.stats.movies_removed, 0);
+    assert_eq!(server.rows("channels").await?.len(), 201);
+    Ok(())
+}
+
+#[laravel::test]
+async fn reads_only_the_selected_libraries(_app: Application) -> laravel::Result<()> {
+    let server = server(
+        "emby",
+        selecting(
+            json!(["films", "mix"]),
+            &[
+                ("films", "movies"),
+                ("kids", "movies"),
+                ("tv", "tvshows"),
+                ("mix", "mixed"),
+            ],
+        ),
+    )
+    .await?;
+    let within = |item: Value, library: &str| with(item, json!({"Library": library}));
+    let feed = json!({
+        "libraries": [{"ItemId": "films"}, {"ItemId": "kids"}, {"ItemId": "tv"}, {"ItemId": "mix"}],
+        "movies": [
+            within(movie("m1", "Alpha", "Drama"), "films"),
+            within(movie("m2", "Beta", "Drama"), "kids"),
+            within(movie("m3", "Gamma", "Drama"), "mix"),
+        ],
+        "series": [within(show("s1", "First Show", "Crime"), "tv"), within(show("s2", "Second Show", "Crime"), "mix")],
+    });
+
+    server.synced("one", &feed).await?;
+
+    let [movies, series, ..] = server.titles().await?;
+    assert_eq!(
+        (movies, series),
+        (vec!["Alpha".into(), "Gamma".into()], vec!["Second Show".to_owned()])
+    );
+
+    // No library of a type picked: nothing of it, not the whole server
+    server
+        .configure(Values::new().set("selected_library_ids", json!(["films"])))
+        .await?;
+    let (outcome, requested) = server.sync_requests("two", &feed, &app_time::timezone(None)).await?;
+    assert_eq!((outcome.error, outcome.stats.series_removed), (None, 1));
+    assert!(!requested.iter().any(|url| url.contains("IncludeItemTypes=Series")));
+    let [movies, series, ..] = server.titles().await?;
+    assert_eq!((movies, series), (vec!["Alpha".to_owned()], vec![]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn reports_a_selected_library_the_server_lost(_app: Application) -> laravel::Result<()> {
+    let server = server(
+        "emby",
+        selecting(json!(["films", "old"]), &[("films", "movies"), ("old", "movies")]),
+    )
+    .await?;
+    let feed = json!({
+        "libraries": [{"ItemId": "films"}],
+        "movies": [with(movie("m1", "Alpha", "Drama"), json!({"Library": "films"}))],
+    });
+
+    let outcome = server.sync("one", &feed).await?;
+
+    assert_eq!(
+        (outcome.error, outcome.stats.errors, outcome.stats.movies_synced),
+        (None, vec!["Missing libraries: Library old".to_owned()], 1)
+    );
+    let warned: i64 = db::table("notifications")
+        .filter(col("notifiable_id").eq(server.user_id))
+        .count()
+        .await? as i64;
+    assert_eq!(warned, 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn asks_as_the_signed_in_user_only_with_a_user_login(_app: Application) -> laravel::Result<()> {
+    let server = server("jellyfin", Values::new()).await?;
+    let scoped = |requested: &[String]| {
+        requested
+            .iter()
+            .filter(|url| url.contains("/Items?") || url.contains("/Seasons") || url.contains("/Episodes"))
+            .filter(|url| url.contains("UserId=me"))
+            .count()
+    };
+    let timezone = app_time::timezone(None);
+
+    let (_, requested) = server.sync_requests("one", &library(), &timezone).await?;
+    assert_eq!(scoped(&requested), 0);
+    // An API key reads the details as the first administrator
+    assert!(requested.iter().any(|url| url.contains("/Users/admin/Items/s1")));
+
+    server
+        .configure(
+            Values::new()
+                .set("auth_method", "user")
+                .set("server_username", "me")
+                .set("server_user_id", "me"),
+        )
+        .await?;
+    let (outcome, requested) = server.sync_requests("two", &library(), &timezone).await?;
+    assert_eq!(outcome.error, None);
+    // The two listings, then each show's seasons and episodes
+    assert_eq!(scoped(&requested), 6);
+    assert!(requested.iter().any(|url| url.contains("/Users/me/Items/s1")));
+    assert!(!requested.iter().any(|url| url.ends_with("/Users")));
+    Ok(())
+}
+
+// What a later sync refreshes and keeps
+
+#[laravel::test]
+async fn refreshes_a_movie_and_keeps_what_the_server_stopped_sending(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    let film = with(
+        movie("m1", "Alpha", "Drama"),
+        json!({
+            "Overview": "Old plot", "ProviderIds": {"Tmdb": "42", "Imdb": "tt44"},
+            "DateCreated": "2026-05-06T07:08:09Z",
+        }),
+    );
+    server.synced("one", &json!({"movies": [film]})).await?;
+    let before = server.row("channels", "Alpha").await?;
+    server
+        .set(
+            "channels",
+            "Alpha",
+            Values::new().set("enabled", false).set("channel", 7),
+        )
+        .await?;
+    db::table("groups")
+        .filter(col("id").eq(before["group_id"].as_i64()))
+        .update(Values::new().set("deleted_at", app_time::instant()))
+        .await?;
+
+    let changed = with(
+        movie("m1", "Alpha Redux", "Drama"),
+        json!({"Overview": "New plot", "ProviderIds": {}, "DateCreated": "0001-01-01T00:00:00Z"}),
+    );
+    let outcome = server.synced("two", &json!({"movies": [changed]})).await?;
+
+    let after = server.row("channels", "Alpha Redux").await?;
+    assert_eq!(
+        json!([
+            after["id"],
+            after["uuid"],
+            after["group_id"],
+            after["info"]["plot"],
+            after["channel"]
+        ]),
+        json!([before["id"], before["uuid"], before["group_id"], "New plot", 7])
+    );
+    assert_eq!(
+        json!([after["tmdb_id"], after["imdb_id"], after["source_added_at"]]),
+        json!([before["tmdb_id"], "tt44", "2026-05-06T07:08:09"])
+    );
+    // The sync switches it back on, and restores the trashed group
+    assert_eq!((&after["enabled"], outcome.enabled_changed), (&json!(true), true));
+    assert_eq!(server.table("groups", ["name"]).await?, json!([["Drama"]]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn keeps_a_movie_tmdb_enriched(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    let film = |plot: &str| {
+        with(
+            movie("m1", "Alpha", "Drama"),
+            json!({
+                "Overview": plot, "OfficialRating": "PG", "Studios": [{"Name": "Server Studio"}],
+                "People": [{"Name": "Server Actor", "Type": "Actor"}],
+            }),
+        )
+    };
+    server.synced("one", &json!({"movies": [film("Server plot")]})).await?;
+
+    // Not enriched yet: the server's values follow the server
+    server.synced("two", &json!({"movies": [film("Newer plot")]})).await?;
+    let channel = server.row("channels", "Alpha").await?;
+    assert_eq!(channel["info"]["plot"], "Newer plot");
+
+    let enriched = with(
+        channel["info"].clone(),
+        json!({
+            "plot": "TMDB plot", "genre": "Thriller", "related_tmdb": [], "vote_count": 10, "studios": [],
+            "cast_list": [{"id": 5, "name": "TMDB Actor"}], "clearlogo": "https://image.tmdb.org/logo.png",
+        }),
+    );
+    let group_id: i64 = db::table("groups")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Thriller")
+                .set("name_internal", "Thriller")
+                .set("playlist_id", server.playlist_id().await?)
+                .set("user_id", server.user_id)
+                .set("type", "vod")
+                .set("import_batch_no", "tmdb"),
+            "id",
+        )
+        .await?;
+    server
+        .set(
+            "channels",
+            "Alpha",
+            Values::new()
+                .set("info", enriched)
+                .set("group", "Thriller")
+                .set("group_internal", "Thriller")
+                .set("group_id", group_id),
+        )
+        .await?;
+
+    server
+        .synced("three", &json!({"movies": [film("Server plot again")]}))
+        .await?;
+
+    let channel = server.row("channels", "Alpha").await?;
+    assert_eq!(
+        json!([channel["group"], channel["group_id"]]),
+        json!(["Thriller", group_id])
+    );
+    let info = &channel["info"];
+    assert_eq!(
+        json!([
+            info["plot"],
+            info["genre"],
+            info["cast_list"][0]["name"],
+            info["clearlogo"],
+            info["vote_count"]
+        ]),
+        json!([
+            "TMDB plot",
+            "Thriller",
+            "TMDB Actor",
+            "https://image.tmdb.org/logo.png",
+            10
+        ])
+    );
+    // TMDB had no studios: the server's fill in
+    assert_eq!(info["studios"][0]["name"], "Server Studio");
+    // The cleanup leaves the group in use alone
+    assert!(server.row("groups", "Thriller").await?["deleted_at"].is_null());
+    Ok(())
+}
+
+#[laravel::test]
+async fn keeps_a_series_and_an_episode_tmdb_enriched(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    let feed = |plot: &str| {
+        json!({
+            "series": [with(show("s1", "First Show", "Crime"), json!({
+                "Overview": plot, "CommunityRating": 6, "Studios": [{"Name": "Server Network"}],
+            }))],
+            "seasons": {"s1": [numbered("s1-1", "Season 1", 1)]},
+            "episodes": {"s1-1": [with(numbered("e11", "Pilot", 1), json!({
+                "Overview": plot, "CommunityRating": 6, "RunTimeTicks": 27_000_000_000_i64,
+            }))]},
+        })
+    };
+    server.synced("one", &feed("Server plot")).await?;
+    server.synced("two", &feed("Newer plot")).await?;
+    let series = server.row("series", "First Show").await?;
+    let episode = server.row("episodes", "Pilot").await?;
+    assert_eq!(
+        json!([series["plot"], episode["plot"], episode["info"]["rating"]]),
+        json!(["Newer plot", "Newer plot", 6])
+    );
+
+    server
+        .set(
+            "series",
+            "First Show",
+            Values::new()
+                .set("plot", "TMDB plot")
+                .set("genre", "Mystery")
+                .set("rating", "9.1")
+                .set("cover", "https://image.tmdb.org/cover.png")
+                .set(
+                    "metadata",
+                    with(
+                        series["metadata"].clone(),
+                        json!({"related_tmdb": [], "vote_count": 5, "networks": [{"name": "TMDB Network"}]}),
+                    ),
+                ),
+        )
+        .await?;
+    let still = "https://image.tmdb.org/still.png";
+    server
+        .set(
+            "episodes",
+            "Pilot",
+            Values::new().set("tmdb_id", 71).set("cover", still).set(
+                "info",
+                with(
+                    episode["info"].clone(),
+                    json!({"movie_image": still, "rating": 9, "vote_count": 5, "crew": ["TMDB"]}),
+                ),
+            ),
+        )
+        .await?;
+
+    server.synced("three", &feed("Server plot again")).await?;
+
+    let series = server.row("series", "First Show").await?;
+    assert_eq!(
+        json!([
+            series["plot"],
+            series["genre"],
+            series["rating"],
+            series["cover"],
+            series["metadata"]["vote_count"],
+            series["metadata"]["networks"][0]["name"],
+        ]),
+        json!([
+            "TMDB plot",
+            "Mystery",
+            "9.1",
+            "https://image.tmdb.org/cover.png",
+            5,
+            "TMDB Network"
+        ])
+    );
+    let episode = server.row("episodes", "Pilot").await?;
+    let info = &episode["info"];
+    assert_eq!(
+        json!([
+            episode["cover"],
+            info["movie_image"],
+            info["rating"],
+            info["crew"],
+            info["tmdb_id"],
+            info["duration"]
+        ]),
+        json!([still, still, 9, ["TMDB"], 71, "00:45:00"])
+    );
+    Ok(())
+}
+
 // What the cleanup removes, and when it doesn't
+
+#[laravel::test]
+async fn removes_what_the_server_no_longer_lists(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+    // The user's own movie, and an AIOStreams failover's
+    for (name, column) in [("Mine", "is_custom"), ("Clone", "is_aio_failover_clone")] {
+        db::table("channels")
+            .insert(
+                Values::new()
+                    .set("name", name)
+                    .set("title", name)
+                    .set("is_vod", true)
+                    .set("playlist_id", server.playlist_id().await?)
+                    .set("user_id", server.user_id)
+                    .set("import_batch_no", "zero")
+                    .set(column, true),
+            )
+            .await?;
+    }
+
+    // Beta, Second Show and First Show's second episode are gone
+    let changed = with(
+        library(),
+        json!({
+            "movies": [movie("m1", "Alpha", "Drama")],
+            "series": [show("s1", "First Show", "Crime")],
+            "episodes": {"s1-1": [numbered("e11", "Pilot", 1)]},
+        }),
+    );
+    let outcome = server.synced("two", &changed).await?;
+
+    assert_eq!(
+        server.titles().await?.map(|titles| titles.join(", ")),
+        ["Alpha, Clone, Mine", "First Show", "Season 1", "Pilot"]
+    );
+    assert_eq!(server.table("groups", ["name"]).await?, json!([["Drama"]]));
+    assert_eq!(server.table("categories", ["name"]).await?, json!([["Crime"]]));
+    let stats = outcome.stats;
+    assert_eq!(
+        (
+            stats.movies_removed,
+            stats.groups_removed,
+            stats.series_removed,
+            stats.categories_removed
+        ),
+        (1, 1, 1, 1)
+    );
+    assert_eq!((stats.seasons_removed, stats.episodes_removed), (1, 3));
+    Ok(())
+}
+
+#[laravel::test]
+async fn keeps_a_category_with_series_in_it(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+    // A synced series keeps its genre and category, though the server moved it
+    let moved = with(
+        library(),
+        json!({"series": [show("s1", "First Show", "Drama"), show("s2", "Second Show", "Sci-Fi")]}),
+    );
+
+    let outcome = server.synced("two", &moved).await?;
+
+    assert_eq!(outcome.stats.categories_removed, 0);
+    let crime = server.row("categories", "Crime").await?;
+    assert_eq!(server.row("series", "First Show").await?["category_id"], crime["id"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_library_listing_removes_nothing(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+    let before = server.titles().await?;
+
+    for (batch, part, message) in [
+        (
+            "two",
+            "IncludeItemTypes=Movie",
+            "Failed to fetch movies from the media server",
+        ),
+        (
+            "three",
+            "IncludeItemTypes=Series",
+            "Failed to fetch series from the media server",
+        ),
+    ] {
+        let failing = json!({"movies": [], "series": [], "fail": {part: [503, "busy"]}});
+        let outcome = server.sync(batch, &failing).await?;
+        let error = outcome.error.expect("the failed listing");
+        assert!(error.starts_with(message), "{error}");
+        assert_eq!(server.titles().await?, before);
+    }
+    Ok(())
+}
 
 #[laravel::test]
 async fn an_answer_that_is_no_listing_removes_nothing(_app: Application) -> laravel::Result<()> {
@@ -351,6 +1074,146 @@ async fn an_answer_that_is_no_listing_removes_nothing(_app: Application) -> lara
 
     assert!(outcome.error.is_some());
     assert_eq!(server.titles().await?, before);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_server_out_of_reach_removes_nothing(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+    let before = server.titles().await?;
+
+    let outcome = server
+        .sync("two", &json!({"fail": {"/System/Info/Public": [502, "bad gateway"]}}))
+        .await?;
+
+    let error = outcome.error.expect("the failed connection");
+    assert!(error.starts_with("Connection failed: "), "{error}");
+    assert_eq!(server.titles().await?, before);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_show_that_fails_keeps_every_series(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+
+    // Second Show is gone, but First Show's episodes can't be read; Beta is gone too
+    let failing = with(
+        library(),
+        json!({
+            "movies": [movie("m1", "Alpha", "Drama")],
+            "series": [show("s1", "First Show", "Crime")],
+            "fail": {"/Shows/s1/Episodes": [500, "down"]},
+        }),
+    );
+    let outcome = server.sync("two", &failing).await?;
+
+    assert_eq!((outcome.error, outcome.stats.errors.len()), (None, 1));
+    assert!(outcome.stats.errors[0].starts_with("Series 'First Show': Failed to fetch episodes"));
+    assert_eq!(
+        server.titles().await?.map(|titles| titles.join(", ")),
+        // The movies synced, so theirs are cleaned up
+        [
+            "Alpha",
+            "First Show, Second Show",
+            "Season 1, Season 1",
+            "End, Next, Pilot, Start"
+        ]
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_movie_that_fails_keeps_every_movie(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+    // A merged group takes no channels, so a movie new to it can't be saved
+    db::table("groups")
+        .insert(
+            Values::new()
+                .set("name", "War")
+                .set("name_internal", "War")
+                .set("playlist_id", server.playlist_id().await?)
+                .set("user_id", server.user_id)
+                .set("type", "vod")
+                .set("is_merged", true),
+        )
+        .await?;
+
+    let failing = with(
+        library(),
+        json!({
+            "movies": [movie("m1", "Alpha", "Drama"), movie("m3", "Gamma", "War")],
+            "series": [show("s1", "First Show", "Crime")],
+        }),
+    );
+    let outcome = server.sync("two", &failing).await?;
+
+    assert_eq!((outcome.error, outcome.stats.movies_synced), (None, 1));
+    assert!(outcome.stats.errors[0].starts_with("Movie 'Gamma': "));
+    let [movies, series, ..] = server.titles().await?;
+    // The series synced, so theirs are cleaned up
+    assert_eq!(
+        (movies.join(", "), series.join(", ")),
+        ("Alpha, Beta".into(), "First Show".into())
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn leaves_a_type_it_no_longer_imports_alone(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+    let before = server.titles().await?;
+
+    server
+        .configure(Values::new().set("import_movies", false).set("import_series", false))
+        .await?;
+    let outcome = server.synced("two", &json!({})).await?;
+
+    assert_eq!((outcome.stats.movies_removed, outcome.stats.series_removed), (0, 0));
+    assert_eq!(server.titles().await?, before);
+    Ok(())
+}
+
+#[laravel::test]
+async fn stops_once_its_integration_or_playlist_is_deleted(_app: Application) -> laravel::Result<()> {
+    let server = server("emby", Values::new()).await?;
+    server.synced("one", &library()).await?;
+    let playlist_id = server.playlist_id().await?;
+    let timezone = app_time::timezone(None);
+    let counted = async || {
+        db::table("channels")
+            .filter(col("playlist_id").eq(playlist_id))
+            .count()
+            .await
+    };
+
+    // The server now lists one new movie, whose sync would remove the two others
+    let feed = json!({"movies": [movie("m3", "Gamma", "Drama")]});
+    let options = server_sync::start(server.integration_id, "two".into(), &timezone)
+        .await?
+        .expect("the sync started");
+    let _http = client::fake().with("*", move |request: &Request| answer("emby", &feed, request));
+    db::table("media_server_integrations")
+        .filter(col("id").eq(server.integration_id))
+        .delete()
+        .await?;
+    let outcome = server_sync::sync(&options, &timezone).await?;
+    assert_eq!(
+        (outcome.target_deleted, outcome.error, outcome.stats.movies_synced),
+        (true, None, 0)
+    );
+    assert_eq!(counted().await?, 2);
+
+    db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .delete()
+        .await?;
+    let outcome = server_sync::sync(&options, &timezone).await?;
+    assert_eq!((outcome.target_deleted, outcome.error), (true, None));
+    assert_eq!(counted().await?, 0);
     Ok(())
 }
 
@@ -382,6 +1245,39 @@ fn plex_library() -> Value {
 }
 
 #[laravel::test]
+async fn imports_the_selected_plex_sections(_app: Application) -> laravel::Result<()> {
+    let server = server("plex", Values::new()).await?;
+    let outcome = server.synced("one", &plex_library()).await?;
+
+    assert_eq!((outcome.stats.movies_synced, outcome.stats.episodes_synced), (2, 2));
+    assert_eq!(
+        server.titles().await?.map(|titles| titles.join(", ")),
+        ["Alpha, Beta", "First Show", "Season 1", "Next, Pilot"]
+    );
+    let channel = server.row("channels", "Alpha").await?;
+    assert_eq!(json!([channel["tmdb_id"], channel["imdb_id"]]), json!(["42", "tt44"]));
+    let series = server.row("series", "First Show").await?;
+    assert_eq!(
+        json!([series["plot"], series["tvdb_id"]]),
+        json!(["A series plot", "8"])
+    );
+
+    server
+        .configure(selecting(
+            json!(["1", "3"]),
+            &[("1", "movies"), ("2", "movies"), ("3", "tvshows")],
+        ))
+        .await?;
+    server.synced("two", &plex_library()).await?;
+    let [movies, series, ..] = server.titles().await?;
+    assert_eq!(
+        (movies.join(", "), series.join(", ")),
+        ("Alpha".into(), "First Show".into())
+    );
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_failed_plex_request_removes_nothing(_app: Application) -> laravel::Result<()> {
     let server = server("plex", Values::new()).await?;
     server.synced("one", &plex_library()).await?;
@@ -401,6 +1297,116 @@ async fn a_failed_plex_request_removes_nothing(_app: Application) -> laravel::Re
         assert_eq!((outcome.error, outcome.stats.errors.len()), (None, 1), "{part}");
         assert_eq!(server.titles().await?, before, "{part}");
     }
+    Ok(())
+}
+
+// Local media
+
+#[laravel::test]
+async fn syncs_folders_of_local_media(_app: Application) -> laravel::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let write = |path: &str| -> laravel::Result<()> {
+        let path = folder.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder"))?;
+        std::fs::write(path, b"video")?;
+        Ok(())
+    };
+    for path in [
+        "Films/Alpha (2020).mkv",
+        "Films/Sub/Beta.2019.1080p.mp4",
+        "Films/notes.txt",
+        "Films/.hidden.mkv",
+        "Shows/First Show (2018)/Season 1/First Show S01E01 - Pilot.mkv",
+        "Shows/First Show (2018)/Season 2/First Show S02E03.mkv",
+        // Without season folders, one season
+        "Shows/Second Show/Second Show S01E05.mkv",
+    ] {
+        write(path)?;
+    }
+    let path = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+    let server = server(
+        "local",
+        Values::new().set(
+            "local_media_paths",
+            json!([
+                {"path": path("Films"), "name": "My Films", "type": "movies"},
+                {"path": path("Shows"), "name": "My Shows", "type": "tvshows"},
+                {"path": path("Missing"), "name": "Missing", "type": "both"},
+            ]),
+        ),
+    )
+    .await?;
+
+    server.synced("one", &json!({})).await?;
+
+    assert_eq!(
+        server
+            .table(
+                "channels",
+                ["name", "year", "group", "container_extension", "last_metadata_fetch"]
+            )
+            .await?,
+        json!([
+            ["Alpha", "2020", "My Films", "mkv", null],
+            ["Beta", "2019", "My Films", "mp4", null],
+        ])
+    );
+    let url = server.row("channels", "Alpha").await?["url"]
+        .as_str()
+        .expect("a URL")
+        .to_owned();
+    assert!(
+        url.contains(&format!("/local-media/{}/stream/", server.integration_id)),
+        "{url}"
+    );
+    assert_eq!(
+        server.table("series", ["name", "release_date", "genre"]).await?,
+        json!([["First Show", "2018", "My Shows"], ["Second Show", null, "My Shows"]])
+    );
+    assert_eq!(
+        server.table("episodes", ["title", "season", "episode_num"]).await?,
+        json!([["Pilot", 1, 1], ["Episode 3", 2, 3], ["Episode 5", 1, 5]])
+    );
+
+    std::fs::remove_file(folder.path().join("Films/Alpha (2020).mkv"))?;
+    std::fs::remove_dir_all(folder.path().join("Shows/First Show (2018)/Season 2"))?;
+    let outcome = server.synced("two", &json!({})).await?;
+
+    assert_eq!((outcome.stats.movies_removed, outcome.stats.seasons_removed), (1, 1));
+    assert_eq!(
+        server.titles().await?.map(|titles| titles.join(", ")),
+        [
+            "Beta",
+            "First Show, Second Show",
+            "Season 1, Season 1",
+            "Episode 5, Pilot"
+        ]
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn local_folders_out_of_reach_remove_nothing(_app: Application) -> laravel::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let films = folder.path().join("Films");
+    std::fs::create_dir(&films)?;
+    std::fs::write(films.join("Alpha (2020).mkv"), b"video")?;
+    let server = server(
+        "local",
+        Values::new().set(
+            "local_media_paths",
+            json!([{"path": films, "name": "Films", "type": "movies"}]),
+        ),
+    )
+    .await?;
+    server.synced("one", &json!({})).await?;
+
+    std::fs::rename(&films, folder.path().join("Unmounted"))?;
+    let outcome = server.sync("two", &json!({})).await?;
+
+    let error = outcome.error.expect("the missing folder");
+    assert!(error.starts_with("Connection failed: No valid paths found."), "{error}");
+    assert_eq!(server.rows("channels").await?.len(), 1);
     Ok(())
 }
 
@@ -431,6 +1437,39 @@ fn webdav_library() -> Value {
 }
 
 #[laravel::test]
+async fn syncs_folders_of_a_webdav_server(_app: Application) -> laravel::Result<()> {
+    let server = server("webdav", webdav_values()).await?;
+
+    server.synced("one", &webdav_library()).await?;
+
+    assert_eq!(
+        server.table("channels", ["name", "year", "group"]).await?,
+        json!([["Alpha", "2020", "My Films"], ["Beta", "2019", "My Films"]])
+    );
+    assert_eq!(
+        server.table("episodes", ["title", "season", "episode_num"]).await?,
+        json!([["Pilot", 1, 1], ["Next", 1, 2], ["Episode 5", 1, 5]])
+    );
+
+    // A movie, an episode and a show's folder are gone
+    let mut changed = with(
+        webdav_library(),
+        json!({
+            "/Films": ["Sub/"],
+            "/Shows": ["First Show/"],
+            "/Shows/First Show/Season 1": ["First Show S01E01 - Pilot.mkv"],
+        }),
+    );
+    changed.as_object_mut().expect("the feed").remove("/Shows/Second Show");
+    server.synced("two", &changed).await?;
+    assert_eq!(
+        server.titles().await?.map(|titles| titles.join(", ")),
+        ["Beta", "First Show", "Season 1", "Pilot"]
+    );
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_webdav_folder_that_fails_removes_nothing(_app: Application) -> laravel::Result<()> {
     let server = server("webdav", webdav_values()).await?;
     server.synced("one", &webdav_library()).await?;
@@ -457,5 +1496,44 @@ async fn a_webdav_folder_that_fails_removes_nothing(_app: Application) -> larave
             outcome.stats.errors
         );
     }
+    Ok(())
+}
+
+#[laravel::test]
+async fn groups_the_torrent_folders_of_a_webdav_server(_app: Application) -> laravel::Result<()> {
+    let server = server("webdav", webdav_values().set("use_torrent_parser", true)).await?;
+    let feed = json!({
+        "/Films": ["Alpha.2020.1080p.BluRay.x264-GRP.mkv", "Show.One.S01E01.1080p.mkv"],
+        "/Shows": [
+            "Show.One.S01E01.1080p.WEB-DL/", "Show.One.S01E02.1080p.WEB-DL/",
+            "Pack.Show.S01.1080p.BluRay/", "Pack.Show.S02.1080p.BluRay/",
+            "Lone.Film.2015.1080p/",
+        ],
+        "/Shows/Show.One.S01E01.1080p.WEB-DL": ["Show.One.S01E01.1080p.mkv", "info.nfo"],
+        "/Shows/Show.One.S01E01.1080p.WEB-DL/info.nfo": "Title : The Beginning\n",
+        "/Shows/Show.One.S01E02.1080p.WEB-DL": ["Show.One.S01E02.1080p.mkv"],
+        "/Shows/Pack.Show.S01.1080p.BluRay": ["Pack.Show.S01E01.mkv", "sample.mkv"],
+        "/Shows/Pack.Show.S02.1080p.BluRay": ["Pack.Show.S02E01.mkv"],
+        "/Shows/Lone.Film.2015.1080p": ["Lone.Film.2015.mkv"],
+    });
+
+    server.synced("one", &feed).await?;
+
+    assert_eq!(
+        server.table("channels", ["name", "year"]).await?,
+        json!([["Alpha", "2020"]])
+    );
+    let [_, mut series, seasons, _] = server.titles().await?;
+    series.sort();
+    assert_eq!((series.join(", "), seasons.len()), ("Pack Show, Show One".into(), 3));
+    assert_eq!(
+        server.table("episodes", ["title", "season", "episode_num"]).await?,
+        json!([
+            ["The Beginning", 1, 1],
+            ["Episode 2", 1, 2],
+            ["Episode 1", 1, 1],
+            ["Episode 1", 2, 1]
+        ])
+    );
     Ok(())
 }
