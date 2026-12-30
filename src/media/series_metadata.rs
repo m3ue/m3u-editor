@@ -96,6 +96,9 @@ pub struct FailedSeries {
 
 enum Stop {
     Failed,
+    /// The provider answered without the series: nothing was saved. It never aborts a run, as
+    /// providers list series they have nothing for.
+    Empty,
     RateLimited,
 }
 
@@ -151,10 +154,11 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
                 match result {
                     Ok(()) => outcome.processed += 1,
                     // `fetchMetadataForSeries()` only throws in a pipeline sync run
-                    Err(Stop::Failed) if !options.abort_on_failure => {
+                    Err(Stop::Failed | Stop::Empty) if !options.abort_on_failure => {
                         outcome.processed += 1;
                         outcome.failed += 1;
                     }
+                    Err(Stop::Empty) => outcome.processed += 1,
                     Err(Stop::Failed) => {
                         outcome.failed_series = Some(FailedSeries {
                             id: series.id,
@@ -222,7 +226,7 @@ async fn sync_named(
                     succeeded.push(series.id);
                     fetched.push(series.id);
                 }
-                Err(Stop::Failed) => {}
+                Err(Stop::Failed | Stop::Empty) => {}
                 Err(Stop::RateLimited) => {
                     outcome.rate_limited = true;
                     break 'chunks;
@@ -452,7 +456,11 @@ async fn fetch_series(
     };
     let result = fetch_and_store(session, options, series, source_id, timezone).await;
     match result {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(true)) => Ok(()),
+        Ok(Ok(false)) => {
+            tracing::warn!(series_id = series.id, source_id, "Provider returned no data for series");
+            Err(Stop::Empty)
+        }
         Ok(Err(message)) => {
             tracing::error!(series_id = series.id, "Failed to fetch metadata for series: {message}");
             Err(Stop::Failed)
@@ -464,13 +472,14 @@ async fn fetch_series(
     }
 }
 
+/// Whether the provider had anything to save.
 async fn fetch_and_store(
     session: &Session,
     options: &Options,
     series: &SeriesRow,
     source_id: i64,
     timezone: &TimeZone,
-) -> Result<Result<(), String>, RateLimited> {
+) -> Result<Result<bool, String>, RateLimited> {
     let url = session.action_url("get_series_info", "series_id", &source_id.to_string());
     let detail = match session.call(&url, 60).await? {
         Ok(detail) => json::decoded_as_array(detail),
@@ -479,10 +488,22 @@ async fn fetch_and_store(
     if !matches!(detail, Value::Object(_) | Value::Array(_)) {
         return Ok(Err("getSeriesInfo() returned a non-array response".into()));
     }
+    if blank_info(get(&detail, "info")) && !get(&detail, "episodes").is_some_and(json::truthy) {
+        return Ok(Ok(false));
+    }
     Ok(store(session, options, series, &detail, timezone)
         .await
         .map_err(|error| error.to_string())
-        .and_then(|result| result))
+        .and_then(|result| result)
+        .map(|()| true))
+}
+
+/// Whether the provider's `info` says nothing: missing, or every value blank.
+fn blank_info(info: Option<&Value>) -> bool {
+    match info {
+        None => true,
+        Some(info) => as_map(info).is_some_and(|info| info.values().all(|value| json::blank(Some(value)))),
+    }
 }
 
 /// The writes after `getSeriesInfo()`: seasons, episodes, stale rows, then the series.
@@ -528,11 +549,16 @@ async fn store(
     } else {
         &[]
     };
-    let refreshed_columns = options
-        .refresh
+    // Episodes without the series' details leave those it has
+    let no_info = blank_info(Some(&info));
+    let refreshed_columns = (options.refresh && !no_info)
         .then(|| refresh_columns(series, &info, options.prefer_tmdb))
         .flatten();
-    let mut metadata = enrichment::preserve_on_provider_refresh(&existing_metadata, Some(info_map), preferred);
+    let mut metadata = if no_info && !existing_metadata.is_empty() {
+        Some(existing_metadata)
+    } else {
+        enrichment::preserve_on_provider_refresh(&existing_metadata, Some(info_map), preferred)
+    };
     if preserve_local {
         metadata = keep_local(&series.metadata, metadata, &["last_modified"]);
     }

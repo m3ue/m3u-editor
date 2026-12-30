@@ -628,15 +628,68 @@ async fn an_answer_without_a_series_removes_nothing(_app: Application) -> larave
     }
 
     // An answer without episodes is one, but they stay
+    let feed = json!({"info": {"plot": "New"}, "seasons": [], "episodes": []});
+    let (outcome, _) = source
+        .fetch_series(&json!({"7": feed}), json!({"overwrite_existing": true}))
+        .await?;
+    assert!(outcome.failed_series.is_none());
+    assert_eq!(episodes().await?, [11, 12, 21]);
+    assert_eq!(row("series", id).await?["metadata"], json!({"plot": "New"}));
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_empty_answer_keeps_the_series_details(_app: Application) -> laravel::Result<()> {
+    let source = source().await?;
+    let id = source.series(7, Values::new()).await?;
+    let next = source.series(8, Values::new()).await?;
+    source
+        .fetch_series(&json!({"7": show()}), json!({"series_ids": [id]}))
+        .await?;
+    let before = row("series", id).await?;
+
+    let blank = json!({"name": null, "plot": "", "backdrop_path": []});
     for feed in [
         json!([]),
-        json!({"info": {"plot": "New"}, "seasons": [], "episodes": []}),
+        json!({"info": [], "seasons": [], "episodes": []}),
+        json!({"info": blank, "seasons": [], "episodes": {}}),
     ] {
+        let titles = json!({"7": feed, "8": {"info": {"name": "Next"}, "episodes": []}});
+        for changes in [json!({}), json!({"refresh": true})] {
+            let run = with(json!({"overwrite_existing": true}), changes.clone());
+            // A sync run goes on to the next series
+            let (outcome, requested) = source.fetch_series(&titles, run.clone()).await?;
+            assert_eq!(requested, ["provider:7", "provider:8"], "{feed}");
+            assert_eq!((outcome.processed, outcome.failed), (2, 0), "{feed}");
+            assert!(outcome.failed_series.is_none(), "{feed}");
+            // Any other counts it as failed, and a series fetched by name didn't succeed
+            let (outcome, _) = source
+                .fetch_series(&titles, with(run, json!({"abort_on_failure": false})))
+                .await?;
+            assert_eq!((outcome.processed, outcome.failed), (2, 1), "{feed}");
+            let named = with(changes, json!({"overwrite_existing": true, "series_ids": [id, next]}));
+            let (outcome, _) = source.fetch_series(&titles, named).await?;
+            assert_eq!(outcome.succeeded_ids, Some(vec![next]), "{feed}");
+            assert_eq!(row("series", id).await?, before, "{feed}");
+            assert_eq!(episodes().await?, [11, 12, 21], "{feed}");
+        }
+    }
+
+    // Episodes without the details are saved, beside the details it has
+    let mut listed = show();
+    listed["episodes"]["2"] = json!([episode(21, 1, "Return"), episode(22, 2, "New")]);
+    for info in [json!([]), blank] {
+        listed["info"] = info;
         let (outcome, _) = source
-            .fetch_series(&json!({"7": feed}), json!({"overwrite_existing": true}))
+            .fetch_series(&json!({"7": listed}), json!({"series_ids": [id], "refresh": true}))
             .await?;
-        assert_eq!(outcome.failed_series.map(|series| series.id), None);
-        assert_eq!(episodes().await?, [11, 12, 21]);
+        assert_eq!(outcome.succeeded_ids, Some(vec![id]));
+        assert_eq!(episodes().await?, [11, 12, 21, 22]);
+        let series = row("series", id).await?;
+        assert_eq!(
+            (&series["metadata"], &series["name"]),
+            (&before["metadata"], &before["name"])
+        );
     }
     Ok(())
 }
