@@ -408,10 +408,29 @@ async fn an_endless_redirect_ends_the_check(_app: Application) -> laravel::Resul
     let scrubber = scrubber(true).await?;
     let id = scrubber.channel("loop", &format!("{host}/loop")).await?;
 
-    // Dead under the provider throttle, live without it, as the old panel's two checks had it
     let throttle = json!({"enabled": true, "max_concurrent": 1, "delay_ms": 0});
-    assert_eq!(scrubber.scrub(&[id], json!({"throttle": throttle})).await?.dead, 1);
-    assert_eq!(scrubber.scrub(&[id], json!({})).await?.live, 1);
+    for changes in [json!({}), json!({"throttle": throttle})] {
+        let counts = scrubber.scrub(&[id], changes.clone()).await?;
+        assert_eq!((counts.dead, counts.live), (1, 0), "{changes}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_public_only_check_ends_an_endless_redirect_too(_app: Application) -> laravel::Result<()> {
+    let _http = provider();
+    let scrubber = scrubber(false).await?;
+    // The most redirects a check follows, one more, and one without a location
+    let ids = scrubber
+        .channels(&["to-to-to-to-to-200", "to-to-to-to-to-to-200", "loop", "302 nowhere"])
+        .await?;
+
+    let throttle = json!({"enabled": true, "max_concurrent": 1, "delay_ms": 0});
+    for changes in [json!({}), json!({"throttle": throttle})] {
+        let counts = scrubber.scrub(&ids, changes.clone()).await?;
+        assert_eq!((counts.dead, counts.live), (3, 1), "{changes}");
+        assert_eq!(scrubber.live().await?, ["to-to-to-to-to-200"], "{changes}");
+    }
     Ok(())
 }
 

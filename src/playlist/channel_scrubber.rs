@@ -700,9 +700,9 @@ impl Run<'_> {
                 let is_dead = self
                     .provider
                     .throttled_task(Some(url), || async {
-                        // `Http::head()` turns a redirect loop's last response into a
-                        // ConnectionException, which the job counts as dead
-                        !matches!(head(url, self.options.probe_timeout, reach_private).await, Ok(status) if status < 300)
+                        !head(url, self.options.probe_timeout, reach_private)
+                            .await
+                            .is_ok_and(plays)
                     })
                     .await;
                 log_result(if is_dead { "OFF" } else { "ON" }, channel);
@@ -727,9 +727,7 @@ impl Run<'_> {
             .await;
             for (channel, status) in batch.iter().zip(statuses) {
                 match status {
-                    // `Http::pool()` answers a redirect loop with its last (3xx) response, which
-                    // hasn't failed()
-                    Some(Ok(status)) if status < 400 => log_result("ON", channel),
+                    Some(Ok(status)) if plays(status) => log_result("ON", channel),
                     Some(Err(Failure::Connection)) => {
                         log_result("OFF (Timeout)", channel);
                         dead.push(channel.id);
@@ -834,6 +832,12 @@ enum Failure {
     Connection,
     /// Anything else that threw.
     Other,
+}
+
+/// Whether a check's final status is a stream's. A redirect is only final when it leads nowhere:
+/// past the most a check follows (a loop), or without a location.
+fn plays(status: u16) -> bool {
+    status < 300
 }
 
 /// `Http::timeout()->withHeaders(['User-Agent' => …])->head($url)`: the final status, following
