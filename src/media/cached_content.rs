@@ -46,8 +46,8 @@ pub struct Options {
     pub relative_path: String,
     #[serde(default)]
     pub throttle: Throttle,
-    /// Addresses the guard treats as public anyway (the parity suite's local server; the
-    /// editor never sends any).
+    /// Addresses the guard treats as public anyway (a test's local server; the
+    /// app never sends any).
     #[serde(default)]
     pub guard_exempt_ips: Vec<IpAddr>,
 }
@@ -155,6 +155,18 @@ impl<'a> Download<'a> {
             Err(FetchError::Http { message, .. }) => return self.fail(format!("HTTP error: {message}"), true).await,
             Err(FetchError::Other(message)) => return self.fail(format!("Unexpected error: {message}"), true).await,
         };
+
+        // Asked for the whole file, so a part of one is never the film, and asking again would
+        // only get the same part (#1948)
+        if response.status().as_u16() == 206 || response.header("Content-Range").is_some() {
+            drop(response);
+            return self
+                .fail(
+                    "The provider returned a partial response instead of the full file.",
+                    false,
+                )
+                .await;
+        }
 
         let content_type = response.header("Content-Type").unwrap_or_default().to_lowercase();
         if content_type.contains("mpegurl") {

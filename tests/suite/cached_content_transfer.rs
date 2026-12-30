@@ -1,5 +1,5 @@
 //! A cached download's transfer: a body that ends before its declared length is tried again,
-//! never published as the cached file (#1940).
+//! never published as the cached file (#1940), and a partial response is refused (#1948).
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
@@ -70,5 +70,34 @@ async fn a_body_shorter_than_its_length_is_tried_again(_app: Application) -> lar
     let outcome = cached_content::download(&options(whole, root.clone()), &laravel::time::tz::TimeZone::UTC).await?;
     assert_eq!(outcome.status, "completed");
     assert!(root.join(format!("movies/{whole}.mkv")).exists());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_partial_response_is_refused_for_good(_app: Application) -> laravel::Result<()> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-storage/cache-transfer")
+        .join(laravel::str::uuid().to_string());
+    let body = || {
+        client::response()
+            .header("Content-Type", "video/x-matroska")
+            .header("Content-Length", "5")
+            .body("12345")
+    };
+    // By its status, or by its range under a 200
+    let responses = [body().status(206), body().header("Content-Range", "bytes 0-4/10")];
+    for (movie, response) in (1..).zip(responses) {
+        let _http = client::fake().with("127.0.0.1/*", response);
+        let id = row(movie).await?;
+        let outcome = cached_content::download(&options(id, root.clone()), &laravel::time::tz::TimeZone::UTC).await?;
+        assert_eq!(outcome.status, "failed");
+        assert!(!outcome.retry);
+        assert_eq!(
+            outcome.message.as_deref(),
+            Some("The provider returned a partial response instead of the full file.")
+        );
+        assert!(!root.join(format!("movies/{id}.mkv")).exists());
+        assert!(!root.join(format!("movies/{id}.mkv.part")).exists());
+    }
     Ok(())
 }
