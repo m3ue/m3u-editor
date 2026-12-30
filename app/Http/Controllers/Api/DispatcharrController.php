@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Facades\PlaylistFacade;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\DispatcharrAuthMiddleware;
 use App\Models\Channel;
@@ -10,15 +9,14 @@ use App\Models\CustomPlaylist;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
+use App\Services\DispatcharrLoginService;
 use App\Services\PlaylistUrlService;
 use App\Support\ChannelNumber;
 use Dedoc\Scramble\Attributes\Group as ApiGroup;
 use Dedoc\Scramble\Attributes\Response as ApiResponse;
-use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 
@@ -41,6 +39,8 @@ class DispatcharrController extends Controller
      */
     private const REFRESH_TTL = 604800;
 
+    public function __construct(private readonly DispatcharrLoginService $logins) {}
+
     /**
      * POST /api/accounts/token/
      *
@@ -53,16 +53,13 @@ class DispatcharrController extends Controller
             'password' => 'required|string',
         ]);
 
-        $result = PlaylistFacade::authenticate(
-            $request->input('username'),
-            $request->input('password')
-        );
+        $login = $this->logins->authenticate($request->input('username'), $request->input('password'));
 
-        if (! $result || ($result[1] ?? 'none') === 'none') {
+        if (! $login) {
             return response()->json(['detail' => 'No active account found with the given credentials'], 401);
         }
 
-        return $this->tokenPair($result);
+        return $this->tokenPair($login);
     }
 
     /**
@@ -82,54 +79,34 @@ class DispatcharrController extends Controller
         }
 
         // Tokens issued before they carried their login need a new login
-        $login = $this->loginFromPayload($payload);
-        $result = $login ? PlaylistFacade::authenticate(...$login) : false;
+        $login = $this->logins->fromPayload($payload);
 
-        if (! $result || ($result[1] ?? 'none') === 'none') {
+        if (! $login) {
             return response()->json(['detail' => 'Token is invalid or expired'], 401);
         }
 
-        return $this->tokenPair($result);
+        return $this->tokenPair($login);
     }
 
     /**
-     * Issue an access and refresh token for an authenticated login.
+     * Issue an access and refresh token for a login.
      *
-     * @param  array<int, mixed>  $authentication  The result of PlaylistFacade::authenticate()
+     * @param  array<int, mixed>  $login
      */
-    private function tokenPair(array $authentication): JsonResponse
+    private function tokenPair(array $login): JsonResponse
     {
-        [$playlist, , $username, $password] = $authentication;
-
-        $tokenPayload = $this->buildTokenPayload($playlist);
+        $tokenPayload = [
+            ...$this->buildTokenPayload($login[0]),
+            'login' => $this->logins->claim($login),
+        ];
 
         return response()->json([
             'access' => DispatcharrAuthMiddleware::createToken($tokenPayload, self::ACCESS_TTL),
             'refresh' => DispatcharrAuthMiddleware::createToken(
-                array_merge($tokenPayload, [
-                    'type' => 'refresh',
-                    'login' => Crypt::encryptString(json_encode([$username, $password])),
-                ]),
+                array_merge($tokenPayload, ['type' => 'refresh']),
                 self::REFRESH_TTL
             ),
         ]);
-    }
-
-    /**
-     * The username and password a refresh token was issued for.
-     *
-     * @param  array<string, mixed>  $payload
-     * @return array{0: string, 1: string}|null
-     */
-    private function loginFromPayload(array $payload): ?array
-    {
-        try {
-            $login = json_decode(Crypt::decryptString((string) ($payload['login'] ?? '')), true);
-        } catch (DecryptException) {
-            return null;
-        }
-
-        return is_array($login) && count($login) === 2 ? $login : null;
     }
 
     /**
@@ -140,10 +117,7 @@ class DispatcharrController extends Controller
      */
     public function profiles(Request $request): JsonResponse
     {
-        $playlist = $this->resolvePlaylist($request);
-        if (! $playlist) {
-            return response()->json(['detail' => 'Playlist not found'], 404);
-        }
+        $playlist = $request->attributes->get('dispatcharr_login')[0];
 
         $profiles = [];
 
@@ -214,10 +188,8 @@ class DispatcharrController extends Controller
      */
     public function channels(Request $request): JsonResponse
     {
-        $playlist = $this->resolvePlaylist($request);
-        if (! $playlist) {
-            return response()->json(['detail' => 'Playlist not found'], 404);
-        }
+        $login = $request->attributes->get('dispatcharr_login');
+        $playlist = $login[0];
 
         $limit = min((int) $request->input('limit', 2000), 10000);
         $offset = max((int) $request->input('offset', 0), 0);
@@ -240,7 +212,7 @@ class DispatcharrController extends Controller
         foreach ($channels as $channel) {
             $entry = [
                 'id' => $channel->id,
-                'uuid' => $channel->uuid,
+                'uuid' => $this->logins->streamId($login, $channel->id),
                 'name' => $channel->name_custom ?? $channel->name,
                 // Dispatcharr stores channel numbers as floats, so a sub-channel reports as 5.1
                 'channel_number' => $channel->channel
@@ -276,12 +248,12 @@ class DispatcharrController extends Controller
     /**
      * Stream a channel
      *
-     * Dispatcharr-compatible stream endpoint used by the emby-xtream plugin. Looks up the
-     * channel by its stable UUID and resolves the playlist from the optional Dispatcharr
-     * bearer token (falling back to the channel's own playlist), then streams through
-     * m3u-proxy when the playlist has the proxy enabled, or redirects to the stream URL.
+     * Dispatcharr-compatible stream endpoint used by the emby-xtream plugin. Takes the `uuid`
+     * a login got from `/api/channels/channels/` or `/api/vod/movies/{streamId}/`, which plays
+     * only while that login works and its playlist has the channel. Streams through m3u-proxy
+     * when the playlist has the proxy enabled, or redirects to the stream URL.
      *
-     * @response JsonResponse<array{error: 'Channel not found'|'Playlist not found'}, 404>
+     * @response JsonResponse<array{error: 'Channel not found'}, 404>
      *
      * @unauthenticated
      */
@@ -289,37 +261,21 @@ class DispatcharrController extends Controller
     #[ApiResponse(302, 'Redirect to the channel stream URL, when the playlist does not use the proxy.', mediaType: 'text/html')]
     public function proxyStream(Request $request, string $uuid): RedirectResponse|JsonResponse
     {
-        $channel = Channel::where('uuid', $uuid)->first();
-        if (! $channel || ! $channel->enabled) {
+        [$login, $channelId] = $this->logins->resolveStreamId($uuid) ?? [null, null];
+        $playlist = $login[0] ?? null;
+        $channel = $playlist?->channels()
+            ->where('channels.id', $channelId)
+            ->where('channels.enabled', true)
+            ->first();
+
+        if (! $channel) {
             return response()->json(['error' => 'Channel not found'], 404);
         }
 
-        // Try bearer token first (authenticated API client)
-        $bearer = $request->bearerToken();
-        $playlist = null;
-
-        if ($bearer) {
-            $payload = DispatcharrAuthMiddleware::verifyToken($bearer);
-            if ($payload && ! DispatcharrAuthMiddleware::isRefreshToken($payload) && ($payload['exp'] ?? 0) >= time()) {
-                $playlist = $this->resolvePlaylistFromPayload($payload);
-            }
-
-            // Only for a channel it serves: any other plays as its own playlist has it play
-            if ($playlist && ! $playlist->channels()->where('channels.id', $channel->id)->exists()) {
-                $playlist = null;
-            }
-        }
-
-        // Fallback: find any playlist that owns this channel
-        if (! $playlist) {
-            $playlist = $channel->playlist;
-        }
-
-        if (! $playlist) {
-            return response()->json(['error' => 'Playlist not found'], 404);
-        }
-
         if ($playlist->enable_proxy) {
+            // The login's own, for the proxy's per-login limits and history
+            $request->merge(['username' => $login[2], 'playlist_auth_id' => $login[4] ?? null]);
+
             return app()->call([app(M3uProxyApiController::class), 'channel'], [
                 'id' => $channel->id,
                 'uuid' => $playlist->uuid,
@@ -334,16 +290,13 @@ class DispatcharrController extends Controller
     /**
      * GET /api/vod/movies/{streamId}/
      *
-     * Return VOD movie detail (UUID) for a given Xtream stream ID.
+     * Return VOD movie detail (the login's stream id for it) for a given Xtream stream ID.
      */
     public function vodMovieDetail(Request $request, int $streamId): JsonResponse
     {
-        $playlist = $this->resolvePlaylist($request);
-        if (! $playlist) {
-            return response()->json(['detail' => 'Playlist not found'], 404);
-        }
+        $login = $request->attributes->get('dispatcharr_login');
 
-        $channel = $this->resolveVodChannelByStreamId($playlist, $streamId);
+        $channel = $this->resolveVodChannelByStreamId($login[0], $streamId);
 
         if (! $channel) {
             return response()->json(['detail' => 'Movie not found'], 404);
@@ -351,7 +304,7 @@ class DispatcharrController extends Controller
 
         return response()->json([
             'id' => $channel->id,
-            'uuid' => $channel->uuid,
+            'uuid' => $this->logins->streamId($login, $channel->id),
         ]);
     }
 
@@ -362,10 +315,7 @@ class DispatcharrController extends Controller
      */
     public function vodMovieProviders(Request $request, int $streamId): JsonResponse
     {
-        $playlist = $this->resolvePlaylist($request);
-        if (! $playlist) {
-            return response()->json(['detail' => 'Playlist not found'], 404);
-        }
+        $playlist = $request->attributes->get('dispatcharr_login')[0];
 
         $channel = $this->resolveVodChannelByStreamId($playlist, $streamId);
 
@@ -401,36 +351,6 @@ class DispatcharrController extends Controller
         $channel = $baseQuery()->where('channels.id', $streamId)->first();
 
         return $channel ?? $baseQuery()->where('channels.source_id', (string) $streamId)->first();
-    }
-
-    /**
-     * Resolve a playlist from JWT token payload.
-     */
-    private function resolvePlaylistFromPayload(array $payload): Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias|null
-    {
-        $type = $payload['playlist_type'] ?? '';
-        $id = $payload['playlist_id'] ?? 0;
-
-        return match ($type) {
-            Playlist::class => Playlist::find($id),
-            CustomPlaylist::class => CustomPlaylist::find($id),
-            MergedPlaylist::class => MergedPlaylist::find($id),
-            PlaylistAlias::class => PlaylistAlias::find($id),
-            default => null,
-        };
-    }
-
-    /**
-     * Resolve the playlist model from the authenticated token payload.
-     */
-    private function resolvePlaylist(Request $request): Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias|null
-    {
-        $payload = $request->attributes->get('dispatcharr_payload');
-        if (! $payload) {
-            return null;
-        }
-
-        return $this->resolvePlaylistFromPayload($payload);
     }
 
     /**

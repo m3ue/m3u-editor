@@ -8,7 +8,9 @@ use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\User;
+use App\Services\DispatcharrLoginService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Spatie\Tags\Tag;
 
 beforeEach(function () {
@@ -344,7 +346,7 @@ it('returns channels in dispatcharr format with stable uuid', function () {
 
     $data = $response->json(0);
     expect($data['id'])->toBe($channel->id)
-        ->and($data['uuid'])->toBe($channel->uuid)
+        ->and($data['uuid'])->not->toBe($channel->uuid)
         ->and($data['uuid'])->toMatch('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/')
         ->and($data['name'])->toBe('Test Channel')
         ->and($data['channel_number'])->toBe(42)
@@ -372,8 +374,7 @@ it('returns stable uuid that persists across requests', function () {
         'Authorization' => "Bearer {$accessToken}",
     ]);
 
-    expect($response1->json('0.uuid'))->toBe($response2->json('0.uuid'))
-        ->and($response1->json('0.uuid'))->toBe($channel->uuid);
+    expect($response1->json('0.uuid'))->not->toBeNull()->toBe($response2->json('0.uuid'));
 });
 
 it('includes stream_stats when probed', function () {
@@ -533,24 +534,100 @@ it('redirects to stream URL with a valid dispatcharr uuid', function () {
         'url' => 'http://provider.example.com/live/stream/123.ts',
     ]);
 
-    $response = $this->get("/proxy/ts/stream/{$channel->uuid}");
+    $response = $this->get(dispatcharrStreamUrl($channel));
 
     $response->assertRedirect('http://provider.example.com/live/stream/123.ts');
 });
 
-it('streams a channel through its own playlist when the token\'s playlist does not serve it', function () {
-    $otherPlaylist = Playlist::factory()->for(User::factory()->create())->createQuietly(['enable_proxy' => false]);
-    $channel = Channel::factory()->for($otherPlaylist)->create([
-        'user_id' => $otherPlaylist->user_id,
+it('streams through the playlist of the login the channel was listed to', function () {
+    config()->set('proxy.m3u_proxy_host', 'http://test-proxy.example');
+    config()->set('proxy.m3u_proxy_port', null);
+    Http::fake(['*/streams*' => Http::response(['stream_id' => 'den1'], 200)]);
+    $this->user->update(['permissions' => ['use_proxy']]);
+
+    $channel = Channel::factory()->for($this->playlist)->for($this->user)->create([
         'enabled' => true,
         'is_vod' => false,
-        'url' => 'http://provider.example.com/live/stream/456.ts',
+        'url' => 'http://provider.example.com/live/stream/123.ts',
     ]);
-    // Through the token's playlist it would go to the proxy
-    $this->playlist->updateQuietly(['enable_proxy' => true]);
+    $custom = CustomPlaylist::factory()->for($this->user)->create(['enable_proxy' => true]);
+    $custom->channels()->attach($channel);
+    $auth = PlaylistAuth::create(['name' => 'Den', 'username' => 'den', 'password' => 'secret', 'enabled' => true, 'user_id' => $this->user->id]);
+    $custom->playlistAuths()->attach($auth);
 
-    $this->get("/proxy/ts/stream/{$channel->uuid}", ['Authorization' => 'Bearer '.getAccessToken()])
-        ->assertRedirect('http://provider.example.com/live/stream/456.ts');
+    $this->get(dispatcharrStreamUrl($channel))->assertRedirect('http://provider.example.com/live/stream/123.ts');
+
+    $response = $this->get(dispatcharrStreamUrl($channel, 'den', 'secret'))->assertRedirect();
+    expect($response->headers->get('Location'))->toContain('den1')->toContain('username=den');
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/streams')
+        && ($request['metadata']['playlist_auth_id'] ?? null) == $auth->id);
+
+    $url = dispatcharrStreamUrl($channel, 'den', 'secret');
+    $custom->channels()->detach($channel);
+    $this->get($url)->assertNotFound();
+});
+
+it('stops streaming and listing once the login no longer works', function (array $change) {
+    $channel = Channel::factory()->for($this->playlist)->for($this->user)->create([
+        'enabled' => true,
+        'is_vod' => false,
+        'url' => 'http://provider.example.com/live/stream/123.ts',
+    ]);
+    $url = dispatcharrStreamUrl($channel);
+    $headers = ['Authorization' => 'Bearer '.getAccessToken()];
+    $this->get($url)->assertRedirect();
+    $this->getJson('/api/channels/channels/', $headers)->assertOk();
+
+    PlaylistAuth::where('username', $this->username)->firstOrFail()->update($change);
+
+    $this->get($url)->assertNotFound()->assertExactJson(['error' => 'Channel not found']);
+    $this->getJson('/api/channels/channels/', $headers)->assertUnauthorized();
+})->with([
+    'disabled' => [['enabled' => false]],
+    'new password' => [['password' => 'changed-password']],
+    'expired' => [['expires_at' => '2020-01-01 00:00:00']],
+]);
+
+it('streams for default and alias logins while they work', function () {
+    $channel = Channel::factory()->for($this->playlist)->for($this->user)->create([
+        'enabled' => true,
+        'is_vod' => false,
+        'url' => 'http://provider.example.com/live/stream/123.ts',
+    ]);
+    $alias = PlaylistAlias::create([
+        'playlist_id' => $this->playlist->id,
+        'user_id' => $this->user->id,
+        'name' => 'Alias',
+        'uuid' => fake()->uuid(),
+        'username' => 'alias',
+        'password' => 'secret',
+    ]);
+
+    $default = dispatcharrStreamUrl($channel, $this->user->name, $this->playlist->uuid);
+    $aliased = dispatcharrStreamUrl($channel, 'alias', 'secret');
+    expect($default)->not->toBe($aliased);
+    $this->get($default)->assertRedirect();
+    $this->get($aliased)->assertRedirect();
+
+    $this->playlist->updateQuietly(['default_auth_mode' => 'disabled']);
+    $alias->updateQuietly(['expires_at' => '2020-01-01 00:00:00']);
+
+    $this->get($default)->assertNotFound();
+    $this->get($aliased)->assertNotFound();
+});
+
+it('does not stream a channel by its own uuid', function () {
+    $channel = Channel::factory()->for($this->playlist)->for($this->user)->create(['enabled' => true, 'is_vod' => false]);
+
+    $this->getJson("/proxy/ts/stream/{$channel->uuid}")->assertNotFound();
+});
+
+it('gives the stream ids the Rust app gives', function () {
+    config()->set('app.key', str_repeat('k', 32));
+
+    $login = [$this->playlist, 'playlist_auth', 'den', 'secret', 7];
+
+    expect(app(DispatcharrLoginService::class)->streamId($login, 42))->toBe('1ff06db7-b57d-ec4f-4d6d-545f57f0f901');
 });
 
 it('returns 404 for non-existent dispatcharr uuid', function () {
@@ -563,11 +640,13 @@ it('returns 404 for disabled channel uuid', function () {
 
     $channel = Channel::factory()->for($this->playlist)->for($this->user)->create([
         'group_id' => $group->id,
-        'enabled' => false,
+        'enabled' => true,
         'is_vod' => false,
     ]);
+    $url = dispatcharrStreamUrl($channel);
+    $channel->updateQuietly(['enabled' => false]);
 
-    $this->getJson("/proxy/ts/stream/{$channel->uuid}")
+    $this->getJson($url)
         ->assertStatus(404);
 });
 
@@ -592,8 +671,8 @@ it('returns VOD movie detail with uuid', function () {
     ]);
 
     $response->assertOk()
-        ->assertJsonPath('id', $channel->id)
-        ->assertJsonPath('uuid', $channel->uuid);
+        ->assertJsonPath('id', $channel->id);
+    $this->get('/proxy/ts/stream/'.$response->json('uuid'))->assertRedirect();
 });
 
 it('resolves by internal id instead of a colliding provider source_id', function () {
@@ -622,7 +701,7 @@ it('resolves by internal id instead of a colliding provider source_id', function
 
     $this->getJson("/api/vod/movies/{$beta->id}/", [
         'Authorization' => "Bearer {$accessToken}",
-    ])->assertOk()->assertJsonPath('id', $beta->id)->assertJsonPath('uuid', $beta->uuid);
+    ])->assertOk()->assertJsonPath('id', $beta->id);
 
     $this->getJson("/api/vod/movies/{$beta->id}/providers/", [
         'Authorization' => "Bearer {$accessToken}",
@@ -706,6 +785,17 @@ it('preserves explicitly set uuid', function () {
 // ──────────────────────────────────────────────────────────────────────────────
 // Helper
 // ──────────────────────────────────────────────────────────────────────────────
+
+function dispatcharrStreamUrl(Channel $channel, ?string $username = null, ?string $password = null): string
+{
+    $access = test()->postJson('/api/accounts/token/', [
+        'username' => $username ?? test()->username,
+        'password' => $password ?? test()->password,
+    ])->json('access');
+    $channels = test()->getJson('/api/channels/channels/', ['Authorization' => "Bearer {$access}"])->json();
+
+    return '/proxy/ts/stream/'.collect($channels)->firstWhere('id', $channel->id)['uuid'];
+}
 
 function getAccessToken(): string
 {

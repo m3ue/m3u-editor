@@ -4783,62 +4783,8 @@ parameters:
 			path: app/Http/Controllers/AIOStreamsProxyController.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$channel\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$channel_minor\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enable_proxy\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 4
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$source_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$uuid\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:getEmbyStreamStats\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
 			message: '#^Method App\\Http\\Controllers\\Api\\DispatcharrController\:\:resolveVodChannelByStreamId\(\) should return App\\Models\\Channel\|null but returns Illuminate\\Database\\Eloquent\\Model\|null\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Http/Controllers/Api/DispatcharrController.php
-
-		-
-			message: '#^Parameter \#2 \$context of static method App\\Services\\PlaylistUrlService\:\:getChannelUrl\(\) expects App\\Models\\CustomPlaylist\|App\\Models\\MergedPlaylist\|App\\Models\\Playlist\|App\\Models\\PlaylistAlias\|App\\Models\\PlaylistProfile\|null, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Http/Controllers/Api/DispatcharrController.php
 
