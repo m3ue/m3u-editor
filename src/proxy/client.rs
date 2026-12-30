@@ -84,7 +84,7 @@ pub async fn listing(path: &str, what: &str) -> Listing {
         .retry(2, 100.milliseconds())
         .retry_when(|error, _| matches!(error, client::Error::Connection(_)));
     match pending.await {
-        Ok(response) => Listing::Body(decoded_body(&response)),
+        Ok(response) => Listing::Body(without_callback_token(decoded_body(&response))),
         Err(client::Error::Status(response)) => {
             Listing::Failed(format!("M3U Proxy returned HTTP {}", response.status().as_u16()))
         }
@@ -93,6 +93,20 @@ pub async fn listing(path: &str, what: &str) -> Listing {
         }
         Err(error) => Listing::Failed(format!("Unexpected error fetching {what}: {error}")),
     }
+}
+
+/// The listing without the query of each stream's failover callback, which holds the shared
+/// proxy token: these are shown to the streams' users.
+fn without_callback_token(mut body: Value) -> Value {
+    let streams = body.get_mut("streams").and_then(Value::as_array_mut);
+    for stream in streams.into_iter().flatten() {
+        if let Some(Value::String(url)) = stream.get_mut("failover_resolver_url")
+            && let Some(query) = url.find('?')
+        {
+            url.truncate(query);
+        }
+    }
+    body
 }
 
 /// The proxy's `/health`: its version, uptime and active stream and client counts, `None` when

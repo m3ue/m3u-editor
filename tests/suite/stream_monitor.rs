@@ -44,6 +44,7 @@ fn proxy(channel_id: i64) -> client::HttpFake {
                     "has_failover": true,
                     "error_count": 0,
                     "failover_urls": ["http://provider.test/live/2.ts"],
+                    "failover_resolver_url": "http://editor.test/api/failover?api_token=shared-token",
                     "current_failover_index": 1,
                     "failover_attempts": 1,
                     "metadata": {"type": "channel", "id": channel_id, "playlist_uuid": "mine"},
@@ -146,6 +147,11 @@ async fn monitoring_and_managing_the_users_streams(app: Application) -> laravel:
         .equals("monitor.streams.0.status", "active")
         .equals("monitor.streams.0.playlist_name", "Provider")
         .equals("monitor.streams.0.using_failover", true)
+        // Without the shared proxy token (GHSA-q52h-mfg2-rpcm)
+        .equals(
+            "monitor.streams.0.failover_resolver_url",
+            "http://editor.test/api/failover",
+        )
         .equals("monitor.streams.0.clients.0.bytes_received", "1.5 KB")
         .equals(
             "monitor.streams.1.stream_id",

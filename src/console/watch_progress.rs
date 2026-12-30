@@ -72,7 +72,7 @@ pub async fn prune_orphaned(
     }
     let timezone = GeneralSettings::load().await?.timezone();
     let now = app_time::to_second(app_time::now(&timezone));
-    let counts = crate::xtream::relink_watch_progress(&viewers, !dry_run, now, &timezone).await?;
+    let counts = crate::xtream::relink_watch_progress(&viewers, !dry_run, now).await?;
     if dry_run {
         console.info(format!(
             "[DRY RUN] Checked {} vod/episode progress rows: would backfill {}, relink {}, delete {} unrecoverable.",

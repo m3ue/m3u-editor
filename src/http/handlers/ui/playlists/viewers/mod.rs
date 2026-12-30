@@ -390,7 +390,7 @@ pub async fn preview_relink(
     let viewers = scoped_viewers(&user, input.playlist_scope.as_deref()).await?;
     let timezone = GeneralSettings::load().await?.timezone();
     let now = app_time::to_second(app_time::now(&timezone));
-    let counts = crate::xtream::relink_watch_progress(&viewers, false, now, &timezone).await?;
+    let counts = crate::xtream::relink_watch_progress(&viewers, false, now).await?;
     persistent_toast(
         "info",
         "Relink preview",
@@ -413,7 +413,7 @@ pub async fn relink(
     let viewers = scoped_viewers(&user, input.playlist_scope.as_deref()).await?;
     let timezone = GeneralSettings::load().await?.timezone();
     let now = app_time::to_second(app_time::now(&timezone));
-    let counts = crate::xtream::relink_watch_progress(&viewers, true, now, &timezone).await?;
+    let counts = crate::xtream::relink_watch_progress(&viewers, true, now).await?;
     toast(
         "success",
         "Watch progress relinked",

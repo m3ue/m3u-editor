@@ -157,6 +157,7 @@ async fn watch_history_and_progress_rows_play_what_they_were_for(app: Applicatio
 async fn progress_is_kept_only_on_the_users_own_playlists(app: Application) -> laravel::Result<()> {
     let alice = user("alice@example.com").await?;
     let bob = user("bob@example.com").await?;
+    let his = playlist(&bob).await?;
     let playlist = playlist(&alice).await?;
     let movie = channel(&alice, playlist, "Movie", true).await?;
 
@@ -183,6 +184,13 @@ async fn progress_is_kept_only_on_the_users_own_playlists(app: Application) -> l
         .assert_ok()
         .assert_json_path("position_seconds", 1810)
         .assert_json_path("completed", false);
+
+    // Nor put her movie in his own history (GHSA-cm82-9h7p-m778)
+    app.post("/player/progress")
+        .acting_as(&bob)
+        .json(json!({"content_type": "vod", "stream_id": movie, "playlist_id": his, "position_seconds": 60}))
+        .await
+        .assert_status(404);
     Ok(())
 }
 

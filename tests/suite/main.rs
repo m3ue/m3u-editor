@@ -147,4 +147,5 @@ mod watch_history;
 mod watch_history_page;
 mod watch_tracking;
 mod xtream_dvr_rules;
+mod xtream_progress;
 mod xtream_request_status;

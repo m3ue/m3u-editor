@@ -135,10 +135,29 @@ async fn save_progress(request: Request) -> laravel::Result<Response> {
             .into_response()
             .with_status(StatusCode::UNAUTHORIZED));
     };
+    if !is_aio && belongs_to_another_user(&user, &input).await? {
+        return Ok(Json(json!({"error": "Item not found"}))
+            .into_response()
+            .with_status(StatusCode::NOT_FOUND));
+    }
     let timezone = app_time::timezone(None);
     let now = app_time::to_second(app_time::now(&timezone));
     let saved = crate::xtream::viewers::save_progress(&viewer, &input, now, &timezone).await?;
     Ok(Json(saved).into_response())
+}
+
+/// Whether the item is another user's: its title and artwork show up in the viewer's history
+/// once its progress is saved.
+async fn belongs_to_another_user(user: &User, input: &Input) -> laravel::Result<bool> {
+    let table = match input.string("content_type").as_deref() {
+        Some("episode") => "episodes",
+        Some("dvr_recording") => "dvr_recordings",
+        _ => "channels",
+    };
+    db::table(table)
+        .filter(col("id").eq(input.get("stream_id").map_or(0, php::int)) & col("user_id").ne(user.id))
+        .exists()
+        .await
 }
 
 /// The signed-in user's viewer for the item's playlist (made on first watch): the playlist

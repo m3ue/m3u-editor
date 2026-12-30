@@ -2,15 +2,17 @@
 //! `update_progress`, `get_series_progress`, `get_recently_watched`), and the viewer a request
 //! acts for (`resolveContextViewer()`).
 
+use laravel::db::col;
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::{Context, Reply};
 use crate::http::input::Input;
-use crate::models::{Episode, PlaylistViewer, Series, ViewerWatchProgress, serialize_date};
+use crate::models::{Channel, Episode, PlaylistViewer, Series, ViewerWatchProgress, serialize_date};
 use crate::playlist::output::m3u::Environment;
-use crate::support::{app_time, eloquent, json as php, numbers, strings};
+use crate::playlist::output::{Playlist, channels};
+use crate::support::{app_time, json as php, numbers, strings};
 
 /// `now()` as the editor writes it into a `timestamp without time zone` column.
 pub(super) fn now(context: &Context) -> Timestamp {
@@ -220,6 +222,12 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
     // A recording resumes against its own id: one this login can list
     if content_type == "dvr_recording" && !can_reach_recording(context, stream_id).await? {
         return Ok(Reply::error(404, "Recording not found"));
+    }
+    if !is_aio
+        && content_type != "dvr_recording"
+        && is_outside_playlist(&context.login.playlist, &content_type, stream_id).await?
+    {
+        return Ok(Reply::error(404, "Item not found"));
     }
 
     Ok(Reply::ok(
@@ -522,15 +530,10 @@ pub async fn save_progress(
     // Movies and episodes: their TMDB id, so the row can be relinked if its item is
     // recreated, then the login's watch history pushes
     if content_type != "dvr_recording" {
-        let (stored, loaded) = backfill_tmdb_id(&progress, now, timezone).await?;
-        if let Some(tmdb_id) = stored {
+        if let Some(tmdb_id) = backfill_tmdb_id(&progress, now).await? {
             progress.tmdb_id = Some(tmdb_id);
             body.insert("tmdb_id".into(), json!(tmdb_id));
             body.insert("updated_at".into(), serialize_date(Some(now), timezone));
-        }
-        // A relation the editor loaded is serialized after the attributes
-        if let Some((relation, item)) = loaded {
-            body.insert(relation.into(), item);
         }
         let client_providers = crate::media::watch_history::parse_client_providers(input.get("client_scrobblers"));
         crate::jobs::queue_watch_history_pushes(&progress, viewer.playlist_auth_id, &client_providers).await?;
@@ -575,6 +578,33 @@ async fn can_reach_recording(context: &Context, recording_id: i64) -> laravel::R
     query.exists().await
 }
 
+/// Whether an id names a channel or episode that isn't one of the playlist's. An id that no
+/// longer exists isn't outside: its row is relinked to the item's new id (`ensure_linked`).
+async fn is_outside_playlist(playlist: &Playlist, content_type: &str, stream_id: i64) -> laravel::Result<bool> {
+    if content_type == "episode" {
+        let Some(series_id) = episode(stream_id).await?.and_then(|episode| episode.series_id) else {
+            return Ok(false);
+        };
+        let custom = channels::is_custom_context(playlist);
+        let listed = super::streams_series_relation(playlist, custom)
+            .await?
+            .filter(col("series.id").eq(series_id))
+            .exists()
+            .await?;
+        return Ok(!listed);
+    }
+    let listed = channels::related(playlist)
+        .await?
+        .filter(col("channels.id").eq(stream_id))
+        .exists()
+        .await?;
+    Ok(!listed
+        && Channel::query()
+            .filter(Channel::id.eq(stream_id) & Channel::is_aio_failover_clone.eq(false))
+            .exists()
+            .await?)
+}
+
 /// `Channel::getTmdbId()` of a movie by id (`null` when the channel is gone).
 async fn channel_tmdb_id(channel_id: i64) -> laravel::Result<Option<i64>> {
     #[derive(laravel::db::FromRow)]
@@ -607,40 +637,25 @@ async fn channel_tmdb_id(channel_id: i64) -> laravel::Result<Option<i64>> {
 }
 
 /// `WatchProgressLinker::backfillTmdbId()`: the item's TMDB id on a row without one, when the
-/// item has one. The id it stored, and the item it loaded (`channel` or `episode`, which the
-/// editor's response then carries).
-async fn backfill_tmdb_id(
-    progress: &ViewerWatchProgress,
-    now: Timestamp,
-    timezone: &laravel::time::tz::TimeZone,
-) -> laravel::Result<(Option<i64>, Option<(&'static str, Value)>)> {
+/// item has one. The id it stored.
+async fn backfill_tmdb_id(progress: &ViewerWatchProgress, now: Timestamp) -> laravel::Result<Option<i64>> {
     if progress.tmdb_id.is_some_and(|id| id != 0) {
-        return Ok((None, None));
+        return Ok(None);
     }
-    let (relation, shape) = match progress.content_type.as_str() {
-        "vod" => ("channel", &eloquent::CHANNEL),
-        "episode" => ("episode", &eloquent::EPISODE),
-        _ => return Ok((None, None)),
+    let tmdb_id = match (progress.content_type.as_str(), progress.stream_id) {
+        ("vod", Some(id)) => channel_tmdb_id(id).await?,
+        ("episode", Some(id)) => episode(id).await?.and_then(|episode| episode.tmdb_id).map(i64::from),
+        _ => None,
     };
-    let item = match progress.stream_id {
-        Some(id) => eloquent::find(shape, id, timezone).await?,
-        None => None,
-    };
-    let tmdb_id = match (&item, progress.stream_id) {
-        (None, _) | (_, None) => None,
-        (Some(_), Some(id)) if relation == "channel" => channel_tmdb_id(id).await?,
-        (Some(item), _) => item.get("tmdb_id").filter(|id| !id.is_null()).map(php::int),
-    };
-    let loaded = Some((relation, item.map_or(Value::Null, Value::Object)));
     let Some(tmdb_id) = tmdb_id.filter(|id| *id != 0) else {
-        return Ok((None, loaded));
+        return Ok(None);
     };
     update!(ViewerWatchProgress::query().filter(ViewerWatchProgress::id.eq(progress.id)) {
         tmdb_id: Some(tmdb_id),
         updated_at: Some(now),
     })
     .await?;
-    Ok((Some(tmdb_id), loaded))
+    Ok(Some(tmdb_id))
 }
 
 /// An episode by id (the model's clone scope applied).
@@ -928,7 +943,6 @@ pub async fn relink_watch_progress(
     viewers: &std::collections::HashMap<i64, i64>,
     apply: bool,
     now: Timestamp,
-    timezone: &laravel::time::tz::TimeZone,
 ) -> laravel::Result<RelinkCounts> {
     let mut counts = RelinkCounts::default();
     let ids: Vec<i64> = viewers.keys().copied().collect();
@@ -957,7 +971,7 @@ pub async fn relink_watch_progress(
             let missing_tmdb = progress.tmdb_id.is_none_or(|id| id == 0);
             let mut watched = Watched::load(progress).await?;
             if watched.resolvable() {
-                if missing_tmdb && (!apply || backfill_tmdb_id(&watched.progress, now, timezone).await?.0.is_some()) {
+                if missing_tmdb && (!apply || backfill_tmdb_id(&watched.progress, now).await?.is_some()) {
                     counts.backfilled += 1;
                 }
                 continue;
