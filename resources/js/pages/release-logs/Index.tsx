@@ -82,7 +82,7 @@ export default function Index({ actions, releases, filter, counts }: PageProps<'
                     value={filter}
                     onValueChange={(key) => router.get('/release-logs', { filter: key }, { preserveScroll: true, preserveState: true })}
                 >
-                    <TabsList>
+                    <TabsList className="self-center">
                         {counts.map(([key, count]) => (
                             <TabsTrigger key={key} value={key} className="h-8 flex-none">
                                 {__(kinds[key]?.label ?? key)}
