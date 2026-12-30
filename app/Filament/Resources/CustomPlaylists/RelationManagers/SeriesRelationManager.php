@@ -197,7 +197,8 @@ class SeriesRelationManager extends RelationManager
             ])
             ->headerActions([
                 AttachAction::make()
-                    ->recordSelectOptionsQuery(fn (Builder $query) => $query->where('series.user_id', auth()->id()))
+                    // Not the query it's given: that one is DISTINCT, which PostgreSQL refuses on json columns
+                    ->recordSelectOptionsQuery(fn (): Builder => Series::query()->where('series.user_id', auth()->id()))
                     ->schema(fn (AttachAction $action): array => [
                         $action
                             ->getRecordSelect()

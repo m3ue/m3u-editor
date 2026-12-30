@@ -245,7 +245,8 @@ class VodRelationManager extends RelationManager
                     ))
                     ->slideOver(),
                 AttachAction::make()
-                    ->recordSelectOptionsQuery(fn (Builder $query) => $query->where('channels.user_id', auth()->id()))
+                    // Not the query it's given: that one is DISTINCT, which PostgreSQL refuses on json columns
+                    ->recordSelectOptionsQuery(fn (): Builder => Channel::query()->where('channels.user_id', auth()->id()))
                     ->schema(fn (AttachAction $action): array => [
                         $action
                             ->getRecordSelect()
