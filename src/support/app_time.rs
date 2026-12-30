@@ -25,14 +25,9 @@ pub fn timezone(name: Option<&str>) -> TimeZone {
         .unwrap_or(TimeZone::UTC)
 }
 
-/// The current instant: the application's clock (`laravel::now()`), or `PARITY_NOW` (an
-/// RFC 3339 instant) so the parity suites can run both apps at the same moment. The
-/// container never sets it.
+/// The current instant: the application's clock (`laravel::now()`).
 pub fn instant() -> Timestamp {
-    static PINNED: std::sync::OnceLock<Option<Timestamp>> = std::sync::OnceLock::new();
-    PINNED
-        .get_or_init(|| std::env::var("PARITY_NOW").ok().and_then(|value| value.parse().ok()))
-        .unwrap_or_else(|| laravel::now().timestamp())
+    laravel::now().timestamp()
 }
 
 /// Now, as the editor would write it into a `timestamp without time zone` column.

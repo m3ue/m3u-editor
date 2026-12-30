@@ -76,9 +76,8 @@ golden.zip
 
 serve-local.sh
 
-# The app's build output, the parity runs' goldens and the parity scripts' bytecode
+# The app's build output and Python bytecode
 /target
-/parity/golden
 __pycache__/
 # The UI's pre-commit hook's own files (`npx vp hooks enable`)
 /.vite-hooks/_

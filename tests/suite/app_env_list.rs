@@ -36,7 +36,7 @@ const FIXED: &[&str] = &[
 ];
 
 /// `UPPER_SNAKE` literals that aren't read from the environment: status and error codes,
-/// file names, build-time variables, what the parity suite alone sets, and what the app sets
+/// file names, build-time variables, and what the app sets
 /// for itself (`REDIS_CACHE_DB`, from `REDIS_DB`).
 const NOT_VARIABLES: &[&str] = &[
     "ACCOUNT_EXPIRED",
@@ -49,7 +49,6 @@ const NOT_VARIABLES: &[&str] = &[
     "INVALID_HASH",
     "INVALID_USER",
     "JSON_ACCOUNT_ACCESS_DISABLED",
-    "PARITY_NOW",
     "PG_VERSION",
     "RATE_LIMIT",
     "REDIS_CACHE_DB",

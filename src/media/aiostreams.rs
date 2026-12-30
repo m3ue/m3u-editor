@@ -724,8 +724,8 @@ pub fn extract_movie_db_ids(item_id: &str, meta: &Map<String, Value>) -> (Option
 mod tests {
     use super::*;
 
-    /// The enrichment shapers against PHP's own output for the same input (TMDB can't be
-    /// pointed at the parity provider, so the http suite doesn't reach them).
+    /// The enrichment shapers against PHP's own output for the same input (recorded
+    /// before the port).
     #[test]
     fn shapes_tmdb_enrichment_as_php_does() {
         let input: Value = serde_json::from_str(include_str!("testdata/aiostreams_input.json")).unwrap();

@@ -51,7 +51,7 @@ pub async fn cache(
 }
 
 /// Rebuild an EPG's DVR `epg_programmes` rows from a cache's `programmes.sqlite` now, without
-/// the queue or the editor's callback (for local testing and parity runs).
+/// the queue or the editor's callback (for local testing).
 #[command("epg:populate-dvr")]
 pub async fn populate_dvr(
     /// The EPG whose rows are rebuilt.

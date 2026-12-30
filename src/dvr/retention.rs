@@ -30,8 +30,8 @@ pub struct Options {
     pub default_disk: String,
     /// Each local disk the enabled settings use, by name: its root directory.
     pub disks: HashMap<String, PathBuf>,
-    /// The moment to run at (RFC 3339), standing in for `now()`. Only the parity harness
-    /// sends it.
+    /// The moment to run at (RFC 3339), standing in for `now()`. The app
+    /// never sends it; the console command's options may.
     #[serde(default)]
     pub now: Option<String>,
 }

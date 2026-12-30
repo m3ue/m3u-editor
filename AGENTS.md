@@ -34,7 +34,6 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
 - Format Rust: `cargo fmt`
 - Format the UI: `npm run format` (Vite+'s `vp fmt`, configured in `vite.config.ts`; CI runs `npm run format:check`, and the pre-commit hook in `.vite-hooks/pre-commit`, installed by `npx vp hooks enable`, formats staged files)
 - Build: `cargo build` (the `dev` profile every local command and CI share; Docker builds `--release`, so don't build it locally unless you need to)
-- Parity: `PARITY_MODE=check parity/parity.sh <suite>` checks a job's output against the recorded PHP goldens (`parity/README.md`).
 - Run what CI runs before pushing: `tools/ci.sh` (`lint`, `security`, `ui`, `test`, `docker`).
 - Run the app locally: `laravel dev` (the `dev` scripts in `package.json`), see `docs/local-development.md`.
 
@@ -57,7 +56,7 @@ The app was ported from a Laravel (PHP) app with a Filament panel, which has bee
   - `laravel::now()` for the current time, `laravel::storage` for disk files, models and the query builder for SQL.
   - Raw SQL only where the builder can't express the query (for example `uuid::text` comparisons), with a comment saying why.
   - A job PHP made `ShouldBeUnique` is `#[job(unique_for = ...)]` with `unique_id()` (its `uniqueFor` and `uniqueId()`), not a hand-taken lock. The lock is held while the job is queued or running, and a dispatch while it's held is skipped silently. The framework's cache, which keeps those locks, is Redis (`src/app.rs`), shared by the UI and the workers; tests keep theirs in memory (`src/testing.rs`).
-- Keep the behavior jobs and public routes ported from PHP had (their parity goldens) unless the user asks for a change.
+- Keep the behavior jobs and public routes ported from PHP had unless the user asks for a change or it's a stated bug fix, and cover what you change with a test in `tests/suite/` (the PHP parity harness that recorded that behavior is retired; it's in the git history).
 - Check sibling files before adding new code and match the existing patterns. Keep a model's enums and helpers in the model's file.
 - Write expressive, direct, idiomatic Rust. Use comments sparingly, for a non-obvious why, often naming the PHP method a function ports.
 - No em or en dashes anywhere. Use American English, and call the product "M3U Editor".

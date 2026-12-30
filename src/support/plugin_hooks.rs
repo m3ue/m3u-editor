@@ -22,8 +22,8 @@ impl PluginHooks {
     }
 }
 
-/// Records the hooks fired from here on instead of sending them (the parity consoles, which
-/// must not reach the editor). Dropping it stops recording.
+/// Records the hooks fired from here on instead of sending them (tests, and the console
+/// commands that run a step on its own). Dropping it stops recording.
 pub struct Fake {
     hooks: Arc<PluginHooks>,
     recorded: Recorded,

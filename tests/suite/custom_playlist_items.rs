@@ -1,7 +1,7 @@
 //! The custom playlist add/detach jobs (in place of the editor's `AddItemsToCustomPlaylist`,
 //! `AddGroupsToCustomPlaylist` and `DetachItemsFromCustomPlaylist`): the tags they resolve and
-//! attach, and the chunks they hand their batch. The batch's writes are the custom-playlist
-//! parity suite's.
+//! attach, and the chunks they hand their batch. The batch's writes aren't
+//! covered here.
 
 use app::custom_playlist::items::{Operation, Request, notify_failed};
 use app::jobs::{

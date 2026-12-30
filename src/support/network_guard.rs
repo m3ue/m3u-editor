@@ -39,7 +39,7 @@ pub fn ip_is_private(ip: IpAddr) -> bool {
 
 /// `PrivateNetworkGuard::assertUrlSafe()`: the address the URL's host resolves to (the IP
 /// itself for a literal one), or an error message that never names that address. `exempt` lists addresses treated
-/// as public anyway (the parity suite's local server; the editor never sends any).
+/// as public anyway (a test's local server; the app never sends any).
 pub async fn assert_url_safe(url: &str, exempt: &[IpAddr]) -> Result<IpAddr, String> {
     match verdict(url, exempt).await {
         Verdict::Public(ip) => Ok(ip),

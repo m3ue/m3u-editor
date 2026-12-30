@@ -2,7 +2,7 @@
 //! `DownloadCachedContentFile` and its transfer's end): the claim and hand-off with the
 //! playlist's lock held, a busy playlist waiting, the day's limit, and after the transfer the
 //! lock released, a cancellation cleared and a failure tried again after its backoff. The
-//! transfer itself is checked by the cached-content parity suite.
+//! transfer itself is `cached_content_transfer`'s.
 //!
 //! Each test has its own playlist and row ids: the locks and flags live in Redis, which the
 //! tests share.

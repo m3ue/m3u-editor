@@ -2,7 +2,7 @@
 //! `ProcessVodChannels`, `ProcessVodChannelsComplete`, `ProcessM3uImportSeries`,
 //! `ProcessM3uImportSeriesEpisodes`, `CheckSeriesImportProgress` and their callbacks): the
 //! starts, the finishes and the follow-ups (TMDB lookup, find & replace, STRM sync) they chain.
-//! The fetches themselves are the vod-metadata and series-metadata parity suites'.
+//! The fetches themselves aren't covered here.
 
 use app::jobs::{FetchSeriesMetadata, FetchTmdbIds, FetchVodMetadata, SyncSeriesStrm, SyncVodStrm, series_synced};
 use app::media::series_sync::{self, Request};

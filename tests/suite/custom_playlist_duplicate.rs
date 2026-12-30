@@ -1,6 +1,6 @@
 //! `DuplicateCustomPlaylist` (in place of the editor's job): the copy, its tags recreated under
 //! its uuid, its bouquets (without alias attachments), its links and their tags, and the
-//! notifications. The custom-playlist parity suite's duplicate case holds the copy to PHP's.
+//! notifications.
 
 use app::custom_playlist::auto_sync::{attach_tag, find_or_create_tag};
 use app::custom_playlist::duplicate::Options;

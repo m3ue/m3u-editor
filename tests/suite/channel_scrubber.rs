@@ -1,7 +1,7 @@
 //! A Channel Scrubber run (in place of the editor's `ProcessChannelScrubber` and
 //! `ProcessChannelScrubberComplete`): the start and the checks it queues, the finish (the log,
-//! the trimmed history, the post-scan Live merge) and a failed run. The checks themselves are
-//! the scrubber parity suite's.
+//! the trimmed history, the post-scan Live merge) and a failed run. The checks themselves
+//! aren't covered here.
 
 use app::jobs::{MergePlaylistChannels, ProcessChannelScrubber, ScrubChannels};
 use app::playlist::channel_scrubber::{self, Started};

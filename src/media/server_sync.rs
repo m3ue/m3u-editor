@@ -120,8 +120,8 @@ pub struct Options {
     /// The job's stats so far.
     #[serde(default)]
     pub stats: Stats,
-    /// The moment to sync at (RFC 3339), standing in for `now()`. Only the parity harness
-    /// sends it.
+    /// The moment to sync at (RFC 3339), standing in for `now()`. The app
+    /// never sends it; the console command's options may.
     #[serde(default)]
     pub now: Option<String>,
 }

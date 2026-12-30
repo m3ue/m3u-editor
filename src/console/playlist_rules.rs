@@ -147,7 +147,7 @@ pub async fn fetch_vod_metadata(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
-/// Plan a VOD or series metadata fetch now, with the queue faked (for the parity suite): the
+/// Plan a VOD or series metadata fetch now, with the queue faked (for local testing): the
 /// options of the `playlist.fetch-*-metadata` run its entry would queue, written to `out` (its
 /// context to `out.context`), with a batch concurrency of 1. `vod`: a playlist's due movies;
 /// `vod-items`: the channels `ids` names (comma-separated), fetched again with `flag` 1;
@@ -257,7 +257,7 @@ pub async fn dynamic_group_ids(options: PathBuf, console: &mut Console) -> larav
 
 /// Sync a playlist's Dynamic Groups now from collected TMDB ids (`playlist:dynamic-group-ids`'
 /// output: each rule's ids by its index), outside the pipeline, without callbacks (for local
-/// testing and the parity suite).
+/// testing).
 #[command("playlist:sync-dynamic-groups")]
 pub async fn sync_dynamic_groups(playlist_id: i64, ids: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let output = std::fs::read_to_string(ids)?;
@@ -465,8 +465,8 @@ pub async fn start_epg_map(job: PathBuf, console: &mut Console) -> laravel::Resu
     Ok(())
 }
 
-/// Run a series category import and its finish now, with the queue faked (for local testing
-/// and the parity suite): the outcome, with the series whose episodes it queued
+/// Run a series category import and its finish now, with the queue faked (for local
+/// testing): the outcome, with the series whose episodes it queued
 /// (`queued_series_ids`). The file holds the options `SyncXtreamSeries` sends.
 #[command("xtream:sync-series")]
 pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
@@ -486,7 +486,7 @@ pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> lara
 }
 
 /// Record a VOD metadata fetch now (`VodMetadataFetched` up to `ProcessVodChannelsComplete`),
-/// with the queue faked (for the parity suite): the release years, the provider's outcome, and
+/// with the queue faked (for local testing): the release years, the provider's outcome, and
 /// the named channels' toast and TMDB lookup or a stopped chunk's warning. The output file
 /// holds `playlist:fetch-vod-metadata`'s outcome; the context defaults to a run outside the
 /// pipeline.
@@ -944,7 +944,7 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
                 None => crate::playlist::sync_pipeline::dispatch_phase(&run, dispatch.phase).await?,
             }
         }
-        // The summary the parity runner prints for the editor's pushes
+        // A summary of the jobs the phase queued
         let mut lines = Vec::new();
         for pushed in queue.pushed::<RunFindReplaceRules>() {
             let job = pushed.job();

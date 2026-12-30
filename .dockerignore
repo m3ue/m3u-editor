@@ -27,7 +27,6 @@ database/*.sqlite*
 
 # Testing
 tests/
-parity/
 
 # Scripts (exclude build scripts)
 *.sh

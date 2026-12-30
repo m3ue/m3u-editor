@@ -26,7 +26,6 @@
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
-@source not '../../parity';
 
 @theme inline {
     /* Below it the sidebar stays its icon rail, giving the page the room (`SIDEBAR_EXPANDS_AT` in hooks/use-mobile.ts) */

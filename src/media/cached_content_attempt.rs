@@ -198,7 +198,7 @@ impl Attempt {
     }
 
     /// `handle()`. `guard_exempt_ips` are addresses the private network guard treats as public
-    /// (the parity suite's local server; never any otherwise).
+    /// (a test's local server; never any otherwise).
     pub async fn run(&self, guard_exempt_ips: &[IpAddr], timezone: &TimeZone) -> laravel::Result<Next> {
         let Some(row) = find(self.cached_content_file_id).await? else {
             // Deleted (or cancelled while Pending) before its turn

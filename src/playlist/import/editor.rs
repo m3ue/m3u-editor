@@ -436,7 +436,7 @@ async fn queue_staging(job: &Start, playlist: &Playlist, sync_run_id: i64) -> la
 }
 
 /// The staging job's options for a playlist, as the import would queue them (the M3U ones
-/// with the `chunk_options` its context carries), for the parity suites'
+/// with the `chunk_options` its context carries), for the console's
 /// `playlist:import-options`.
 pub async fn import_options(playlist_id: i64) -> laravel::Result<Option<Value>> {
     let Some(playlist) = playlist(playlist_id).await? else {
@@ -1034,7 +1034,7 @@ async fn completion_options(
 }
 
 /// A run's completion, as the import queues it, and its outcome after the editor's steps
-/// (for the parity suite's `playlist:import-complete`).
+/// (for the console's `playlist:import-complete`).
 pub async fn complete_now(
     playlist_id: i64,
     batch_no: &str,

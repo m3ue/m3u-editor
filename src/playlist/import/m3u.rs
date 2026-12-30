@@ -291,7 +291,7 @@ fn group_filter(options: &Options) -> GroupFilter {
 }
 
 /// Parse the playlist file and build its channel rows, grouped, with the parser's per-line
-/// errors. No database access: the parity test runs this on the shared fixture.
+/// errors. No database access: `tests/suite/m3u_import_parity.rs` runs this on its fixture.
 pub fn parse_and_build(options: &Options, file: &std::path::Path) -> Result<(Built, Vec<String>), M3uFailure> {
     let parsed = m3u_parser::parse_file(file, 65536)?;
     let url_rules = UrlRules::new(options.url_rules.clone());

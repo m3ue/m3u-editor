@@ -1,8 +1,7 @@
 //! An EPG map run's start (the editor's `MapPlaylistChannelsToEpg` for a map the panel runs,
 //! now `StartEpgMap`): the map claimed and renamed, its channels counted, and the mapping
 //! queued with the channels still to map; a run already in progress, a restart since it was
-//! queued, or a map with nothing to map stops it. The epg-mapping parity suite compares what
-//! it queues with the editor's job.
+//! queued, or a map with nothing to map stops it.
 
 use app::jobs::{MapEpgChannels, StartEpgMap};
 use app::playlist::sync_reset;

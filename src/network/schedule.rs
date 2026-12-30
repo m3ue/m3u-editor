@@ -34,8 +34,8 @@ pub struct Options {
     pub network_id: i64,
     #[serde(default)]
     pub force_reset: bool,
-    /// The moment to generate from (RFC 3339), standing in for `Carbon::now()`. Only the
-    /// parity harness sends it; the worker otherwise reads its own clock.
+    /// The moment to generate from (RFC 3339), standing in for `Carbon::now()`. The
+    /// app never sends it; the console command's options may.
     #[serde(default)]
     pub now: Option<String>,
 }

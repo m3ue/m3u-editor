@@ -82,6 +82,6 @@ export default defineConfig(({ isSsrBuild }) => ({
     ssr: isSsrBuild ? { noExternal: true } : undefined,
     server: {
         host: 'localhost',
-        watch: { ignored: ['**/storage/**', '**/target/**', '**/parity/**'] },
+        watch: { ignored: ['**/storage/**', '**/target/**'] },
     },
 }));
