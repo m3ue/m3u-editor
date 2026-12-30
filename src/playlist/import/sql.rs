@@ -4,7 +4,7 @@
 //! get ids in the same order as Laravel's multi-row inserts.
 
 use crate::support::json;
-use laravel::db::AssertSqlSafe;
+use laravel::db::{self, AssertSqlSafe, Selection};
 use serde_json::Value;
 
 /// A value as PHP binds it: `null`, or its text after `prepareBindings()` (bools as `1`/`0`).
@@ -52,9 +52,9 @@ pub fn required(value: &Value, column: &str) -> Result<String, String> {
     cell(value).ok_or_else(|| format!("null value in column \"{column}\" violates not-null constraint"))
 }
 
-/// The default connection, for the statements the query builder has no form for (window
-/// function updates, `unnest()` batches, set-based copies): the framework's raw queries, with
-/// PostgreSQL's own binds, joining a transaction the task has open.
+/// The default connection, for the statements the query builder has no form for (`unnest()`
+/// inserts, set-based copies): the framework's raw queries, with PostgreSQL's own binds, joining
+/// a transaction the task has open.
 pub fn connection() -> laravel::Result<laravel::db::Connection> {
     laravel::db::default_connection()
 }
@@ -78,6 +78,12 @@ pub fn text_array<S: AsRef<str>>(values: impl IntoIterator<Item = Option<S>>) ->
 pub fn int_array(values: &[i64]) -> String {
     let items: Vec<String> = values.iter().map(i64::to_string).collect();
     format!("{{{}}}", items.join(","))
+}
+
+/// Each row's place, from 1, in `order` (SQL of the caller's own, never input), selected as
+/// `place`: what a renumbering's `update_from` reads. The query builder has no window functions.
+pub fn place(order: &str) -> Selection {
+    db::raw!(AssertSqlSafe(format!("row_number() over (order by {order})"))).alias("place")
 }
 
 /// A column and the PostgreSQL type its text is cast to.

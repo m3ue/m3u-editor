@@ -8,8 +8,7 @@ use std::time::Instant;
 
 use futures_util::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
-use laravel::db::AssertSqlSafe;
-use laravel::db::{Builder, Condition, Values, col};
+use laravel::db::{self, Builder, Condition, Expr, IntoExpr, Values, col};
 use laravel::model::Model;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -235,14 +234,17 @@ pub async fn channels(scope: &Scope, column: &str, replacer: &Replacer, timezone
             }
         }
         if !ids.is_empty() {
-            let set = match json_key {
-                Some(key) => format!(
-                    "\"info\" = jsonb_set(coalesce(\"info\", '{{}}'), '{{{}}}', to_jsonb(\"updates\".\"value\"))",
-                    key.replace('\'', "''")
+            let (target, value) = match json_key {
+                Some(key) => (
+                    "info",
+                    db::raw!(
+                        "jsonb_set(coalesce(channels.info, '{{}}'), array[{key}]::text[], to_jsonb(updates.value))"
+                    )
+                    .into_expr(),
                 ),
-                None => format!("\"{custom_column}\" = \"updates\".\"value\""),
+                None => (custom_column.as_str(), col("updates.value")),
             };
-            updated += batch_update("channels", &set, &ids, &values, timezone)
+            updated += batch_update("channels", target, value, &ids, &values, timezone)
                 .await
                 .map_err(|error| error.to_string())?;
         }
@@ -263,28 +265,26 @@ fn channel_columns(channel: &Channel, column: &str) -> (Option<String>, Option<S
 }
 
 /// `performBatchUpdate()`: one `UPDATE … SET column = CASE id …` per chunk, which PHP runs with
-/// `DB::statement()`; here the ids and values are bound instead of quoted into the SQL.
+/// `DB::statement()`; here `column` is set to `value`, an expression over the bound ids' and
+/// values' rows (`updates.value`).
 async fn batch_update(
     table: &str,
-    set: &str,
+    column: &str,
+    value: Expr,
     ids: &[i64],
     values: &[String],
     timezone: &TimeZone,
 ) -> laravel::Result<u64> {
-    sql::connection()?
-        .query(AssertSqlSafe(format!(
-            "update \"{table}\" set {set}, \"updated_at\" = $3::timestamp \
-             from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"{table}\".\"id\" = \"updates\".\"id\""
-        )))
-        .bind(sql::int_array(ids))
-        .bind(sql::text_array(values.iter().map(Some)))
-        // The wall clock as text
-        .bind(
-            app_time::column(app_time::instant(), timezone)
-                .strftime("%Y-%m-%d %H:%M:%S")
-                .to_string(),
+    let ids = sql::int_array(ids);
+    let replaced = sql::text_array(values.iter().map(Some));
+    db::table(table)
+        .update_from(
+            db::raw!("unnest({ids}::bigint[], {replaced}::text[]) as updates (id, value)"),
+            col("updates.id").eq(col(format!("{table}.id"))),
+            Values::new()
+                .set(column, value)
+                .set("updated_at", app_time::column(app_time::instant(), timezone)),
         )
-        .update()
         .await
 }
 
@@ -395,8 +395,7 @@ async fn replace_page(
     if ids.is_empty() {
         return Ok(0);
     }
-    let set = format!("\"{column}\" = \"updates\".\"value\"");
-    batch_update(table, &set, &ids, &values, timezone)
+    batch_update(table, column, col("updates.value"), &ids, &values, timezone)
         .await
         .map_err(|error| error.to_string())
 }
@@ -428,10 +427,16 @@ async fn epg_channels(scope: &Scope, column: &str, replacer: &Replacer, timezone
             }
         }
         if !ids.is_empty() {
-            let set = format!("\"{custom_column}\" = \"updates\".\"value\"");
-            updated += batch_update("epg_channels", &set, &ids, &values, timezone)
-                .await
-                .map_err(|error| error.to_string())?;
+            updated += batch_update(
+                "epg_channels",
+                &custom_column,
+                col("updates.value"),
+                &ids,
+                &values,
+                timezone,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
         }
     }
     Ok(updated)

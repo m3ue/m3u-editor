@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use laravel::db::{self, AssertSqlSafe, Condition, col};
+use laravel::db::{self, Builder, Condition, col, values};
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
@@ -399,20 +399,31 @@ async fn sort_group_channels(group_id: i64, direction: &str, column: &str) -> Re
     } else {
         format!(", id {direction}")
     };
+    let scope = col("group_id").eq(group_id);
+    let order = format!("m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}");
+    let numbered = db::table("channels")
+        .filter(scope.clone())
+        .select((col("id"), sql::place(&order)));
+    write_sort("channels", scope, numbered)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Writes `numbered`'s places (`id` and `place`) into the `sort` of `table`'s rows, which are
+/// `scope`'s, locked first.
+async fn write_sort(table: &str, scope: Condition, numbered: Builder) -> laravel::Result<()> {
     db::transaction(async |_| {
-        lock_rows("channels", col("group_id").eq(group_id)).await?;
-        sql::connection()?
-            .query(AssertSqlSafe(format!(
-            "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}) AS rn \
-             FROM channels WHERE group_id = $1) t WHERE channels.id = t.id"
-        )))
-            .bind(group_id)
-            .update()
+        lock_rows(table, scope).await?;
+        db::table(table)
+            .update_from(
+                db::sub(numbered, "numbered"),
+                col("numbered.id").eq(col(format!("{table}.id"))),
+                values! { sort: col("numbered.place") },
+            )
             .await?;
         Ok(())
     })
     .await
-    .map_err(|error: laravel::Error| error.to_string())
 }
 
 /// Locks the rows a renumbering rewrites, in id order, inside its transaction, so two at once
@@ -448,18 +459,22 @@ pub async fn sort_group(group_id: i64, direction: &str, column: &str) -> laravel
 /// `SortService::bulkRecountGroupChannels()`: one group's channels (only the enabled ones with
 /// `active_only`) numbered from `start` by sort, ties by id.
 pub async fn recount_group_channels(group_id: i64, start: i64, active_only: bool) -> laravel::Result<()> {
-    let enabled = if active_only { " AND enabled = true" } else { "" };
+    let scope = col("group_id").eq(group_id);
+    let numbered = db::table("channels")
+        .filter(scope.clone())
+        .when(active_only, |query| query.filter(col("enabled").eq(true)))
+        .select((col("id"), sql::place("sort, id")));
     db::transaction(async |_| {
-        lock_rows("channels", col("group_id").eq(group_id)).await?;
-        // A window function update, which the query builder has no form for
-        sql::connection()?
-            .query(AssertSqlSafe(format!(
-                "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn \
-                 FROM channels WHERE group_id = $2{enabled}) t WHERE channels.id = t.id"
-            )))
-            .bind((start - 1).max(0))
-            .bind(group_id)
-            .update()
+        lock_rows("channels", scope).await?;
+        db::table("channels")
+            .update_from(
+                db::sub(numbered, "numbered"),
+                col("numbered.id").eq(col("channels.id")),
+                values! {
+                    channel: col("numbered.place") + (start - 1).max(0),
+                    channel_minor: db::raw!("null"),
+                },
+            )
             .await?;
         Ok(())
     })
@@ -488,7 +503,7 @@ pub async fn sort_playlist_vod_by_release_date(playlist_id: i64, direction: &str
 
 /// `SortService`'s VOD release date and rating sorts.
 async fn sort_channels_by(column: &str, scope: ChannelScope, id: i64, direction: &str) -> laravel::Result<()> {
-    let statement = if column == "release_date" {
+    let order = if column == "release_date" {
         let expression = "COALESCE(
                 NULLIF(info->>'release_date', ''),
                 NULLIF(info->>'releasedate', ''),
@@ -497,39 +512,20 @@ async fn sort_channels_by(column: &str, scope: ChannelScope, id: i64, direction:
                 year::text,
                 ''
             )";
-        let scope = match scope {
-            ChannelScope::Playlist => "playlist_id = $1 AND is_vod = true",
-            ChannelScope::Group => "group_id = $1",
-        };
-        format!(
-            "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}, id {direction}) AS rn FROM channels WHERE {scope}) t WHERE channels.id = t.id"
-        )
+        format!("{expression} {direction}, id {direction}")
     } else {
         // TMDB's `info->rating`, else the provider's `rating`; unrated channels sink
         let raw = "COALESCE(NULLIF(info->>'rating', ''), NULLIF(rating::text, ''))";
-        let scope = match scope {
-            ChannelScope::Playlist => "playlist_id = $1 AND is_vod IS TRUE",
-            ChannelScope::Group => "group_id = $1",
-        };
-        format!(
-            "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, COALESCE({raw}, '0')::numeric {direction}, id) AS rn \
-             FROM channels  WHERE {scope}) t WHERE channels.id = t.id"
-        )
+        format!("{raw} IS NULL ASC, COALESCE({raw}, '0')::numeric {direction}, id")
     };
-    let locked = match scope {
+    let scope = match scope {
         ChannelScope::Playlist => col("playlist_id").eq(id) & col("is_vod").eq(true),
         ChannelScope::Group => col("group_id").eq(id),
     };
-    db::transaction(async |_| {
-        lock_rows("channels", locked).await?;
-        sql::connection()?
-            .query(AssertSqlSafe(statement))
-            .bind(id)
-            .update()
-            .await?;
-        Ok(())
-    })
-    .await
+    let numbered = db::table("channels")
+        .filter(scope.clone())
+        .select((col("id"), sql::place(&order)));
+    write_sort("channels", scope, numbered).await
 }
 
 /// `SortService::bulkSortCategorySeriesByReleaseDate()` (`release_date`) or
@@ -575,62 +571,50 @@ async fn sort_series_by(
     direction: &str,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
-    db::transaction(async |_| {
-        lock_rows("series", col(scope_column).eq(id)).await?;
-        match column {
-            "release_date" => {
-                let expression = "COALESCE(NULLIF(release_date, ''), '')";
-                sql::connection()?.query(AssertSqlSafe(format!(
-                    "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}, id {direction}) AS rn FROM series WHERE {scope_column} = $1) t WHERE series.id = t.id"
-                )))
-                .bind(id)
-                .update()
-                .await?;
-            }
-            "rating" => {
-                let raw = "NULLIF(rating, '')";
-                sql::connection()?.query(AssertSqlSafe(format!(
-                    "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, COALESCE({raw}, '0')::numeric {direction}, id) AS rn \
-                     FROM series  WHERE {scope_column} = $1) t WHERE series.id = t.id"
-                )))
-                .bind(id)
-                .update()
-                .await?;
-            }
-            _ => {
-                // Most recent activity: the latest aired episode, else the series' own date
-                let today = app_time::instant()
-                    .to_zoned_datetime(timezone.clone())
-                    .date()
-                    .strftime("%Y-%m-%d")
-                    .to_string();
-                let episode_date = "SUBSTR(COALESCE(
+    let scope = col(scope_column).eq(id);
+    let rows = db::table("series").filter(scope.clone());
+    let numbered = match column {
+        "release_date" => {
+            let order = format!("COALESCE(NULLIF(release_date, ''), '') {direction}, id {direction}");
+            rows.select((col("id"), sql::place(&order)))
+        }
+        "rating" => {
+            let raw = "NULLIF(rating, '')";
+            let order = format!("{raw} IS NULL ASC, COALESCE({raw}, '0')::numeric {direction}, id");
+            rows.select((col("id"), sql::place(&order)))
+        }
+        _ => {
+            // Most recent activity: the latest aired episode, else the series' own date
+            let today = app_time::instant()
+                .to_zoned_datetime(timezone.clone())
+                .date()
+                .strftime("%Y-%m-%d")
+                .to_string();
+            let episode_date = db::raw!(
+                "SUBSTR(COALESCE(
                     NULLIF(e.info->>'release_date', ''),
                     NULLIF(e.info->>'releasedate', ''),
                     e.aio_air_date::text
-                ), 1, 10)";
-                let series_date = "SUBSTR(NULLIF(s.release_date, ''), 1, 10)";
-                let activity = format!(
-                    "COALESCE(MAX(CASE WHEN {episode_date} <= $1 THEN {episode_date} END), CASE WHEN {series_date} <= $2 THEN {series_date} END)"
-                );
-                let join = format!(
-                    "LEFT JOIN (SELECT s.id AS series_id, {activity} AS latest_activity_date FROM series s LEFT JOIN episodes e ON e.series_id = s.id \
-                     WHERE s.{scope_column} = $3 GROUP BY s.id, s.release_date) series_activity ON series_activity.series_id = series.id"
-                );
-                let raw = "series_activity.latest_activity_date";
-                sql::connection()?.query(AssertSqlSafe(format!(
-                    "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, {raw} {direction}, id) AS rn \
-                     FROM series {join} WHERE {scope_column} = $4) t WHERE series.id = t.id"
-                )))
-                .bind(&today)
-                .bind(&today)
-                .bind(id)
-                .bind(id)
-                .update()
-                .await?;
-            }
+                ), 1, 10)"
+            );
+            let series_date = db::raw!("SUBSTR(NULLIF(s.release_date, ''), 1, 10)");
+            let latest = db::raw!(
+                "COALESCE(MAX(CASE WHEN {episode_date} <= {today} THEN {episode_date} END), \
+                 CASE WHEN {series_date} <= {today} THEN {series_date} END)"
+            );
+            let activity = db::table("series as s")
+                .left_join("episodes as e", col("e.series_id").eq(col("s.id")))
+                .filter(col(format!("s.{scope_column}")).eq(id))
+                .group_by(["s.id", "s.release_date"])
+                .select((col("s.id").alias("series_id"), latest.alias("latest_date")));
+            let raw = "activity.latest_date";
+            let order = format!("{raw} IS NULL ASC, {raw} {direction}, id");
+            rows.left_join(
+                db::sub(activity, "activity"),
+                col("activity.series_id").eq(col("series.id")),
+            )
+            .select((col("id"), sql::place(&order)))
         }
-        Ok(())
-    })
-    .await
+    };
+    write_sort("series", scope, numbered).await
 }

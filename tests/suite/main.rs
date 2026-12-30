@@ -112,6 +112,7 @@ mod provider_source_ids;
 mod proxy_capacity;
 mod queue_monitor;
 mod release_logs;
+mod renumbering;
 mod scheduled_daily;
 mod scheduled_hourly;
 mod scheduled_refresh;

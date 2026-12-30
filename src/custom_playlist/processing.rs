@@ -1,11 +1,9 @@
 //! `RunCustomPlaylistProcessing`: a custom playlist's enabled processing rules (natural sort or
-//! renumber the channels of its groups), each one `SortService` statement, as PHP runs it
-//! (raw SQL there too: a window function update over the playlist's pivot rows).
+//! renumber the channels of its groups), each one `SortService` statement, as PHP runs it.
 
 use std::time::Instant;
 
-use laravel::db::AssertSqlSafe;
-use laravel::db::{self, col};
+use laravel::db::{self, Values, col, values};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -101,14 +99,30 @@ async fn channel_ids(options: &Options, rule: &Value) -> Result<Vec<i64>, String
         .map_err(|error| error.to_string())
 }
 
-/// The unique ids as `SortService` inlines them.
-fn id_list(ids: &[i64]) -> String {
+/// Writes `values`, which read each picked channel's `numbered.place` in `order`, into the
+/// playlist's pivot rows. `order` reads the pivot as `ccp` and the channels as `c`.
+async fn number_channels(playlist_id: i64, ids: &[i64], order: &str, values: Values) -> laravel::Result<()> {
     let mut seen = std::collections::HashSet::new();
-    ids.iter()
-        .filter(|id| seen.insert(**id))
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
+    let ids: Vec<i64> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+    let picked = sql::int_array(&ids);
+    // Joined from the unnested ids, as `playlist::channels::recount` does and for its reasons
+    let numbered = db::table(db::raw!("unnest({picked}::bigint[]) as picked (id)"))
+        .join(
+            "channel_custom_playlist as ccp",
+            col("ccp.channel_id").eq(col("picked.id")),
+        )
+        .join("channels as c", col("c.id").eq(col("ccp.channel_id")))
+        .filter(col("ccp.custom_playlist_id").eq(playlist_id))
+        .select((col("ccp.channel_id"), sql::place(order)));
+    db::table("channel_custom_playlist")
+        .filter(col("channel_custom_playlist.custom_playlist_id").eq(playlist_id))
+        .update_from(
+            db::sub(numbered, "numbered"),
+            col("numbered.channel_id").eq(col("channel_custom_playlist.channel_id")),
+            values,
+        )
+        .await?;
+    Ok(())
 }
 
 /// `SortService::bulkSortAlphaCustomPlaylistChannels()` (PostgreSQL).
@@ -118,53 +132,30 @@ pub(crate) async fn sort_alpha(playlist_id: i64, ids: &[i64], order: &str, colum
         "title" => "COALESCE(c.title_custom, c.title)",
         "name" => "COALESCE(c.name_custom, c.name)",
         "stream_id" => "COALESCE(c.stream_id_custom, c.stream_id)",
-        "channel" => "COALESCE(ccp2.channel_number, c.channel)",
+        "channel" => "COALESCE(ccp.channel_number, c.channel)",
         _ => return Err(laravel::Error::msg("Invalid sort column provided.")),
     };
     let tiebreak = format!(
-        "{}, ccp2.channel_id {direction}",
+        "{}, ccp.channel_id {direction}",
         if column == "channel" {
             format!(
-                ", COALESCE(CASE WHEN ccp2.channel_number IS NOT NULL THEN ccp2.channel_minor ELSE c.channel_minor END, 0) {direction}"
+                ", COALESCE(CASE WHEN ccp.channel_number IS NOT NULL THEN ccp.channel_minor ELSE c.channel_minor END, 0) {direction}"
             )
         } else {
             String::new()
         }
     );
-    let ids = id_list(ids);
-    sql::connection()?
-        .query(AssertSqlSafe(format!(
-            "UPDATE channel_custom_playlist ccp SET sort = t.rn FROM (SELECT ccp2.channel_id, \
-         ROW_NUMBER() OVER (ORDER BY m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}) AS rn \
-         FROM channel_custom_playlist ccp2 JOIN channels c ON c.id = ccp2.channel_id \
-         WHERE ccp2.custom_playlist_id = $1 AND ccp2.channel_id IN ({ids})) t \
-         WHERE ccp.custom_playlist_id = $2 AND ccp.channel_id = t.channel_id AND ccp.channel_id IN ({ids})"
-        )))
-        .bind(playlist_id)
-        .bind(playlist_id)
-        .update()
-        .await?;
-    Ok(())
+    let order = format!("m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}");
+    number_channels(playlist_id, ids, &order, values! { sort: col("numbered.place") }).await
 }
 
 /// `SortService::bulkRecountCustomPlaylistChannels()` (PostgreSQL).
 pub(crate) async fn recount(playlist_id: i64, ids: &[i64], start: i64) -> laravel::Result<()> {
-    let offset = (start - 1).max(0);
-    let ids = id_list(ids);
-    sql::connection()?
-        .query(AssertSqlSafe(format!(
-        "UPDATE channel_custom_playlist ccp SET channel_number = t.rn + $1, channel_minor = NULL FROM (SELECT ccp2.channel_id, \
-         ROW_NUMBER() OVER (ORDER BY COALESCE(ccp2.sort, c.sort), c.channel, c.id) AS rn \
-         FROM channel_custom_playlist ccp2 JOIN channels c ON c.id = ccp2.channel_id \
-         WHERE ccp2.custom_playlist_id = $2 AND ccp2.channel_id IN ({ids})) t \
-         WHERE ccp.custom_playlist_id = $3 AND ccp.channel_id = t.channel_id AND ccp.channel_id IN ({ids})"
-    )))
-    .bind(offset)
-    .bind(playlist_id)
-    .bind(playlist_id)
-    .update()
-    .await?;
-    Ok(())
+    let values = values! {
+        channel_number: col("numbered.place") + (start - 1).max(0),
+        channel_minor: db::raw!("null"),
+    };
+    number_channels(playlist_id, ids, "COALESCE(ccp.sort, c.sort), c.channel, c.id", values).await
 }
 
 /// `CustomPlaylistProcessed`: after rules ran, the playlist's cached EPG files are cleared and

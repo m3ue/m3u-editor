@@ -1,10 +1,12 @@
 //! What the list pages share: the selected rows a bulk action posts, where a delete goes after,
 //! and the status, time and timestamp formats their columns and actions use.
 
+use laravel::db::{self, Values, col};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::Value;
 
+use crate::playlist::import::sql;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, carbon};
 
@@ -163,20 +165,18 @@ pub(crate) fn splice_order(all: &mut [i64], dragged: &[i64]) {
 /// A drag reorder (`reorderable()` with `paginatedWhileReordering()`, the Easy Editor's
 /// `ReordersVisiblePage`): the dragged page spliced into the whole list's order, then `1..N`
 /// written over every row, so rows that shared a sort value get a sequence of their own.
-/// One `unnest() with ordinality` update, which the query builder can't express.
 pub(crate) async fn reorder(table: &str, column: &str, mut all: Vec<i64>, dragged: &[i64]) -> laravel::Result<()> {
     if all.is_empty() || dragged.is_empty() {
         return Ok(());
     }
     splice_order(&mut all, dragged);
-    crate::playlist::import::sql::connection()?
-        .query(laravel::db::AssertSqlSafe(format!(
-            "update \"{table}\" set \"{column}\" = \"ordered\".\"ord\" \
-             from unnest($1::bigint[]) with ordinality as \"ordered\"(\"id\", \"ord\") \
-             where \"{table}\".\"id\" = \"ordered\".\"id\""
-        )))
-        .bind(crate::playlist::import::sql::int_array(&all))
-        .update()
+    let all = sql::int_array(&all);
+    db::table(table)
+        .update_from(
+            db::raw!("unnest({all}::bigint[]) with ordinality as ordered (id, ord)"),
+            col("ordered.id").eq(col(format!("{table}.id"))),
+            Values::new().set(column, col("ordered.ord")),
+        )
         .await?;
     Ok(())
 }
@@ -222,7 +222,7 @@ pub(crate) async fn reorder_slots(
 }
 
 /// `values` written into `column`, matched on `key` (and, for a pivot, its owner column's
-/// value). One `unnest()` update, which the query builder can't express.
+/// value), in one update.
 pub(crate) async fn write_values(
     table: &str,
     column: &str,
@@ -235,19 +235,17 @@ pub(crate) async fn write_values(
     }
     let ids: Vec<i64> = values.iter().map(|(id, _)| *id).collect();
     let numbers: Vec<String> = values.iter().map(|(_, value)| value.to_string()).collect();
-    let scoped = scope.map_or(String::new(), |(owner, _)| format!(" and \"{table}\".\"{owner}\" = $3"));
-    let query = crate::playlist::import::sql::connection()?
-        .query(laravel::db::AssertSqlSafe(format!(
-            "update \"{table}\" set \"{column}\" = \"ordered\".\"value\" \
-             from unnest($1::bigint[], $2::numeric[]) as \"ordered\"(\"id\", \"value\") \
-             where \"{table}\".\"{key}\" = \"ordered\".\"id\"{scoped}"
-        )))
-        .bind(crate::playlist::import::sql::int_array(&ids))
-        .bind(format!("{{{}}}", numbers.join(",")));
-    match scope {
-        Some((_, owner)) => query.bind(owner).update().await?,
-        None => query.update().await?,
-    };
+    let (ids, numbers) = (sql::int_array(&ids), sql::text_array(numbers.iter().map(Some)));
+    let mut rows = db::table(table);
+    if let Some((owner, id)) = scope {
+        rows = rows.filter(col(format!("{table}.{owner}")).eq(id));
+    }
+    rows.update_from(
+        db::raw!("unnest({ids}::bigint[], {numbers}::numeric[]) as ordered (id, value)"),
+        col("ordered.id").eq(col(format!("{table}.{key}"))),
+        Values::new().set(column, col("ordered.value")),
+    )
+    .await?;
     Ok(())
 }
 
