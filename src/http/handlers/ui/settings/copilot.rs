@@ -13,7 +13,10 @@ use crate::http::handlers::ui::resource::{Field, Form, FormSection, FormTab, Met
 use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
-use crate::ai::{CUSTOM_URL_PROVIDERS, PROVIDERS, as_offered, default_model, default_url, requires_api_key};
+use crate::ai::{
+    CUSTOM_URL_PROVIDERS, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS, PROVIDERS, as_offered,
+    default_model, default_url, requires_api_key,
+};
 use crate::copilot::tools::GLOBAL_TOOLS;
 
 pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
@@ -28,6 +31,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         ("copilot_api_key", Value::Null),
         ("copilot_url", Value::Null),
         ("copilot_system_prompt", Value::Null),
+        ("copilot_timeout_seconds", json!(DEFAULT_TIMEOUT_SECONDS)),
     ] {
         values.insert(name.to_owned(), stored(&settings, name, default));
     }
@@ -121,6 +125,21 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                 .description("The system prompt sent to the AI on every conversation to configure its behaviour.")
                 .visible_when("copilot_enabled"),
                 FormSection::new(
+                    Some("Agent Behavior"),
+                    vec![
+                        Field::number(
+                            "copilot_timeout_seconds",
+                            "Request Timeout (seconds)",
+                            Some(MIN_TIMEOUT_SECONDS),
+                            Some(MAX_TIMEOUT_SECONDS),
+                        )
+                        .placeholder(&DEFAULT_TIMEOUT_SECONDS.to_string())
+                        .help("Maximum time to wait for a full Copilot turn (up to the answer or next approval). Usually meant for local AI models, which take longer to load and process prompts."),
+                    ],
+                )
+                .description("Control how the Copilot waits for AI responses.")
+                .visible_when("copilot_enabled"),
+                FormSection::new(
                     Some("Global Tools"),
                     vec![
                         Field::checkboxes(
@@ -192,6 +211,8 @@ pub struct CopilotForm {
     #[validate(url, label = "Base URL")]
     copilot_url: Sometimes<Option<String>>,
     copilot_system_prompt: Sometimes<Option<String>>,
+    #[validate(min_value(10), max_value(1800), label = "Request Timeout (seconds)")]
+    copilot_timeout_seconds: Sometimes<Option<i64>>,
     copilot_global_tools: Sometimes<Vec<String>>,
     copilot_quick_actions: Sometimes<Vec<QuickAction>>,
 }
@@ -235,6 +256,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
     }
     changes.put("copilot_url", &input.copilot_url);
     changes.put("copilot_system_prompt", &input.copilot_system_prompt);
+    changes.put("copilot_timeout_seconds", &input.copilot_timeout_seconds);
     if let Sometimes::Present(tools) = &input.copilot_global_tools {
         let tools: Vec<&String> = tools
             .iter()
