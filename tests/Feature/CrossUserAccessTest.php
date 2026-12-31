@@ -5,17 +5,30 @@
  * channels, playlists or logins by sending an id the page never offered them.
  */
 
+use App\Filament\CopilotTools\CreateRecordTool;
+use App\Filament\CopilotTools\EditRecordTool;
+use App\Filament\CopilotTools\ExecuteDatabaseQueryTool;
+use App\Filament\Resources\Channels\ChannelResource;
 use App\Filament\Resources\Channels\Pages\ListChannels;
 use App\Filament\Resources\CustomPlaylists\Pages\EditCustomPlaylist;
 use App\Filament\Resources\CustomPlaylists\RelationManagers\ChannelsRelationManager;
 use App\Filament\Resources\CustomPlaylists\RelationManagers\SeriesRelationManager;
 use App\Filament\Resources\CustomPlaylists\RelationManagers\VodRelationManager;
+use App\Filament\Resources\Groups\Pages\ListGroups;
+use App\Filament\Resources\Networks\Pages\ManualScheduleBuilder;
+use App\Filament\Resources\PersonalAccessTokens\PersonalAccessTokenResource;
 use App\Filament\Resources\PlaylistAuths\Pages\ListPlaylistAuths;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
+use App\Filament\Resources\PostProcesses\PostProcessResource;
+use App\Filament\Resources\Series\Pages\EditSeries;
+use App\Filament\Resources\VodGroups\Pages\ListVodGroups;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Episode;
+use App\Models\Group;
+use App\Models\Network;
 use App\Models\Playlist;
+use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\Series;
 use App\Models\User;
@@ -27,6 +40,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
+use Laravel\Ai\Tools\Request as ToolRequest;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -237,3 +251,122 @@ it('sends old playlist viewer links to M3U TV', function () {
     $this->get("/playlist/v/{$this->playlist->uuid}")->assertRedirect('/m3u-tv/');
     $this->get("/playlist/v/{$this->playlist->uuid}/live/channels")->assertRedirect('/m3u-tv/');
 });
+
+// ── Outputs and the HDHomeRun page ───────────────────────────────────────────
+
+it('keeps outputs private when the last guest login is switched off', function () {
+    $auth = crossUserLogin($this->user, $this->playlist);
+    $auth->update(['enabled' => false]);
+
+    $this->get(route('playlist.generate', ['uuid' => $this->playlist->uuid]))->assertUnauthorized();
+    $this->get(route('playlist.hdhr.overview', ['uuid' => $this->playlist->uuid]))->assertUnauthorized();
+
+    $auth->delete();
+    $this->get(route('playlist.hdhr.overview', ['uuid' => $this->playlist->uuid]))->assertOk();
+});
+
+it('still takes an alias\'s own login while its guest logins are switched off', function () {
+    $alias = PlaylistAlias::create([
+        'name' => 'Alias',
+        'user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'username' => 'alias', 'password' => 'secret',
+    ]);
+    PlaylistAuth::create([
+        'name' => 'viewer', 'username' => 'viewer', 'password' => 'secret', 'enabled' => false, 'user_id' => $this->user->id,
+    ])->assignTo($alias);
+
+    $this->get("/{$alias->uuid}/playlist.m3u?username=alias&password=secret")->assertOk();
+    $this->get("/{$alias->uuid}/playlist.m3u")->assertUnauthorized();
+});
+
+it('shows a guest their own login on the HDHomeRun page', function () {
+    crossUserLogin($this->user, $this->playlist, 'first');
+    crossUserLogin($this->user, $this->playlist, 'second');
+
+    $this->get(route('playlist.hdhr.overview.auth', ['uuid' => $this->playlist->uuid, 'username' => 'second', 'password' => 'secret']))
+        ->assertOk()
+        ->assertSee('/hdhr/second/secret')
+        ->assertDontSee('/hdhr/first/');
+});
+
+// ── Forms and pages that take another record's ID ────────────────────────────
+
+it('never links a new record to another user\'s', function (string $page, string $model, Closure $data) {
+    $this->user->update(['permissions' => ['use_integrations', 'use_proxy']]);
+    config(['proxy.m3u_proxy_host' => 'http://proxy.test', 'proxy.m3u_proxy_token' => 'token']);
+
+    [$field, $id, $rest] = $data->call($this);
+    Livewire::test($page)->callAction('create', data: [$field => $id, ...$rest])->assertHasFormErrors([$field]);
+
+    expect($model::where('user_id', $this->user->id)->count())->toBe(0);
+})->with([
+    'group' => [ListGroups::class, Group::class, fn () => ['playlist_id', $this->otherPlaylist->id, ['name' => 'Mine', 'sort_order' => 1]]],
+    'VOD group' => [ListVodGroups::class, Group::class, fn () => ['playlist_id', $this->otherPlaylist->id, ['name' => 'Mine', 'sort_order' => 1]]],
+]);
+
+it('does not schedule another user\'s movie or episode', function (string $method) {
+    $this->user->update(['permissions' => ['use_integrations']]);
+    $network = Network::factory()->create(['user_id' => $this->user->id, 'schedule_type' => 'manual']);
+    $own = crossUserChannel($this->playlist, ['is_vod' => true, 'enabled' => true]);
+    $foreign = crossUserChannel($this->otherPlaylist, ['is_vod' => true, 'title' => 'Secret Movie']);
+    $network->networkContent()->create(['contentable_type' => Channel::class, 'contentable_id' => $own->id]);
+
+    $builder = Livewire::test(ManualScheduleBuilder::class, ['record' => $network->id])
+        ->call('addProgramme', '2027-01-01', 'UTC', Channel::class, $own->id);
+    $first = $network->programmes()->sole();
+
+    $before = $method === 'insertAfterProgramme' ? [$first->id] : [];
+    $builder->call($method, ...[...$before, '2027-01-01', 'UTC', Channel::class, $foreign->id])
+        ->call($method, ...[...$before, '2027-01-01', 'UTC', User::class, $this->other->id]);
+
+    expect($network->programmes()->count())->toBe(1)
+        ->and($network->networkContent()->count())->toBe(1);
+})->with(['addProgramme', 'insertAfterProgramme']);
+
+it('hides the Location Override without stream file sync, and saves it with it', function (string $page, Closure $record) {
+    $item = $record->call($this);
+    Livewire::test($page, ['record' => $item->getRouteKey()])->assertFormFieldDoesNotExist('sync_location');
+
+    $this->user->update(['permissions' => ['use_stream_file_sync']]);
+    $this->actingAs($this->user->fresh());
+    Livewire::test($page, ['record' => $item->getRouteKey()])->assertFormFieldExists('sync_location');
+})->with([
+    'series' => [EditSeries::class, fn () => Series::factory()->for($this->playlist)->createQuietly(['user_id' => $this->user->id, 'category_id' => null])],
+]);
+
+// ── Copilot tools ────────────────────────────────────────────────────────────
+
+it('keeps the Copilot\'s writes to the user\'s own records and plain fields', function () {
+    $this->user->update(['permissions' => ['use_ai_copilot']]);
+    $this->actingAs($this->user->fresh());
+    $channel = crossUserChannel($this->playlist);
+    $foreignGroup = Group::factory()->for($this->otherPlaylist)->createQuietly(['user_id' => $this->other->id]);
+    $ownGroup = Group::factory()->for($this->playlist)->createQuietly(['user_id' => $this->user->id]);
+    $edit = fn (array $data): string => (string) (new EditRecordTool(ChannelResource::class))
+        ->handle(new ToolRequest(['id' => $channel->id, 'data' => json_encode($data)]));
+    $query = fn (array $data): string => (string) (new ExecuteDatabaseQueryTool)->handle(new ToolRequest([
+        'table' => 'channels', 'action' => 'update', 'update_data' => json_encode($data),
+        'where' => json_encode([['column' => 'id', 'operator' => '=', 'value' => $channel->id]]),
+    ]));
+
+    foreach ([$edit, $query] as $write) {
+        expect($write(['group_id' => $foreignGroup->id]))->toContain('own records')
+            ->and($write(['url_custom' => 'file:///etc/passwd']))->toContain("can't be set")
+            ->and($write(['sync_location' => '/etc']))->toContain("can't be set");
+    }
+    expect($channel->fresh()->group_id)->toBeNull();
+
+    expect($edit(['group_id' => $ownGroup->id, 'title_custom' => 'Renamed', 'enabled' => true]))->toStartWith('Updated');
+    expect($channel->fresh())->group_id->toBe($ownGroup->id)->title_custom->toBe('Renamed');
+});
+
+it('keeps the Copilot from creating what the user\'s permissions don\'t cover', function (string $resource, array $data) {
+    $this->user->update(['permissions' => ['use_ai_copilot']]);
+    $this->actingAs($this->user->fresh());
+
+    expect((string) (new CreateRecordTool($resource))->handle(new ToolRequest(['data' => json_encode($data)])))
+        ->toStartWith('Only admins');
+    expect($resource::getModel()::where('name', 'Mine')->exists())->toBeFalse();
+})->with([
+    [PostProcessResource::class, ['name' => 'Mine', 'event' => 'synced', 'metadata' => ['path' => '/bin/sh']]],
+    [PersonalAccessTokenResource::class, ['name' => 'Mine', 'token' => 'x', 'tokenable_type' => User::class, 'tokenable_id' => 1]],
+]);

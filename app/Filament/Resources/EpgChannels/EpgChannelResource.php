@@ -143,7 +143,7 @@ class EpgChannelResource extends Resource implements CopilotResource
             ])
             ->filters([
                 SelectFilter::make('epg')
-                    ->relationship('epg', 'name')
+                    ->relationship('epg', 'name', fn ($query) => $query->where('user_id', auth()->id()))
                     ->hidden(fn () => $relationId)
                     ->multiple()
                     ->preload()

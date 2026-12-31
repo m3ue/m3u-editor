@@ -147,7 +147,7 @@ class NetworkResource extends Resource implements CopilotResource
                                 ->schema([
                                     Select::make('media_server_integration_id')
                                         ->label(__('Media Server'))
-                                        ->relationship('mediaServerIntegration', 'name')
+                                        ->relationship('mediaServerIntegration', 'name', fn (Builder $query) => $query->where('user_id', auth()->id()))
                                         ->required()
                                         ->native(false)
                                         ->preload()
@@ -330,7 +330,7 @@ class NetworkResource extends Resource implements CopilotResource
                         ->schema([
                             Select::make('media_server_integration_id')
                                 ->label(__('Media Server'))
-                                ->relationship('mediaServerIntegration', 'name')
+                                ->relationship('mediaServerIntegration', 'name', fn (Builder $query) => $query->where('user_id', auth()->id()))
                                 ->helperText(__('This network will use VOD content (movies/series) from this media server.'))
                                 ->required()
                                 ->native(false)

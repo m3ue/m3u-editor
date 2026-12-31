@@ -14,6 +14,7 @@ use App\Services\PlaylistService;
 use App\Services\SyncPipelineService;
 use App\Services\VodFileNameService;
 use App\Settings\GeneralSettings;
+use App\Traits\ResolvesLocationOverride;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\Log;
 class SyncVodStrmFiles implements ShouldQueue
 {
     use Queueable;
+    use ResolvesLocationOverride;
 
     /**
      * Do not retry on failure (e.g. upstream server unreachable).
@@ -857,8 +859,8 @@ class SyncVodStrmFiles implements ShouldQueue
             $sync_settings = $streamFileSetting->toSyncSettings();
 
             // Allow channel-level sync_location override
-            if ($channel->sync_location) {
-                $sync_settings['sync_location'] = $channel->sync_location;
+            if ($locationOverride = $this->locationOverride($channel)) {
+                $sync_settings['sync_location'] = $locationOverride;
             }
 
             return $sync_settings;
@@ -871,7 +873,7 @@ class SyncVodStrmFiles implements ShouldQueue
             'enabled' => $settings->vod_stream_file_sync_enabled ?? false,
             'url_type' => 'proxy',
             'include_season' => $settings->vod_stream_file_sync_include_season ?? true,
-            'sync_location' => $channel->sync_location ?? $settings->vod_stream_file_sync_location ?? null,
+            'sync_location' => $this->locationOverride($channel) ?? $settings->vod_stream_file_sync_location ?? null,
             'path_structure' => $settings->vod_stream_file_sync_path_structure ?? ['group'],
             'filename_metadata' => $settings->vod_stream_file_sync_filename_metadata ?? [],
             'tmdb_id_format' => $settings->vod_stream_file_sync_tmdb_id_format ?? 'square',

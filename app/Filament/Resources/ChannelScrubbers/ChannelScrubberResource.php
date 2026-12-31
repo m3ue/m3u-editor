@@ -401,7 +401,7 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                                     if (! $playlistId) {
                                         return null;
                                     }
-                                    $playlist = Playlist::find($playlistId);
+                                    $playlist = Playlist::where('user_id', auth()->id())->find($playlistId);
 
                                     return $playlist && ! $playlist->auto_merge_channels_enabled;
                                 })

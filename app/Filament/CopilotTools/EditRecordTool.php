@@ -45,6 +45,11 @@ class EditRecordTool extends AbstractResourceTool
         }
 
         $data = $this->stripProtectedFields($raw);
+
+        if ($refusal = $this->writeRefusal($data)) {
+            return $refusal;
+        }
+
         $record->update($data);
 
         return 'Updated '.$this->getModelLabel().' #'.$record->getKey().' successfully.';

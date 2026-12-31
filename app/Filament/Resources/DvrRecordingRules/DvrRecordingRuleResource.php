@@ -126,7 +126,7 @@ class DvrRecordingRuleResource extends Resource
                     // movie_data/sync_settings/stream_stats that must not be
                     // hydrated just to build a dropdown label).
                     ->getSearchResultsUsing(function (Get $get, string $search): array {
-                        $dvrSetting = DvrSetting::find($get('dvr_setting_id'));
+                        $dvrSetting = DvrSetting::where('user_id', Auth::id())->find($get('dvr_setting_id'));
 
                         if (! $dvrSetting) {
                             return [];

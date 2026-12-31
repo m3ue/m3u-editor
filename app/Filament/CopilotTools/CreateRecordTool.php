@@ -40,6 +40,10 @@ class CreateRecordTool extends AbstractResourceTool
         $model = $this->getModelClass();
         $data = $this->stripProtectedFields($raw);
 
+        if ($refusal = $this->writeRefusal($data)) {
+            return $refusal;
+        }
+
         if ($this->hasUserScope()) {
             $data['user_id'] = auth()->id();
         }

@@ -9,9 +9,11 @@ use App\Models\DvrRecordingRule;
 use App\Models\DvrSetting;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
+use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -140,6 +142,31 @@ class DvrAccessScope
         return DvrSetting::whereIn('id', $dvrSettingIds)->get()->contains(
             fn (DvrSetting $setting) => DvrCapabilityGate::granted($setting, $playlistAuth, $isGuestCredential)
         );
+    }
+
+    /**
+     * The alias a login came through, when it limits which live groups are served: its
+     * recordings are limited to those channels too, though they're filed under the
+     * playlist behind it.
+     */
+    public static function filteredAlias(?Model $playlist): ?PlaylistAlias
+    {
+        return $playlist instanceof PlaylistAlias && $playlist->hasLiveGroupFilter() ? $playlist : null;
+    }
+
+    /**
+     * Limit recordings or rules to what a playlist credential may reach: a guest's own, or
+     * (for any other login on a filtered alias) those of the channels the alias serves.
+     *
+     * @param  Builder<DvrRecording>|Builder<DvrRecordingRule>  $query
+     */
+    public static function scopeToLogin(Builder $query, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): void
+    {
+        if ($playlistAuth) {
+            $query->where('playlist_auth_id', $playlistAuth->id);
+        } elseif ($filteredAlias) {
+            $query->whereIn('channel_id', $filteredAlias->channels()->select('channels.id'));
+        }
     }
 
     /**

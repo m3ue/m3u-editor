@@ -1248,7 +1248,7 @@ class SeriesResource extends Resource implements CopilotResource
                                         ->inline(false)
                                         ->required(),
                                     Select::make('category_id')
-                                        ->relationship('category', 'name', fn ($query) => $query->assignableTarget()),
+                                        ->relationship('category', 'name', fn ($query) => $query->assignableTarget()->where('user_id', auth()->id())),
                                     TextInput::make('cover')
                                         ->maxLength(255)
                                         ->suffixActions([
@@ -1340,6 +1340,7 @@ class SeriesResource extends Resource implements CopilotResource
                                         ->helperText(__('Select a Stream File Setting profile to override global/category settings for this series. Leave empty to use category or global settings.')),
                                     TextInput::make('sync_location')
                                         ->label(__('Location Override'))
+                                        ->visible(fn (): bool => auth()->user()->canUseStreamFileSync())
                                         ->rules([new CheckIfUrlOrLocalPath(localOnly: true, isDirectory: true)])
                                         ->helperText(__('Override the sync location from the profile. Leave empty to use profile location.'))
                                         ->maxLength(255)
@@ -1367,7 +1368,7 @@ class SeriesResource extends Resource implements CopilotResource
                                     Select::make('series_failover_id')
                                         ->label(__('Failover Series'))
                                         ->options(fn (?int $state): array => $state
-                                            ? self::failoverSeriesOptions(Series::query()->whereKey($state))
+                                            ? self::failoverSeriesOptions(Series::query()->where('user_id', auth()->id())->whereKey($state))
                                             : [])
                                         ->searchable()
                                         ->getSearchResultsUsing(fn (string $search, Get $get, $livewire): array => self::failoverSeriesOptions(
@@ -1445,7 +1446,7 @@ class SeriesResource extends Resource implements CopilotResource
                             if (! $playlist) {
                                 return [];
                             }
-                            $sourcePlaylist = Playlist::find($playlist);
+                            $sourcePlaylist = Playlist::where('user_id', auth()->id())->find($playlist);
                             $xtreamConfig = $sourcePlaylist?->xtream_config ?? [];
                             $xtremeUrl = $xtreamConfig['url'] ?? '';
                             $xtreamUser = $xtreamConfig['username'] ?? '';
@@ -1487,7 +1488,7 @@ class SeriesResource extends Resource implements CopilotResource
                                 if (! $playlist) {
                                     return;
                                 }
-                                $xtreamConfig = Playlist::find($playlist)->xtream_config ?? [];
+                                $xtreamConfig = Playlist::where('user_id', auth()->id())->find($playlist)->xtream_config ?? [];
                                 $xtremeUrl = $xtreamConfig['url'] ?? '';
                                 $xtreamUser = $xtreamConfig['username'] ?? '';
                                 $xtreamPass = $xtreamConfig['password'] ?? '';
@@ -1536,7 +1537,7 @@ class SeriesResource extends Resource implements CopilotResource
                             if (! $playlist) {
                                 return [];
                             }
-                            $sourcePlaylist = Playlist::find($playlist);
+                            $sourcePlaylist = Playlist::where('user_id', auth()->id())->find($playlist);
                             $xtreamConfig = $sourcePlaylist?->xtream_config ?? [];
                             $xtremeUrl = $xtreamConfig['url'] ?? '';
                             $xtreamUser = $xtreamConfig['username'] ?? '';

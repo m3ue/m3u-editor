@@ -3334,7 +3334,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                 ->required(fn (Get $get): bool => $get('mode') === 'select')
                                 ->visible(fn (Get $get): bool => (bool) $get('custom_playlist_id') && $get('mode') === 'select')
                                 ->options(function (Get $get): array {
-                                    $customPlaylist = CustomPlaylist::find($get('custom_playlist_id'));
+                                    $customPlaylist = CustomPlaylist::where('user_id', auth()->id())->find($get('custom_playlist_id'));
                                     if (! $customPlaylist) {
                                         return [];
                                     }
@@ -3378,7 +3378,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             }
                             $customPlaylistId = $state['custom_playlist_id'] ?? null;
                             $customPlaylistName = $customPlaylistId
-                                ? (CustomPlaylist::find($customPlaylistId)?->name ?? "Playlist #{$customPlaylistId}")
+                                ? (CustomPlaylist::where('user_id', auth()->id())->find($customPlaylistId)?->name ?? "Playlist #{$customPlaylistId}")
                                 : 'No playlist';
                             $disabled = ($state['enabled'] ?? true) ? '' : ' (disabled)';
 

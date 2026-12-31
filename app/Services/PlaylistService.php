@@ -127,7 +127,18 @@ class PlaylistService
     public static function getUrls($playlist)
     {
         // URLs can only contain one set of credentials
-        $playlistAuth = self::getOutputCredentials($playlist);
+        return self::getUrlsFor($playlist, self::getOutputCredentials($playlist));
+    }
+
+    /**
+     * The given playlist's URLs with these credentials in them (none when null).
+     *
+     * @param  Playlist|MergedPlaylist|CustomPlaylist|PlaylistAlias  $playlist
+     * @param  object{username: string, password: string}|null  $playlistAuth
+     * @return array
+     */
+    public static function getUrlsFor($playlist, ?object $playlistAuth)
+    {
         $auth = null;
         if ($playlistAuth) {
             $auth = '?username='.urlencode($playlistAuth->username).'&password='.urlencode($playlistAuth->password);

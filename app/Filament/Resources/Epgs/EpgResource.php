@@ -825,7 +825,7 @@ class EpgResource extends Resource implements CopilotResource
                     Select::make('playlist_id')
                         ->label(__('Provider Playlist'))
                         ->helperText(__('Tie this EPG to a playlist from the same provider so the playlist\'s DNS failover keeps this EPG\'s URL in sync (optional).'))
-                        ->relationship('playlist', 'name')
+                        ->relationship('playlist', 'name', fn (Builder $query) => $query->where('user_id', auth()->id()))
                         ->searchable()
                         ->preload()
                         ->nullable()
@@ -925,7 +925,7 @@ class EpgResource extends Resource implements CopilotResource
             return false;
         }
 
-        $playlist = Playlist::find($playlistId);
+        $playlist = Playlist::where('user_id', auth()->id())->find($playlistId);
         if (! $playlist) {
             return false;
         }
