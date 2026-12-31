@@ -53,6 +53,10 @@ class NetworkContentPinTool extends BaseTool implements Approvable
 
     public function handle(Request $request): Stringable|string
     {
+        if (! auth()->user()?->hasPermission('use_integrations')) {
+            return "The user doesn't have the permission to use Networks.";
+        }
+
         $ncId = (int) ($request['network_content_id'] ?? 0);
         $day = isset($request['pin_day_of_week']) ? strtolower(trim((string) $request['pin_day_of_week'])) : null;
         $time = isset($request['pin_time_of_day']) ? trim((string) $request['pin_time_of_day']) : null;

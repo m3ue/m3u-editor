@@ -330,8 +330,8 @@
             "hash": "tree-v2:b7356b4d4bd00002707626fe64e1b147f73b00464aa433597fb5915ceee6f917"
         },
         "openspout/openspout": {
-            "version": "v4.32.0",
-            "hash": "tree-v2:7625b75a3a2acea1ad9332eb6664f2adcb20d87434d7213d74b907114c04bddb"
+            "version": "v4.33.3",
+            "hash": "tree-v2:c91ea5e12672327b56543f2d070da0806754559650cf1fa00f89ce03658f3bf4"
         },
         "paragonie/constant_time_encoding": {
             "version": "v3.1.5",
@@ -702,8 +702,8 @@
             "hash": "tree-v2:aa65b3a45cf470bce1718a3889f777a6bb027853be88dda50282b10cf63ca6e2"
         },
         "wnx/laravel-backup-restore": {
-            "version": "v2.1.1",
-            "hash": "tree-v2:624a760b151020d31878c31a9d9a6dbe13f39c89446af8396a06d4798e54afc1"
+            "version": "v2.1.2",
+            "hash": "tree-v2:a581641a76b5aadd4f7435079aac88297408ae003e44eb4eface7b0473971351"
         }
     },
     "require-dev": {

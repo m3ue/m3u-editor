@@ -3,6 +3,7 @@
 use App\Models\Channel;
 use App\Services\LogoRepositoryService;
 use App\Settings\GeneralSettings;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 beforeEach(function () {
@@ -92,6 +93,37 @@ it('includes a channel whose name is the literal string "0" in the index', funct
     $response->assertJsonPath('count', 1);
 
     $this->get('/logo-repository/logos/0.png')->assertRedirect('https://example.com/zero.png');
+});
+
+it('gives each visitor the address they came by, whoever asked for the index first', function () {
+    /** @var TestCase $this */
+    // Requests name their own host outside the console
+    URL::forceRootUrl(null);
+    Channel::factory()->create([
+        'enabled' => true,
+        'is_vod' => false,
+        'name' => 'BBC News',
+        'name_custom' => null,
+        'logo' => 'https://example.com/bbc-news.png',
+    ]);
+    Channel::factory()->create([
+        'enabled' => true,
+        'is_vod' => false,
+        'name' => 'Local',
+        'name_custom' => null,
+        'logo' => '/storage/local.png',
+    ]);
+
+    app(LogoRepositoryService::class)->clearCache();
+
+    foreach (['http://elsewhere.test', 'http://example.com', 'http://editor.test'] as $host) {
+        $logos = collect($this->get("{$host}/logo-repository/index.json")->assertOk()->json('logos'))->keyBy('name');
+
+        expect($logos['BBC News']['repository_url'])->toBe("{$host}/logo-repository/logos/bbc-news.png")
+            ->and($logos['BBC News']['logo'])->toBe('https://example.com/bbc-news.png')
+            ->and($logos['Local']['logo'])->toBe("{$host}/storage/local.png");
+        $this->get("{$host}/logo-repository/logos/local.png")->assertRedirect("{$host}/storage/local.png");
+    }
 });
 
 it('returns 404 when logo repository is disabled', function () {

@@ -4,31 +4,50 @@ namespace App\Services;
 
 use App\Models\Channel;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
 class LogoRepositoryService
 {
     public const LEGACY_CACHE_KEY = 'logo_repository.index.v1';
 
-    public const CACHE_VERSION = 'v2';
+    public const CACHE_VERSION = 'v3';
 
     /**
+     * The index, its addresses under the one this visitor came by.
+     *
      * @return array<int, array<string, mixed>>
      */
     public function getIndex(): array
     {
-        if (app()->runningUnitTests()) {
-            return $this->buildIndex();
+        /** @var array{root: string, entries: array<int, array<string, mixed>>} $index */
+        $index = Cache::remember($this->cacheKey(), now()->addMinutes(30), fn (): array => $this->buildForEveryone());
+
+        $forVisitor = fn (string $url): string => Str::replaceStart($index['root'].'/', url('/').'/', $url);
+
+        return array_map(fn (array $entry): array => [
+            ...$entry,
+            'logo' => $forVisitor((string) $entry['logo']),
+            'repository_url' => $forVisitor((string) $entry['repository_url']),
+        ], $index['entries']);
+    }
+
+    /**
+     * The index under the app's own address, not that of whoever asks for it first: every
+     * visitor gets the one that's cached.
+     *
+     * @return array{root: string, entries: array<int, array<string, mixed>>}
+     */
+    private function buildForEveryone(): array
+    {
+        $forced = (fn (): ?string => $this->forcedRoot)->call(app('url'));
+        URL::forceRootUrl(PlaylistService::getBaseUrl());
+
+        try {
+            return ['root' => url('/'), 'entries' => $this->buildIndex()];
+        } finally {
+            URL::forceRootUrl($forced);
         }
-
-        $cacheKey = $this->cacheKey();
-
-        /** @var array<int, array<string, mixed>> $result */
-        $result = Cache::remember($cacheKey, now()->addMinutes(30), function (): array {
-            return $this->buildIndex();
-        });
-
-        return $result;
     }
 
     public function clearCache(): void

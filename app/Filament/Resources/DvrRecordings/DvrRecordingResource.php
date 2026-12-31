@@ -285,9 +285,13 @@ class DvrRecordingResource extends Resource
                     ->options(DvrRecordingStatus::class),
                 SelectFilter::make('user_id')
                     ->relationship('user', 'name')
-                    ->label(__('Owner')),
+                    ->label(__('Owner'))
+                    ->visible(fn (): bool => (bool) auth()->user()?->isAdmin()),
                 SelectFilter::make('playlist_auth_id')
-                    ->relationship('playlistAuth', 'name')
+                    ->relationship('playlistAuth', 'name', fn (Builder $query) => $query->when(
+                        ! auth()->user()?->isAdmin(),
+                        fn (Builder $query) => $query->where('user_id', auth()->id()),
+                    ))
                     ->label(__('Guest')),
                 TernaryFilter::make('has_error')
                     ->label(__('Has Error'))

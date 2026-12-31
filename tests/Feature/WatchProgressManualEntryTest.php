@@ -504,3 +504,27 @@ it('fills the default-limit get_recently_watched page past a run of newer unplay
     $response = recentlyWatchedFor($this->viewer)->assertOk()->assertJsonCount(1);
     expect($response->json('0.stream_id'))->toBe($channel->id);
 });
+
+it('does not show or search another user\'s titles in the watch history', function () {
+    $this->actingAs($this->user);
+
+    $foreign = Channel::factory()->create(['is_vod' => true, 'title' => 'Foreign Movie']);
+    $progress = ViewerWatchProgress::create([
+        'playlist_viewer_id' => $this->viewer->id,
+        'content_type' => 'vod',
+        'stream_id' => $foreign->id,
+        'last_watched_at' => now(),
+    ]);
+
+    Livewire::test(WatchProgressRelationManager::class, [
+        'ownerRecord' => $this->viewer,
+        'pageClass' => ViewPlaylistViewer::class,
+    ])
+        ->set('activeTab', 'vod')
+        ->call('loadTable')
+        ->assertCanSeeTableRecords([$progress])
+        ->assertSee("Stream #{$foreign->id}")
+        ->assertDontSee('Foreign Movie')
+        ->searchTable('Foreign')
+        ->assertCanNotSeeTableRecords([$progress]);
+});

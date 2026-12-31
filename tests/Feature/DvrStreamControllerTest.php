@@ -25,6 +25,7 @@ use App\Models\DvrRecording;
 use App\Models\DvrSetting;
 use App\Models\Group;
 use App\Models\Playlist;
+use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -233,4 +234,45 @@ it('404s the HLS playlist once post-processing has cleaned up the broadcast', fu
     ]))->assertNotFound();
 
     Http::assertNothingSent();
+});
+
+it("lets an alias's own login play the recordings its list gives it, until it expires", function () {
+    $alias = PlaylistAlias::create([
+        'name' => 'Alias',
+        'uuid' => (string) Str::uuid(),
+        'user_id' => $this->user->id,
+        'playlist_id' => $this->playlist->id,
+        'username' => 'alias',
+        'password' => 'alias-password',
+    ]);
+    $recording = makeStreamableRecording($this, null);
+    $edl = route('dvr.recording.edl', [
+        'username' => 'alias',
+        'password' => 'alias-password',
+        'uuid' => $recording->uuid,
+    ]);
+
+    $this->get(dvrStreamUrl('alias', 'alias-password', $recording->uuid))->assertOk();
+    $this->get($edl)->assertOk();
+    $this->get(dvrStreamUrl('alias', 'wrong', $recording->uuid))->assertUnauthorized();
+
+    $alias->update(['expires_at' => now()->subDay()]);
+
+    $this->get(dvrStreamUrl('alias', 'alias-password', $recording->uuid))->assertUnauthorized();
+});
+
+it("404s a recording of a channel the alias's own login doesn't serve", function () {
+    PlaylistAlias::create([
+        'name' => 'Alias',
+        'uuid' => (string) Str::uuid(),
+        'user_id' => $this->user->id,
+        'playlist_id' => $this->playlist->id,
+        'username' => 'alias',
+        'password' => 'alias-password',
+        'group_filter' => ['selected_groups' => ['Somewhere else']],
+    ]);
+    $recording = makeStreamableRecording($this, null);
+    $recording->update(['channel_id' => $this->channel->id]);
+
+    $this->get(dvrStreamUrl('alias', 'alias-password', $recording->uuid))->assertNotFound();
 });

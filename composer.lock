@@ -5940,16 +5940,16 @@
         },
         {
             "name": "openspout/openspout",
-            "version": "v4.32.0",
+            "version": "v4.33.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/openspout/openspout.git",
-                "reference": "41f045c1f632e1474e15d4c7bc3abcb4a153563d"
+                "reference": "8c00c83f67ea785308aedd449fc1bd9a1f466491"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/openspout/openspout/zipball/41f045c1f632e1474e15d4c7bc3abcb4a153563d",
-                "reference": "41f045c1f632e1474e15d4c7bc3abcb4a153563d",
+                "url": "https://api.github.com/repos/openspout/openspout/zipball/8c00c83f67ea785308aedd449fc1bd9a1f466491",
+                "reference": "8c00c83f67ea785308aedd449fc1bd9a1f466491",
                 "shasum": ""
             },
             "require": {
@@ -5959,17 +5959,17 @@
                 "ext-libxml": "*",
                 "ext-xmlreader": "*",
                 "ext-zip": "*",
-                "php": "~8.3.0 || ~8.4.0 || ~8.5.0"
+                "php": "~8.3.0 || ~8.4.0 || ~8.5.0 || ~8.6.0"
             },
             "require-dev": {
                 "ext-zlib": "*",
-                "friendsofphp/php-cs-fixer": "^3.86.0",
-                "infection/infection": "^0.31.2",
-                "phpbench/phpbench": "^1.4.1",
-                "phpstan/phpstan": "^2.1.22",
-                "phpstan/phpstan-phpunit": "^2.0.7",
-                "phpstan/phpstan-strict-rules": "^2.0.6",
-                "phpunit/phpunit": "^12.3.7"
+                "friendsofphp/php-cs-fixer": "^3.90.0",
+                "infection/infection": "^0.31.9",
+                "phpbench/phpbench": "^1.4.3",
+                "phpstan/phpstan": "^2.1.32",
+                "phpstan/phpstan-phpunit": "^2.0.8",
+                "phpstan/phpstan-strict-rules": "^2.0.7",
+                "phpunit/phpunit": "^12.4.4"
             },
             "suggest": {
                 "ext-iconv": "To handle non UTF-8 CSV files (if \"php-mbstring\" is not already installed or is too limited)",
@@ -6017,7 +6017,7 @@
             ],
             "support": {
                 "issues": "https://github.com/openspout/openspout/issues",
-                "source": "https://github.com/openspout/openspout/tree/v4.32.0"
+                "source": "https://github.com/openspout/openspout/tree/v4.33.3"
             },
             "funding": [
                 {
@@ -6029,7 +6029,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2025-09-03T16:03:54+00:00"
+            "time": "2026-12-31T07:30:37+00:00",
+            "published-time": "2026-12-31T07:56:36+00:00"
         },
         {
             "name": "paragonie/constant_time_encoding",
@@ -12760,16 +12761,16 @@
         },
         {
             "name": "wnx/laravel-backup-restore",
-            "version": "v2.1.1",
+            "version": "v2.1.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/stefanzweifel/laravel-backup-restore.git",
-                "reference": "da6d92c8ceba91fe7a6c484f2fdb5d0824e133f0"
+                "reference": "353f0d3920b92a474b2b650eb2de8d7364f453ee"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/stefanzweifel/laravel-backup-restore/zipball/da6d92c8ceba91fe7a6c484f2fdb5d0824e133f0",
-                "reference": "da6d92c8ceba91fe7a6c484f2fdb5d0824e133f0",
+                "url": "https://api.github.com/repos/stefanzweifel/laravel-backup-restore/zipball/353f0d3920b92a474b2b650eb2de8d7364f453ee",
+                "reference": "353f0d3920b92a474b2b650eb2de8d7364f453ee",
                 "shasum": ""
             },
             "require": {
@@ -12831,7 +12832,7 @@
             ],
             "support": {
                 "issues": "https://github.com/stefanzweifel/laravel-backup-restore/issues",
-                "source": "https://github.com/stefanzweifel/laravel-backup-restore/tree/v2.1.1"
+                "source": "https://github.com/stefanzweifel/laravel-backup-restore/tree/v2.1.2"
             },
             "funding": [
                 {
@@ -12843,8 +12844,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-16T10:51:14+00:00",
-            "published-time": "2026-12-16T10:57:22+00:00"
+            "time": "2026-12-30T07:00:29+00:00",
+            "published-time": "2026-12-30T07:01:42+00:00"
         }
     ],
     "packages-dev": [

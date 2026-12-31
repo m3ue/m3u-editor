@@ -114,11 +114,6 @@ it('queues the bulk add with only valid, de-duplicated items', function () {
         && $job->includeLatestSeason);
 });
 
-it('hides the bulk add action in guest mode', function () {
-    Livewire::test(AioStreamsBrowse::class, ['integrationId' => $this->integration->id, 'guestMode' => true])
-        ->assertActionHidden('bulkAddToLibrary');
-});
-
 it('adds movies and series in bulk with the latest aired season', function () {
     Bus::fake([ResolveAioStreamsChannel::class, ResolveAioStreamsEpisode::class]);
     Notification::fake();

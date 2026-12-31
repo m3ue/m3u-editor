@@ -182,6 +182,17 @@ class Channel extends Model
         );
     }
 
+    /**
+     * The channel, if the signed-in user may see it. For ids that come from a form's state,
+     * which the browser can set to any channel's.
+     */
+    public static function findViewable(int|string|null $id): ?self
+    {
+        $channel = filled($id) ? self::find($id) : null;
+
+        return $channel && auth()->user()?->can('view', $channel) ? $channel : null;
+    }
+
     public function playlist(): BelongsTo
     {
         return $this->belongsTo(Playlist::class);

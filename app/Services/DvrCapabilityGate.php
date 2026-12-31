@@ -8,8 +8,7 @@ use App\Models\PlaylistAuth;
 /**
  * Single source of truth for whether DVR is currently usable, shared by every
  * surface that advertises or enforces DVR access: the Xtream player_api feature
- * advertisement and direct action dispatch, the guest panel, and direct
- * recording playback/download. All of them must agree on the same result so a
+ * advertisement and direct action dispatch, and direct recording playback/download. All of them must agree on the same result so a
  * capability that isn't advertised can never be reached through a direct
  * action instead.
  */

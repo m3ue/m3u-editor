@@ -9,7 +9,6 @@ use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
-use App\Models\PlaylistAuth;
 use App\Models\PlaylistViewer;
 use App\Models\ViewerWatchProgress;
 use App\Services\WatchHistory\WatchHistoryScrobbler;
@@ -75,6 +74,10 @@ class WatchProgressController extends Controller
             return response()->json(['error' => 'content_type and stream_id are required'], 400);
         }
 
+        if ($this->belongsToAnotherUser($contentType, $streamId)) {
+            return response()->json(['error' => 'Item not found'], 404);
+        }
+
         if ($contentType === 'live') {
             $progress = ViewerWatchProgress::firstOrCreate(
                 [
@@ -137,6 +140,21 @@ class WatchProgressController extends Controller
         );
 
         return response()->json($progress->only(['position_seconds', 'duration_seconds', 'completed', 'watch_count']));
+    }
+
+    /**
+     * Whether the item is another user's: its title and artwork show up in the viewer's
+     * history once its progress is saved.
+     */
+    private function belongsToAnotherUser(string $contentType, int $streamId): bool
+    {
+        $model = match ($contentType) {
+            'episode' => Episode::class,
+            'dvr_recording' => DvrRecording::class,
+            default => Channel::class,
+        };
+
+        return $model::whereKey($streamId)->where('user_id', '!=', auth()->id())->exists();
     }
 
     /**
@@ -222,10 +240,6 @@ class WatchProgressController extends Controller
 
     /**
      * Resolve the current PlaylistViewer from the request, auto-creating if needed.
-     *
-     * Supports:
-     * - Admin users (standard Laravel web auth → admin PlaylistViewer, created on first watch)
-     * - Guest panel users (session PlaylistAuth → linked PlaylistViewer, created on first watch)
      */
     private function resolveViewer(Request $request): ?PlaylistViewer
     {
@@ -282,14 +296,11 @@ class WatchProgressController extends Controller
     }
 
     /**
-     * Shared admin/guest-session PlaylistViewer resolution for a known Playlist.
+     * The signed-in user's viewer for one of their own playlists. Null for anyone
+     * else's, so a user can't read or overwrite another user's watch progress.
      */
     private function resolveViewerForPlaylist(Playlist|CustomPlaylist|MergedPlaylist $playlist): ?PlaylistViewer
     {
-        // Admin panel: standard Laravel auth — find or create the admin viewer,
-        // but only for the playlist's owner. Anyone else falls through to the
-        // guest-session path, so a logged-in user can't read or overwrite
-        // another user's watch progress.
         if (auth()->check() && (int) $playlist->user_id === (int) auth()->id()) {
             $user = auth()->user();
 
@@ -304,32 +315,6 @@ class WatchProgressController extends Controller
                     'name' => $user->name,
                 ]
             );
-        }
-
-        // Guest panel: session-based auth keyed by playlist UUID
-        $prefix = base64_encode($playlist->uuid).'_';
-        $username = session("{$prefix}guest_auth_username");
-        $password = session("{$prefix}guest_auth_password");
-
-        if ($username && $password) {
-            $playlistAuth = PlaylistAuth::where('username', $username)
-                ->where('password', $password)
-                ->first();
-
-            if ($playlistAuth) {
-                return PlaylistViewer::firstOrCreate(
-                    [
-                        'playlist_auth_id' => $playlistAuth->id,
-                        'viewerable_type' => $playlist->getMorphClass(),
-                        'viewerable_id' => $playlist->id,
-                    ],
-                    [
-                        'ulid' => (string) Str::ulid(),
-                        'name' => $playlistAuth->name,
-                        'is_admin' => false,
-                    ]
-                );
-            }
         }
 
         return null;

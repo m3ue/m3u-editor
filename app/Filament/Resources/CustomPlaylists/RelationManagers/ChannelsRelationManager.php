@@ -4,6 +4,7 @@ namespace App\Filament\Resources\CustomPlaylists\RelationManagers;
 
 use App\Facades\SortFacade;
 use App\Filament\Resources\Channels\ChannelResource;
+use App\Filament\Resources\CustomPlaylists\RelationManagers\Concerns\AuthorizesItemCells;
 use App\Filament\Resources\CustomPlaylists\RelationManagers\Concerns\ReordersCustomPlaylistPivotSort;
 use App\Jobs\AddItemsToCustomPlaylist;
 use App\Jobs\DetachItemsFromCustomPlaylist;
@@ -35,6 +36,7 @@ use Illuminate\Support\Facades\DB;
 
 class ChannelsRelationManager extends RelationManager
 {
+    use AuthorizesItemCells;
     use ReordersCustomPlaylistPivotSort;
 
     protected static string $relationship = 'channels';
@@ -246,6 +248,8 @@ class ChannelsRelationManager extends RelationManager
                     ))
                     ->slideOver(),
                 AttachAction::make()
+                    // Not the query it's given: that one is DISTINCT, which PostgreSQL refuses on json columns
+                    ->recordSelectOptionsQuery(fn (): Builder => Channel::query()->where('channels.user_id', auth()->id()))
                     ->schema(fn (AttachAction $action): array => [
                         $action
                             ->getRecordSelect()

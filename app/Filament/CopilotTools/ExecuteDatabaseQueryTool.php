@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\CopilotTools;
 
+use App\Filament\CopilotTools\Support\WriteGuard;
 use EslamRedaDiv\FilamentCopilot\Tools\BaseTool;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\DB;
@@ -89,6 +90,10 @@ class ExecuteDatabaseQueryTool extends BaseTool implements Approvable
         $tableColumns = DbSchema::getColumnListing($table);
         $isAdmin = auth()->user()?->isAdmin() ?? false;
 
+        if (! $isAdmin && ! WriteGuard::mayOpen($table, auth()->user())) {
+            return "Error: You do not have permission to query table '{$table}'.";
+        }
+
         $query = DB::table($table);
 
         // Security scoping
@@ -145,6 +150,10 @@ class ExecuteDatabaseQueryTool extends BaseTool implements Approvable
                 // Ensure non-admins don't try to change user_id
                 if (! $isAdmin && isset($updateData['user_id'])) {
                     unset($updateData['user_id']);
+                }
+
+                if ($refusal = WriteGuard::refusal($table, $updateData, auth()->user())) {
+                    return "Error: {$refusal}";
                 }
 
                 // Require WHERE conditions for update/delete to prevent accidental mass operations

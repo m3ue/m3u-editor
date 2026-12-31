@@ -6,7 +6,7 @@ use App\Settings\GeneralSettings;
 
 /**
  * Centralizes the "suppress ratings backed by too few TMDB votes" rule so
- * every consumer (Xtream API, admin/guest Filament views) applies the exact
+ * every consumer (Xtream API, Filament views) applies the exact
  * same threshold and null-handling semantics.
  */
 class TmdbRating

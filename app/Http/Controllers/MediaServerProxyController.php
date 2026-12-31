@@ -1256,6 +1256,9 @@ class MediaServerProxyController extends Controller
      * (application/octet-stream, binary/octet-stream, an empty header, or an
      * error page's text/html) and ExoPlayer/Media3 refuses to probe it, so fall
      * back to the type derived from the URL's file extension when one resolved.
+     *
+     * Only media types are passed on: a page or an image that runs script would
+     * run on the app's address.
      */
     private static function resolveStreamContentType(string $upstreamContentType, string $urlContentType): string
     {
@@ -1269,7 +1272,11 @@ class MediaServerProxyController extends Controller
             return $urlContentType;
         }
 
-        return $upstreamContentType !== '' ? $upstreamContentType : 'application/octet-stream';
+        $isMedia = str_starts_with($normalized, 'audio/')
+            || str_ends_with($normalized, 'mpegurl')
+            || $normalized === 'application/dash+xml';
+
+        return $isMedia ? $upstreamContentType : 'application/octet-stream';
     }
 
     /**

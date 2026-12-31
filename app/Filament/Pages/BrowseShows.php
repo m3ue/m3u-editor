@@ -172,7 +172,7 @@ class BrowseShows extends Page
                                 return [];
                             }
 
-                            $dvrSetting = DvrSetting::find($dvrSettingId);
+                            $dvrSetting = DvrSetting::where('user_id', auth()->id())->find($dvrSettingId);
                             if (! $dvrSetting) {
                                 return [];
                             }

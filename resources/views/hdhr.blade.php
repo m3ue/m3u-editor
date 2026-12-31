@@ -47,14 +47,14 @@
             <li>Click on <strong>Set Up Plex Tuner</strong>.</li>
             <li>
                 Enter the following HDHomeRun tuner address manually:
-                <strong>{{ \App\Facades\PlaylistFacade::getUrls($playlist)['hdhr'] }}</strong>
+                <strong>{{ $urls['hdhr'] }}</strong>
             </li>
             <li>Select the tuner and click <strong>Continue</strong>.</li>
             <li>Choose your location and allow Plex to fetch channel guide data.</li>
             <ul>
                 <li>
                     If you've added an EPG and mapped it to this playlist, you can also manually add the EPG address:
-                    <strong>{{ \App\Facades\PlaylistFacade::getUrls($playlist)['epg'] }}</strong>
+                    <strong>{{ $urls['epg'] }}</strong>
                 </li>
             </ul>
             <li>Map available channels and finish setup.</li>

@@ -373,78 +373,6 @@ it('submits a request to Radarr using the result integration', function () {
     });
 });
 
-it('admin mode returns empty queue on mount', function () {
-    Livewire::test(ArrSearch::class)
-        ->assertSet('queue', []);
-});
-
-it('guest mode loads queue on mount', function () {
-    Http::fake([
-        '*/api/v3/queue*' => Http::response([
-            'records' => [
-                [
-                    'id' => 1,
-                    'title' => 'Episode 1',
-                    'status' => 'downloading',
-                    'size' => 1000,
-                    'sizeleft' => 250,
-                    'timeleft' => '00:05:00',
-                    'series' => ['title' => 'Breaking Bad'],
-                ],
-            ],
-        ], 200),
-    ]);
-
-    Livewire::test(ArrSearch::class, [
-        'guestMode' => true,
-        'guestIntegrationIds' => [$this->sonarr->id],
-    ])
-        ->assertSet('queue.0.title', 'Breaking Bad')
-        ->assertSet('queue.0.progress', 75);
-});
-
-it('guest mode restricts search to provided integration IDs', function () {
-    $otherUser = User::factory()->create();
-    $otherSonarr = ArrIntegration::factory()->sonarr()->create(['user_id' => $otherUser->id]);
-
-    Http::fake([
-        '*/api/v3/series/lookup*' => Http::response([
-            ['tvdbId' => 1, 'title' => 'Guest Show'],
-        ], 200),
-    ]);
-
-    $component = Livewire::test(ArrSearch::class, [
-        'guestMode' => true,
-        'guestIntegrationIds' => [$this->sonarr->id],
-    ])->set('searchTerm', 'guest')->call('search');
-
-    // Only results from the guest integration, not from $otherSonarr
-    expect($component->get('results'))->toHaveCount(1);
-    expect($component->get('results.0.integrationId'))->toBe($this->sonarr->id);
-});
-
-it('returns poll interval of 5 seconds in guest mode', function () {
-    $component = Livewire::test(ArrSearch::class, [
-        'guestMode' => true,
-        'guestIntegrationIds' => [$this->sonarr->id],
-    ]);
-
-    expect($component->get('queuePollInterval'))->toBe(5);
-});
-
-it('returns poll interval of 0 in admin mode', function () {
-    $component = Livewire::test(ArrSearch::class);
-
-    expect($component->get('queuePollInterval'))->toBe(0);
-});
-
-it('passes guestMode through to the component', function () {
-    Livewire::test(ArrSearch::class, [
-        'guestMode' => true,
-        'guestIntegrationIds' => [$this->sonarr->id],
-    ])->assertSet('guestMode', true);
-});
-
 // --- Series detail slide-over ---
 
 it('openDetail sets showDetail, detailResult, and detailIntegrationId', function () {
@@ -1596,21 +1524,6 @@ it('livewire triggerAutomaticSearch triggers search for library item', function 
     );
 });
 
-it('livewire triggerAutomaticSearch is blocked in guest mode', function () {
-    Http::fake([
-        '*/api/v3/series/lookup*' => Http::response([
-            ['id' => 42, 'tvdbId' => 12345, 'title' => 'Breaking Bad', 'year' => 2008, 'seasons' => []],
-        ], 200),
-    ]);
-
-    Livewire::test(ArrSearch::class, ['guestMode' => true, 'guestIntegrationIds' => [$this->sonarr->id]])
-        ->set('searchTerm', 'breaking')->call('search')
-        ->call('openDetail', 0)
-        ->call('triggerAutomaticSearch');
-
-    Http::assertNotSent(fn ($req) => str_contains($req->url(), '/command'));
-});
-
 // ── Livewire: loadDetailReleases action ──────────────────────────────────────
 
 it('livewire loadDetailReleases fetches releases for library item', function () {
@@ -1640,22 +1553,6 @@ it('livewire loadDetailReleases fetches releases for library item', function () 
     expect($component->get('detailReleases.0.title'))->toBe('Breaking.Bad.S01.1080p.BluRay');
     expect($component->get('detailReleases.0.approved'))->toBeTrue();
     expect($component->get('detailReleases.0.guid'))->toBe('abc-123');
-});
-
-it('livewire loadDetailReleases is blocked in guest mode', function () {
-    Http::fake([
-        '*/api/v3/series/lookup*' => Http::response([
-            ['id' => 42, 'tvdbId' => 12345, 'title' => 'Breaking Bad', 'year' => 2008, 'seasons' => []],
-        ], 200),
-    ]);
-
-    $component = Livewire::test(ArrSearch::class, ['guestMode' => true, 'guestIntegrationIds' => [$this->sonarr->id]])
-        ->set('searchTerm', 'breaking')->call('search')
-        ->call('openDetail', 0)
-        ->call('loadDetailReleases');
-
-    expect($component->get('detailReleases'))->toBe([]);
-    Http::assertNotSent(fn ($req) => str_contains($req->url(), '/release'));
 });
 
 // ── Livewire: downloadDetailRelease action ───────────────────────────────────
@@ -1706,21 +1603,10 @@ it('livewire closeDetail clears detailReleases', function () {
 
 // ── Live queue refresh ───────────────────────────────────────────────────────
 
-it('loadQueue dispatches refreshArrQueue event in admin mode', function () {
+it('loadQueue dispatches refreshArrQueue event', function () {
     Livewire::test(ArrSearch::class)
         ->call('loadQueue')
         ->assertDispatched('refreshArrQueue');
-});
-
-it('loadQueue does not dispatch refreshArrQueue in guest mode', function () {
-    Http::fake(['*/api/v3/queue*' => Http::response(['records' => []], 200)]);
-
-    Livewire::test(ArrSearch::class, [
-        'guestMode' => true,
-        'guestIntegrationIds' => [$this->sonarr->id],
-    ])
-        ->call('loadQueue')
-        ->assertNotDispatched('refreshArrQueue');
 });
 
 // ── requestEpisode retry ─────────────────────────────────────────────────────
@@ -1851,22 +1737,6 @@ it('loadEpisodeReleases adds the series first when not in library', function () 
     Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/api/v3/series')
         && ($r->data()['addOptions']['searchForMissingEpisodes'] ?? true) === false);
 })->after(fn () => SonarrService::$episodeRetryDelayUs = 500_000);
-
-it('loadEpisodeReleases is blocked in guest mode', function () {
-    Http::fake([
-        '*/api/v3/series/lookup*' => Http::response([
-            ['id' => 42, 'tvdbId' => 12345, 'title' => 'Breaking Bad', 'titleSlug' => 'breaking-bad', 'seasons' => []],
-        ], 200),
-    ]);
-
-    $component = Livewire::test(ArrSearch::class, ['guestMode' => true, 'guestIntegrationIds' => [$this->sonarr->id]])
-        ->set('searchTerm', 'breaking')->call('search')
-        ->call('openDetail', 0)
-        ->call('loadEpisodeReleases', 1, 1);
-
-    expect($component->get('detailReleases'))->toBe([]);
-    Http::assertNotSent(fn ($r) => str_contains($r->url(), '/episode'));
-});
 
 it('downloadDetailRelease includes episodeId when in episode search context', function () {
     Http::fake([

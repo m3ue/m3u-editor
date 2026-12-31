@@ -106,6 +106,8 @@ it('opens a session for the client, tied to its Playlist Auth and viewer', funct
 });
 
 it('closes the session with how long it ran and the data sent', function () {
+    // The start is stored in whole seconds, so a running clock can tick over before the jump
+    $this->freezeSecond();
     $this->recorder->handleWebhook('client_connected', 'stream-1', connectedWebhook('stream-1', 'client-1', [
         'type' => 'channel', 'id' => $this->movie->id, 'playlist_uuid' => $this->playlist->uuid,
     ]));

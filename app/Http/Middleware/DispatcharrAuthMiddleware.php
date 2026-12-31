@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\DispatcharrLoginService;
 use Closure;
 use DateTimeImmutable;
 use Illuminate\Http\Request;
@@ -36,7 +37,7 @@ class DispatcharrAuthMiddleware
         }
 
         $payload = static::verifyToken($bearer);
-        if (! $payload) {
+        if (! $payload || static::isRefreshToken($payload)) {
             return response()->json(['detail' => 'Given token not valid for any token type.'], 401);
         }
 
@@ -44,9 +45,25 @@ class DispatcharrAuthMiddleware
             return response()->json(['detail' => 'Token has expired.'], 401);
         }
 
-        $request->attributes->set('dispatcharr_payload', $payload);
+        // Tokens stop working with the login they were issued to
+        $login = app(DispatcharrLoginService::class)->fromPayload($payload);
+        if (! $login) {
+            return response()->json(['detail' => 'Given token not valid for any token type.'], 401);
+        }
+
+        $request->attributes->set('dispatcharr_login', $login);
 
         return $next($request);
+    }
+
+    /**
+     * Whether the claims are a refresh token's, which only buys new tokens.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public static function isRefreshToken(array $payload): bool
+    {
+        return ($payload['type'] ?? '') === 'refresh';
     }
 
     /**

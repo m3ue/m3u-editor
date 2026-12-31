@@ -110,12 +110,9 @@ class XtreamStreamController extends Controller
         // password = playlist UUID or custom password, per playlist), then an alias' own credentials
         // unless the alias has expired (matching PlaylistService::authenticate())
         if (! $playlist) {
-            $playlist = app(PlaylistCredentialResolver::class)->resolveDefaultLogin($username, $password)
-                ?? PlaylistAlias::with(['user'])
-                    ->where('username', $username)
-                    ->where('password', $password)
-                    ->get()
-                    ->first(fn (PlaylistAlias $alias): bool => ! $alias->isExpired());
+            $resolver = app(PlaylistCredentialResolver::class);
+            $playlist = $resolver->resolveDefaultLogin($username, $password)
+                ?? $resolver->resolveAliasLogin($username, $password);
         }
 
         // If no authentication method worked, return null

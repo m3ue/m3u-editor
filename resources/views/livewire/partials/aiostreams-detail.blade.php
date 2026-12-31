@@ -235,33 +235,31 @@
                             </div>
                         </div>
 
-                        @if (! $guestMode)
-                            @php
-                                $seasonEpisodeNumbers = collect($detailEpisodesBySeason[$detailSelectedSeason] ?? [])
-                                    ->map(fn (array $v) => (int) ($v['episode'] ?? 0));
-                                $allSeasonSelected = $seasonEpisodeNumbers->isNotEmpty()
-                                    && $seasonEpisodeNumbers->every(fn (int $ep) => isset($selectedEpisodes["{$detailSelectedSeason}:{$ep}"]));
-                            @endphp
-                            <div class="mb-2 flex items-center justify-between px-0.5">
-                                <label class="flex cursor-pointer items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
-                                    <x-filament::input.checkbox
-                                        wire:click="toggleSelectAllForSeason({{ $detailSelectedSeason }})"
-                                        :checked="$allSeasonSelected"
-                                    />
-                                    {{ __('Select all in this season') }}
-                                </label>
-                                <x-filament::button
-                                    size="xs"
-                                    wire:click="addSelectedEpisodesToLibrary"
-                                    wire:loading.attr="disabled"
-                                    wire:target="addSelectedEpisodesToLibrary"
-                                    icon="heroicon-o-plus-circle"
-                                    :disabled="count($selectedEpisodes) === 0"
-                                >
-                                    {{ __('Add Selected (:count)', ['count' => count($selectedEpisodes)]) }}
-                                </x-filament::button>
-                            </div>
-                        @endif
+                        @php
+                            $seasonEpisodeNumbers = collect($detailEpisodesBySeason[$detailSelectedSeason] ?? [])
+                                ->map(fn (array $v) => (int) ($v['episode'] ?? 0));
+                            $allSeasonSelected = $seasonEpisodeNumbers->isNotEmpty()
+                                && $seasonEpisodeNumbers->every(fn (int $ep) => isset($selectedEpisodes["{$detailSelectedSeason}:{$ep}"]));
+                        @endphp
+                        <div class="mb-2 flex items-center justify-between px-0.5">
+                            <label class="flex cursor-pointer items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+                                <x-filament::input.checkbox
+                                    wire:click="toggleSelectAllForSeason({{ $detailSelectedSeason }})"
+                                    :checked="$allSeasonSelected"
+                                />
+                                {{ __('Select all in this season') }}
+                            </label>
+                            <x-filament::button
+                                size="xs"
+                                wire:click="addSelectedEpisodesToLibrary"
+                                wire:loading.attr="disabled"
+                                wire:target="addSelectedEpisodesToLibrary"
+                                icon="heroicon-o-plus-circle"
+                                :disabled="count($selectedEpisodes) === 0"
+                            >
+                                {{ __('Add Selected (:count)', ['count' => count($selectedEpisodes)]) }}
+                            </x-filament::button>
+                        </div>
 
                         <div
                             wire:loading.class="opacity-50"
@@ -275,13 +273,11 @@
                                     $hasAired = \App\Services\AioStreamsLibraryService::hasEpisodeAired($episode);
                                 @endphp
                                 <div class="flex w-full items-center gap-3 px-3 py-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/60">
-                                    @if (! $guestMode)
-                                        <x-filament::input.checkbox
-                                            wire:click="toggleEpisodeSelected({{ $detailSelectedSeason }}, {{ $episodeNum }})"
-                                            :checked="isset($selectedEpisodes[$episodeKey])"
-                                            class="flex-shrink-0"
-                                        />
-                                    @endif
+                                    <x-filament::input.checkbox
+                                        wire:click="toggleEpisodeSelected({{ $detailSelectedSeason }}, {{ $episodeNum }})"
+                                        :checked="isset($selectedEpisodes[$episodeKey])"
+                                        class="flex-shrink-0"
+                                    />
                                     <button
                                         type="button"
                                         wire:click="playStream({{ $detailSelectedSeason }}, {{ $episodeNum }})"
@@ -357,13 +353,11 @@
                 >
                     {{ __('Get Sources') }}
                 </x-filament::button>
-                @if (! $guestMode)
-                    {{ $addToLibraryAction }}
-                @endif
+                {{ $addToLibraryAction }}
             </div>
         @endif
 
-        @if ($isSeries && ! $guestMode)
+        @if ($isSeries)
             <div class="flex-shrink-0 border-t border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-900/50">
                 {{ $addToLibraryAction }}
             </div>

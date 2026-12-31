@@ -33,8 +33,8 @@ use Livewire\Component;
 
 /**
  * The properties below are set by the embedding page or by this component's own
- * methods, and are locked so the browser can't change them (e.g. switch the guest
- * panel's view-only viewer to editable, or point an action at another channel).
+ * methods, and are locked so the browser can't change them (e.g. point an action
+ * at another channel).
  */
 class EpgViewer extends Component implements HasActions, HasForms
 {
@@ -58,9 +58,6 @@ class EpgViewer extends Component implements HasActions, HasForms
      */
     #[Locked]
     public $editingDate = null;
-
-    #[Locked]
-    public $viewOnly = false;
 
     #[Locked]
     public $username = null;
@@ -124,9 +121,8 @@ class EpgViewer extends Component implements HasActions, HasForms
         return EditAction::make('editChannel')
             ->label('Edit Channel')
             ->record(fn () => $this->getChannelRecord())
-            // Filament re-checks both on mount and on save, so a forged call can't
-            // edit from the guest panel or reach another user's channel.
-            ->hidden(fn (): bool => (bool) $this->viewOnly)
+            // Filament re-checks this on mount and on save, so a forged call can't
+            // reach another user's channel.
             ->authorize('update')
             ->schema($this->type === 'Epg' ? EpgChannelResource::getForm() : ChannelResource::getForm(edit: true))
             ->action(function (array $data, $record) {
@@ -217,10 +213,8 @@ class EpgViewer extends Component implements HasActions, HasForms
             ->label(__('Schedule Recording'))
             ->icon('heroicon-o-video-camera')
             ->color('danger')
-            // Same guards as editChannel: never from the guest panel, and only for a
-            // channel the user may view.
+            // Same guard as editChannel: only for a channel the user may view.
             ->record(fn (): ?Channel => Channel::find($this->schedulingChannelId))
-            ->hidden(fn (): bool => (bool) $this->viewOnly)
             ->authorize('view')
             ->schema([
                 Select::make('rule_type')

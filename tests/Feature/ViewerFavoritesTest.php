@@ -477,3 +477,38 @@ it('cross-references favorites by imdb_id across content types and sources', fun
     $contentTypes = collect($response->json())->pluck('content_type')->sort()->values()->all();
     expect($contentTypes)->toBe(['aiostreams', 'vod']);
 });
+
+it('does not read external ids from another user\'s library', function (string $action) {
+    $other = User::factory()->create();
+    $otherPlaylist = Playlist::factory()->for($other)->create();
+    $movie = Channel::factory()->create([
+        'user_id' => $other->id,
+        'playlist_id' => $otherPlaylist->id,
+        'is_vod' => true,
+        'imdb_id' => 'tt0111161',
+        'tmdb_id' => 278,
+    ]);
+    $series = Series::factory()->create([
+        'user_id' => $other->id,
+        'playlist_id' => $otherPlaylist->id,
+        'imdb_id' => 'tt0944947',
+        'tmdb_id' => 1399,
+    ]);
+
+    $items = [
+        ['content_type' => 'vod', 'stream_id' => "{$movie->id}"],
+        ['content_type' => 'series', 'stream_id' => "{$series->id}"],
+    ];
+    if ($action === 'sync_favorites') {
+        favoritesPost(['action' => $action, 'viewer_id' => $this->viewer->ulid, 'favorites' => $items])->assertOk();
+    } else {
+        foreach ($items as $item) {
+            favoritesPost(['action' => $action, 'viewer_id' => $this->viewer->ulid, 'favorited' => 'true', ...$item])->assertOk();
+        }
+    }
+
+    $favorites = ViewerFavorite::where('playlist_viewer_id', $this->viewer->id)->get();
+    expect($favorites)->toHaveCount(2)
+        ->and($favorites->pluck('imdb_id')->filter())->toBeEmpty()
+        ->and($favorites->pluck('tmdb_id')->filter())->toBeEmpty();
+})->with(['toggle_favorite', 'sync_favorites']);

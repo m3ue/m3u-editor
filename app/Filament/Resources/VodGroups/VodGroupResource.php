@@ -966,7 +966,7 @@ class VodGroupResource extends Resource implements CopilotResource
             Select::make('playlist_id')
                 ->required()
                 ->label(__('Playlist'))
-                ->relationship(name: 'playlist', titleAttribute: 'name')
+                ->relationship(name: 'playlist', titleAttribute: 'name', modifyQueryUsing: fn (Builder $query) => $query->where('user_id', auth()->id()))
                 ->helperText(__('Select the playlist you would like to add the group to.'))
                 ->preload()
                 ->hiddenOn(['edit'])

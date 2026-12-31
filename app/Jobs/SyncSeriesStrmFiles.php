@@ -15,6 +15,7 @@ use App\Services\PlaylistService;
 use App\Services\SerieFileNameService;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
+use App\Traits\ResolvesLocationOverride;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\Log;
 class SyncSeriesStrmFiles implements ShouldQueue
 {
     use Queueable;
+    use ResolvesLocationOverride;
 
     /**
      * Do not retry on failure (e.g. upstream server unreachable).
@@ -895,8 +897,8 @@ class SyncSeriesStrmFiles implements ShouldQueue
             $sync_settings = $streamFileSetting->toSyncSettings();
 
             // Allow series-level sync_location override
-            if ($series->sync_location) {
-                $sync_settings['sync_location'] = $series->sync_location;
+            if ($locationOverride = $this->locationOverride($series)) {
+                $sync_settings['sync_location'] = $locationOverride;
             }
 
             return $sync_settings;
@@ -911,7 +913,7 @@ class SyncSeriesStrmFiles implements ShouldQueue
             'include_category' => $settings->stream_file_sync_include_category ?? true,
             'include_series' => $settings->stream_file_sync_include_series ?? true,
             'include_season' => $settings->stream_file_sync_include_season ?? true,
-            'sync_location' => $series->sync_location ?? $settings->stream_file_sync_location ?? null,
+            'sync_location' => $this->locationOverride($series) ?? $settings->stream_file_sync_location ?? null,
             'path_structure' => $settings->stream_file_sync_path_structure ?? ['category', 'series', 'season'],
             'filename_metadata' => $settings->stream_file_sync_filename_metadata ?? [],
             'tmdb_id_format' => $settings->stream_file_sync_tmdb_id_format ?? 'square',

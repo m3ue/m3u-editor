@@ -78,7 +78,7 @@ class WatchHistoryScrobbler
      */
     public function push(WatchHistoryIntegration $integration, ViewerWatchProgress $progress): string
     {
-        $item = $this->itemFor($progress);
+        $item = $this->itemFor($progress, $integration->user_id);
         if (! $item) {
             return 'unidentified';
         }
@@ -125,9 +125,10 @@ class WatchHistoryScrobbler
 
     /**
      * How Trakt / SIMKL identify the movie or episode a progress row is for,
-     * or null when the library has no external id for it.
+     * or null when the library of $ownerId, whose account it goes to, has no
+     * external id for it.
      */
-    public function itemFor(ViewerWatchProgress $progress): ?WatchHistoryItem
+    public function itemFor(ViewerWatchProgress $progress, int $ownerId): ?WatchHistoryItem
     {
         $percent = $progress->duration_seconds > 0
             ? min(100.0, $progress->position_seconds / $progress->duration_seconds * 100)
@@ -135,7 +136,7 @@ class WatchHistoryScrobbler
 
         if ($progress->content_type === 'vod') {
             $channel = $progress->channel;
-            if (! $channel) {
+            if (! $channel || $channel->getAttribute('user_id') !== $ownerId) {
                 return null;
             }
 
@@ -157,7 +158,7 @@ class WatchHistoryScrobbler
         if ($progress->content_type === 'episode') {
             $episode = $progress->episode;
             $series = $episode?->series;
-            if (! $episode || ! $series) {
+            if (! $episode || ! $series || $episode->getAttribute('user_id') !== $ownerId) {
                 return null;
             }
 

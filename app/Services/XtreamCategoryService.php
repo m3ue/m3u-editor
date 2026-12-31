@@ -96,8 +96,9 @@ class XtreamCategoryService
         // Merged sources flagged only_unmatched hide some of their movies, so a VOD group
         // only counts the movies the merge actually lists. The rule correlates to the
         // merged_playlist_playlist row that groups() joins through.
-        $hidesUnmatched = $isVod && ($playlist instanceof MergedPlaylist
-            || ($playlist instanceof PlaylistAlias && $playlist->merged_playlist_id));
+        $isMerged = $playlist instanceof MergedPlaylist
+            || ($playlist instanceof PlaylistAlias && $playlist->merged_playlist_id);
+        $hidesUnmatched = $isVod && $isMerged;
 
         $aliasType = $isVod ? 'vod' : 'live';
         $filtersAlias = $playlist instanceof PlaylistAlias && $playlist->isContentFiltered($aliasType);
@@ -115,6 +116,8 @@ class XtreamCategoryService
         };
 
         $groups = $playlist->groups()
+            // Only of the sources merged for this kind of channel
+            ->when($isMerged, fn ($query) => $query->where('merged_playlist_playlist.include_'.($isVod ? 'vod' : 'live'), true))
             ->with('parent')
             ->where(function ($query) use ($channelConstraint): void {
                 $query->whereHas('channels', $channelConstraint)

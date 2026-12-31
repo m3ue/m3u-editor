@@ -6,9 +6,7 @@
 
     When $filmographyPage is passed, each tile is wrapped in an <a> that
     navigates to the ActorFilmography page for that actor, optionally
-    scoped to $playlistId (the guest ActorFilmography page derives its own
-    playlist scope from the route/session instead, so it has no equivalent
-    param here) so the page shows only films/shows available in that playlist.
+    scoped to $playlistId so the page shows only films/shows available in that playlist.
 --}}
 @php
     $castMembers = collect($cast ?? [])

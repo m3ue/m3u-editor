@@ -10,6 +10,7 @@ use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\ViewerWatchProgress;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 /**
  * Re-points a vod/episode ViewerWatchProgress row's stream_id at its current
@@ -36,19 +37,47 @@ use Illuminate\Database\Eloquent\Builder;
 class WatchProgressLinker
 {
     /**
+     * Load the channel or episode each row points at, as far as $playlist serves
+     * it. A row can name any id, so an item outside the playlist is treated like
+     * a deleted one: ensureLinked() relinks the row or it's dropped.
+     *
+     * @param  Collection<int, ViewerWatchProgress>  $rows
+     */
+    public function loadServedItems(Collection $rows, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist): void
+    {
+        [$episodeRows, $otherRows] = $rows->partition(fn (ViewerWatchProgress $row): bool => $row->content_type === 'episode');
+        $channelRows = $otherRows->whereIn('content_type', ['live', 'vod']);
+
+        $channels = $channelRows->isEmpty() ? collect() : $this->channels($playlist)
+            ->whereIn('id', $channelRows->pluck('stream_id')->filter())
+            ->get()
+            ->keyBy('id');
+        $episodes = $episodeRows->isEmpty() ? collect() : $this->episodes($playlist)
+            ->with('series')
+            ->whereIn('id', $episodeRows->pluck('stream_id')->filter())
+            ->get()
+            ->keyBy('id');
+
+        $channelRows->each(fn (ViewerWatchProgress $row) => $row->setRelation('channel', $channels->get($row->stream_id)));
+        $episodeRows->each(fn (ViewerWatchProgress $row) => $row->setRelation('episode', $episodes->get($row->stream_id)));
+    }
+
+    /**
      * Attempt to relink $progress in place if its content is orphaned.
      * Mutates and persists $progress->stream_id, and updates the loaded
      * relation, on success. Returns true if the row now resolves (either it
      * already did, or relinking fixed it), false if it's still orphaned.
+     * It relinks to what $playlist serves, or with $ownerWide (the sweeps) to
+     * anything in its owner's library.
      */
-    public function ensureLinked(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist): bool
+    public function ensureLinked(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist, bool $ownerWide = false): bool
     {
         if ($progress->content_type === 'vod') {
             if ($progress->channel) {
                 return true;
             }
 
-            $replacement = $this->findChannel($progress, $playlist);
+            $replacement = $this->findChannel($progress, $playlist, $ownerWide);
             if (! $replacement || $this->conflictsWithExistingRow($progress, $replacement->id)) {
                 return false;
             }
@@ -66,7 +95,7 @@ class WatchProgressLinker
                 return true;
             }
 
-            $replacement = $this->findEpisode($progress, $playlist);
+            $replacement = $this->findEpisode($progress, $playlist, $ownerWide);
             if (! $replacement || $this->conflictsWithExistingRow($progress, $replacement->id)) {
                 return false;
             }
@@ -137,14 +166,12 @@ class WatchProgressLinker
 
         foreach ($this->candidateQuery($scopeToPlaylist)->cursor() as $progress) {
             $checked++;
-            $playlist = $progress->viewer?->viewerable;
+            $playlist = $progress->viewer?->getRelationValue('viewerable');
             if (! $playlist) {
                 continue;
             }
 
-            $hasTarget = $progress->content_type === 'vod' ? (bool) $progress->channel : (bool) $progress->episode;
-
-            if ($hasTarget) {
+            if ($this->hasOwnedTarget($progress, $playlist)) {
                 if (! $progress->tmdb_id) {
                     $items[] = $this->describe($progress, 'backfill');
                 }
@@ -177,14 +204,12 @@ class WatchProgressLinker
 
         foreach ($this->candidateQuery($scopeToPlaylist)->cursor() as $progress) {
             $stats['checked']++;
-            $playlist = $progress->viewer?->viewerable;
+            $playlist = $progress->viewer?->getRelationValue('viewerable');
             if (! $playlist) {
                 continue;
             }
 
-            $hasTarget = $progress->content_type === 'vod' ? (bool) $progress->channel : (bool) $progress->episode;
-
-            if ($hasTarget) {
+            if ($this->hasOwnedTarget($progress, $playlist)) {
                 if (! $progress->tmdb_id && $this->backfillTmdbId($progress)) {
                     $stats['backfilled']++;
                 }
@@ -192,7 +217,7 @@ class WatchProgressLinker
                 continue;
             }
 
-            if ($this->ensureLinked($progress, $playlist)) {
+            if ($this->ensureLinked($progress, $playlist, ownerWide: true)) {
                 $stats['relinked']++;
             } elseif ($this->resolveOrphanAction($progress, $playlist) !== 'keep') {
                 $progress->delete();
@@ -210,16 +235,61 @@ class WatchProgressLinker
      */
     public function findContentByTmdbId(string $contentType, int $tmdbId, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist): Channel|Episode|null
     {
+        return $this->findByTmdbId($contentType, $tmdbId, $playlist, ownerWide: true);
+    }
+
+    private function findByTmdbId(string $contentType, int $tmdbId, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist, bool $ownerWide): Channel|Episode|null
+    {
         return match ($contentType) {
-            'vod' => Channel::where('user_id', $playlist->user_id)
+            'vod' => $this->channels($playlist, $ownerWide)
                 ->where('is_vod', true)
                 ->where('tmdb_id', $tmdbId)
                 ->first(),
-            'episode' => Episode::where('user_id', $playlist->user_id)
+            'episode' => $this->episodes($playlist, $ownerWide)
                 ->where('tmdb_id', $tmdbId)
                 ->first(),
             default => null,
         };
+    }
+
+    /**
+     * The channels and movies $playlist serves, or its owner's whole library.
+     *
+     * @return Builder<Channel>
+     */
+    private function channels(Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist, bool $ownerWide = false): Builder
+    {
+        return $ownerWide
+            ? Channel::where('user_id', $playlist->user_id)
+            : Channel::whereIn('id', $playlist->channels()->select('channels.id'));
+    }
+
+    /**
+     * The episodes $playlist serves, or its owner's whole library.
+     *
+     * @return Builder<Episode>
+     */
+    private function episodes(Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist, bool $ownerWide = false): Builder
+    {
+        return $ownerWide
+            ? Episode::where('user_id', $playlist->user_id)
+            : Episode::whereIn('series_id', $playlist->series()->select('series.id'));
+    }
+
+    /**
+     * Whether a row's item exists in the playlist owner's library. One of another
+     * user's is dropped from the row, so the sweeps treat it as deleted.
+     */
+    private function hasOwnedTarget(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist): bool
+    {
+        $relation = $progress->content_type === 'vod' ? 'channel' : 'episode';
+        if ($progress->{$relation}?->getAttribute('user_id') === $playlist->user_id) {
+            return true;
+        }
+
+        $progress->setRelation($relation, null);
+
+        return false;
     }
 
     /**
@@ -231,8 +301,8 @@ class WatchProgressLinker
     private function resolveOrphanAction(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist): string
     {
         $replacement = $progress->content_type === 'episode'
-            ? $this->findEpisode($progress, $playlist)
-            : $this->findChannel($progress, $playlist);
+            ? $this->findEpisode($progress, $playlist, ownerWide: true)
+            : $this->findChannel($progress, $playlist, ownerWide: true);
 
         if ($replacement) {
             return $this->conflictsWithExistingRow($progress, $replacement->id) ? 'delete' : 'relink';
@@ -282,6 +352,9 @@ class WatchProgressLinker
         ];
     }
 
+    /**
+     * @return Builder<ViewerWatchProgress>
+     */
     private function candidateQuery(Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias|null $scopeToPlaylist): Builder
     {
         return ViewerWatchProgress::query()
@@ -298,19 +371,19 @@ class WatchProgressLinker
             );
     }
 
-    private function findChannel(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist): ?Channel
+    private function findChannel(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist, bool $ownerWide): ?Channel
     {
-        return $progress->tmdb_id ? $this->findContentByTmdbId('vod', $progress->tmdb_id, $playlist) : null;
+        return $progress->tmdb_id ? $this->findByTmdbId('vod', $progress->tmdb_id, $playlist, $ownerWide) : null;
     }
 
-    private function findEpisode(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist): ?Episode
+    private function findEpisode(ViewerWatchProgress $progress, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias $playlist, bool $ownerWide): ?Episode
     {
-        $episode = $progress->tmdb_id ? $this->findContentByTmdbId('episode', $progress->tmdb_id, $playlist) : null;
+        $episode = $progress->tmdb_id ? $this->findByTmdbId('episode', $progress->tmdb_id, $playlist, $ownerWide) : null;
         if ($episode || ! $progress->series_id || $progress->season_number === null || $progress->episode_number === null) {
             return $episode;
         }
 
-        return Episode::where('user_id', $playlist->user_id)
+        return $this->episodes($playlist, $ownerWide)
             ->where('series_id', $progress->series_id)
             ->where('season', $progress->season_number)
             ->where('episode_num', $progress->episode_number)

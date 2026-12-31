@@ -5,6 +5,7 @@ use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
 use App\Filament\Resources\Series\Pages\EditSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
+use App\Models\Category;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
@@ -37,7 +38,7 @@ beforeEach(function () {
  */
 function seriesFailoverLinkerMakeSeries(User $user, Playlist $playlist, array $numbers, array $attributes = []): array
 {
-    $series = Series::factory()->for($user)->createQuietly(['playlist_id' => $playlist->id, ...$attributes]);
+    $series = Series::factory()->for($user)->for(Category::factory()->for($user))->createQuietly(['playlist_id' => $playlist->id, ...$attributes]);
 
     $episodes = array_map(fn (array $number): Episode => Episode::factory()->create([
         'user_id' => $user->id,
@@ -212,4 +213,17 @@ it('queues one fetch per empty backup series however many episodes are played', 
     }
 
     Bus::assertDispatchedTimes(ProcessM3uImportSeriesEpisodes::class, 1);
+});
+
+it('refuses another user\'s series as a failover', function () {
+    $a = seriesFailoverLinkerMakeSeries($this->user, $this->primary, [[1, 1]]);
+    $other = User::factory()->create();
+    $foreign = seriesFailoverLinkerMakeSeries($other, Playlist::factory()->for($other)->createQuietly(), [[1, 1]]);
+
+    Livewire::test(EditSeries::class, ['record' => $a['series']->getRouteKey()])
+        ->set('data.failovers', ['new' => ['series_failover_id' => $foreign['series']->id]])
+        ->call('save')
+        ->assertHasFormErrors();
+
+    $this->assertDatabaseCount('series_failovers', 0);
 });

@@ -15,6 +15,7 @@ use App\Models\DvrRecordingRule;
 use App\Models\DvrSetting;
 use App\Models\Epg;
 use App\Models\EpgProgramme;
+use App\Models\PlaylistAuth;
 use App\Support\SeriesKey;
 use Carbon\CarbonInterface;
 use Closure;
@@ -382,7 +383,7 @@ class DvrSchedulerService
         // Resolved entirely at the database level - playlists can have hundreds of
         // thousands of channels, so hydrating every Channel/EpgChannel model here
         // is not an option (this also runs from the interactive airings preview).
-        $ownerChannelsSubquery = $rule->dvrSetting->ownerChannelsSubquery();
+        $ownerChannelsSubquery = $this->reachableChannels($rule, $rule->dvrSetting->ownerChannelsSubquery());
 
         if (! $ownerChannelsSubquery) {
             return [];
@@ -391,6 +392,25 @@ class DvrSchedulerService
         return Channel::whereIn('channels.id', $ownerChannelsSubquery)
             ->whereNotNull('channels.epg_channel_id')
             ->select('channels.epg_channel_id');
+    }
+
+    /**
+     * The channels a rule with no channel of its own may record: the setting owner's, less
+     * those a limited playlist keeps from the guest who made it.
+     */
+    private function reachableChannels(DvrRecordingRule $rule, ?Builder $ownerChannels): ?Builder
+    {
+        $guest = $rule->playlist_auth_id ? PlaylistAuth::find($rule->playlist_auth_id) : null;
+        $limited = DvrAccessScope::limitedPlaylist($guest?->getAssignedModel());
+
+        if (! $ownerChannels || ! $limited) {
+            return $ownerChannels;
+        }
+
+        return Channel::query()
+            ->select('channels.id')
+            ->whereIn('channels.id', $ownerChannels)
+            ->whereIn('channels.id', $limited->channels()->select('channels.id'));
     }
 
     /**
@@ -997,7 +1017,7 @@ class DvrSchedulerService
         } elseif ($programme?->epg_channel_id) {
             // Rule was created without an explicit channel (e.g. series defaults or guest once rule).
             // Attempt to resolve the matching channel from the programme's EPG channel ID.
-            $ownerChannels = $setting->ownerChannelsSubquery();
+            $ownerChannels = $this->reachableChannels($rule, $setting->ownerChannelsSubquery());
             $channel = $ownerChannels
                 ? app(EpgProgrammeChannelResolver::class)->channelForProgramme($programme, $ownerChannels)
                 : null;

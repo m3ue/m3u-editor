@@ -19,7 +19,7 @@ class CustomPlaylistGroupsTable
         return $table
             ->query(function () use ($table): Builder {
                 $arguments = $table->getArguments();
-                $customPlaylist = CustomPlaylist::find($arguments['custom_playlist_id'] ?? null);
+                $customPlaylist = CustomPlaylist::where('user_id', auth()->id())->find($arguments['custom_playlist_id'] ?? null);
 
                 if (! $customPlaylist) {
                     return CustomPlaylistGroup::none();

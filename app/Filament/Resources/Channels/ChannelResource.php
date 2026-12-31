@@ -1896,6 +1896,7 @@ class ChannelResource extends Resource implements CopilotResource
                                 ->label(__('Group'))
                                 ->hint(__('group-title'))
                                 ->options(fn (Get $get) => Group::query()->assignableTarget()
+                                    ->where('user_id', auth()->id())
                                     ->where('playlist_id', $get('playlist_id'))
                                     // A group's type is set explicitly on creation ('live'/'vod'); a null
                                     // type only occurs on legacy/unmigrated rows, which predate the VOD
@@ -1907,7 +1908,7 @@ class ChannelResource extends Resource implements CopilotResource
                                 ->searchable()
                                 ->live()
                                 ->afterStateUpdated(function (Get $get, Set $set) {
-                                    $group = Group::find($get('group_id'));
+                                    $group = Group::where('user_id', auth()->id())->find($get('group_id'));
                                     $set('group', $group->name ?? null);
                                 })
                                 ->rules(['numeric', 'min:0']),
@@ -2116,7 +2117,7 @@ class ChannelResource extends Resource implements CopilotResource
                     Select::make('epg_channel_id')
                         ->label(__('EPG Channel'))
                         ->helperText(__('Select an associated EPG channel for this channel.'))
-                        ->relationship('epgChannel', 'name', fn ($query) => $query->with('epg'))
+                        ->relationship('epgChannel', 'name', fn ($query) => $query->with('epg')->where('user_id', auth()->id()))
                         ->getOptionLabelFromRecordUsing(fn ($record) => "$record->name [".($record->epg?->name ?? 'Unknown').']')
                         ->getSearchResultsUsing(function (string $search) {
                             $searchLower = strtolower($search);
@@ -2197,7 +2198,7 @@ class ChannelResource extends Resource implements CopilotResource
                                     if (! $state) {
                                         return [];
                                     }
-                                    $channel = Channel::find($state);
+                                    $channel = Channel::findViewable($state);
                                     if (! $channel) {
                                         return [];
                                     }

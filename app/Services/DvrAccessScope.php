@@ -9,9 +9,11 @@ use App\Models\DvrRecordingRule;
 use App\Models\DvrSetting;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
+use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -143,6 +145,79 @@ class DvrAccessScope
     }
 
     /**
+     * The playlist a login came through, when it serves only some of the channels recorded
+     * by the DVR settings behind it: a custom playlist (or an alias of one), or an alias that
+     * limits its live groups. Its recordings are limited to those channels too, though
+     * they're filed under the source playlist.
+     */
+    public static function limitedPlaylist(?Model $playlist): PlaylistAlias|CustomPlaylist|null
+    {
+        if ($playlist instanceof PlaylistAlias) {
+            return $playlist->custom_playlist_id || $playlist->hasLiveGroupFilter() ? $playlist : null;
+        }
+
+        return $playlist instanceof CustomPlaylist ? $playlist : null;
+    }
+
+    /**
+     * The DVR setting of a limited playlist's own, whose recordings are all its channels': a
+     * custom playlist's. An alias that limits its live groups has none.
+     */
+    public static function ownSettingId(PlaylistAlias|CustomPlaylist $limited): ?int
+    {
+        if ($limited instanceof PlaylistAlias) {
+            return $limited->hasLiveGroupFilter() ? null : $limited->getEffectivePlaylist()?->dvrSetting?->getKey();
+        }
+
+        return $limited->dvrSetting?->getKey();
+    }
+
+    /**
+     * Limit recordings or rules to what a playlist credential may reach: a guest's own, or
+     * (for any other login on a limited playlist) those of the channels it serves.
+     *
+     * @param  Builder<DvrRecording>|Builder<DvrRecordingRule>  $query
+     */
+    public static function scopeToLogin(Builder $query, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): void
+    {
+        if ($playlistAuth) {
+            $query->where('playlist_auth_id', $playlistAuth->id);
+        } elseif ($limited) {
+            $query->whereIn('channel_id', $limited->channels()->select('channels.id'));
+
+            if ($ownSettingId = self::ownSettingId($limited)) {
+                $query->orWhere('dvr_setting_id', $ownSettingId);
+            }
+        }
+    }
+
+    /**
+     * The recordings a playlist credential may reach: those on a DVR setting its playlist
+     * uses, limited to the login (see scopeToLogin()).
+     *
+     * @return Builder<DvrRecording>
+     */
+    public static function reachableRecordings(?Model $playlist, ?PlaylistAuth $playlistAuth): Builder
+    {
+        $effective = $playlist instanceof PlaylistAlias ? $playlist->getEffectivePlaylist() : $playlist;
+
+        return DvrRecording::query()
+            ->whereIn('dvr_setting_id', $effective ? self::settingIdsForPlaylist($effective) : [])
+            ->where(fn (Builder $query) => self::scopeToLogin($query, $playlistAuth, self::limitedPlaylist($playlist)));
+    }
+
+    /**
+     * Whether a login must choose a channel for a series rule on this setting. The scheduler
+     * limits a guest's any-channel rule to the channels they're served; any other login on a
+     * limited playlist leaves nothing on the rule to limit it by, so the setting mustn't
+     * record other channels.
+     */
+    public static function needsChannel(?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited, int $settingId): bool
+    {
+        return ! $playlistAuth && $limited && self::ownSettingId($limited) !== $settingId;
+    }
+
+    /**
      * Resolve every DVR setting id a playlist's recordings could be filed under: its own
      * dvrSetting (if configured directly on it), plus the dvrSettings of the source
      * Playlists behind it when it's a CustomPlaylist or MergedPlaylist wrapper, so a
@@ -160,14 +235,9 @@ class DvrAccessScope
         $sourcePlaylistIds = $playlist instanceof MergedPlaylist
             ? DB::table('merged_playlist_playlist')
                 ->where('merged_playlist_id', $playlist->id)
-                ->where(function ($query) {
-                    // Skip sources fully excluded from the merge (all content-type
-                    // toggles off) - their DVR settings shouldn't be reachable
-                    // through this wrapper either.
-                    $query->where('include_live', true)
-                        ->orWhere('include_vod', true)
-                        ->orWhere('include_series', true);
-                })
+                // Skip sources whose live channels aren't merged: what they record isn't
+                // reachable through this wrapper either.
+                ->where('include_live', true)
                 ->pluck('playlist_id')
             : $playlist->channels()
                 ->whereNotNull('channels.playlist_id')

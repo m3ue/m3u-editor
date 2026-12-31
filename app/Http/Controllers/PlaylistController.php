@@ -180,6 +180,13 @@ class PlaylistController extends Controller
             ], 404);
         }
 
+        if ($playlist->user_id !== $request->user()->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You do not have permission to access this playlist',
+            ], 403);
+        }
+
         // Get channel counts using a single aggregated query
         $channelCounts = $playlist->channels()
             ->selectRaw('

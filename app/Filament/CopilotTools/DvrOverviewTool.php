@@ -47,6 +47,10 @@ class DvrOverviewTool extends BaseTool
 
     public function handle(Request $request): Stringable|string
     {
+        if (! auth()->user()?->hasPermission('use_dvr')) {
+            return "The user doesn't have the permission to use the DVR.";
+        }
+
         $view = strtolower(trim((string) ($request['view'] ?? 'status')));
         $limit = min(50, max(1, (int) ($request['limit'] ?? 10)));
         $statusFilter = isset($request['status_filter'])

@@ -27,7 +27,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
-    $this->user = User::factory()->create();
+    $this->user = User::factory()->create(['permissions' => ['use_stream_file_sync']]);
     $this->playlist = Playlist::factory()->for($this->user)->create();
     $this->settings = app(GeneralSettings::class);
 
@@ -158,4 +158,21 @@ it('does not write an NFO for an NFO-disabled channel processed after an NFO-ena
 
     expect(file_exists($this->globalDir.'/With NFO.nfo'))->toBeTrue()
         ->and(file_exists($this->globalDir.'/Without NFO.nfo'))->toBeFalse();
+});
+
+it('ignores a Location Override whose owner may not use stream file sync', function () {
+    $this->user->update(['permissions' => []]);
+    $setting = StreamFileSetting::factory()->for($this->user)->create([
+        'type' => 'vod', 'enabled' => true, 'location' => $this->globalDir, 'url_type' => 'original',
+        'path_structure' => [], 'generate_nfo' => false,
+    ]);
+    Channel::factory()->for($this->playlist)->for($this->user)->create([
+        'enabled' => true, 'is_vod' => true, 'title' => 'Movie', 'url' => 'http://example.com/movie.mp4',
+        'stream_file_setting_id' => $setting->id, 'sync_location' => $this->overrideDir,
+    ]);
+
+    runVodStrmBatch($this->playlist, $this->settings);
+
+    expect(glob($this->overrideDir.'/*'))->toBe([])
+        ->and(glob($this->globalDir.'/*.strm'))->toHaveCount(1);
 });

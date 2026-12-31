@@ -1,8 +1,11 @@
 <?php
 
 use App\Models\Channel;
+use App\Models\CustomPlaylist;
 use App\Models\Episode;
+use App\Models\MergedPlaylist;
 use App\Models\Playlist;
+use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\PlaylistViewer;
 use App\Models\Series;
@@ -180,12 +183,7 @@ it('stores tmdb_id when recording vod watch progress', function () {
         'tmdb_id' => 550,
     ]);
 
-    $prefix = base64_encode($this->playlist->uuid).'_';
-    $response = test()
-        ->withSession([
-            "{$prefix}guest_auth_username" => 'testuser',
-            "{$prefix}guest_auth_password" => 'testpass',
-        ])
+    $response = $this->actingAs($this->user)
         ->postJson('/api/watch-progress', [
             'content_type' => 'vod',
             'stream_id' => $channel->id,
@@ -280,3 +278,80 @@ it('keeps relinking older rows after an unrecoverable one (issue #1819)', functi
 
     expect($older->refresh()->stream_id)->toBe($episode->id);
 });
+
+it('does not show items the playlist does not serve', function () {
+    $other = User::factory()->create();
+    $otherPlaylist = Playlist::factory()->for($other)->create();
+    $foreign = ['user_id' => $other->id, 'playlist_id' => $otherPlaylist->id];
+    $live = Channel::factory()->create([...$foreign, 'is_vod' => false, 'title' => 'Foreign Live', 'name' => 'Foreign Live']);
+    $movie = Channel::factory()->create([...$foreign, 'is_vod' => true, 'title' => 'Foreign Movie']);
+    $series = Series::factory()->create([...$foreign, 'name' => 'Foreign Series']);
+    $episode = Episode::factory()->create([...$foreign, 'series_id' => $series->id, 'title' => 'Foreign Episode']);
+
+    foreach (['live' => $live, 'vod' => $movie, 'episode' => $episode] as $type => $item) {
+        ViewerWatchProgress::create([
+            'playlist_viewer_id' => $this->viewer->id,
+            'content_type' => $type,
+            'stream_id' => $item->id,
+            'completed' => true,
+            'last_watched_at' => now(),
+        ]);
+    }
+
+    $response = getRecentlyWatchedForViewer($this->viewer)->assertOk()->assertJsonCount(1);
+
+    expect($response->json('0.content_type'))->toBe('live')
+        ->and($response->json('0.title'))->toBeNull()
+        ->and($response->getContent())->not->toContain('Foreign');
+});
+
+it('relinks a row whose item is another playlist\'s to the copy this playlist serves', function () {
+    $otherPlaylist = Playlist::factory()->for($this->user)->create();
+    $elsewhere = Channel::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $otherPlaylist->id, 'is_vod' => true, 'tmdb_id' => 550]);
+    $served = Channel::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'is_vod' => true, 'tmdb_id' => 550]);
+    ViewerWatchProgress::create([
+        'playlist_viewer_id' => $this->viewer->id,
+        'content_type' => 'vod',
+        'stream_id' => $elsewhere->id,
+        'tmdb_id' => 550,
+        'completed' => false,
+        'last_watched_at' => now(),
+    ]);
+
+    expect(getRecentlyWatchedForViewer($this->viewer)->assertOk()->json('0.stream_id'))->toBe($served->id);
+});
+
+it('shows what other kinds of playlist serve', function (string $kind) {
+    $movie = Channel::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'is_vod' => true, 'title' => 'Served Movie']);
+    $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'name' => 'Served Series']);
+    $episode = Episode::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'series_id' => $series->id]);
+
+    if ($kind === 'custom') {
+        $playlist = CustomPlaylist::factory()->for($this->user)->create();
+        $playlist->channels()->attach($movie);
+        $playlist->series()->attach($series);
+    } elseif ($kind === 'merged') {
+        $playlist = MergedPlaylist::factory()->for($this->user)->create();
+        $playlist->playlists()->attach($this->playlist);
+    } else {
+        $playlist = PlaylistAlias::create([
+            'playlist_id' => $this->playlist->id,
+            'user_id' => $this->user->id,
+            'name' => 'Alias',
+            'uuid' => (string) Str::uuid(),
+        ]);
+    }
+
+    $rows = collect(['vod' => $movie, 'episode' => $episode])->map(fn ($item, string $type) => ViewerWatchProgress::create([
+        'playlist_viewer_id' => $this->viewer->id,
+        'content_type' => $type,
+        'stream_id' => $item->id,
+        'completed' => false,
+        'last_watched_at' => now(),
+    ])->fresh())->values();
+
+    app(WatchProgressLinker::class)->loadServedItems($rows, $playlist);
+
+    expect($rows[0]->channel?->title)->toBe('Served Movie')
+        ->and($rows[1]->episode?->series?->name)->toBe('Served Series');
+})->with(['custom', 'merged', 'alias']);

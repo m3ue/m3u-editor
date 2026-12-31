@@ -2,7 +2,6 @@
 
 use App\Livewire\AioStreamsBrowse;
 use App\Livewire\AioStreamsCatalogRow;
-use App\Livewire\ArrDiscover;
 use App\Livewire\ArrSearch;
 use App\Models\ArrIntegration;
 use App\Models\MediaServerIntegration;
@@ -17,7 +16,7 @@ uses(RefreshDatabase::class);
 
 /*
  * Public Livewire properties can be changed from the browser. The ones that decide
- * whose integration is used, and whether a request needs approval, must not be.
+ * whose integration is used must not be.
  */
 beforeEach(function () {
     Bus::fake();
@@ -33,29 +32,21 @@ beforeEach(function () {
 it('locks the fields that decide what the request tool may do', function (string $component, string $field, mixed $value) {
     Livewire::withoutLazyLoading();
 
-    $params = ['guestMode' => true, 'guestIntegrationIds' => [$this->own->id]];
-
-    expect(fn () => Livewire::test($component, $params)->set($field, $value))
+    expect(fn () => Livewire::test($component)->set($field, $value))
         ->toThrow(CannotUpdateLockedPropertyException::class);
 })->with([
-    'guest mode' => [ArrSearch::class, 'guestMode', false],
-    'integrations' => [ArrSearch::class, 'guestIntegrationIds', [1, 2]],
-    'approval' => [ArrSearch::class, 'autoApproveRequests', true],
-    'login' => [ArrSearch::class, 'playlistAuthId', null],
     'search results' => [ArrSearch::class, 'results', [['title' => 'Another title']]],
     'detail' => [ArrSearch::class, 'detailResult', ['title' => 'Another title']],
     'detail candidates' => [ArrSearch::class, 'detailCandidates', [['title' => 'Another title']]],
     'detail integration' => [ArrSearch::class, 'detailIntegrationId', 2],
-    'discover, guest mode' => [ArrDiscover::class, 'guestMode', false],
-    'discover, integrations' => [ArrDiscover::class, 'guestIntegrationIds', [1, 2]],
 ]);
 
-it('locks the add-on of the AIOStreams browser', function (string $field, mixed $value) {
+it('locks the add-on of the AIOStreams browser', function () {
     $addon = MediaServerIntegration::create(['name' => 'a', 'type' => 'aiostreams', 'user_id' => $this->user->id, 'manifest_url' => 'http://addon.test/manifest.json']);
 
-    expect(fn () => Livewire::test(AioStreamsBrowse::class, ['integrationId' => $addon->id, 'guestMode' => true])->set($field, $value))
+    expect(fn () => Livewire::test(AioStreamsBrowse::class, ['integrationId' => $addon->id])->set('integrationId', 2))
         ->toThrow(CannotUpdateLockedPropertyException::class);
-})->with([['integrationId', 2], ['guestMode', false], ['playlistAuthId', 2]]);
+});
 
 it('locks the add-on of a catalog row', function () {
     expect(fn () => Livewire::test(AioStreamsCatalogRow::class, ['integrationId' => 1, 'catalogId' => 'c', 'catalogType' => 'movie', 'catalogName' => 'C'])->set('integrationId', 2))

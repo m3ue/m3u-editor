@@ -13,6 +13,7 @@ use DateTimeZone;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
+use Illuminate\Database\Eloquent\Model;
 
 class ManualScheduleBuilder extends Page
 {
@@ -352,6 +353,18 @@ class ManualScheduleBuilder extends Page
         ];
     }
 
+    /**
+     * The movie or episode the browser names, when it belongs to the network's owner.
+     */
+    private function findSchedulable(Model $network, string $contentableType, int $contentableId): Channel|Episode|null
+    {
+        if (! $network instanceof Network || ! in_array($contentableType, [Episode::class, Channel::class], true)) {
+            return null;
+        }
+
+        return $contentableType::where('user_id', $network->user_id)->find($contentableId);
+    }
+
     // ── Programme CRUD ──────────────────────────────────────────────
 
     /**
@@ -362,9 +375,7 @@ class ManualScheduleBuilder extends Page
         $network = $this->getRecord();
         $tz = $this->resolveTimezone($timezone);
 
-        $content = $contentableType === Episode::class
-            ? Episode::find($contentableId)
-            : Channel::find($contentableId);
+        $content = $this->findSchedulable($network, $contentableType, $contentableId);
 
         if (! $content) {
             Notification::make()->danger()->title(__('Content not found'))->send();
@@ -450,9 +461,7 @@ class ManualScheduleBuilder extends Page
             return ['success' => false];
         }
 
-        $content = $contentableType === Episode::class
-            ? Episode::find($contentableId)
-            : Channel::find($contentableId);
+        $content = $this->findSchedulable($network, $contentableType, $contentableId);
 
         if (! $content) {
             Notification::make()->danger()->title(__('Content not found'))->send();

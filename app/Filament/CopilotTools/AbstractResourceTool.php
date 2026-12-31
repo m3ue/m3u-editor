@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\CopilotTools;
 
+use App\Filament\CopilotTools\Support\WriteGuard;
 use EslamRedaDiv\FilamentCopilot\Tools\BaseTool;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -84,11 +85,16 @@ abstract class AbstractResourceTool extends BaseTool
     {
         $modelClass = $this->getModelClass();
 
+        $model = new $modelClass;
+
+        if (! auth()->user()?->isAdmin()) {
+            return WriteGuard::writable($model->getTable());
+        }
+
         if (isset(self::$columnCache[$modelClass])) {
             return self::$columnCache[$modelClass];
         }
 
-        $model = new $modelClass;
         $columns = $model->getConnection()
             ->getSchemaBuilder()
             ->getColumnListing($model->getTable());
@@ -118,6 +124,16 @@ abstract class AbstractResourceTool extends BaseTool
                 return "{$key}: ".(is_string($value) ? mb_substr($value, 0, 80) : $value);
             })
             ->implode(', ');
+    }
+
+    /**
+     * Why the signed-in user may not write this, or null when they may.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function writeRefusal(array $data): ?string
+    {
+        return WriteGuard::refusal((new ($this->getModelClass()))->getTable(), $data, auth()->user());
     }
 
     /** @param array<string> $protected */

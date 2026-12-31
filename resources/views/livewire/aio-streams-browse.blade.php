@@ -9,7 +9,7 @@
     x-data
     x-init="
         Alpine.store('aioSelection', {
-            canSelect: @js(! $guestMode),
+            canSelect: true,
             max: @js(\App\Jobs\AddAioStreamsItemsToLibrary::MAX_ITEMS),
             items: {},
             count() {
@@ -251,35 +251,33 @@
             @endif
         </div>
 
-        @if (! $guestMode)
-            <div
-                x-cloak
-                x-show="$store.aioSelection.any()"
-                x-transition
-                class="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-3 shadow-lg ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10"
-            >
-                <div class="text-sm font-medium text-gray-950 dark:text-white">
-                    <span x-text="@js(__(':count selected')).replace(':count', $store.aioSelection.count())"></span>
-                    <span
-                        x-show="$store.aioSelection.count() >= $store.aioSelection.max"
-                        class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400"
-                        x-text="@js(__('(limit :max per add)')).replace(':max', $store.aioSelection.max)"
-                    ></span>
-                </div>
-                <div class="flex gap-2">
-                    <x-filament::button color="gray" size="sm" x-on:click="$store.aioSelection.clear()">
-                        {{ __('Deselect all') }}
-                    </x-filament::button>
-                    <x-filament::button
-                        size="sm"
-                        icon="heroicon-o-plus-circle"
-                        x-on:click="$wire.mountAction('bulkAddToLibrary', { items: $store.aioSelection.list() })"
-                    >
-                        {{ __('Add to Library') }}
-                    </x-filament::button>
-                </div>
+        <div
+            x-cloak
+            x-show="$store.aioSelection.any()"
+            x-transition
+            class="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-3 shadow-lg ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10"
+        >
+            <div class="text-sm font-medium text-gray-950 dark:text-white">
+                <span x-text="@js(__(':count selected')).replace(':count', $store.aioSelection.count())"></span>
+                <span
+                    x-show="$store.aioSelection.count() >= $store.aioSelection.max"
+                    class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400"
+                    x-text="@js(__('(limit :max per add)')).replace(':max', $store.aioSelection.max)"
+                ></span>
             </div>
-        @endif
+            <div class="flex gap-2">
+                <x-filament::button color="gray" size="sm" x-on:click="$store.aioSelection.clear()">
+                    {{ __('Deselect all') }}
+                </x-filament::button>
+                <x-filament::button
+                    size="sm"
+                    icon="heroicon-o-plus-circle"
+                    x-on:click="$wire.mountAction('bulkAddToLibrary', { items: $store.aioSelection.list() })"
+                >
+                    {{ __('Add to Library') }}
+                </x-filament::button>
+            </div>
+        </div>
     @endif
 
     <x-filament-actions::modals />

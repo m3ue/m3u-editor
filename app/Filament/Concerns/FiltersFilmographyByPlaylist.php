@@ -6,11 +6,11 @@ use App\Models\Channel;
 use App\Models\Series;
 
 /**
- * Shared logic for the admin + guest ActorFilmography pages when they are
- * navigated to with a playlist scope (e.g. from a series/VOD detail view).
+ * Logic for the ActorFilmography page when it is navigated to with a playlist
+ * scope (e.g. from a series/VOD detail view).
  *
  * The using class must implement three abstract accessors that supply the
- * panel-specific context the trait cannot infer on its own:
+ * context the trait cannot infer on its own:
  *  - filmographyPlaylistId() - the originating playlist id (0 = no scope)
  *  - filmographySeriesResource() - Filament resource class for Series URLs
  *  - filmographyVodResource() - Filament resource class for Vod URLs
@@ -22,19 +22,16 @@ trait FiltersFilmographyByPlaylist
 {
     /**
      * The originating playlist_id, or 0 to show global TMDB filmography.
-     * Implementations should validate ownership for non-admin panels.
      */
     abstract protected function filmographyPlaylistId(): int;
 
     /**
-     * Filament resource class used to build the Series view URL in the
-     * current panel (admin vs guest variant).
+     * Filament resource class used to build the Series view URL.
      */
     abstract protected function filmographySeriesResource(): string;
 
     /**
-     * Filament resource class used to build the Vod view URL in the
-     * current panel (admin vs guest variant).
+     * Filament resource class used to build the Vod view URL.
      */
     abstract protected function filmographyVodResource(): string;
 

@@ -18,7 +18,7 @@ class NetworkEpisodesTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => Episode::query())
+            ->query(fn (): Builder => Episode::query()->where('user_id', auth()->id()))
             ->modifyQueryUsing(function (Builder $query) use ($table): Builder {
                 $arguments = $table->getArguments();
 
@@ -93,12 +93,12 @@ class NetworkEpisodesTable
                 SelectFilter::make('series')
                     ->label(__('Series'))
                     ->attribute('series_id')
-                    ->options(fn () => Series::where('playlist_id', $table->getArguments()['playlist_id'] ?? null)->pluck('name', 'id'))
+                    ->options(fn () => Series::where('user_id', auth()->id())->where('playlist_id', $table->getArguments()['playlist_id'] ?? null)->pluck('name', 'id'))
                     ->searchable()
                     ->preload(),
                 SelectFilter::make('category')
                     ->label(__('Category'))
-                    ->options(fn () => Category::where('playlist_id', $table->getArguments()['playlist_id'] ?? null)->pluck('name', 'id'))
+                    ->options(fn () => Category::where('user_id', auth()->id())->where('playlist_id', $table->getArguments()['playlist_id'] ?? null)->pluck('name', 'id'))
                     ->query(function (Builder $query, array $data): Builder {
                         if (empty($data['value'])) {
                             return $query;

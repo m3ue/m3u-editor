@@ -18,6 +18,9 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Laravel\Ai\Approvals\Approval;
+use Laravel\Ai\Concerns\InteractsWithApprovals;
+use Laravel\Ai\Contracts\Approvable;
 use Laravel\Ai\Tools\Request;
 use Stringable;
 
@@ -40,8 +43,10 @@ use Stringable;
  * - "delete_rule": Delete a recording rule
  * - "remind": Create a one-shot recording (as a reminder)
  */
-class DvrScheduleTool extends BaseTool
+class DvrScheduleTool extends BaseTool implements Approvable
 {
+    use InteractsWithApprovals;
+
     private const VALID_ACTIONS = ['now_playing', 'search', 'around', 'channel_schedule', 'schedule_once', 'schedule_series', 'delete_rule', 'remind'];
 
     private const TIME_WINDOWS = ['today', 'tomorrow', 'this_week'];
@@ -84,12 +89,34 @@ class DvrScheduleTool extends BaseTool
         ];
     }
 
+    /**
+     * The guide's text comes from providers, so what it leads the model to record or delete
+     * waits for the user. A recording without a DVR setting only lists them.
+     */
+    protected function needsApproval(Request $request): Approval|bool
+    {
+        $picked = (int) ($request['dvr_setting_id'] ?? 0) > 0;
+
+        return match (strtolower(trim((string) ($request['action'] ?? '')))) {
+            'schedule_once', 'remind' => $picked ? Approval::required(__('This schedules a DVR recording.')) : false,
+            'schedule_series' => $picked ? Approval::required(__('This records a series whenever it airs.')) : false,
+            'delete_rule' => Approval::required(__('This deletes a DVR recording rule.')),
+            default => false,
+        };
+    }
+
     public function handle(Request $request): Stringable|string
     {
         $action = strtolower(trim((string) ($request['action'] ?? '')));
 
         if ($action === '') {
             return 'Missing required parameter: action. Use "now_playing", "search", "around", "channel_schedule", "schedule_once", "schedule_series", "delete_rule", or "remind".';
+        }
+
+        // The guide is anyone's to ask about
+        if (in_array($action, ['schedule_once', 'remind', 'schedule_series', 'delete_rule'], true)
+            && ! auth()->user()?->hasPermission('use_dvr')) {
+            return "The user doesn't have the permission to use the DVR.";
         }
 
         return match ($action) {

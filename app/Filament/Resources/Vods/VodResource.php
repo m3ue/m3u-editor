@@ -1747,13 +1747,14 @@ class VodResource extends Resource implements CopilotResource
                                 ->options(fn (Get $get) => Group::query()->assignableTarget()->where([
                                     'type' => 'vod',
                                     'playlist_id' => $get('playlist_id'),
+                                    'user_id' => auth()->id(),
                                 ])->get(['name', 'id'])->pluck('name', 'id'))
                                 ->columnSpanFull()
                                 ->placeholder(__('Select a group'))
                                 ->searchable()
                                 ->live()
                                 ->afterStateUpdated(function (Get $get, Set $set) {
-                                    $group = Group::find($get('group_id'));
+                                    $group = Group::where('user_id', auth()->id())->find($get('group_id'));
                                     $set('group', $group->name ?? null);
                                 })
                                 ->rules(['numeric', 'min:0']),
@@ -1879,7 +1880,7 @@ class VodResource extends Resource implements CopilotResource
                     Select::make('epg_channel_id')
                         ->label(__('EPG Channel'))
                         ->helperText(__('Select an associated EPG channel for this channel.'))
-                        ->relationship('epgChannel', 'name')
+                        ->relationship('epgChannel', 'name', fn ($query) => $query->where('user_id', auth()->id()))
                         ->getOptionLabelFromRecordUsing(fn ($record) => "$record->name [{$record->epg->name}]")
                         ->getSearchResultsUsing(function (string $search) {
                             $searchLower = strtolower($search);
@@ -2217,6 +2218,7 @@ class VodResource extends Resource implements CopilotResource
                                 ->helperText(__('Select a Stream File Setting profile to override global/group settings for this VOD channel. Leave empty to use group or global settings. Priority: VOD > Group > Global.')),
                             TextInput::make('sync_location')
                                 ->label(__('Location Override'))
+                                ->visible(fn (): bool => auth()->user()->canUseStreamFileSync())
                                 ->rules([new CheckIfUrlOrLocalPath(localOnly: true, isDirectory: true)])
                                 ->helperText(__('Override the sync location from the profile. Leave empty to use profile location.'))
                                 ->maxLength(255)
@@ -2244,7 +2246,7 @@ class VodResource extends Resource implements CopilotResource
                                     if (! $state) {
                                         return [];
                                     }
-                                    $channel = Channel::find($state);
+                                    $channel = Channel::findViewable($state);
                                     if (! $channel) {
                                         return [];
                                     }

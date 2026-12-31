@@ -55,7 +55,7 @@ beforeEach(function () {
 // ── Status View ───────────────────────────────────────────────────────────────
 
 it('shows currently recording and upcoming in status view', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $channel = Channel::factory()->for($user)->for($playlist)->create();
@@ -90,7 +90,7 @@ it('shows currently recording and upcoming in status view', function () {
 });
 
 it('shows recent failures in status view', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $channel = Channel::factory()->for($user)->for($playlist)->create();
@@ -115,8 +115,8 @@ it('shows recent failures in status view', function () {
 });
 
 it('scopes status view to authenticated user', function () {
-    $userA = User::factory()->create();
-    $userB = User::factory()->create();
+    $userA = User::factory()->create(['permissions' => ['use_dvr']]);
+    $userB = User::factory()->create(['permissions' => ['use_dvr']]);
 
     $playlistA = Playlist::factory()->for($userA)->create();
     $settingA = DvrSetting::factory()->for($userA)->for($playlistA)->create();
@@ -152,7 +152,7 @@ it('scopes status view to authenticated user', function () {
 // ── Rules View ────────────────────────────────────────────────────────────────
 
 it('shows active recording rules', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $channel = Channel::factory()->for($user)->for($playlist)->create();
@@ -180,7 +180,7 @@ it('shows active recording rules', function () {
 });
 
 it('shows no rules message when none exist', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $this->actingAs($user);
 
     $tool = makeTool();
@@ -195,7 +195,7 @@ it('shows no rules message when none exist', function () {
 // ── Capacity View ─────────────────────────────────────────────────────────────
 
 it('shows capacity overview with disk usage', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create([
         'max_concurrent_recordings' => 3,
@@ -228,7 +228,7 @@ it('shows capacity overview with disk usage', function () {
 });
 
 it('shows capacity without quota when none set', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create([
         'global_disk_quota_gb' => null,
@@ -253,7 +253,7 @@ it('shows capacity without quota when none set', function () {
 // ── Recent View ───────────────────────────────────────────────────────────────
 
 it('shows recent recordings in recent view', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $channel = Channel::factory()->for($user)->for($playlist)->create();
@@ -275,7 +275,7 @@ it('shows recent recordings in recent view', function () {
 });
 
 it('filters recent view by status', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $channel = Channel::factory()->for($user)->for($playlist)->create();
@@ -305,7 +305,7 @@ it('filters recent view by status', function () {
 });
 
 it('returns error for invalid status filter', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $this->actingAs($user);
 
     $tool = makeTool();
@@ -320,7 +320,7 @@ it('returns error for invalid status filter', function () {
 // ── Defaults ──────────────────────────────────────────────────────────────────
 
 it('defaults to status view when no view specified', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $channel = Channel::factory()->for($user)->for($playlist)->create();

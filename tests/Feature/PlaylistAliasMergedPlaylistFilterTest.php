@@ -7,8 +7,6 @@
  * same-named group from another source.
  */
 
-use App\Filament\GuestPanel\Resources\Series\SeriesResource as GuestSeriesResource;
-use App\Filament\GuestPanel\Resources\Vods\VodResource as GuestVodResource;
 use App\Filament\Resources\PlaylistAliases\Pages\CreatePlaylistAlias;
 use App\Filament\Resources\PlaylistAliases\Pages\EditPlaylistAlias;
 use App\Filament\Resources\PlaylistAliases\PlaylistAliasResource;
@@ -306,46 +304,6 @@ it('limits merged source playlist ids to the sources contributing a content type
         ->and($this->merged->fresh()->sourcePlaylistIds('live'))->toBe([$this->sourceA->id, $this->sourceB->id]);
 });
 
-// ── Guest panel ──────────────────────────────────────────────────────────────
-
-function mergedFilterGuestSession(string $uuid): void
-{
-    $prefix = base64_encode($uuid).'_';
-    request()->attributes->set('playlist_uuid', $uuid);
-    session()->put(["{$prefix}guest_auth_username" => 'guest', "{$prefix}guest_auth_password" => 'secret']);
-}
-
-it('applies the merged alias VOD filter in the guest panel', function () {
-    $alias = mergedFilterAlias($this->user, $this->merged, [
-        'selected_vod_groups' => [['playlist_id' => $this->sourceB->id, 'name' => 'Movies']],
-    ]);
-    mergedFilterGuestSession($alias->uuid);
-
-    expect(GuestVodResource::getEloquentQuery()->pluck('channels.id')->all())->toBe([$this->channelBMovies->id]);
-});
-
-it('applies the merged alias series filter in the guest panel', function () {
-    $alias = mergedFilterAlias($this->user, $this->merged, [
-        'selected_categories' => [['playlist_id' => $this->sourceA->id, 'name' => 'Drama']],
-    ]);
-    mergedFilterGuestSession($alias->uuid);
-
-    expect(GuestSeriesResource::getEloquentQuery()->pluck('series.id')->all())->toBe([$this->seriesADrama->id]);
-});
-
-it('scopes the guest panel to the merged playlist content instead of every channel in the database', function () {
-    $other = Playlist::factory()->for($this->user)->createQuietly(['name' => 'Unrelated']);
-    $otherVod = Channel::factory()->for($this->user)->for($other)->create([
-        'enabled' => true, 'is_vod' => true, 'group_id' => null, 'title' => 'Other VOD', 'name' => 'Other VOD',
-    ]);
-    mergedFilterGuestSession($this->merged->uuid);
-
-    $ids = GuestVodResource::getEloquentQuery()->pluck('channels.id');
-
-    expect($ids->sort()->values()->all())->toBe(collect([$this->channelAMovies->id, $this->channelBMovies->id])->sort()->values()->all())
-        ->and($ids)->not->toContain($otherVod->id);
-});
-
 // ── Fail closed on malformed selections ──────────────────────────────────────
 
 it('fails closed when a merged alias stores bare names instead of source-scoped pairs', function () {
@@ -360,17 +318,6 @@ it('fails closed when a merged alias stores bare names instead of source-scoped 
         ->and($alias->vod_channels()->count())->toBe(0)
         ->and($alias->series()->count())->toBe(0)
         ->and($alias->groups()->count())->toBe(0);
-});
-
-it('fails closed in the guest panel when a merged alias stores bare names', function () {
-    $alias = mergedFilterAlias($this->user, $this->merged, [
-        'selected_vod_groups' => ['Movies'],
-        'selected_categories' => ['Drama'],
-    ]);
-    mergedFilterGuestSession($alias->uuid);
-
-    expect(GuestVodResource::getEloquentQuery()->count())->toBe(0)
-        ->and(GuestSeriesResource::getEloquentQuery()->count())->toBe(0);
 });
 
 // ── Ownership of the hidden source ids ───────────────────────────────────────

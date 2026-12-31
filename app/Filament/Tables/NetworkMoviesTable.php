@@ -17,7 +17,7 @@ class NetworkMoviesTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => Channel::query())
+            ->query(fn (): Builder => Channel::query()->where('user_id', auth()->id()))
             ->modifyQueryUsing(function (Builder $query) use ($table): Builder {
                 $arguments = $table->getArguments();
 
@@ -77,7 +77,7 @@ class NetworkMoviesTable
                 SelectFilter::make('group')
                     ->label(__('Group'))
                     ->attribute('group_id')
-                    ->options(fn () => Group::where('playlist_id', $table->getArguments()['playlist_id'] ?? null)->pluck('name', 'id'))
+                    ->options(fn () => Group::where('user_id', auth()->id())->where('playlist_id', $table->getArguments()['playlist_id'] ?? null)->pluck('name', 'id'))
                     ->searchable()
                     ->preload(),
             ])

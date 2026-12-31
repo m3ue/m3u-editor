@@ -390,182 +390,179 @@
                                             ></p>
                                         </div>
                                         <!-- Action Buttons -->
-                                        @if (! $viewOnly)
-                                            <div
-                                                x-show="! isMobile && (item.channel.database_id || item.channel.url)"
-                                                class="absolute top-1/2 right-1 flex translate-x-8 -translate-y-1/2 transform space-x-1 rounded-xl bg-white/90 p-2 opacity-0 shadow-sm transition-all duration-200 ease-in-out group-focus-within:translate-x-0 group-focus-within:opacity-100 group-hover:translate-x-0 group-hover:opacity-100 dark:bg-gray-800/90"
-                                            >
-                                                <!-- Edit Button -->
-                                                <button
-                                                    x-show="item.channel.database_id"
-                                                    @click.stop="
-                                                        if (! modalLoading) {
-                                                            modalLoading = true;
-                                                            $wire.openChannelEdit(
-                                                                item.channel.database_id,
-                                                                currentDate,
-                                                            );
-                                                            setTimeout(() => {
-                                                                modalLoading = false;
-                                                            }, 1000);
-                                                        }
-                                                    "
-                                                    :disabled="modalLoading"
-                                                    class="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-900/20 dark:hover:text-gray-200"
-                                                    title="Edit Channel"
-                                                >
-                                                    <x-heroicon-s-pencil class="h-4 w-4" />
-                                                </button>
-                                        @endif
-                                        <!-- Play Button -->
-                                        <button
-                                            x-show="item.channel.url"
-                                            @click.stop="
-                                                window.dispatchEvent(
-                                                    new CustomEvent('openFloatingStream', { detail: item.channel }),
-                                                )
-                                            "
-                                            class="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-900/20 dark:hover:text-gray-200"
-                                            title="Play Stream in Floating Window"
+                                        <div
+                                            x-show="! isMobile && (item.channel.database_id || item.channel.url)"
+                                            class="absolute top-1/2 right-1 flex translate-x-8 -translate-y-1/2 transform space-x-1 rounded-xl bg-white/90 p-2 opacity-0 shadow-sm transition-all duration-200 ease-in-out group-focus-within:translate-x-0 group-focus-within:opacity-100 group-hover:translate-x-0 group-hover:opacity-100 dark:bg-gray-800/90"
                                         >
-                                            <x-heroicon-s-play class="h-4 w-4" />
-                                        </button>
+                                            <!-- Edit Button -->
+                                            <button
+                                                x-show="item.channel.database_id"
+                                                @click.stop="
+                                                    if (! modalLoading) {
+                                                        modalLoading = true;
+                                                        $wire.openChannelEdit(item.channel.database_id, currentDate);
+                                                        setTimeout(() => {
+                                                            modalLoading = false;
+                                                        }, 1000);
+                                                    }
+                                                "
+                                                :disabled="modalLoading"
+                                                class="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-900/20 dark:hover:text-gray-200"
+                                                title="Edit Channel"
+                                            >
+                                                <x-heroicon-s-pencil class="h-4 w-4" />
+                                            </button>
+                                            <!-- Play Button -->
+                                            <button
+                                                x-show="item.channel.url"
+                                                @click.stop="
+                                                    window.dispatchEvent(
+                                                        new CustomEvent('openFloatingStream', { detail: item.channel }),
+                                                    )
+                                                "
+                                                class="rounded-full p-2 text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-900/20 dark:hover:text-gray-200"
+                                                title="Play Stream in Floating Window"
+                                            >
+                                                <x-heroicon-s-play class="h-4 w-4" />
+                                            </button>
+                                        </div>
+                                        <!-- Mobile action indicator -->
+                                        <div
+                                            x-show="isMobile && (item.channel.database_id || item.channel.url)"
+                                            class="flex-shrink-0 text-gray-400 dark:text-gray-500"
+                                        >
+                                            <x-heroicon-m-ellipsis-horizontal class="h-4 w-4" />
+                                        </div>
                                     </div>
-                                    <!-- Mobile action indicator -->
-                                    <div
-                                        x-show="isMobile && (item.channel.database_id || item.channel.url)"
-                                        class="flex-shrink-0 text-gray-400 dark:text-gray-500"
-                                    >
-                                        <x-heroicon-m-ellipsis-horizontal class="h-4 w-4" />
-                                    </div>
+                                </template>
                             </div>
-                            </template>
-                        </div>
 
-                        <!-- Scroll mode: more channels indicator -->
-                        <div
-                            x-show="isScrollMode && hasMore && ! loadingMore"
-                            :class="isMobile ? 'px-2 py-2' : 'px-4 py-3'"
-                            class="text-center"
-                        >
-                            <div class="text-xs text-gray-500 dark:text-gray-400">Scroll down for more channels...</div>
-                        </div>
-
-                        <!-- No Results Message -->
-                        <div
-                            x-show="isSearchActive && channelOrder.length === 0 && ! loadingMore && ! loading"
-                            :class="isMobile ? 'px-2 py-6' : 'px-4 py-8'"
-                            class="text-center"
-                        >
-                            <div class="flex flex-col items-center space-y-2">
-                                <x-heroicon-m-magnifying-glass
-                                    :class="isMobile ? 'w-6 h-6' : 'w-8 h-8'"
-                                    class="text-gray-400 dark:text-gray-500"
-                                />
-                                <div
-                                    :class="isMobile ? 'text-xs' : 'text-sm'"
-                                    class="font-medium text-gray-600 dark:text-gray-400"
-                                >
-                                    No channels found
+                            <!-- Scroll mode: more channels indicator -->
+                            <div
+                                x-show="isScrollMode && hasMore && ! loadingMore"
+                                :class="isMobile ? 'px-2 py-2' : 'px-4 py-3'"
+                                class="text-center"
+                            >
+                                <div class="text-xs text-gray-500 dark:text-gray-400">
+                                    Scroll down for more channels...
                                 </div>
-                                <div
-                                    class="text-xs text-gray-500 dark:text-gray-400"
-                                    x-text="'No results for &quot;' + searchTerm + '&quot;'"
-                                ></div>
-                                <button
-                                    @click="clearSearch()"
-                                    class="mt-2 text-xs text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
-                                >
-                                    Clear search
-                                </button>
+                            </div>
+
+                            <!-- No Results Message -->
+                            <div
+                                x-show="isSearchActive && channelOrder.length === 0 && ! loadingMore && ! loading"
+                                :class="isMobile ? 'px-2 py-6' : 'px-4 py-8'"
+                                class="text-center"
+                            >
+                                <div class="flex flex-col items-center space-y-2">
+                                    <x-heroicon-m-magnifying-glass
+                                        :class="isMobile ? 'w-6 h-6' : 'w-8 h-8'"
+                                        class="text-gray-400 dark:text-gray-500"
+                                    />
+                                    <div
+                                        :class="isMobile ? 'text-xs' : 'text-sm'"
+                                        class="font-medium text-gray-600 dark:text-gray-400"
+                                    >
+                                        No channels found
+                                    </div>
+                                    <div
+                                        class="text-xs text-gray-500 dark:text-gray-400"
+                                        x-text="'No results for &quot;' + searchTerm + '&quot;'"
+                                    ></div>
+                                    <button
+                                        @click="clearSearch()"
+                                        class="mt-2 text-xs text-indigo-600 underline hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
+                                    >
+                                        Clear search
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
-                </div>
 
-                <!-- Programme Timeline (Virtual Scrolled) -->
-                <div
-                    class="timeline-scroll relative flex-1 overflow-auto"
-                    @scroll="
-                        $refs.channelScroll.scrollTop = $el.scrollTop;
-                        document.querySelector('.time-header-scroll').scrollLeft = $el.scrollLeft;
-                        virtualScrollTop = $el.scrollTop;
-                    "
-                    x-ref="timelineScroll"
-                >
-                    <div class="relative overflow-hidden" style="width: 2400px">
-                        <!-- 24 hours * 100px per hour -->
-                        <!-- Current time indicator for programme area -->
-                        <div
-                            x-show="isToday() && currentTimePosition >= 0"
-                            class="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 bg-red-500"
-                            :style="`left: ${currentTimePosition}px; height: ${totalChannels * itemHeight}px;`"
-                        ></div>
+                    <!-- Programme Timeline (Virtual Scrolled) -->
+                    <div
+                        class="timeline-scroll relative flex-1 overflow-auto"
+                        @scroll="
+                            $refs.channelScroll.scrollTop = $el.scrollTop;
+                            document.querySelector('.time-header-scroll').scrollLeft = $el.scrollLeft;
+                            virtualScrollTop = $el.scrollTop;
+                        "
+                        x-ref="timelineScroll"
+                    >
+                        <div class="relative overflow-hidden" style="width: 2400px">
+                            <!-- 24 hours * 100px per hour -->
+                            <!-- Current time indicator for programme area -->
+                            <div
+                                x-show="isToday() && currentTimePosition >= 0"
+                                class="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 bg-red-500"
+                                :style="`left: ${currentTimePosition}px; height: ${totalChannels * itemHeight}px;`"
+                            ></div>
 
-                        <!-- Virtual scroll container for programmes -->
-                        <div class="relative" :style="`height: ${totalChannels * itemHeight}px;`">
-                            <template x-for="item in visibleChannels" :key="item.id">
-                                <div
-                                    class="absolute w-full border-b border-gray-100 dark:border-gray-600"
-                                    :style="`top: ${item.top}px; height: ${itemHeight}px;`"
-                                >
-                                    <!-- Time grid background -->
-                                    <div class="absolute inset-0 flex">
-                                        <template x-for="hour in timeSlots" :key="`${item.id}-${hour}`">
-                                            <div
-                                                class="border-r border-gray-200 dark:border-gray-600"
-                                                style="width: 100px"
-                                            ></div>
-                                        </template>
-                                    </div>
+                            <!-- Virtual scroll container for programmes -->
+                            <div class="relative" :style="`height: ${totalChannels * itemHeight}px;`">
+                                <template x-for="item in visibleChannels" :key="item.id">
+                                    <div
+                                        class="absolute w-full border-b border-gray-100 dark:border-gray-600"
+                                        :style="`top: ${item.top}px; height: ${itemHeight}px;`"
+                                    >
+                                        <!-- Time grid background -->
+                                        <div class="absolute inset-0 flex">
+                                            <template x-for="hour in timeSlots" :key="`${item.id}-${hour}`">
+                                                <div
+                                                    class="border-r border-gray-200 dark:border-gray-600"
+                                                    style="width: 100px"
+                                                ></div>
+                                            </template>
+                                        </div>
 
-                                    <!-- Programme blocks -->
-                                    <div class="absolute inset-0">
-                                        <template
-                                            x-for="(programme, programmeIndex) in item.channel.programmes"
-                                            :key="`${item.id}-${programmeIndex}-${programme.start || 'nostart'}-${programme.stop || 'nostop'}-${(programme.title || 'notitle').replace(/[^a-zA-Z0-9]/g, '')}`"
-                                        >
-                                            <div
-                                                class="group/prog absolute cursor-pointer rounded shadow-sm transition-all duration-200"
-                                                :class="getProgrammeColorClass(programme)"
-                                                :style="`${getProgrammeStyle(programme)}; top: 2px; bottom: 2px;`"
-                                                x-tooltip.html="getTooltipContent(programme)"
+                                        <!-- Programme blocks -->
+                                        <div class="absolute inset-0">
+                                            <template
+                                                x-for="(programme, programmeIndex) in item.channel.programmes"
+                                                :key="`${item.id}-${programmeIndex}-${programme.start || 'nostart'}-${programme.stop || 'nostop'}-${(programme.title || 'notitle').replace(/[^a-zA-Z0-9]/g, '')}`"
                                             >
-                                                <div class="flex h-full flex-col justify-center overflow-hidden p-2">
-                                                    <div
-                                                        class="truncate text-xs leading-tight font-medium text-gray-900 dark:text-gray-100"
-                                                        x-text="programme.title"
-                                                    ></div>
-                                                    <div
-                                                        class="truncate text-xs text-gray-600 dark:text-gray-300"
-                                                        x-text="formatProgrammeTime(programme)"
-                                                    ></div>
-                                                    <div
-                                                        x-show="programme.new"
-                                                        class="absolute top-0.5 right-0.5 rounded-xl bg-gray-500 px-1 text-xs text-white opacity-100"
-                                                        style="font-size: 10px; line-height: 1"
-                                                    >
-                                                        New
-                                                    </div>
-                                                    @if (! $viewOnly && $dvrEnabled)
-                                                        <!-- DVR Record Button (visible on hover) -->
-                                                        <button
-                                                            x-show="item.channel.database_id"
-                                                            @click.stop="
-                                                                $wire.openScheduleProgramme(
-                                                                    programme,
-                                                                    item.channel.database_id,
-                                                                )
-                                                            "
-                                                            class="absolute right-0.5 bottom-0.5 rounded-full bg-white/80 p-1 text-red-600 opacity-0 transition-opacity duration-150 group-hover/prog:opacity-100 hover:text-red-800 dark:bg-gray-800/80 dark:text-red-400 dark:hover:text-red-200"
-                                                            title="{{ __('Schedule Recording') }}"
+                                                <div
+                                                    class="group/prog absolute cursor-pointer rounded shadow-sm transition-all duration-200"
+                                                    :class="getProgrammeColorClass(programme)"
+                                                    :style="`${getProgrammeStyle(programme)}; top: 2px; bottom: 2px;`"
+                                                    x-tooltip.html="getTooltipContent(programme)"
+                                                >
+                                                    <div class="flex h-full flex-col justify-center overflow-hidden p-2">
+                                                        <div
+                                                            class="truncate text-xs leading-tight font-medium text-gray-900 dark:text-gray-100"
+                                                            x-text="programme.title"
+                                                        ></div>
+                                                        <div
+                                                            class="truncate text-xs text-gray-600 dark:text-gray-300"
+                                                            x-text="formatProgrammeTime(programme)"
+                                                        ></div>
+                                                        <div
+                                                            x-show="programme.new"
+                                                            class="absolute top-0.5 right-0.5 rounded-xl bg-gray-500 px-1 text-xs text-white opacity-100"
+                                                            style="font-size: 10px; line-height: 1"
                                                         >
-                                                            <x-heroicon-s-video-camera class="h-3 w-3" />
-                                                        </button>
-                                                    @endif
+                                                            New
+                                                        </div>
+                                                        @if ($dvrEnabled)
+                                                            <!-- DVR Record Button (visible on hover) -->
+                                                            <button
+                                                                x-show="item.channel.database_id"
+                                                                @click.stop="
+                                                                    $wire.openScheduleProgramme(
+                                                                        programme,
+                                                                        item.channel.database_id,
+                                                                    )
+                                                                "
+                                                                class="absolute right-0.5 bottom-0.5 rounded-full bg-white/80 p-1 text-red-600 opacity-0 transition-opacity duration-150 group-hover/prog:opacity-100 hover:text-red-800 dark:bg-gray-800/80 dark:text-red-400 dark:hover:text-red-200"
+                                                                title="{{ __('Schedule Recording') }}"
+                                                            >
+                                                                <x-heroicon-s-video-camera class="h-3 w-3" />
+                                                            </button>
+                                                        @endif
+                                                    </div>
                                                 </div>
-                                            </div>
-                                            {{-- <x-filament::modal width="2xl">
+                                                {{-- <x-filament::modal width="2xl">
                                                     <x-slot name="trigger">
                                                         <div class="absolute rounded shadow-sm cursor-pointer group transition-all duration-200"
                                                             :class="getProgrammeColorClass(programme)"
@@ -625,110 +622,110 @@
                                                         </div>
                                                     </div>
                                                 </x-filament::modal> --}}
-                                        </template>
+                                            </template>
+                                        </div>
                                     </div>
-                                </div>
-                            </template>
+                                </template>
+                            </div>
                         </div>
                     </div>
                 </div>
-            </div>
 
-            <!-- Footer Bar -->
-            <div
-                x-show="totalChannelCount > 0"
-                class="absolute right-0 bottom-0 left-0 z-30 flex h-12 items-center justify-between border-t border-gray-200 bg-gray-50 px-3 dark:border-gray-600 dark:bg-gray-800"
-            >
-                <!-- Left: Mode toggle + per-page (pages mode only) -->
-                <div class="flex items-center gap-2">
-                    <button
-                        @click="togglePaginationMode()"
-                        class="p-1 text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                        x-tooltip="isScrollMode ? '{{ __('Switch to pages') }}' : '{{ __('Switch to infinite scroll') }}'"
-                        :title="isScrollMode ? '{{ __('Switch to pages') }}' : '{{ __('Switch to infinite scroll') }}'"
-                    >
-                        <template x-if="isScrollMode">
-                            <x-heroicon-m-numbered-list class="h-4 w-4" />
-                        </template>
+                <!-- Footer Bar -->
+                <div
+                    x-show="totalChannelCount > 0"
+                    class="absolute right-0 bottom-0 left-0 z-30 flex h-12 items-center justify-between border-t border-gray-200 bg-gray-50 px-3 dark:border-gray-600 dark:bg-gray-800"
+                >
+                    <!-- Left: Mode toggle + per-page (pages mode only) -->
+                    <div class="flex items-center gap-2">
+                        <button
+                            @click="togglePaginationMode()"
+                            class="p-1 text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                            x-tooltip="isScrollMode ? '{{ __('Switch to pages') }}' : '{{ __('Switch to infinite scroll') }}'"
+                            :title="isScrollMode ? '{{ __('Switch to pages') }}' : '{{ __('Switch to infinite scroll') }}'"
+                        >
+                            <template x-if="isScrollMode">
+                                <x-heroicon-m-numbered-list class="h-4 w-4" />
+                            </template>
+                            <template x-if="! isScrollMode">
+                                <x-heroicon-m-bars-arrow-down class="h-4 w-4" />
+                            </template>
+                        </button>
                         <template x-if="! isScrollMode">
-                            <x-heroicon-m-bars-arrow-down class="h-4 w-4" />
+                            <div class="flex items-center gap-2">
+                                <label class="hidden text-xs text-gray-500 sm:inline dark:text-gray-400">Per page</label>
+                                <select
+                                    @change="changePerPage($event.target.value)"
+                                    :value="perPage"
+                                    class="rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 focus:ring-1 focus:ring-indigo-500 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                                >
+                                    <option value="25">25</option>
+                                    <option value="50">50</option>
+                                    <option value="100">100</option>
+                                </select>
+                            </div>
                         </template>
-                    </button>
+                    </div>
+
+                    <!-- Center: Page navigation (pages mode) / channel count (scroll mode) -->
                     <template x-if="! isScrollMode">
-                        <div class="flex items-center gap-2">
-                            <label class="hidden text-xs text-gray-500 sm:inline dark:text-gray-400">Per page</label>
-                            <select
-                                @change="changePerPage($event.target.value)"
-                                :value="perPage"
-                                class="rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 focus:ring-1 focus:ring-indigo-500 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                        <div class="flex items-center gap-1 sm:gap-2">
+                            <button
+                                @click="previousPage()"
+                                :disabled="currentPage <= 1"
+                                :class="currentPage <= 1
+                                    ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
+                                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100'"
+                                class="rounded p-1 transition-colors"
                             >
-                                <option value="25">25</option>
-                                <option value="50">50</option>
-                                <option value="100">100</option>
-                            </select>
+                                <x-heroicon-m-chevron-left class="h-4 w-4" />
+                            </button>
+
+                            <div class="flex items-center gap-1">
+                                <span class="hidden text-xs text-gray-500 sm:inline dark:text-gray-400">Page</span>
+                                <input
+                                    type="text"
+                                    x-model="pageInput"
+                                    :placeholder="currentPage"
+                                    @blur="goToPage(pageInput || currentPage)"
+                                    class="w-10 rounded border border-gray-300 bg-white px-1 py-1 text-center text-xs text-gray-700 focus:ring-1 focus:ring-indigo-500 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                                />
+                                <span class="text-xs text-gray-500 dark:text-gray-400">of</span>
+                                <span
+                                    class="text-xs font-medium text-gray-700 dark:text-gray-300"
+                                    x-text="totalPages"
+                                ></span>
+                            </div>
+
+                            <button
+                                @click="nextPage()"
+                                :disabled="currentPage >= totalPages"
+                                :class="currentPage >= totalPages
+                                    ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
+                                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100'"
+                                class="rounded p-1 transition-colors"
+                            >
+                                <x-heroicon-m-chevron-right class="h-4 w-4" />
+                            </button>
                         </div>
                     </template>
-                </div>
-
-                <!-- Center: Page navigation (pages mode) / channel count (scroll mode) -->
-                <template x-if="! isScrollMode">
-                    <div class="flex items-center gap-1 sm:gap-2">
-                        <button
-                            @click="previousPage()"
-                            :disabled="currentPage <= 1"
-                            :class="currentPage <= 1
-                                ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
-                                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100'"
-                            class="rounded p-1 transition-colors"
-                        >
-                            <x-heroicon-m-chevron-left class="h-4 w-4" />
-                        </button>
-
-                        <div class="flex items-center gap-1">
-                            <span class="hidden text-xs text-gray-500 sm:inline dark:text-gray-400">Page</span>
-                            <input
-                                type="text"
-                                x-model="pageInput"
-                                :placeholder="currentPage"
-                                @blur="goToPage(pageInput || currentPage)"
-                                class="w-10 rounded border border-gray-300 bg-white px-1 py-1 text-center text-xs text-gray-700 focus:ring-1 focus:ring-indigo-500 focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300"
-                            />
-                            <span class="text-xs text-gray-500 dark:text-gray-400">of</span>
-                            <span
-                                class="text-xs font-medium text-gray-700 dark:text-gray-300"
-                                x-text="totalPages"
-                            ></span>
+                    <template x-if="isScrollMode">
+                        <div class="text-xs text-gray-500 dark:text-gray-400">
+                            <span x-text="channelOrder.length"></span> of <span x-text="totalChannelCount"></span>
+                            <span class="hidden sm:inline">channels loaded</span><span class="sm:hidden">loaded</span>
                         </div>
+                    </template>
 
-                        <button
-                            @click="nextPage()"
-                            :disabled="currentPage >= totalPages"
-                            :class="currentPage >= totalPages
-                                ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
-                                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100'"
-                            class="rounded p-1 transition-colors"
-                        >
-                            <x-heroicon-m-chevron-right class="h-4 w-4" />
-                        </button>
-                    </div>
-                </template>
-                <template x-if="isScrollMode">
+                    <!-- Right: Total count -->
                     <div class="text-xs text-gray-500 dark:text-gray-400">
-                        <span x-text="channelOrder.length"></span> of <span x-text="totalChannelCount"></span>
-                        <span class="hidden sm:inline">channels loaded</span><span class="sm:hidden">loaded</span>
+                        <span x-text="totalChannelCount"></span> <span class="hidden sm:inline">channels</span
+                        ><span class="sm:hidden">ch.</span>
                     </div>
-                </template>
-
-                <!-- Right: Total count -->
-                <div class="text-xs text-gray-500 dark:text-gray-400">
-                    <span x-text="totalChannelCount"></span> <span class="hidden sm:inline">channels</span
-                    ><span class="sm:hidden">ch.</span>
                 </div>
             </div>
         </div>
-    </div>
 
-    <!-- Filament Actions Modals -->
-    <x-filament-actions::modals />
-</div>
+        <!-- Filament Actions Modals -->
+        <x-filament-actions::modals />
+    </div>
 </div>

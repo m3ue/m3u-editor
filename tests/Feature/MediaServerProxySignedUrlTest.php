@@ -158,6 +158,20 @@ it('returns 404 for aiostreams channel media route when channel has no resolved 
     $response->assertStatus(404);
 });
 
+it('never passes on a stream as a page', function (string $upstream, string $fromUrl, string $served) {
+    $resolve = new ReflectionMethod(MediaServerProxyController::class, 'resolveStreamContentType');
+
+    expect($resolve->invoke(null, $upstream, $fromUrl))->toBe($served);
+})->with([
+    ['text/html; charset=utf-8', 'application/octet-stream', 'application/octet-stream'],
+    ['image/svg+xml', 'application/octet-stream', 'application/octet-stream'],
+    ['', 'application/octet-stream', 'application/octet-stream'],
+    ['text/html', 'video/x-matroska', 'video/x-matroska'],
+    ['video/mp4', 'video/x-matroska', 'video/mp4'],
+    ['application/vnd.apple.mpegurl', 'application/octet-stream', 'application/vnd.apple.mpegurl'],
+    ['audio/aac', 'application/octet-stream', 'audio/aac'],
+]);
+
 it('rejects aiostreams episode media route request without signature', function () {
     $integration = MediaServerIntegration::factory()->create(['type' => 'aiostreams']);
     $episode = makeAioStreamsEpisode($integration);

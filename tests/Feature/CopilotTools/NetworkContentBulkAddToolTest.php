@@ -33,7 +33,7 @@ beforeEach(function () {
 });
 
 it('adds channels to a network and returns a summary', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $playlist = Playlist::factory()->for($user)->create();
     $network = Network::factory()->for($user)->create(['name' => 'My Network']);
     $channelA = makeBulkChannel($user, $playlist, ['name' => 'Aladdin']);
@@ -55,7 +55,7 @@ it('adds channels to a network and returns a summary', function () {
 });
 
 it('skips channels already in the network', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $playlist = Playlist::factory()->for($user)->create();
     $network = Network::factory()->for($user)->create();
     $channel = makeBulkChannel($user, $playlist, ['name' => 'Lion King']);
@@ -85,8 +85,8 @@ it('skips channels already in the network', function () {
 });
 
 it('returns error when network does not belong to the user', function () {
-    $userA = User::factory()->create();
-    $userB = User::factory()->create();
+    $userA = User::factory()->create(['permissions' => ['use_integrations']]);
+    $userB = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($userB)->create();
     $playlist = Playlist::factory()->for($userA)->create();
     $channel = makeBulkChannel($userA, $playlist);
@@ -103,7 +103,7 @@ it('returns error when network does not belong to the user', function () {
 });
 
 it('reports channel IDs not in the user library', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create();
 
     $this->actingAs($user);
@@ -118,7 +118,7 @@ it('reports channel IDs not in the user library', function () {
 });
 
 it('sets sort_order sequentially after existing content', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $playlist = Playlist::factory()->for($user)->create();
     $network = Network::factory()->for($user)->create();
     $channelA = makeBulkChannel($user, $playlist);
@@ -154,7 +154,7 @@ it('sets sort_order sequentially after existing content', function () {
 });
 
 it('returns error when no channel IDs are provided', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create();
 
     $this->actingAs($user);
@@ -168,8 +168,8 @@ it('returns error when no channel IDs are provided', function () {
 });
 
 it('does not add channels from another user library', function () {
-    $userA = User::factory()->create();
-    $userB = User::factory()->create();
+    $userA = User::factory()->create(['permissions' => ['use_integrations']]);
+    $userB = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($userA)->create();
     $playlistB = Playlist::factory()->for($userB)->create();
     $otherChannel = makeBulkChannel($userB, $playlistB);
@@ -186,7 +186,7 @@ it('does not add channels from another user library', function () {
 });
 
 it('skips duplicate channel IDs within the same input instead of re-inserting', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $playlist = Playlist::factory()->for($user)->create();
     $network = Network::factory()->for($user)->create();
     $channel = makeBulkChannel($user, $playlist, ['name' => 'Dumbo']);

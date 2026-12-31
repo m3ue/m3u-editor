@@ -56,7 +56,7 @@ Route::get('/pdt', function () {
 Route::get('/auth/oidc/redirect', [OidcController::class, 'redirect'])->name('auth.oidc.redirect');
 Route::get('/auth/oidc/callback', [OidcController::class, 'callback'])->name('auth.oidc.callback');
 
-// In-app watch progress tracking (admin panel + guest panel)
+// In-app watch progress tracking
 // Fetch and update share the 60/min limit. If clients report 429s, check this first.
 Route::middleware(['throttle:60,1,watch-progress'])->group(function () {
     Route::get('/api/watch-progress', [WatchProgressController::class, 'fetch'])->name('watch-progress.fetch');
@@ -263,7 +263,7 @@ Route::get('/network/{network}/{segment}.ts', [NetworkHlsController::class, 'seg
 // flat video live.m3u8).
 Route::get('/network/{network}/hls-variant/{filename}', [NetworkHlsController::class, 'variant'])
     ->name('network.hls.variant')
-    ->where('filename', 'live[^/]*\.(?:ts|vtt|m3u8)');
+    ->where('filename', 'live[A-Za-z0-9_-]*\.(?:ts|vtt|m3u8)');
 
 /*
  * API routes
@@ -462,6 +462,10 @@ Route::middleware(['throttle:5,1,epg-sync'])->prefix('epg')->group(function () {
     Route::get('{uuid}/sync', [EpgController::class, 'refreshEpg'])
         ->name('api.epg.sync');
 });
+
+// The old playlist viewer (the guest panel) gave way to the M3U TV web app
+Route::redirect('/playlist/v/{uuid}/{path?}', '/m3u-tv/')
+    ->where('path', '.*');
 
 /*
  * M3U TV web app (aligned with the /m3u-proxy prefix), installed and updated

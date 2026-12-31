@@ -71,6 +71,9 @@ return [
             // v4.2.5 was the security patch for GHSA-mp5c-9gfw-hcpj (untrusted input printed as code),
             // v4.2.7 for GHSA-gf66-crvh-w4mc (incomplete fix in 4.2.5)
             'nette/php-generator',
+            // v4.33.2 was the security patch for GHSA-7g7f-p94m-g5hm and GHSA-pq3h-25qj-3r5g
+            // (memory exhaustion reading crafted XLSX and ODS files)
+            'openspout/openspout',
             // v5.7.6 was the deliberate upgrade target: fixes an MFA access-control
             // gap (panel access wasn't checked before presenting the MFA challenge,
             // v5.7.5) and hashes cached MFA codes by secret instead of secret+code

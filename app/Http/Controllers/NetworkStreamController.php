@@ -62,7 +62,10 @@ class NetworkStreamController extends Controller
             // Try to get integration ID from content's cover URL or info
             $integrationId = $this->getIntegrationIdFromContent($content);
             if ($integrationId) {
-                $integration = MediaServerIntegration::find($integrationId);
+                // The content's owner can write its cover URL, so it only names their own servers
+                $integration = MediaServerIntegration::whereKey($integrationId)
+                    ->where('user_id', $network->user_id)
+                    ->first();
             }
         }
 

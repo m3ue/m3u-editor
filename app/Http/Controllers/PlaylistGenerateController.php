@@ -453,13 +453,15 @@ class PlaylistGenerateController extends Controller
         }
 
         // Check auth (prefer path-based auth if present)
-        [$authorized] = $this->resolveOutputAuth($playlist, $username ?? $request->get('username'), $password ?? $request->get('password'));
+        [$authorized, $usedAuth] = $this->resolveOutputAuth($playlist, $username ?? $request->get('username'), $password ?? $request->get('password'));
         if (! $authorized) {
             return response()->json(['Error' => 'Unauthorized'], 401);
         }
 
+        // The addresses carry the login that opened the page, never another guest's
         return view('hdhr', [
             'playlist' => $playlist,
+            'urls' => PlaylistFacade::getUrlsFor($playlist, $usedAuth),
         ]);
     }
 
@@ -639,9 +641,9 @@ class PlaylistGenerateController extends Controller
     /**
      * Check the credentials sent to an M3U/HDHR output. Unexpired Playlist Auths (or an
      * unexpired alias' own credentials) always work. Otherwise the playlist's default login
-     * decides: UUID login keeps the output public while no auths are assigned (an expired
-     * auth still counts as assigned), Custom Password requires the owner's name and custom
-     * password, and Disabled requires an auth.
+     * decides: UUID login keeps the output public while no auths are assigned (an expired or
+     * disabled auth still counts as assigned), Custom Password requires the owner's name and
+     * custom password, and Disabled requires an auth.
      *
      * Returns whether access is allowed, and the matched credentials (null for the
      * public UUID login).
@@ -651,10 +653,11 @@ class PlaylistGenerateController extends Controller
      */
     private function resolveOutputAuth($playlist, mixed $username, mixed $password): array
     {
-        $auths = $playlist->playlistAuths()->where('enabled', true)->get();
-        $usableAuths = $auths->reject(fn (PlaylistAuth $auth): bool => $auth->isExpired());
+        $auths = $playlist->playlistAuths()->get();
+        $enabledAuths = $auths->where('enabled', true);
+        $usableAuths = $enabledAuths->reject(fn (PlaylistAuth $auth): bool => $auth->isExpired());
         // For PlaylistAlias, also check direct alias credentials as fallback
-        if ($auths->isEmpty() && $playlist instanceof PlaylistAlias && $playlist->authObject) {
+        if ($enabledAuths->isEmpty() && $playlist instanceof PlaylistAlias && $playlist->authObject) {
             $auths = collect([$playlist->authObject]);
             $usableAuths = $playlist->isExpired() ? collect() : $auths;
         }

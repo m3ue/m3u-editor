@@ -171,7 +171,9 @@ class StreamProfileResource extends Resource implements CopilotResource
                                 }
                             })
                     )
-                    ->visible(fn (Get $get): bool => in_array($get('backend'), ['streamlink', 'ytdlp'])),
+                    // A path on the proxy's host, so only an admin sets one; a shared profile keeps its own
+                    ->visible(fn (Get $get): bool => in_array($get('backend'), ['streamlink', 'ytdlp'])
+                        && (bool) auth()->user()?->isAdmin()),
 
                 TextInput::make('max_connections')
                     ->label(__('Connection Limit'))

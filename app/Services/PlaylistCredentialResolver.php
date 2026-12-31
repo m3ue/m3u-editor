@@ -14,10 +14,11 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * Shared Xtream credential -> playlist resolver.
  *
- * Mirrors the two-step pattern used by CachedContentStreamController
- * and DvrStreamController (XtreamStreamController and
- * PlaylistService::authenticate() run their own PlaylistAuth/alias
- * passes but share step 2 via resolveDefaultLogin()):
+ * resolve() is the two-step pattern CachedContentStreamController uses.
+ * DvrStreamController and XtreamStreamController also accept an alias's own
+ * login (resolveAliasLogin()), and PlaylistService::authenticate() runs its
+ * own PlaylistAuth/alias passes; all three share step 2 via
+ * resolveDefaultLogin():
  *
  *  1. PlaylistAuth credentials (guest credential)
  *  2. The owner's default login: username = playlist owner's name, password =
@@ -79,6 +80,18 @@ class PlaylistCredentialResolver
         }
 
         return null;
+    }
+
+    /**
+     * Locate the alias whose own username and password these are, unless it has expired.
+     */
+    public function resolveAliasLogin(string $username, string $password): ?PlaylistAlias
+    {
+        return PlaylistAlias::with('user')
+            ->where('username', $username)
+            ->where('password', $password)
+            ->get()
+            ->first(fn (PlaylistAlias $alias): bool => ! $alias->isExpired());
     }
 
     /**

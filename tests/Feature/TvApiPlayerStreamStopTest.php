@@ -1,11 +1,16 @@
 <?php
 
+use App\Models\Category;
 use App\Models\Channel;
+use App\Models\CustomPlaylist;
 use App\Models\Episode;
 use App\Models\Playlist;
+use App\Models\PlaylistAlias;
+use App\Models\Series;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
 
@@ -67,6 +72,7 @@ it('uses the episode id and checks playlist ownership for series type', function
     $episode = Episode::factory()->create([
         'playlist_id' => $playlist->id,
         'user_id' => $user->id,
+        'series_id' => Series::factory()->for($user)->for($playlist),
     ]);
 
     $response = $this->postJson(
@@ -83,6 +89,46 @@ it('uses the episode id and checks playlist ownership for series type', function
             && $query['value'] === (string) $episode->id;
     });
 });
+
+it('stops only the episodes an alias or a custom playlist serves', function (string $kind) {
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create();
+    [$served, $hidden] = collect(['Kids', 'Horror'])->map(function (string $name) use ($user, $playlist): Episode {
+        $category = Category::factory()->for($user)->for($playlist)->create(['name' => $name, 'name_internal' => $name]);
+        $series = Series::factory()->for($user)->for($playlist)->create(['category_id' => $category->id]);
+
+        return Episode::factory()->create([
+            'playlist_id' => $playlist->id,
+            'user_id' => $user->id,
+            'series_id' => $series->id,
+        ]);
+    })->all();
+
+    if ($kind === 'alias') {
+        $target = PlaylistAlias::create([
+            'name' => 'Alias',
+            'uuid' => (string) Str::uuid(),
+            'user_id' => $user->id,
+            'playlist_id' => $playlist->id,
+            'group_filter' => ['selected_categories' => ['Kids']],
+        ]);
+    } else {
+        $target = CustomPlaylist::factory()->for($user)->create();
+        $target->series()->attach($served->series_id);
+    }
+
+    $stop = fn (Episode $episode) => $this->postJson(
+        "/api/tv/{$user->name}/{$target->uuid}/player-stream/stop",
+        ['type' => 'series', 'episode_id' => $episode->id, 'client_id' => 'client-1']
+    )->assertNoContent();
+
+    $stop($hidden);
+    Http::assertNothingSent();
+
+    $stop($served);
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => str_contains($request->url(), "field=requested_episode_id&value={$served->id}"));
+})->with(['alias', 'custom playlist']);
 
 it('rejects invalid credentials', function () {
     $user = User::factory()->create();

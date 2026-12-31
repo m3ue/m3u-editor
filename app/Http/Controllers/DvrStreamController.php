@@ -6,9 +6,11 @@ use App\Http\Controllers\Concerns\StreamLocalFile;
 use App\Models\DvrRecording;
 use App\Models\PlaylistAuth;
 use App\Models\User;
+use App\Services\DvrAccessScope;
 use App\Services\DvrCapabilityGate;
 use App\Services\M3uProxyService;
 use App\Services\PlaylistCredentialResolver;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,22 +31,23 @@ class DvrStreamController extends Controller
      *
      * Authentication mirrors the Xtream stream pattern:
      * - Method 1: PlaylistAuth credentials
-     * - Method 2: the owner's default login (owner name + playlist UUID or custom password)
+     * - Method 2: an alias's own username and password
+     * - Method 3: the owner's default login (owner name + playlist UUID or custom password)
      *
-     * Once authenticated, the recording must belong to that user.
+     * Once authenticated, the recording must be one the login's playlist reaches.
      * Supports HTTP range requests for seeking.
      */
     public function stream(Request $request, string $username, string $password, string $uuid): Response|StreamedResponse|RedirectResponse
     {
-        [$user, $playlistAuth, $isGuestCredential] = $this->resolveUser($username, $password);
+        [$user, $playlistAuth, $isGuestCredential, $playlist] = $this->resolveUser($username, $password);
 
         if (! $user) {
             abort(401, 'Invalid credentials');
         }
 
-        $recording = DvrRecording::where('uuid', $uuid)
+        $recording = DvrAccessScope::reachableRecordings($playlist, $playlistAuth)
+            ->where('uuid', $uuid)
             ->where('user_id', $user->id)
-            ->when($isGuestCredential, fn ($q) => $q->where('playlist_auth_id', $playlistAuth->id))
             ->first();
 
         if (! $recording || ! DvrCapabilityGate::granted($recording->dvrSetting, $playlistAuth, $isGuestCredential)) {
@@ -178,15 +181,15 @@ class DvrStreamController extends Controller
      */
     public function hlsPlaylist(Request $request, string $username, string $password, string $uuid): Response
     {
-        [$user, $playlistAuth, $isGuestCredential] = $this->resolveUser($username, $password);
+        [$user, $playlistAuth, $isGuestCredential, $playlist] = $this->resolveUser($username, $password);
 
         if (! $user) {
             abort(401, 'Invalid credentials');
         }
 
-        $recording = DvrRecording::where('uuid', $uuid)
+        $recording = DvrAccessScope::reachableRecordings($playlist, $playlistAuth)
+            ->where('uuid', $uuid)
             ->where('user_id', $user->id)
-            ->when($isGuestCredential, fn ($q) => $q->where('playlist_auth_id', $playlistAuth->id))
             ->servingLivePlaylist()
             ->first();
 
@@ -251,15 +254,15 @@ class DvrStreamController extends Controller
      */
     public function edl(string $username, string $password, string $uuid): JsonResponse
     {
-        [$user, $playlistAuth, $isGuestCredential] = $this->resolveUser($username, $password);
+        [$user, $playlistAuth, $isGuestCredential, $playlist] = $this->resolveUser($username, $password);
 
         if (! $user) {
             abort(401, 'Invalid credentials');
         }
 
-        $recording = DvrRecording::where('uuid', $uuid)
+        $recording = DvrAccessScope::reachableRecordings($playlist, $playlistAuth)
+            ->where('uuid', $uuid)
             ->where('user_id', $user->id)
-            ->when($isGuestCredential, fn ($q) => $q->where('playlist_auth_id', $playlistAuth->id))
             ->first();
 
         if (! $recording || ! DvrCapabilityGate::granted($recording->dvrSetting, $playlistAuth, $isGuestCredential)) {
@@ -302,9 +305,10 @@ class DvrStreamController extends Controller
     }
 
     /**
-     * Resolve a User from credentials using the same two-step auth as XtreamStreamController:
+     * Resolve a User from credentials, in the order of the Xtream API that gives these URLs out:
      * 1. PlaylistAuth username/password lookup
-     * 2. Fallback: the owner's default login for any playlist owned by that user
+     * 2. An alias's own username and password, until it expires
+     * 3. Fallback: the owner's default login for any playlist owned by that user
      *
      * The actual credential resolution is delegated to the shared
      * `PlaylistCredentialResolver` service. This wrapper remains here
@@ -314,9 +318,11 @@ class DvrStreamController extends Controller
      * owning user (mirrors the playlist_auth_id scoping
      * XtreamApiController applies to every other DVR query).
      *
-     * @return array{0: ?User, 1: ?PlaylistAuth, 2: bool} The owning user, the resolved guest
-     *                                                    credential (null for owner auth), and
-     *                                                    whether auth resolved as a guest credential.
+     * @return array{0: ?User, 1: ?PlaylistAuth, 2: bool, 3: ?Model} The owning user, the resolved guest
+     *                                                               credential (null for any other login),
+     *                                                               whether auth resolved as a guest
+     *                                                               credential, and the playlist the
+     *                                                               login is for.
      */
     private function resolveUser(string $username, string $password): array
     {
@@ -326,15 +332,17 @@ class DvrStreamController extends Controller
         if ($playlistAuth) {
             $playlist = $playlistAuth->getAssignedModel();
 
-            return [$playlist?->user, $playlistAuth, true];
+            return [$playlist?->user, $playlistAuth, true, $playlist];
         }
 
-        // Method 2: the owner's default login (UUID or custom password, per playlist)
-        $playlist = $this->resolver->resolveDefaultLogin($username, $password);
+        // Methods 2 and 3: an alias's own login, then the owner's default login (UUID or custom
+        // password, per playlist)
+        $playlist = $this->resolver->resolveAliasLogin($username, $password)
+            ?? $this->resolver->resolveDefaultLogin($username, $password);
         if ($playlist) {
-            return [$playlist->user, null, false];
+            return [$playlist->user, null, false, $playlist];
         }
 
-        return [null, null, false];
+        return [null, null, false, null];
     }
 }

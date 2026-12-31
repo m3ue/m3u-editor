@@ -4,8 +4,6 @@ namespace App\Livewire;
 
 use App\Jobs\MonitorArrSearch;
 use App\Models\ArrIntegration;
-use App\Models\MediaRequest;
-use App\Models\PlaylistAuth;
 use App\Services\Arr\ArrService;
 use App\Services\Arr\SonarrService;
 use App\Services\TmdbService;
@@ -28,7 +26,7 @@ use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
- * Unified Sonarr/Radarr search & request UI for admin and guest panels.
+ * Unified Sonarr/Radarr search & request UI.
  * Searches all enabled integrations simultaneously; content type (TV/movie)
  * is derived from the integration that returned each result.
  *
@@ -38,28 +36,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
 {
     use InteractsWithActions;
     use InteractsWithSchemas;
-
-    /**
-     * Guest-mode: restrict search to these specific integration IDs.
-     *
-     * This and the other locked properties decide what the user may do. They are
-     * set by the embedding page and must not be changed by the browser.
-     *
-     * @var array<int>
-     */
-    #[Locked]
-    public array $guestIntegrationIds = [];
-
-    /** Guest-mode: the PlaylistAuth ID for the authenticated guest. */
-    #[Locked]
-    public ?int $playlistAuthId = null;
-
-    /**
-     * Resolved once at mount from PlaylistAuth. True = forward directly to Arr,
-     * false = hold for admin approval. Null when not in guest mode.
-     */
-    #[Locked]
-    public ?bool $autoApproveRequests = null;
 
     public string $searchTerm = '';
 
@@ -76,14 +52,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
     public array $selectedGenres = [];
 
     public bool $isSearching = false;
-
-    #[Locked]
-    public bool $guestMode = false;
-
-    /** @var array<int, array<string, mixed>> */
-    public array $queue = [];
-
-    public bool $queuePolling = false;
 
     public bool $showDetail = false;
 
@@ -172,18 +140,10 @@ class ArrSearch extends Component implements HasActions, HasSchemas
      */
     public bool $detailOnly = false;
 
-    public function mount(array $guestIntegrationIds = [], bool $guestMode = false, bool $detailOnly = false, ?string $q = null, ?int $playlistAuthId = null): void
+    public function mount(bool $detailOnly = false, ?string $q = null): void
     {
-        $this->guestIntegrationIds = $guestIntegrationIds;
-        $this->guestMode = $guestMode;
-        $this->playlistAuthId = $playlistAuthId;
         $this->detailOnly = $detailOnly;
-        $this->queuePolling = $guestMode && ! $detailOnly;
         $this->tmdbConfigured = app(TmdbService::class)->isConfigured();
-
-        if ($guestMode && $playlistAuthId) {
-            $this->autoApproveRequests = PlaylistAuth::find($playlistAuthId)?->auto_approve_requests ?? false;
-        }
 
         if ($q !== null && $q !== '') {
             $this->searchTerm = $q;
@@ -191,10 +151,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
             // Auto-trigger search so results are ready when the user lands on the page
             // (e.g. from a filmography click). The search will re-render via Livewire.
             $this->search();
-        }
-
-        if ($guestMode) {
-            $this->loadQueue();
         }
     }
 
@@ -216,25 +172,12 @@ class ArrSearch extends Component implements HasActions, HasSchemas
     }
 
     /**
-     * Integrations to search.
-     * Admin: all enabled integrations for the authenticated user.
-     * Guest: only integrations in $guestIntegrationIds.
+     * Integrations to search: the signed-in user's enabled ones.
      *
      * @return Collection<int, ArrIntegration>
      */
     public function getIntegrationsForSearchProperty(): Collection
     {
-        if ($this->guestMode) {
-            if (empty($this->guestIntegrationIds)) {
-                return collect();
-            }
-
-            return ArrIntegration::whereIn('id', $this->guestIntegrationIds)
-                ->where('enabled', true)
-                ->orderBy('name')
-                ->get();
-        }
-
         return ArrIntegration::query()
             ->where('user_id', auth()->id())
             ->where('enabled', true)
@@ -289,36 +232,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
             $this->results,
             fn ($r) => ! empty(array_intersect($r['genres'] ?? [], $this->selectedGenres))
         );
-    }
-
-    // ── Guest request queuing ─────────────────────────────────────────────────
-
-    /**
-     * Write a pending MediaRequest row for a guest submission and notify.
-     * Returns true when the request was queued (caller should return early).
-     * Returns false when auto-approve is on or the guest context is missing (caller proceeds normally).
-     *
-     * @param  array<string, mixed>  $data  Fields for MediaRequest::create().
-     */
-    private function queueGuestRequest(array $data, string $notificationBody): bool
-    {
-        if (! $this->guestMode || ! $this->playlistAuthId || $this->autoApproveRequests) {
-            return false;
-        }
-
-        MediaRequest::create(array_merge($data, [
-            'playlist_auth_id' => $this->playlistAuthId,
-            'status' => 'pending',
-            'requested_at' => now(),
-        ]));
-
-        Notification::make()
-            ->info()
-            ->title(__('Request Submitted'))
-            ->body($notificationBody)
-            ->send();
-
-        return true;
     }
 
     // ── Search ────────────────────────────────────────────────────────────────
@@ -428,11 +341,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
             return;
         }
 
-        // Guests get the server's own quality profile and folder
-        if ($this->guestMode) {
-            $qualityProfileId = $rootFolderPath = null;
-        }
-
         $isSonarr = $integration->isSonarr();
 
         $payload = [
@@ -447,21 +355,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
 
         $externalKey = $isSonarr ? 'tvdbId' : 'tmdbId';
         $payload[$externalKey] = $item[$externalKey] ?? null;
-
-        if ($this->queueGuestRequest(
-            [
-                'arr_integration_id' => $integration->id,
-                'title' => $item['title'] ?? 'Unknown',
-                'external_id' => (string) ($payload[$externalKey] ?? ''),
-                'request_type' => $isSonarr ? 'series' : 'movie',
-                'payload' => $payload,
-            ],
-            __(':title has been submitted and is awaiting admin approval.', [
-                'title' => $item['title'] ?? 'Content',
-            ])
-        )) {
-            return;
-        }
 
         $result = ArrService::make($integration)->add($payload);
 
@@ -537,7 +430,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
                 'releasesLoading' => $this->releasesLoading,
                 'detailReleasesLabel' => $this->detailReleasesLabel,
                 'selectedSeasons' => $this->selectedSeasons,
-                'guestMode' => $this->guestMode,
                 'detailIndex' => $this->detailIndex,
                 'detailIntegration' => $this->detailIntegration,
                 'detailCandidates' => $this->detailCandidates,
@@ -652,11 +544,10 @@ class ArrSearch extends Component implements HasActions, HasSchemas
 
     /**
      * Trigger an automatic search in Sonarr/Radarr for a library item.
-     * Admin only — not available in guest mode.
      */
     public function triggerAutomaticSearch(): void
     {
-        if ($this->guestMode || ! $this->detailResult || ! $this->detailIntegration) {
+        if (! $this->detailResult || ! $this->detailIntegration) {
             return;
         }
 
@@ -702,11 +593,10 @@ class ArrSearch extends Component implements HasActions, HasSchemas
 
     /**
      * Fetch interactive search releases for the currently open detail panel.
-     * Admin only — not available in guest mode.
      */
     public function loadDetailReleases(): void
     {
-        if ($this->guestMode || ! $this->detailResult || ! $this->detailIntegration) {
+        if (! $this->detailResult || ! $this->detailIntegration) {
             return;
         }
 
@@ -755,11 +645,10 @@ class ArrSearch extends Component implements HasActions, HasSchemas
      * Load interactive search releases for a specific episode (Sonarr only).
      * Adds the series to Sonarr without searching if it is not yet in the library,
      * then fetches episode-level releases via /release?seriesId=X&episodeId=Y.
-     * Admin only — not available in guest mode.
      */
     public function loadEpisodeReleases(int $seasonNumber, int $episodeNumber): void
     {
-        if ($this->guestMode || ! $this->detailResult || ! $this->detailIntegration) {
+        if (! $this->detailResult || ! $this->detailIntegration) {
             return;
         }
 
@@ -871,11 +760,10 @@ class ArrSearch extends Component implements HasActions, HasSchemas
     /**
      * Add a Radarr movie to the library without triggering an automatic search,
      * then immediately open the interactive search so the user can pick a specific release.
-     * Admin only — not available in guest mode.
      */
     public function addForInteractiveSearch(): void
     {
-        if ($this->guestMode || ! $this->detailResult || ! $this->detailIntegration) {
+        if (! $this->detailResult || ! $this->detailIntegration) {
             return;
         }
 
@@ -924,11 +812,10 @@ class ArrSearch extends Component implements HasActions, HasSchemas
 
     /**
      * Download a specific release selected from the interactive search.
-     * Admin only — not available in guest mode.
      */
     public function downloadDetailRelease(string $guid, int $indexerId): void
     {
-        if ($this->guestMode || ! $this->detailResult || ! $this->detailIntegration) {
+        if (! $this->detailResult || ! $this->detailIntegration) {
             return;
         }
 
@@ -1029,31 +916,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
             return;
         }
 
-        if ($this->queueGuestRequest(
-            [
-                'arr_integration_id' => $integration->id,
-                'title' => $this->detailResult['title'] ?? 'Unknown',
-                'external_id' => (string) $tvdbId,
-                'request_type' => 'episode',
-                'season_number' => $seasonNumber,
-                'episode_number' => $episodeNumber,
-                'payload' => [
-                    'tvdbId' => $tvdbId,
-                    'seasonNumber' => $seasonNumber,
-                    'episodeNumber' => $episodeNumber,
-                    'qualityProfileId' => $integration->quality_profile_id,
-                    'rootFolderPath' => $integration->root_folder_path,
-                ],
-            ],
-            __('S:s E:e of ":title" has been submitted and is awaiting admin approval.', [
-                's' => str_pad((string) $seasonNumber, 2, '0', STR_PAD_LEFT),
-                'e' => str_pad((string) $episodeNumber, 2, '0', STR_PAD_LEFT),
-                'title' => $this->detailResult['title'] ?? 'the show',
-            ])
-        )) {
-            return;
-        }
-
         /** @var SonarrService $sonarrService */
         $sonarrService = ArrService::make($integration);
         $result = $sonarrService->requestEpisode(
@@ -1143,23 +1005,6 @@ class ArrSearch extends Component implements HasActions, HasSchemas
             'searchForMissingEpisodes' => true,
         ];
 
-        if ($this->queueGuestRequest(
-            [
-                'arr_integration_id' => $integration->id,
-                'title' => $item['title'] ?? 'Unknown',
-                'external_id' => (string) ($item['tvdbId'] ?? ''),
-                'request_type' => 'series',
-                'payload' => $payload,
-            ],
-            __(':title has been submitted and is awaiting admin approval.', [
-                'title' => $item['title'] ?? 'Content',
-            ])
-        )) {
-            $this->closeDetail();
-
-            return;
-        }
-
         $result = ArrService::make($integration)->add($payload);
 
         if ($result['ok']) {
@@ -1186,31 +1031,7 @@ class ArrSearch extends Component implements HasActions, HasSchemas
 
     public function loadQueue(): void
     {
-        if (! $this->guestMode) {
-            $this->dispatch('refreshArrQueue');
-
-            return;
-        }
-
-        $allItems = [];
-
-        foreach ($this->integrationsForSearch as $integration) {
-            try {
-                $items = ArrService::make($integration)->fetchQueue();
-                foreach ($items as $item) {
-                    $allItems[] = array_merge($item, ['server' => $integration->name]);
-                }
-            } catch (\Exception) {
-                // Skip failed integrations silently
-            }
-        }
-
-        $this->queue = $allItems;
-    }
-
-    public function getQueuePollIntervalProperty(): int
-    {
-        return $this->queuePolling ? 5 : 0;
+        $this->dispatch('refreshArrQueue');
     }
 
     // ── Discover ──────────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static array getUrls(\App\Models\Playlist|\App\Models\MergedPlaylist|\App\Models\CustomPlaylist|\App\Models\PlaylistAlias $playlist)
+ * @method static array getUrlsFor(\App\Models\Playlist|\App\Models\MergedPlaylist|\App\Models\CustomPlaylist|\App\Models\PlaylistAlias $playlist, ?object $playlistAuth)
  * @method static array{url: string, username: string, password: ?string, mode: ?\App\Enums\DefaultAuthMode} getXtreamInfo(\App\Models\Playlist|\App\Models\MergedPlaylist|\App\Models\CustomPlaylist|\App\Models\PlaylistAlias $playlist)
  * @method static object|null getOutputCredentials(\App\Models\Playlist|\App\Models\MergedPlaylist|\App\Models\CustomPlaylist|\App\Models\PlaylistAlias $playlist)
  * @method static boolean mediaFlowProxyEnabled()

@@ -293,11 +293,6 @@ class PlaylistAliasResource extends Resource implements CopilotResource
                         ->icon('heroicon-o-arrow-top-right-on-square')
                         ->url(fn ($record) => PlaylistFacade::getUrls($record)['hdhr'])
                         ->openUrlInNewTab(),
-                    Action::make('Public URL')
-                        ->label(__('Public URL'))
-                        ->icon('heroicon-o-arrow-top-right-on-square')
-                        ->url(fn ($record) => '/playlist/v/'.$record->uuid)
-                        ->openUrlInNewTab(),
                     Action::make('duplicate')
                         ->label(__('Duplicate'))
                         ->icon('heroicon-o-document-duplicate')
@@ -1921,7 +1916,7 @@ class PlaylistAliasResource extends Resource implements CopilotResource
         }
 
         // Pre-fill with the playlist's provider URL if available
-        $playlist = Playlist::find($playlistId);
+        $playlist = Playlist::where('user_id', auth()->id())->find($playlistId);
         self::setProviderEntries($set, [$playlist?->getProviderUrlForAlias() ?? '']);
     }
 
@@ -1934,7 +1929,7 @@ class PlaylistAliasResource extends Resource implements CopilotResource
             return;
         }
 
-        $customPlaylist = CustomPlaylist::find($customPlaylistId);
+        $customPlaylist = CustomPlaylist::where('user_id', auth()->id())->find($customPlaylistId);
         if (! $customPlaylist) {
             return;
         }
@@ -1955,7 +1950,7 @@ class PlaylistAliasResource extends Resource implements CopilotResource
             return;
         }
 
-        $mergedPlaylist = MergedPlaylist::find($mergedPlaylistId);
+        $mergedPlaylist = MergedPlaylist::where('user_id', auth()->id())->find($mergedPlaylistId);
         if (! $mergedPlaylist) {
             return;
         }

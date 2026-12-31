@@ -4,7 +4,7 @@
  * The EPG Viewer's Edit Channel and Schedule Recording actions are opened by public
  * Livewire methods that take a channel id from the browser. They must only work for
  * the logged-in owner of the viewed playlist, on that playlist's own channels: never
- * from the guest panel's view-only viewer, and never on another user's channel.
+ * without a login, and never on another user's channel.
  */
 
 use App\Livewire\EpgViewer;
@@ -19,7 +19,6 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Queue;
-use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -56,30 +55,13 @@ beforeEach(function () {
     ];
 });
 
-// --- Guest panel (view-only, no logged-in user) ---
-
-it('does not let a guest open or save Edit Channel from the view-only viewer', function () {
-    Livewire::test(EpgViewer::class, ['record' => $this->playlist, 'viewOnly' => true])
+it('opens neither action without a logged-in user', function () {
+    Livewire::test(EpgViewer::class, ['record' => $this->playlist])
         ->call('openChannelEdit', $this->channel->id)
-        ->assertActionNotMounted('editChannel');
-
-    expect($this->channel->fresh()->title_custom)->toBeNull();
-});
-
-it('does not let a guest schedule a recording on the owner\'s DVR from the view-only viewer', function () {
-    Livewire::test(EpgViewer::class, ['record' => $this->playlist, 'viewOnly' => true])
+        ->assertActionNotMounted('editChannel')
         ->call('openScheduleProgramme', $this->programme, $this->channel->id)
         ->assertActionNotMounted('scheduleProgramme');
-
-    expect(DvrRecordingRule::count())->toBe(0);
 });
-
-it('does not let the browser switch off view-only mode', function () {
-    Livewire::test(EpgViewer::class, ['record' => $this->playlist, 'viewOnly' => true])
-        ->set('viewOnly', false);
-})->throws(CannotUpdateLockedPropertyException::class);
-
-// --- Owner panel (logged-in user) ---
 
 it('lets the owner edit a channel of the viewed playlist', function () {
     $this->actingAs($this->owner);
