@@ -181,13 +181,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
     };
     let stats = vec![
         stat("sources", "Sources", count("playlists", None).await?, "/playlists"),
-        stat(
-            "live",
-            "Live Channels",
-            count("channels", Some(false)).await?,
-            "/channels",
-        ),
-        stat("vod", "VOD", count("channels", Some(true)).await?, "/vods"),
+        stat("live", "Live TV", count("channels", Some(false)).await?, "/channels"),
+        stat("vod", "Movies", count("channels", Some(true)).await?, "/vods"),
         stat("series", "Series", count("series", None).await?, "/series"),
         stat("epgs", "EPGs", count("epgs", None).await?, "/epgs"),
     ];

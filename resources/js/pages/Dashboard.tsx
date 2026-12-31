@@ -3,6 +3,7 @@ import {
     ArrowUpCircle,
     ArrowUpRight,
     BookOpen,
+    CalendarRange,
     Activity,
     CircleCheck,
     CircleAlert,
@@ -14,7 +15,6 @@ import {
     type LucideIcon,
     ListVideo,
     NotebookText,
-    Radio,
     RefreshCw,
     Settings,
     ShieldAlert,
@@ -35,10 +35,10 @@ import { type AttentionItem, type EditorVersion, type PageProps, type ProxyStatu
 /** Each stat's icon, its tinted chip, and (light mode) a wash of its color across the card. */
 const statStyles: Record<string, { icon: LucideIcon; tint: string; wash: string }> = {
     sources: { icon: ListVideo, tint: 'bg-sky-500 text-white dark:bg-sky-500/10 dark:text-sky-500', wash: 'from-sky-500/10' },
-    live: { icon: Radio, tint: 'bg-rose-500 text-white dark:bg-rose-500/10 dark:text-rose-500', wash: 'from-rose-500/10' },
+    live: { icon: Tv, tint: 'bg-rose-500 text-white dark:bg-rose-500/10 dark:text-rose-500', wash: 'from-rose-500/10' },
     vod: { icon: Film, tint: 'bg-violet-500 text-white dark:bg-violet-500/10 dark:text-violet-500', wash: 'from-violet-500/10' },
     series: { icon: Clapperboard, tint: 'bg-amber-500 text-white dark:bg-amber-500/10 dark:text-amber-500', wash: 'from-amber-500/12' },
-    epgs: { icon: Tv, tint: 'bg-emerald-500 text-white dark:bg-emerald-500/10 dark:text-emerald-500', wash: 'from-emerald-500/10' },
+    epgs: { icon: CalendarRange, tint: 'bg-emerald-500 text-white dark:bg-emerald-500/10 dark:text-emerald-500', wash: 'from-emerald-500/10' },
 };
 
 const attentionIcons: Record<string, LucideIcon> = {

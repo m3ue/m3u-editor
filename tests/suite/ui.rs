@@ -182,7 +182,9 @@ async fn the_dashboard_counts_the_user_s_own_records(app: Application) -> larave
         .equals("stats.0.key", "sources")
         .equals("stats.0.value", 2)
         .equals("stats.0.url", "/playlists")
+        .equals("stats.1.label", "Live TV")
         .equals("stats.1.value", 0)
+        .equals("stats.2.label", "Movies")
         .equals("apps.tv.latest", "")
         .equals("apps.tv.settings_url", serde_json::Value::Null)
         // Only admins see the status and the editor's version
