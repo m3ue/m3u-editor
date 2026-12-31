@@ -263,7 +263,7 @@ Route::get('/network/{network}/{segment}.ts', [NetworkHlsController::class, 'seg
 // flat video live.m3u8).
 Route::get('/network/{network}/hls-variant/{filename}', [NetworkHlsController::class, 'variant'])
     ->name('network.hls.variant')
-    ->where('filename', 'live[^/]*\.(?:ts|vtt|m3u8)');
+    ->where('filename', 'live[A-Za-z0-9_-]*\.(?:ts|vtt|m3u8)');
 
 /*
  * API routes

@@ -142,3 +142,18 @@ it('returns 404 for hls-variant when broadcast is not enabled', function () {
 
     $response->assertStatus(404);
 });
+
+it('only takes the names FFmpeg gives a broadcast\'s files', function (string $filename) {
+    $network = Network::factory()->for($this->user)->broadcasting()->create();
+
+    Http::fake(['*' => Http::response('#EXTM3U', 200)]);
+
+    $this->get("/network/{$network->uuid}/hls-variant/{$filename}")->assertNotFound();
+
+    Http::assertNothingSent();
+})->with([
+    'a query' => 'live%3Fx=.m3u8',
+    'a fragment' => 'live%23.m3u8',
+    'backslashes' => 'live%5C..%5C..%5C..%5Cstreams%3Fx=.m3u8',
+    'dots' => 'live...m3u8',
+]);
