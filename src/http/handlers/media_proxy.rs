@@ -13,6 +13,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
+use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::proxy::media_server::Integration;
@@ -20,30 +21,34 @@ use crate::proxy::upstream::{aio_item_data, aiostreams_live_cache_key, php_base6
 use crate::support::{json as php, network_guard, numbers, php_cache};
 
 pub(super) fn routes(router: &mut Router) {
-    router.get(
-        "/media-server/{integration}/stream/{segment}",
-        |Params((integration, segment)): Params<(String, String)>, request: Request| {
-            media_stream(request, integration, segment)
-        },
-    );
-    router.get(
-        "/local-media/{integration}/stream/{item}",
-        |Params((integration, item)): Params<(String, String)>, request: Request| {
-            local_media(request, integration, item)
-        },
-    );
-    router.get(
-        "/webdav-media/{integration}/stream/{item}",
-        |Params((integration, item)): Params<(String, String)>, request: Request| {
-            webdav_media(request, integration, item)
-        },
-    );
-    router.get(
-        "/aiostreams-media/{integration}/{kind}/{item}/stream",
-        |Params((integration, kind, item)): Params<(String, String, String)>, request: Request| {
-            aiostreams_media(request, integration, kind, item)
-        },
-    );
+    router.open_to(access::signed(&[])).group(|router| {
+        router.get(
+            "/media-server/{integration}/stream/{segment}",
+            |Params((integration, segment)): Params<(String, String)>, request: Request| {
+                media_stream(request, integration, segment)
+            },
+        );
+        router.get(
+            "/local-media/{integration}/stream/{item}",
+            |Params((integration, item)): Params<(String, String)>, request: Request| {
+                local_media(request, integration, item)
+            },
+        );
+        router.get(
+            "/webdav-media/{integration}/stream/{item}",
+            |Params((integration, item)): Params<(String, String)>, request: Request| {
+                webdav_media(request, integration, item)
+            },
+        );
+    });
+    router.open_to(access::signed(&["proxy", "client_id"])).group(|router| {
+        router.get(
+            "/aiostreams-media/{integration}/{kind}/{item}/stream",
+            |Params((integration, kind, item)): Params<(String, String, String)>, request: Request| {
+                aiostreams_media(request, integration, kind, item)
+            },
+        );
+    });
 }
 
 /// `int $integrationId`: a route value PHP can't make an int is a TypeError (the editor's
@@ -54,12 +59,9 @@ fn int_param(value: &str) -> Option<i64> {
         .map(|number| number as i64)
 }
 
-/// The signature and URL version checks every route runs first: the response to send
+/// The URL version check every route runs once its signature passed: the response to send
 /// instead, if any.
-fn rejected(request: &Request, ignore: &[&str]) -> Option<Response> {
-    if !valid_relative(request, ignore) {
-        return Some(exceptions::invalid_signature(request));
-    }
+fn stale(request: &Request) -> Option<Response> {
     let requested = request
         .uri()
         .query()
@@ -75,21 +77,6 @@ fn rejected(request: &Request, ignore: &[&str]) -> Option<Response> {
         ));
     }
     None
-}
-
-/// An `int` route parameter that isn't one: a TypeError (a 500) once the signature passed.
-fn type_error(request: &Request, ignore: &[&str]) -> Response {
-    if valid_relative(request, ignore) {
-        exceptions::server_error(request)
-    } else {
-        exceptions::invalid_signature(request)
-    }
-}
-
-/// `ValidateSignature::relative($ignore)`.
-fn valid_relative(request: &Request, ignore: &[&str]) -> bool {
-    let ignore: Vec<String> = ignore.iter().map(|name| (*name).to_owned()).collect();
-    request.validate_relative_signature(&ignore).is_ok()
 }
 
 fn error(status: u16, message: &str) -> Response {
@@ -157,9 +144,9 @@ async fn media_stream(request: Request, integration_id: String, segment: String)
         return Ok(exceptions::route_not_found(&request));
     };
     let Some(integration_id) = int_param(&integration_id) else {
-        return Ok(type_error(&request, &[]));
+        return Ok(exceptions::server_error(&request));
     };
-    if let Some(response) = rejected(&request, &[]) {
+    if let Some(response) = stale(&request) {
         return Ok(response);
     }
     let integration = match integration(integration_id, None).await? {
@@ -259,9 +246,9 @@ fn local_range(range: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
 /// `streamLocalMedia()`: a file under one of the integration's paths.
 async fn local_media(request: Request, integration_id: String, item: String) -> laravel::Result<Response> {
     let Some(integration_id) = int_param(&integration_id) else {
-        return Ok(type_error(&request, &[]));
+        return Ok(exceptions::server_error(&request));
     };
-    if let Some(response) = rejected(&request, &[]) {
+    if let Some(response) = stale(&request) {
         return Ok(response);
     }
     let integration =
@@ -364,9 +351,9 @@ pub(crate) fn serve_local_file(
 /// `streamWebDavMedia()`: the file from the WebDAV server, with its size from a HEAD.
 async fn webdav_media(request: Request, integration_id: String, item: String) -> laravel::Result<Response> {
     let Some(integration_id) = int_param(&integration_id) else {
-        return Ok(type_error(&request, &[]));
+        return Ok(exceptions::server_error(&request));
     };
-    if let Some(response) = rejected(&request, &[]) {
+    if let Some(response) = stale(&request) {
         return Ok(response);
     }
     let integration = match integration(integration_id, Some(("webdav", "Integration is not a WebDAV type"))).await? {
@@ -491,9 +478,9 @@ async fn aiostreams_media(
     }
     let item_id = if kind == "live" { Some(0) } else { int_param(&item) };
     let (Some(integration_id), Some(item_id)) = (int_param(&integration_id), item_id) else {
-        return Ok(type_error(&request, &["proxy", "client_id"]));
+        return Ok(exceptions::server_error(&request));
     };
-    if let Some(response) = rejected(&request, &["proxy", "client_id"]) {
+    if let Some(response) = stale(&request) {
         return Ok(response);
     }
     let aio = match integration(

@@ -19,6 +19,7 @@ use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
+use crate::http::access::{self, OpenTo};
 use crate::http::input::Input;
 use crate::http::response::php_json;
 use crate::http::sanctum::{self, Lookup};
@@ -39,6 +40,37 @@ mod proxy_status;
 mod writes;
 
 pub(super) fn routes(router: &mut Router) {
+    router.open_to(access::token()).group(token_routes);
+    router.open_to(access::address()).group(|router| {
+        // Public, by the playlist's or EPG's UUID
+        router.get(
+            "/playlist/{uuid}/sync",
+            |Params(uuid): Params<String>, request: Request| playlist_writes::sync_playlist(request, uuid),
+        );
+        router.get("/epg/{uuid}/sync", |Params(uuid): Params<String>, request: Request| {
+            playlist_writes::sync_epg(request, uuid)
+        });
+    });
+    router.open_to(access::login()).group(|router| {
+        for path in STREAM_PATHS {
+            router.get(path, super::stream::direct_route);
+        }
+    });
+    router.open_to(access::public()).group(|router| {
+        // A 405 for the methods these paths don't take
+        for (method, path, allowed) in METHOD_NOT_ALLOWED {
+            let answer =
+                move |request: Request| async move { method_not_allowed(method, request.uri().path(), allowed) };
+            if *method == "GET" {
+                router.get(path, answer);
+            } else {
+                router.post(path, answer);
+            }
+        }
+    });
+}
+
+fn token_routes(router: &mut Router) {
     router.get("/user/playlists", |request: Request| {
         guarded(request, Action::UserPlaylists)
     });
@@ -62,14 +94,6 @@ pub(super) fn routes(router: &mut Router) {
         "/playlist/{uuid}/merge-channels",
         |Params(uuid): Params<String>, request: Request| guarded(request, Action::PlaylistMerge(uuid)),
     );
-    // Public, by the playlist's or EPG's UUID
-    router.get(
-        "/playlist/{uuid}/sync",
-        |Params(uuid): Params<String>, request: Request| playlist_writes::sync_playlist(request, uuid),
-    );
-    router.get("/epg/{uuid}/sync", |Params(uuid): Params<String>, request: Request| {
-        playlist_writes::sync_epg(request, uuid)
-    });
     router.get(
         "/custom-playlist/{uuid}/channels",
         |Params(uuid): Params<String>, request: Request| guarded(request, Action::CustomChannels(uuid)),
@@ -178,19 +202,6 @@ pub(super) fn routes(router: &mut Router) {
     router.get("/proxy/streams/active", |request: Request| {
         guarded(request, Action::ProxyStreams)
     });
-
-    // A 405 for the methods these paths don't take
-    for (method, path, allowed) in METHOD_NOT_ALLOWED {
-        let answer = move |request: Request| async move { method_not_allowed(method, request.uri().path(), allowed) };
-        if *method == "GET" {
-            router.get(path, answer);
-        } else {
-            router.post(path, answer);
-        }
-    }
-    for path in STREAM_PATHS {
-        router.get(path, super::stream::direct_route);
-    }
     for path in PATCHED_AS_ID {
         router.patch(path, |request: Request| guarded(request, Action::Thrown));
     }

@@ -10,6 +10,7 @@ use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
+use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::middleware::throttle::throttle;
 use crate::http::response::php_json;
@@ -23,12 +24,16 @@ const USER_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const DEVICE_CODE_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 pub(super) fn routes(router: &mut Router) {
-    router.post("/api/device/code", request_code);
-    router.post("/api/device/token", poll);
-    router.post(
-        "/api/webhooks/arr/{secret}",
-        |Params(secret): Params<String>, request: Request| arr_webhook(request, secret),
-    );
+    router.open_to(access::public()).group(|router| {
+        router.post("/api/device/code", request_code);
+        router.post("/api/device/token", poll);
+    });
+    router
+        .post(
+            "/api/webhooks/arr/{secret}",
+            |Params(secret): Params<String>, request: Request| arr_webhook(request, secret),
+        )
+        .open_to(access::address());
 }
 
 /// `TvDeviceResource::isDevicePairingEnabled()`.

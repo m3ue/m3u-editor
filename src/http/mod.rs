@@ -1,6 +1,7 @@
 //! The editor's HTTP surface, served by `serve`. In the container, Caddy serves static files
 //! and proxies every other request here (`docker/Caddyfile`).
 
+pub mod access;
 mod base_url;
 pub mod channels;
 pub(crate) mod exceptions;

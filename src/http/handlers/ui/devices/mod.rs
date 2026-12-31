@@ -12,18 +12,19 @@ pub(super) mod registered;
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
-use super::gate::{Section, gate};
+use super::gate::{Section, any_user, gate};
+use crate::http::access::OpenTo;
 use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
-    route.get("/devices", index);
+    route.get("/devices", index).open_to(any_user());
     route
-        .middleware(gate(Section::RegisteredDevices))
+        .open_to(gate(Section::RegisteredDevices))
         .group(registered::routes);
-    route.middleware(gate(Section::DevicePairing)).group(pairing::routes);
-    route.middleware(gate(Section::DeviceProfiles)).group(|route| {
+    route.open_to(gate(Section::DevicePairing)).group(pairing::routes);
+    route.open_to(gate(Section::DeviceProfiles)).group(|route| {
         profiles::routes(route);
         home_screens::routes(route);
     });

@@ -22,15 +22,22 @@ pub(super) mod series;
 pub(crate) mod tmdb;
 pub(super) mod vods;
 
-use super::gate::{Section, gate};
+use super::gate::{Section, any_user, gate};
 use laravel::prelude::*;
+
+use crate::http::access::OpenTo;
 
 /// The content pages.
 pub(super) fn routes(route: &mut Router) {
-    actor_filmography::routes(route);
     route
-        .middleware(gate(Section::CachedDownloads))
+        .open_to(gate(Section::CachedDownloads))
         .group(cached_downloads::routes);
+    route.open_to(any_user()).group(any_users_routes);
+    // make:resource adds routes above this line
+}
+
+fn any_users_routes(route: &mut Router) {
+    actor_filmography::routes(route);
     detail::routes(route);
     dynamic_groups::routes(route);
     easy_editor::routes(route);
@@ -317,7 +324,6 @@ pub(super) fn routes(route: &mut Router) {
         "/categories/{record}/children-table",
         categories::actions::children_table,
     );
-    // make:resource adds routes above this line
 }
 
 /// The Live Channels', VOD's and Series' bulk actions, which a Select all may send a provider's

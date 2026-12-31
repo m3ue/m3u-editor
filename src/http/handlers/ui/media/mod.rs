@@ -9,17 +9,20 @@ pub(crate) mod servers;
 use super::gate::{Section, gate};
 use laravel::prelude::*;
 
+use crate::http::access::OpenTo;
+
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
     route
-        .middleware(gate(Section::DownloadQueue))
+        .open_to(gate(Section::DownloadQueue))
         .group(download_queue::routes);
-    route.middleware(gate(Section::AioProfiles)).group(aio_profiles::routes);
-    route.middleware(gate(Section::Arr)).group(arr::routes);
+    route.open_to(gate(Section::AioProfiles)).group(aio_profiles::routes);
+    route.open_to(gate(Section::Arr)).group(arr::routes);
     route
-        .middleware(gate(Section::RequestContent))
+        .open_to(gate(Section::RequestContent))
         .group(request_content::routes);
-    route.middleware(gate(Section::MediaServers)).group(servers_routes);
+    route.open_to(gate(Section::MediaServers)).group(servers_routes);
+    // make:resource adds routes above this line
 }
 
 /// The Media Servers' own pages.
@@ -91,5 +94,4 @@ fn servers_routes(route: &mut Router) {
         "/media-server-integrations/{record}/cleanup-duplicates",
         servers::cleanup_duplicates,
     );
-    // make:resource adds routes above this line
 }

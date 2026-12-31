@@ -18,7 +18,7 @@ mod network;
 mod network_hls;
 mod network_playlist;
 mod playlist;
-mod proxy_callback;
+pub(crate) mod proxy_callback;
 mod sanctum_api;
 mod shortcuts;
 mod stream;
@@ -28,28 +28,39 @@ pub(crate) mod xtream;
 
 use laravel::prelude::*;
 
-/// The moved routes. They run without the `web` group: the editor's session and CSRF cookies
-/// mean nothing to the players and devices that call them.
+use crate::http::access::{self, OpenTo};
+
+/// The moved routes, each open to who it says (`http::access`). They run without the `web` group: the
+/// editor's session and CSRF cookies mean nothing to the players and devices that call them.
 pub fn routes(router: &mut Router) {
-    aiostreams_proxy::routes(router);
-    client_api::routes(router);
-    dispatcharr::routes(router);
-    dvr_api::routes(router);
-    dvr_callback::routes(router);
-    dvr_stream::routes(router);
-    epg::routes(router);
-    epg_api::routes(router);
-    files::routes(router);
-    hdhr::routes(router);
-    images::routes(router);
-    media_proxy::routes(router);
-    network::routes(router);
-    network_hls::routes(router);
-    shortcuts::routes(router);
-    playlist::routes(router);
-    proxy_callback::routes(router);
-    sanctum_api::routes(router);
-    xtream::routes(router);
-    stream::routes(router);
-    tv_api::routes(router);
+    access::closed(router).group(|router| {
+        router.open_to(access::login()).group(|router| {
+            aiostreams_proxy::routes(router);
+            dispatcharr::routes(router);
+            stream::routes(router);
+            tv_api::routes(router);
+            xtream::routes(router);
+        });
+        router.open_to(access::address()).group(|router| {
+            epg::routes(router);
+            epg_api::routes(router);
+            network::routes(router);
+            network_hls::routes(router);
+        });
+        router.open_to(access::token()).group(dvr_api::routes);
+        router.open_to(access::public()).group(|router| {
+            hdhr::routes(router);
+            shortcuts::routes(router);
+        });
+        // Open to more than one kind, which each says itself
+        client_api::routes(router);
+        dvr_callback::routes(router);
+        dvr_stream::routes(router);
+        files::routes(router);
+        images::routes(router);
+        media_proxy::routes(router);
+        playlist::routes(router);
+        proxy_callback::routes(router);
+        sanctum_api::routes(router);
+    });
 }

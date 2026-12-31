@@ -5,8 +5,10 @@
 
 use laravel::auth::Auth;
 use laravel::http::{Next, Request, Response, middleware};
+use laravel::prelude::*;
 
-use super::{account, content, devices, dvr, media, networks, playlists, plugins, proxy, tools};
+use super::{account, content, copilot, devices, dvr, media, networks, playlists, plugins, proxy, tools};
+use crate::http::access::Access;
 use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
@@ -39,6 +41,7 @@ pub(super) enum Section {
     QueueMonitor,
     SystemHealth,
     ApiTokens,
+    Copilot,
 }
 
 impl Section {
@@ -71,6 +74,7 @@ impl Section {
             Self::QueueMonitor => tools::queue_monitor::access(user),
             Self::SystemHealth => tools::system_health::access(user),
             Self::ApiTokens => account::api_tokens::access(user),
+            Self::Copilot => copilot::access(user, &GeneralSettings::load().await?),
         }
     }
 
@@ -79,17 +83,38 @@ impl Section {
     }
 }
 
-/// Refuses a section's routes to a user its check refuses. Guests pass through to
-/// `Authenticate`, which the sections sit behind.
+/// The users a section's check lets in.
+pub(super) fn gate(section: Section) -> Access {
+    Access::by(for_a_section(section))
+}
+
+/// Admins only, whatever their permissions.
+pub(super) fn admins() -> Access {
+    Access::by(for_admins)
+}
+
+/// Every signed-in user, each over their own records.
+pub(super) fn any_user() -> Access {
+    Access::by(for_any_user)
+}
+
+// The routes sit behind `Authenticate`, which sends a guest to sign in: these refuse one all the
+// same, so a route registered outside it isn't open
+
 #[middleware]
-pub(super) async fn gate(
-    auth: Auth<User>,
-    request: Request,
-    next: Next,
-    section: Section,
-) -> laravel::Result<Response> {
-    if let Some(user) = auth.user().await? {
-        section.check(&user).await?;
-    }
+async fn for_a_section(auth: Auth<User>, request: Request, next: Next, section: Section) -> laravel::Result<Response> {
+    section.check(&auth.user().await?.or_abort(401)?).await?;
+    Ok(next.run(request).await)
+}
+
+#[middleware]
+async fn for_admins(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    laravel::abort_unless(auth.user().await?.or_abort(401)?.is_admin, 403)?;
+    Ok(next.run(request).await)
+}
+
+#[middleware]
+async fn for_any_user(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    auth.user().await?.or_abort(401)?;
     Ok(next.run(request).await)
 }

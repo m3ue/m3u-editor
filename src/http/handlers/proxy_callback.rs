@@ -6,6 +6,7 @@ use laravel::db::{self, col};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
+use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::input::Input;
 use crate::http::response::php_json;
@@ -18,14 +19,20 @@ use crate::support::settings::GeneralSettings;
 use crate::xtream::features::php_env_truthy;
 
 pub(super) fn routes(router: &mut Router) {
-    router.post("/api/m3u-proxy/failover-resolver", failover_resolver);
-    router.post("/api/m3u-proxy/webhooks", webhook);
-    router.post("/api/m3u-proxy/broadcast/callback", broadcast_callback);
+    router
+        .post("/api/m3u-proxy/failover-resolver", failover_resolver)
+        .open_to(access::proxy(Callback::Resolver));
+    router
+        .post("/api/m3u-proxy/webhooks", webhook)
+        .open_to(access::proxy(Callback::Webhook));
+    router
+        .post("/api/m3u-proxy/broadcast/callback", broadcast_callback)
+        .open_to(access::proxy(Callback::Broadcast));
 }
 
 /// A callback route and its rate limit bucket.
 #[derive(Clone, Copy)]
-pub(super) enum Callback {
+pub enum Callback {
     Resolver,
     Webhook,
     Broadcast,
@@ -62,7 +69,7 @@ impl Callback {
 
 /// `VerifyM3uProxyCallback` then `ThrottleM3uProxyCallback`: `None` lets the request through.
 /// A throttled request gets the throttle's 429.
-pub(super) async fn guard(request: &Request, callback: Callback) -> Option<Response> {
+pub(in crate::http) async fn refusal(request: &Request, callback: Callback) -> Option<Response> {
     let editor_config = crate::config::editor();
     match editor_config
         .m3u_proxy_token
@@ -139,9 +146,6 @@ fn input(request: &Request) -> Input {
 /// `resolveFailoverUrl()`: the next failover for the proxy to try. Input the PHP method's
 /// typed parameters reject is an uncaught `TypeError`, a 500.
 async fn failover_resolver(request: Request) -> laravel::Result<Response> {
-    if let Some(response) = guard(&request, Callback::Resolver).await {
-        return Ok(response);
-    }
     let input = input(&request);
     let metadata = input.get("metadata").cloned().unwrap_or(Value::Object(Map::new()));
     let meta = |key: &str| metadata.get(key).filter(|value| !value.is_null());
@@ -215,9 +219,6 @@ fn string_param(value: &Value) -> Option<String> {
 /// `handleWebhook()`: provider profile connection tracking, watch history, and the active
 /// stream count caches.
 async fn webhook(request: Request) -> laravel::Result<Response> {
-    if let Some(response) = guard(&request, Callback::Webhook).await {
-        return Ok(response);
-    }
     let input = input(&request);
     let event_type = input
         .get("event_type")
@@ -307,9 +308,6 @@ async fn invalidate_stream_caches(data: &Map<String, Value>) {
 /// recovery (`network::broadcast`) is queued so a retry's backoff doesn't hold the proxy's
 /// request open.
 async fn broadcast_callback(request: Request) -> laravel::Result<Response> {
-    if let Some(response) = guard(&request, Callback::Broadcast).await {
-        return Ok(response);
-    }
     let input = input(&request);
     let network_id = input.get("network_id").filter(|value| php::truthy(value));
     let event = input.get("event").filter(|value| !value.is_null()).map(php::to_string);

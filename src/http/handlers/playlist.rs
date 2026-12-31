@@ -6,6 +6,7 @@ use laravel::http::{HeaderValue, Streamed, header};
 use laravel::prelude::*;
 use serde::Serialize;
 
+use crate::http::access::{self, OpenTo};
 use crate::http::query::Query;
 use crate::http::response::php_json;
 use crate::playlist::output::channels::{self, Vod};
@@ -18,46 +19,50 @@ use crate::support::url::rawurlencode;
 use crate::support::xml;
 
 pub(super) fn routes(router: &mut Router) {
-    router.get("/{uuid}/playlist.m3u", m3u_playlist);
-    router.get("/{uuid}/hdhr", |Params(uuid): Params<String>, request: Request| {
-        hdhr_overview(uuid, None, request)
+    router.open_to(access::login()).group(|router| {
+        router.get("/{uuid}/playlist.m3u", m3u_playlist);
+        router.get("/{uuid}/hdhr", |Params(uuid): Params<String>, request: Request| {
+            hdhr_overview(uuid, None, request)
+        });
+        router.get(
+            "/{uuid}/hdhr/{username}/{password}",
+            |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
+                hdhr_overview(uuid, Some((username, password)), request)
+            },
+        );
+        router.get(
+            "/{uuid}/hdhr/lineup.json",
+            |Params(uuid): Params<String>, request: Request| lineup(uuid, None, request),
+        );
+        router.get(
+            "/{uuid}/hdhr/{username}/{password}/lineup.json",
+            |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
+                lineup(uuid, Some((username, password)), request)
+            },
+        );
     });
-    router.get(
-        "/{uuid}/hdhr/{username}/{password}",
-        |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
-            hdhr_overview(uuid, Some((username, password)), request)
-        },
-    );
-    router.get(
-        "/{uuid}/hdhr/device.xml",
-        |Params(uuid): Params<String>, request: Request| device_xml(uuid, None, request),
-    );
-    router.get(
-        "/{uuid}/hdhr/{username}/{password}/device.xml",
-        |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
-            device_xml(uuid, Some((username, password)), request)
-        },
-    );
-    router.get(
-        "/{uuid}/hdhr/discover.json",
-        |Params(uuid): Params<String>, request: Request| discover(uuid, None, request),
-    );
-    router.get(
-        "/{uuid}/hdhr/{username}/{password}/discover.json",
-        |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
-            discover(uuid, Some((username, password)), request)
-        },
-    );
-    router.get(
-        "/{uuid}/hdhr/lineup.json",
-        |Params(uuid): Params<String>, request: Request| lineup(uuid, None, request),
-    );
-    router.get(
-        "/{uuid}/hdhr/{username}/{password}/lineup.json",
-        |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
-            lineup(uuid, Some((username, password)), request)
-        },
-    );
+    router.open_to(access::address()).group(|router| {
+        router.get(
+            "/{uuid}/hdhr/device.xml",
+            |Params(uuid): Params<String>, request: Request| device_xml(uuid, None, request),
+        );
+        router.get(
+            "/{uuid}/hdhr/{username}/{password}/device.xml",
+            |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
+                device_xml(uuid, Some((username, password)), request)
+            },
+        );
+        router.get(
+            "/{uuid}/hdhr/discover.json",
+            |Params(uuid): Params<String>, request: Request| discover(uuid, None, request),
+        );
+        router.get(
+            "/{uuid}/hdhr/{username}/{password}/discover.json",
+            |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
+                discover(uuid, Some((username, password)), request)
+            },
+        );
+    });
 }
 
 #[derive(Serialize)]

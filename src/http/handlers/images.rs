@@ -17,6 +17,7 @@ use quick_xml::{Reader, Writer};
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::response::{php_json, redirect};
 use crate::media::logo_cache::{self, Cache, ImageProfile, MAX_IMAGE_BYTES};
@@ -38,38 +39,44 @@ const TRANSPARENT_PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 pub(super) fn routes(router: &mut Router) {
-    router.get(
-        "/schedules-direct/{epg}/image/{hash}",
-        |Params((epg, image_hash)): Params<(String, String)>, request: Request| {
-            schedules_direct_image(request, epg, image_hash)
-        },
-    );
-    router.get(
-        "/logo-proxy/{encoded}",
-        |Params(encoded): Params<String>, request: Request| serve_logo(request, encoded),
-    );
-    router.get(
-        "/logo-proxy/{encoded}/{filename}",
-        |Params((encoded, _)): Params<(String, String)>, request: Request| serve_logo(request, encoded),
-    );
-    router.get(
-        "/media-server/{integration}/image/{item}",
-        |Params((integration, item)): Params<(String, String)>, request: Request| {
-            media_server_image(request, integration, item, "Primary".to_owned())
-        },
-    );
-    router.get(
-        "/media-server/{integration}/image/{item}/{kind}",
-        |Params((integration, item, kind)): Params<(String, String, String)>, request: Request| {
-            media_server_image(request, integration, item, kind)
-        },
-    );
-    router.get("/logo-repository", logo_repository);
-    router.get("/logo-repository/index.json", logo_repository);
-    router.get(
-        "/logo-repository/logos/{filename}",
-        |Params(filename): Params<String>, request: Request| logo_repository_file(request, filename),
-    );
+    router.open_to(access::address()).group(|router| {
+        router.get(
+            "/schedules-direct/{epg}/image/{hash}",
+            |Params((epg, image_hash)): Params<(String, String)>, request: Request| {
+                schedules_direct_image(request, epg, image_hash)
+            },
+        );
+    });
+    router.open_to(access::public()).group(|router| {
+        router.get(
+            "/logo-proxy/{encoded}",
+            |Params(encoded): Params<String>, request: Request| serve_logo(request, encoded),
+        );
+        router.get(
+            "/logo-proxy/{encoded}/{filename}",
+            |Params((encoded, _)): Params<(String, String)>, request: Request| serve_logo(request, encoded),
+        );
+        router.get("/logo-repository", logo_repository);
+        router.get("/logo-repository/index.json", logo_repository);
+        router.get(
+            "/logo-repository/logos/{filename}",
+            |Params(filename): Params<String>, request: Request| logo_repository_file(request, filename),
+        );
+    });
+    router.open_to(access::signed(&[])).group(|router| {
+        router.get(
+            "/media-server/{integration}/image/{item}",
+            |Params((integration, item)): Params<(String, String)>, request: Request| {
+                media_server_image(request, integration, item, "Primary".to_owned())
+            },
+        );
+        router.get(
+            "/media-server/{integration}/image/{item}/{kind}",
+            |Params((integration, item, kind)): Params<(String, String, String)>, request: Request| {
+                media_server_image(request, integration, item, kind)
+            },
+        );
+    });
 }
 
 fn query(request: &Request) -> serde_json::Map<String, Value> {
@@ -300,9 +307,6 @@ async fn media_server_image(
     item_id: String,
     image_type: String,
 ) -> laravel::Result<Response> {
-    if !request.has_valid_relative_signature() {
-        return Ok(exceptions::invalid_signature(&request));
-    }
     let requested = query(&request).get("v").map_or(0, php::int);
     let current = crate::config::editor().media_server_url_version();
     if requested != current {

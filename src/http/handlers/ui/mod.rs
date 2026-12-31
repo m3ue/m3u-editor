@@ -36,54 +36,62 @@ use laravel::view::Html;
 use laravel_rust_wayfinder::{SharedProps, typescript};
 use serde::Serialize;
 
+use crate::http::access::{self, OpenTo};
 use crate::models::User;
 
 /// The UI's routes, in the `web` group (session, CSRF, Inertia). Each domain module registers its
 /// own pages' routes. `upload_limit` is for those that take large files ([`uploads::limit`]).
 pub fn routes(route: &mut Router, upload_limit: LimitUploads) {
-    route.get("/auth/oidc/redirect", account::oidc::redirect);
-    route.get("/auth/oidc/callback", account::oidc::callback);
-    // The EPG viewer's playlist guide, for the session that may make it playable
-    route.get(
-        "/api/epg/playlist/{uuid}/data",
-        crate::http::handlers::epg_api::playlist_data,
-    );
-    route.get("/build/{*path}", build::show);
-    route.get("/lang/{file}", lang::show);
-    // Signed in, the pages translate in the user's language
-    route
-        .middleware(account::profile::translate_in_user_locale)
-        .group(|route| {
-            route.middleware(account::auth::hide_sign_in).group(|route| {
-                route.middleware(Authenticate).group(|route| {
-                    route.get("/", dashboard::show);
-                    route.get("/dashboard/proxy", dashboard::proxy);
-                    route.get("/live-status", live_status::show);
-                    account::routes(route);
-                    admin::routes(route, upload_limit);
-                    resource::routes(route);
-                    content::routes(route);
-                    tools::routes(route);
-                    epg::routes(route, upload_limit);
-                    route.middleware(gate::gate(gate::Section::Dvr)).group(dvr::routes);
-                    playlists::routes(route, upload_limit);
-                    player::routes(route);
-                    media::routes(route);
-                    proxy::routes(route);
-                    settings::routes(route);
-                    route
-                        .middleware(gate::gate(gate::Section::Networks))
-                        .group(networks::routes);
-                    devices::routes(route);
-                    route
-                        .middleware(gate::gate(gate::Section::Plugins))
-                        .group(plugins::routes);
-                    copilot::routes(route);
-                    // make:resource adds domains above this line
-                });
-            });
+    access::closed(route).group(|route| {
+        route.open_to(access::public()).group(|route| {
+            route.get("/auth/oidc/redirect", account::oidc::redirect);
+            route.get("/auth/oidc/callback", account::oidc::callback);
+            route.get("/build/{*path}", build::show);
+            route.get("/lang/{file}", lang::show);
+            not_ported::routes(route);
         });
-    not_ported::routes(route);
+        // The EPG viewer's playlist guide, for the session that may make it playable
+        route
+            .get(
+                "/api/epg/playlist/{uuid}/data",
+                crate::http::handlers::epg_api::playlist_data,
+            )
+            .open_to(access::address());
+        // Signed in, the pages translate in the user's language
+        route
+            .middleware(account::profile::translate_in_user_locale)
+            .middleware(account::auth::hide_sign_in)
+            .middleware(Authenticate)
+            .group(|route| signed_in_routes(route, upload_limit));
+    });
+}
+
+/// The pages, each open to who its domain says: a section, admins or any user (`gate`).
+fn signed_in_routes(route: &mut Router, upload_limit: LimitUploads) {
+    route.open_to(gate::any_user()).group(|route| {
+        route.get("/", dashboard::show);
+        route.get("/dashboard/proxy", dashboard::proxy);
+        route.get("/live-status", live_status::show);
+        resource::routes(route);
+        player::routes(route);
+    });
+    account::routes(route);
+    admin::routes(route, upload_limit);
+    content::routes(route);
+    tools::routes(route);
+    epg::routes(route, upload_limit);
+    route.open_to(gate::gate(gate::Section::Dvr)).group(dvr::routes);
+    playlists::routes(route, upload_limit);
+    media::routes(route);
+    proxy::routes(route);
+    route.open_to(gate::admins()).group(settings::routes);
+    route
+        .open_to(gate::gate(gate::Section::Networks))
+        .group(networks::routes);
+    devices::routes(route);
+    route.open_to(gate::gate(gate::Section::Plugins)).group(plugins::routes);
+    route.open_to(gate::gate(gate::Section::Copilot)).group(copilot::routes);
+    // make:resource adds domains above this line
 }
 
 /// The signed-in user, as every page sees them.

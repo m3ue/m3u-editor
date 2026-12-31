@@ -24,7 +24,7 @@ pub const ROUTES_MARKER: &str = "// make:resource adds routes above this line";
 pub const DOMAINS_MARKER: &str = "// make:resource adds domains above this line";
 
 /// A new domain's `mod.rs`, before its first page is registered.
-const DOMAIN_MODULE: &str = "//! TODO say what this domain's pages cover.\n\nuse laravel::prelude::*;\n\n/// The domain's pages.\npub(super) fn routes(route: &mut Router) {\n    // make:resource adds routes above this line\n}\n";
+const DOMAIN_MODULE: &str = "//! TODO say what this domain's pages cover.\n\nuse crate::http::access::OpenTo;\nuse laravel::prelude::*;\n\n/// The domain's pages.\npub(super) fn routes(route: &mut Router) {\n    // make:resource adds routes above this line\n}\n";
 
 /// Create a UI page listing a model, on the resource kit.
 #[command("make:resource")]
@@ -434,14 +434,22 @@ pub fn register(source: &str, spec: &Spec) -> Option<String> {
         .take_while(|c| c.is_whitespace())
         .collect();
     let (module, path) = (&spec.module, &spec.path);
-    let mut routes = format!(
-        "route.get(\"{path}\", {module}::index);\n{indent}route.delete(\"{path}\", {module}::destroy_selected);\n{indent}route.delete(\"{path}/{{record}}\", {module}::destroy);\n{indent}"
-    );
+    let mut routes = vec![
+        format!("route.get(\"{path}\", {module}::index);"),
+        format!("route.delete(\"{path}\", {module}::destroy_selected);"),
+        format!("route.delete(\"{path}/{{record}}\", {module}::destroy);"),
+    ];
     if spec.has_form() {
-        routes.push_str(&format!(
-            "route.get(\"{path}/create\", {module}::form::create);\n{indent}route.post(\"{path}\", {module}::form::store);\n{indent}route.get(\"{path}/{{record}}/edit\", {module}::form::edit);\n{indent}route.put(\"{path}/{{record}}\", {module}::form::update);\n{indent}"
-        ));
+        routes.extend([
+            format!("route.get(\"{path}/create\", {module}::form::create);"),
+            format!("route.post(\"{path}\", {module}::form::store);"),
+            format!("route.get(\"{path}/{{record}}/edit\", {module}::form::edit);"),
+            format!("route.put(\"{path}/{{record}}\", {module}::form::update);"),
+        ]);
     }
+    let access = if spec.owned { "any_user" } else { "admins" };
+    let routes: String = routes.iter().map(|route| format!("{indent}    {route}\n")).collect();
+    let routes = format!("route.open_to(super::gate::{access}()).group(|route| {{\n{routes}{indent}}});\n{indent}");
     let mut source = format!("{}{routes}{}", &source[..marker], &source[marker..]);
 
     // The module, in order among the others
@@ -760,7 +768,7 @@ mod tests {
         let registered = register(source, &spec()).unwrap();
         assert_eq!(
             registered,
-            "mod auth;\nmod backups;\nmod playlist_aliases;\npub mod resource;\n\nfn routes() {\n        route.get(\"/backups\", backups::index);\n        route.get(\"/playlist-aliases\", playlist_aliases::index);\n        route.delete(\"/playlist-aliases\", playlist_aliases::destroy_selected);\n        route.delete(\"/playlist-aliases/{record}\", playlist_aliases::destroy);\n        // make:resource adds routes above this line\n}\n"
+            "mod auth;\nmod backups;\nmod playlist_aliases;\npub mod resource;\n\nfn routes() {\n        route.get(\"/backups\", backups::index);\n        route.open_to(super::gate::any_user()).group(|route| {\n            route.get(\"/playlist-aliases\", playlist_aliases::index);\n            route.delete(\"/playlist-aliases\", playlist_aliases::destroy_selected);\n            route.delete(\"/playlist-aliases/{record}\", playlist_aliases::destroy);\n        });\n        // make:resource adds routes above this line\n}\n"
         );
         assert_eq!(register("mod auth;\n", &spec()), None);
     }
@@ -770,7 +778,7 @@ mod tests {
         let registered = register(DOMAIN_MODULE, &spec()).unwrap();
         assert_eq!(
             registered,
-            "//! TODO say what this domain's pages cover.\n\nmod playlist_aliases;\n\nuse laravel::prelude::*;\n\n/// The domain's pages.\npub(super) fn routes(route: &mut Router) {\n    route.get(\"/playlist-aliases\", playlist_aliases::index);\n    route.delete(\"/playlist-aliases\", playlist_aliases::destroy_selected);\n    route.delete(\"/playlist-aliases/{record}\", playlist_aliases::destroy);\n    // make:resource adds routes above this line\n}\n"
+            "//! TODO say what this domain's pages cover.\n\nmod playlist_aliases;\n\nuse crate::http::access::OpenTo;\nuse laravel::prelude::*;\n\n/// The domain's pages.\npub(super) fn routes(route: &mut Router) {\n    route.open_to(super::gate::any_user()).group(|route| {\n        route.get(\"/playlist-aliases\", playlist_aliases::index);\n        route.delete(\"/playlist-aliases\", playlist_aliases::destroy_selected);\n        route.delete(\"/playlist-aliases/{record}\", playlist_aliases::destroy);\n    });\n    // make:resource adds routes above this line\n}\n"
         );
     }
 

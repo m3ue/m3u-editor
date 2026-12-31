@@ -141,7 +141,7 @@ fn morph(container: &'static str) -> &'static str {
 
 /// The routes a playlist's address alone opens, with no login: its guide, its sync, and what an
 /// HDHomeRun tuner says about itself. Each serves what that playlist does, and nothing past it.
-const BY_PLAYLIST_ADDRESS: [&str; 9] = [
+pub(crate) const BY_PLAYLIST_ADDRESS: [&str; 9] = [
     "/{uuid}/epg.xml",
     "/{uuid}/epg.xml.gz",
     "/api/epg/playlist/{uuid}/groups",
@@ -154,7 +154,7 @@ const BY_PLAYLIST_ADDRESS: [&str; 9] = [
 ];
 
 /// The same for a guide's, a network's or a short link's address, and a server's own webhook.
-const BY_ADDRESS: [&str; 11] = [
+pub(crate) const BY_ADDRESS: [&str; 11] = [
     "/s/{key}",
     "/s/{key}/{*path}",
     "/api/webhooks/arr/{secret}",

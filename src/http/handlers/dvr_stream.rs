@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::media_proxy::serve_local_file;
 use crate::dvr::artwork;
+use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::media::logo_cache;
@@ -24,32 +25,36 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
 
 pub(super) fn routes(router: &mut Router) {
-    router.get(
-        "/dvr/signed/{file}",
-        |Params(file): Params<String>, request: Request| signed_stream(request, file),
-    );
-    router.get(
-        "/dvr/signed/{uuid}/live.m3u8",
-        |Params(uuid): Params<String>, request: Request| signed_live(request, uuid),
-    );
-    router.get(
-        "/dvr/{username}/{password}/{file}",
-        |Params((username, password, file)): Params<(String, String, String)>, request: Request| {
-            stream(request, username, password, file)
-        },
-    );
-    router.get(
-        "/dvr/{username}/{password}/{uuid}/live.m3u8",
-        |Params((username, password, uuid)): Params<(String, String, String)>, request: Request| {
-            live(request, username, password, uuid)
-        },
-    );
-    router.get(
-        "/dvr/{username}/{password}/{uuid}/edl",
-        |Params((username, password, uuid)): Params<(String, String, String)>, request: Request| {
-            edl(request, username, password, uuid)
-        },
-    );
+    router.open_to(access::signed(&["client_id"])).group(|router| {
+        router.get(
+            "/dvr/signed/{file}",
+            |Params(file): Params<String>, request: Request| signed_stream(request, file),
+        );
+        router.get(
+            "/dvr/signed/{uuid}/live.m3u8",
+            |Params(uuid): Params<String>, request: Request| signed_live(request, uuid),
+        );
+    });
+    router.open_to(access::login()).group(|router| {
+        router.get(
+            "/dvr/{username}/{password}/{file}",
+            |Params((username, password, file)): Params<(String, String, String)>, request: Request| {
+                stream(request, username, password, file)
+            },
+        );
+        router.get(
+            "/dvr/{username}/{password}/{uuid}/live.m3u8",
+            |Params((username, password, uuid)): Params<(String, String, String)>, request: Request| {
+                live(request, username, password, uuid)
+            },
+        );
+        router.get(
+            "/dvr/{username}/{password}/{uuid}/edl",
+            |Params((username, password, uuid)): Params<(String, String, String)>, request: Request| {
+                edl(request, username, password, uuid)
+            },
+        );
+    });
 }
 
 /// A recording, with the columns the routes read.
@@ -248,9 +253,6 @@ async fn serve_artwork(request: &Request, kind: &str, logo: &str) -> laravel::Re
 
 /// `signedStream()`.
 async fn signed_stream(request: Request, file: String) -> laravel::Result<Response> {
-    if request.validate_relative_signature(&["client_id".to_owned()]).is_err() {
-        return Ok(exceptions::invalid_signature(&request));
-    }
     let uuid = uuid_of(&file);
     if uuid.is_empty() {
         return Ok(exceptions::route_not_found(&request));
@@ -264,9 +266,6 @@ async fn signed_stream(request: Request, file: String) -> laravel::Result<Respon
 
 /// `signedHlsPlaylist()`.
 async fn signed_live(request: Request, uuid: String) -> laravel::Result<Response> {
-    if request.validate_relative_signature(&["client_id".to_owned()]).is_err() {
-        return Ok(exceptions::invalid_signature(&request));
-    }
     match find(&uuid, None, true).await? {
         Ok(Some(recording)) if granted(&recording, None) => serve_live_playlist(&request, &recording).await,
         Ok(_) => Ok(exceptions::abort(&request, 404, not_found(true))),

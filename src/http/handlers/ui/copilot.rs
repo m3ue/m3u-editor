@@ -83,10 +83,14 @@ pub fn props(user: &User, settings: &GeneralSettings) -> Option<CopilotProps> {
     Some(CopilotProps { quick_actions })
 }
 
+pub(super) fn access(user: &User, settings: &GeneralSettings) -> laravel::Result<()> {
+    laravel::abort_unless(available_to(user, settings), 403)
+}
+
 /// The signed-in user's Copilot context, or a 403 when the Copilot isn't theirs to use.
 async fn context(user: User) -> laravel::Result<Context> {
     let settings = GeneralSettings::load().await?;
-    laravel::abort_unless(available_to(&user, &settings), 403)?;
+    access(&user, &settings)?;
     Ok(Context { user, settings })
 }
 

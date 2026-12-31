@@ -137,6 +137,7 @@ mod proxy_webhooks;
 mod queue_monitor;
 mod release_logs;
 mod renumbering;
+mod route_access;
 mod scheduled_daily;
 mod scheduled_hourly;
 mod scheduled_refresh;

@@ -6,7 +6,8 @@ use laravel::prelude::*;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
-use super::proxy_callback::{Callback, guard};
+use super::proxy_callback::Callback;
+use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::jobs::PostProcessDvrRecording;
@@ -16,13 +17,12 @@ use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
 
 pub(super) fn routes(router: &mut Router) {
-    router.post("/api/dvr/callback", handle);
+    router
+        .post("/api/dvr/callback", handle)
+        .open_to(access::proxy(Callback::Dvr));
 }
 
 async fn handle(request: Request) -> laravel::Result<Response> {
-    if let Some(response) = guard(&request, Callback::Dvr).await {
-        return Ok(response);
-    }
     let input = super::xtream::input(&request);
     let network_id = input
         .get("network_id")

@@ -9,16 +9,16 @@ pub(super) mod watch_tracking;
 use super::gate::{Section, gate};
 use laravel::prelude::*;
 
+use crate::http::access::OpenTo;
+
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
-    route.middleware(gate(Section::StreamMonitor)).group(monitor::routes);
+    route.open_to(gate(Section::StreamMonitor)).group(monitor::routes);
     route
-        .middleware(gate(Section::StreamProfiles))
+        .open_to(gate(Section::StreamProfiles))
         .group(stream_profiles::routes);
+    route.open_to(gate(Section::WatchHistory)).group(watch_history::routes);
     route
-        .middleware(gate(Section::WatchHistory))
-        .group(watch_history::routes);
-    route
-        .middleware(gate(Section::WatchTracking))
+        .open_to(gate(Section::WatchTracking))
         .group(watch_tracking::routes);
 }

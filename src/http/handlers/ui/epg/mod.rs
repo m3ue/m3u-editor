@@ -7,12 +7,22 @@ mod epgs;
 pub(super) mod maps;
 mod merged;
 
+use super::gate::any_user;
 use super::uploads;
 use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
+use crate::http::access::OpenTo;
+
 /// The guide's pages.
 pub(super) fn routes(route: &mut Router, upload_limit: LimitUploads) {
+    route
+        .open_to(any_user())
+        .group(|route| any_users_routes(route, upload_limit));
+    // make:resource adds routes above this line
+}
+
+fn any_users_routes(route: &mut Router, upload_limit: LimitUploads) {
     aed_profiles::routes(route);
     route.get("/epgs", epgs::index);
     route.post("/epgs/process", epgs::process_selected);
@@ -81,5 +91,4 @@ pub(super) fn routes(route: &mut Router, upload_limit: LimitUploads) {
     route.post("/merged-epgs/{record}/process", merged::process);
     route.post("/merged-epgs/{record}/reset", merged::reset);
     route.get("/merged-epgs/{record}", merged::view::show);
-    // make:resource adds routes above this line
 }

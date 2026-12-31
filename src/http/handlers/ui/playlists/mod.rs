@@ -15,13 +15,26 @@ mod tabs;
 mod view;
 mod viewers;
 
-use super::gate::{Section, gate};
+use super::gate::{Section, any_user, gate};
 use super::uploads;
 use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
+use crate::http::access::OpenTo;
+
 /// The playlists' pages.
 pub(super) fn routes(route: &mut Router, upload_limit: LimitUploads) {
+    route.open_to(gate(Section::Sports)).group(sports::routes);
+    route
+        .open_to(gate(Section::StreamFileSettings))
+        .group(stream_file_settings::routes);
+    route
+        .open_to(any_user())
+        .group(|route| any_users_routes(route, upload_limit));
+    // make:resource adds routes above this line
+}
+
+fn any_users_routes(route: &mut Router, upload_limit: LimitUploads) {
     route.get("/playlists", sources::index);
     route.post("/playlists/process", sources::process_selected);
     route.post("/playlists/reset", sources::reset_selected);
@@ -129,10 +142,5 @@ pub(super) fn routes(route: &mut Router, upload_limit: LimitUploads) {
     auths::routes(route);
     custom::routes(route);
     merged::routes(route);
-    route.middleware(gate(Section::Sports)).group(sports::routes);
-    route
-        .middleware(gate(Section::StreamFileSettings))
-        .group(stream_file_settings::routes);
     viewers::routes(route);
-    // make:resource adds routes above this line
 }

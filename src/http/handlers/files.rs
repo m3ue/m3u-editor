@@ -12,6 +12,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::media_proxy::serve_local_file;
+use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::response::redirect;
 use crate::playlist::output::Kind;
@@ -19,30 +20,36 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url};
 
 pub(super) fn routes(router: &mut Router) {
-    router.get("/s/{key}", |Params(key): Params<String>, request: Request| {
-        short_url(request, key, None)
+    router.open_to(access::address()).group(|router| {
+        router.get("/s/{key}", |Params(key): Params<String>, request: Request| {
+            short_url(request, key, None)
+        });
+        router.get(
+            "/s/{key}/{*path}",
+            |Params((key, path)): Params<(String, String)>, request: Request| short_url(request, key, Some(path)),
+        );
     });
-    router.get(
-        "/s/{key}/{*path}",
-        |Params((key, path)): Params<(String, String)>, request: Request| short_url(request, key, Some(path)),
-    );
-    // The old playlist viewer (the guest panel) gave way to the M3U TV web app
-    router.get("/playlist/v/{uuid}", |_: Params<String>| async {
-        Redirect::to("/m3u-tv/")
+    router.open_to(access::public()).group(|router| {
+        // The old playlist viewer (the guest panel) gave way to the M3U TV web app
+        router.get("/playlist/v/{uuid}", |_: Params<String>| async {
+            Redirect::to("/m3u-tv/")
+        });
+        router.get("/playlist/v/{uuid}/{*path}", |_: Params<(String, String)>| async {
+            Redirect::to("/m3u-tv/")
+        });
+        router.get("/m3u-tv", |request: Request| web_app(request, String::new()));
+        router.get("/m3u-tv/{*path}", |Params(path): Params<String>, request: Request| {
+            web_app(request, path)
+        });
     });
-    router.get("/playlist/v/{uuid}/{*path}", |_: Params<(String, String)>| async {
-        Redirect::to("/m3u-tv/")
+    router.open_to(access::login()).group(|router| {
+        router.get(
+            "/cached-content/{username}/{password}/{file}",
+            |Params((username, password, file)): Params<(String, String, String)>, request: Request| {
+                cached_content(request, username, password, file)
+            },
+        );
     });
-    router.get("/m3u-tv", |request: Request| web_app(request, String::new()));
-    router.get("/m3u-tv/{*path}", |Params(path): Params<String>, request: Request| {
-        web_app(request, path)
-    });
-    router.get(
-        "/cached-content/{username}/{password}/{file}",
-        |Params((username, password, file)): Params<(String, String, String)>, request: Request| {
-            cached_content(request, username, password, file)
-        },
-    );
 }
 
 /// A short URL row.

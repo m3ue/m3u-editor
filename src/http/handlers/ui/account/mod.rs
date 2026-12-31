@@ -9,23 +9,27 @@ pub(crate) mod oidc;
 pub(super) mod profile;
 pub(super) mod table_preferences;
 
-use super::gate::{Section, gate};
+use super::gate::{Section, any_user, gate};
 use laravel::prelude::*;
+
+use crate::http::access::OpenTo;
 
 /// The account's pages.
 pub(super) fn routes(route: &mut Router) {
-    route.get("/external-ip", external_ip::show);
-    route.post("/external-ip/refresh", external_ip::refresh);
-    route.get("/notifications", notifications::index);
-    route.post("/notifications/read", notifications::read_all);
-    route.delete("/notifications", notifications::clear);
-    route.post("/notifications/{record}/read", notifications::read);
-    route.delete("/notifications/{record}", notifications::destroy);
-    route.get("/profile", profile::show);
-    route.post("/profile/locale", profile::update_locale);
-    route.put("/table-preferences", table_preferences::save);
-    route.post("/table-preferences/reset", table_preferences::reset);
-    route.middleware(gate(Section::ApiTokens)).group(|route| {
+    route.open_to(any_user()).group(|route| {
+        route.get("/external-ip", external_ip::show);
+        route.post("/external-ip/refresh", external_ip::refresh);
+        route.get("/notifications", notifications::index);
+        route.post("/notifications/read", notifications::read_all);
+        route.delete("/notifications", notifications::clear);
+        route.post("/notifications/{record}/read", notifications::read);
+        route.delete("/notifications/{record}", notifications::destroy);
+        route.get("/profile", profile::show);
+        route.post("/profile/locale", profile::update_locale);
+        route.put("/table-preferences", table_preferences::save);
+        route.post("/table-preferences/reset", table_preferences::reset);
+    });
+    route.open_to(gate(Section::ApiTokens)).group(|route| {
         route.get("/personal-access-tokens", api_tokens::index);
         route.post("/personal-access-tokens", api_tokens::store);
         route.delete("/personal-access-tokens", api_tokens::destroy_selected);
