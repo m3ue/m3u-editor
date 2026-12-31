@@ -169,33 +169,75 @@ pub async fn dvr_setting_ids(playlist: &Playlist) -> laravel::Result<Vec<i64>> {
     Ok(unique)
 }
 
-/// `DvrAccessScope::filteredAlias()`: the playlist, when it's an alias that limits which live
-/// groups it serves. Its recordings are limited to those channels too, though they're filed
-/// under the playlist behind it.
-pub fn filtered_alias(playlist: &Playlist) -> Option<&Playlist> {
-    playlist
+/// The playlist, when it serves only some of the channels recorded by the DVR settings behind it:
+/// a custom playlist (or an alias of one), or an alias that limits its live groups. Its
+/// recordings are limited to those channels too, though they're filed under the source playlist.
+pub fn limited_playlist(playlist: &Playlist) -> Option<&Playlist> {
+    let limited = match &playlist.alias {
+        Some(alias) if playlist.kind == Kind::Alias => {
+            alias.custom_playlist_id.is_some() || alias.is_content_filtered(ContentType::Live)
+        }
+        _ => playlist.kind == Kind::Custom,
+    };
+    limited.then_some(playlist)
+}
+
+/// The DVR setting of a limited playlist's own, whose recordings are all its channels': a custom
+/// playlist's. An alias that limits its live groups has none.
+pub async fn own_dvr_setting_id(limited: &Playlist) -> laravel::Result<Option<i64>> {
+    let filtered = limited
         .alias
         .as_ref()
-        .is_some_and(|alias| playlist.kind == Kind::Alias && alias.is_content_filtered(ContentType::Live))
-        .then_some(playlist)
+        .is_some_and(|alias| alias.is_content_filtered(ContentType::Live));
+    if filtered {
+        return Ok(None);
+    }
+    match effective_playlist(limited).await? {
+        Some(playlist) => Ok(dvr_setting(&playlist).await?.map(|setting| setting.id)),
+        None => Ok(None),
+    }
 }
 
 /// `DvrAccessScope::scopeToLogin()`: which recordings or rules a login may reach, on the columns
 /// of `table` (an alias with its dot, or empty): a guest's own, or (for any other login on a
-/// filtered alias) those of the channels the alias serves. `None` when it reaches them all.
+/// limited playlist) those of the channels it serves. `None` when it reaches them all.
 pub async fn recording_scope(
     playlist: &Playlist,
     playlist_auth_id: Option<i64>,
     table: &str,
 ) -> laravel::Result<Option<Condition>> {
+    let column = |name: &str| col(format!("{table}{name}").as_str());
     if let Some(auth_id) = playlist_auth_id {
-        return Ok(Some(col(format!("{table}playlist_auth_id").as_str()).eq(auth_id)));
+        return Ok(Some(column("playlist_auth_id").eq(auth_id)));
     }
-    let Some(alias) = filtered_alias(playlist) else {
+    let Some(limited) = limited_playlist(playlist) else {
         return Ok(None);
     };
-    let served = output::channels::related(alias).await?.select(["channels.id"]);
-    Ok(Some(col(format!("{table}channel_id").as_str()).is_in(served)))
+    let served = output::channels::related(limited).await?.select(["channels.id"]);
+    let mut scope = column("channel_id").is_in(served);
+    if let Some(own) = own_dvr_setting_id(limited).await? {
+        scope |= column("dvr_setting_id").eq(own);
+    }
+    Ok(Some(scope))
+}
+
+/// The recordings a login may reach, on the columns of `table`: those on a DVR setting its
+/// playlist uses that are in its `recording_scope()`. `None` when the playlist uses none.
+pub async fn reachable_recordings(
+    playlist: &Playlist,
+    playlist_auth_id: Option<i64>,
+    table: &str,
+) -> laravel::Result<Option<Condition>> {
+    let Some(effective) = effective_playlist(playlist).await? else {
+        return Ok(None);
+    };
+    let setting_ids = dvr_setting_ids(&effective).await?;
+    if setting_ids.is_empty() {
+        return Ok(None);
+    }
+    let on_settings = col(format!("{table}dvr_setting_id").as_str()).is_in(setting_ids);
+    let scope = recording_scope(playlist, playlist_auth_id, table).await?;
+    Ok(Some(scope.into_iter().fold(on_settings, |all, scope| all & scope)))
 }
 
 /// `DvrCapabilityGate::granted()` over the settings (`DvrAccessScope::grantedForSettingIds()`).

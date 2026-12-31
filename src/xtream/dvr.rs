@@ -68,23 +68,29 @@ async fn login_scope(context: &Context, table: &str) -> laravel::Result<Option<C
     features::recording_scope(&context.login.playlist, auth_id(context), table).await
 }
 
-/// The playlist whose channels the login may record: the filtered alias it came through, else
-/// the playlist behind it.
+/// The playlist whose channels the login may record: the limited one it came through, else the
+/// playlist behind it.
 fn recordable<'a>(context: &'a Context, playlist: &'a Playlist) -> &'a Playlist {
-    features::filtered_alias(&context.login.playlist).unwrap_or(playlist)
+    features::limited_playlist(&context.login.playlist).unwrap_or(playlist)
 }
 
-/// The refusal of a series rule on any channel from an alias's own login, when the alias limits
-/// its groups. The scheduler limits a guest's rule to the alias's channels; the alias's own
-/// login leaves nothing on the rule to limit it by.
-fn needs_channel(context: &Context, channel_id: Option<i64>) -> Option<Reply> {
-    (channel_id.is_none() && auth_id(context).is_none() && features::filtered_alias(&context.login.playlist).is_some())
-        .then(|| {
-            Reply::error(
-                422,
-                "Choose a channel: this login can only record the channels it is given",
-            )
-        })
+/// The refusal of a series rule on any channel from a limited playlist's own login, on a DVR
+/// setting that records other channels too. The scheduler limits a guest's rule to the channels
+/// they're served; any other login leaves nothing on the rule to limit it by.
+async fn needs_channel(context: &Context, channel_id: Option<i64>, setting_id: i64) -> laravel::Result<Option<Reply>> {
+    if channel_id.is_some() || auth_id(context).is_some() {
+        return Ok(None);
+    }
+    let Some(limited) = features::limited_playlist(&context.login.playlist) else {
+        return Ok(None);
+    };
+    let covered = features::own_dvr_setting_id(limited).await? == Some(setting_id);
+    Ok((!covered).then(|| {
+        Reply::error(
+            422,
+            "Choose a channel: this login can only record the channels it is given",
+        )
+    }))
 }
 
 /// An instant as `toIso8601String()` in the app's timezone.
@@ -652,7 +658,7 @@ async fn update_series_rule(context: &Context, playlist: &Playlist, setting_ids:
             Value::String(text) if text.is_empty() => None,
             value => Some(php::int(value)),
         };
-        if let Some(reply) = needs_channel(context, channel_id) {
+        if let Some(reply) = needs_channel(context, channel_id, rule.dvr_setting_id).await? {
             return Ok(reply);
         }
         if let Some(channel_id) = channel_id
@@ -800,7 +806,7 @@ async fn create_series_rule(context: &Context, playlist: &Playlist) -> laravel::
             json!({ "error": "A series rule for this show already exists", "rule_id": existing.id, "duplicate": true }),
         ));
     }
-    if let Some(reply) = needs_channel(context, channel_id) {
+    if let Some(reply) = needs_channel(context, channel_id, setting.id).await? {
         return Ok(reply);
     }
     if let Some(channel_id) = channel_id

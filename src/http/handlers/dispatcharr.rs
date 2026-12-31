@@ -228,11 +228,13 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
         // An alias without a target has no groups query: the editor's 500
         _ => return Ok(exceptions::server_error(&request)),
     };
+    // Not every channel of a source's groups is served through an alias or a merged playlist
+    let served = channels::related(&playlist).await?.select(["channels.id"]);
     let live_channels = db::table("channels").filter(
         col("groups.id").eq(col("channels.group_id"))
             & col("enabled").eq(true)
             & col("is_vod").eq(false)
-            & col("channels.is_aio_failover_clone").eq(false),
+            & col("channels.id").is_in(served.clone()),
     );
     let groups: Vec<(i64, Option<String>)> = owned
         .filter(db::exists(live_channels) & col("groups.deleted_at").is_null())
@@ -250,7 +252,7 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
                 col("channels.group_id").is_in(ids)
                     & col("is_vod").eq(false)
                     & col("enabled").eq(true)
-                    & col("channels.is_aio_failover_clone").eq(false),
+                    & col("channels.id").is_in(served),
             )
             .get()
             .await?;

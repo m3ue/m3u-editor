@@ -111,13 +111,17 @@ async fn resolve_viewer(username: &str, password: &str) -> laravel::Result<Optio
         }))
 }
 
-/// A recording by uuid, scoped to the viewer (a guest to their own recordings, a filtered alias
-/// to its channels') and to live recordings when asked. `Err` when the uuid isn't one (the editor's query fails).
+/// A recording by uuid, scoped to those the viewer may reach (`features::reachable_recordings()`)
+/// and to live recordings when asked. `Err` when the uuid isn't one (the editor's query fails).
 async fn find(uuid: &str, viewer: Option<&Viewer>, live_only: bool) -> laravel::Result<Result<Option<Recording>, ()>> {
     let scope = match viewer {
         Some(viewer) => {
             let auth_id = viewer.playlist_auth.as_ref().map(|auth| auth.id);
-            crate::xtream::features::recording_scope(&viewer.playlist, auth_id, "r.").await?
+            let reachable = crate::xtream::features::reachable_recordings(&viewer.playlist, auth_id, "r.").await?;
+            let Some(reachable) = reachable else {
+                return Ok(Ok(None));
+            };
+            Some(reachable)
         }
         None => None,
     };

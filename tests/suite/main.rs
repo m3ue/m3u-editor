@@ -4,6 +4,7 @@
 //! (`#[laravel::test(app = ...)]`) carries its settings, and fakes and services are per
 //! application.
 
+mod access_matrix;
 mod account_recovery;
 mod actor_filmography;
 mod aed_profiles;

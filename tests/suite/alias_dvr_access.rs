@@ -1,5 +1,5 @@
-//! A login on an alias that limits its groups reaches the recordings of the channels the alias
-//! serves, not everything filed under the playlist behind it.
+//! A login on an alias that limits its groups, or on a custom playlist, reaches the recordings of
+//! the channels it serves, not everything filed under the playlist behind it.
 
 use app::dvr::scheduler::Scheduler;
 use app::support::settings::GeneralSettings;
@@ -148,6 +148,37 @@ impl Fixture {
         .await?;
         Ok((channel, uuid))
     }
+
+    /// "The Show" on both channels' guides, first on the allowed one.
+    async fn air_the_show(&self) -> laravel::Result<()> {
+        let epg = insert("epgs", Values::new().set("name", "Guide").set("user_id", self.owner)).await?;
+        for (id, channel, start) in [("news", self.allowed, 60), ("adult", self.hidden, 180)] {
+            let epg_channel = insert(
+                "epg_channels",
+                Values::new()
+                    .set("name", id)
+                    .set("channel_id", id)
+                    .set("epg_id", epg)
+                    .set("user_id", self.owner),
+            )
+            .await?;
+            db::table("channels")
+                .filter(col("id").eq(channel))
+                .update(Values::new().set("epg_channel_id", epg_channel))
+                .await?;
+            insert(
+                "epg_programmes",
+                Values::new()
+                    .set("epg_id", epg)
+                    .set("epg_channel_id", id)
+                    .set("title", "The Show")
+                    .set("start_time", from_now(start))
+                    .set("end_time", from_now(start + 60)),
+            )
+            .await?;
+        }
+        Ok(())
+    }
 }
 
 async fn ask(app: &Application, login: &str, action: &str, input: Value) -> (u16, Value) {
@@ -157,6 +188,17 @@ async fn ask(app: &Application, login: &str, action: &str, input: Value) -> (u16
     }
     let response = app.post("/player_api.php").json(body).await;
     (response.status().as_u16(), response.json())
+}
+
+async fn schedule() -> laravel::Result<()> {
+    let settings = GeneralSettings::load().await?;
+    Scheduler {
+        now: laravel::now().timestamp(),
+        timezone: settings.timezone(),
+        settings: &settings,
+    }
+    .match_and_schedule(24 * 60, None)
+    .await
 }
 
 async fn rules() -> laravel::Result<u64> {
@@ -239,32 +281,7 @@ async fn a_filtered_alias_records_only_its_channels(app: Application) -> laravel
 async fn a_guests_rule_on_any_channel_keeps_to_their_aliass(_app: Application) -> laravel::Result<()> {
     let (_queue, _broadcasts) = (queue::fake(), broadcast::fake());
     let dvr = Fixture::new().await?;
-    let epg = insert("epgs", Values::new().set("name", "Guide").set("user_id", dvr.owner)).await?;
-    for (id, channel, start) in [("news", dvr.allowed, 60), ("adult", dvr.hidden, 180)] {
-        let epg_channel = insert(
-            "epg_channels",
-            Values::new()
-                .set("name", id)
-                .set("channel_id", id)
-                .set("epg_id", epg)
-                .set("user_id", dvr.owner),
-        )
-        .await?;
-        db::table("channels")
-            .filter(col("id").eq(channel))
-            .update(Values::new().set("epg_channel_id", epg_channel))
-            .await?;
-        insert(
-            "epg_programmes",
-            Values::new()
-                .set("epg_id", epg)
-                .set("epg_channel_id", id)
-                .set("title", "The Show")
-                .set("start_time", from_now(start))
-                .set("end_time", from_now(start + 60)),
-        )
-        .await?;
-    }
+    dvr.air_the_show().await?;
     let rule = |guest: Option<i64>| {
         insert(
             "dvr_recording_rules",
@@ -279,14 +296,7 @@ async fn a_guests_rule_on_any_channel_keeps_to_their_aliass(_app: Application) -
         )
     };
     let (guests, owners) = (rule(Some(dvr.guest)).await?, rule(None).await?);
-    let settings = GeneralSettings::load().await?;
-    Scheduler {
-        now: laravel::now().timestamp(),
-        timezone: settings.timezone(),
-        settings: &settings,
-    }
-    .match_and_schedule(24 * 60, None)
-    .await?;
+    schedule().await?;
     let recorded = |rule: i64| {
         db::table("dvr_recordings")
             .filter(col("dvr_recording_rule_id").eq(rule))
@@ -296,5 +306,90 @@ async fn a_guests_rule_on_any_channel_keeps_to_their_aliass(_app: Application) -
     assert_eq!(recorded(guests).await?, [dvr.allowed]);
     // The owner's takes the rest (the guest's has the first showing)
     assert_eq!(recorded(owners).await?, [dvr.hidden]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_custom_playlist_records_only_its_channels(app: Application) -> laravel::Result<()> {
+    let (_queue, _broadcasts) = (queue::fake(), broadcast::fake());
+    let dvr = Fixture::new().await?;
+    dvr.air_the_show().await?;
+    let address = laravel::str::uuid().to_string();
+    let custom = insert(
+        "custom_playlists",
+        Values::new()
+            .set("name", "Custom")
+            .set("uuid", address.as_str())
+            .set("user_id", dvr.owner),
+    )
+    .await?;
+    db::table("channel_custom_playlist")
+        .insert(
+            Values::new()
+                .set("channel_id", dvr.allowed)
+                .set("custom_playlist_id", custom),
+        )
+        .await?;
+    db::table("authenticatables")
+        .update(
+            Values::new()
+                .set("authenticatable_type", "custom_playlist")
+                .set("authenticatable_id", custom),
+        )
+        .await?;
+    let as_owner = async |action: &str, input: Value| {
+        let mut body = json!({"username": "owner", "password": address, "action": action});
+        for (key, value) in input.as_object().expect("the input") {
+            body[key] = value.clone();
+        }
+        let response = app.post("/player_api.php").json(body).await;
+        (response.status().as_u16(), response.json())
+    };
+
+    let any = json!({"title": "The Show"});
+    assert_eq!(ask(&app, "guest", "create_dvr_series_rule", any.clone()).await.0, 200);
+    schedule().await?;
+    let recorded = || {
+        db::table("dvr_recordings")
+            .filter(col("dvr_recording_rule_id").is_not_null())
+            .pluck::<i64>("channel_id")
+    };
+    assert_eq!(recorded().await?, [dvr.allowed]);
+
+    // The source playlist's setting records other channels too, so the owner's login picks one
+    assert_eq!(as_owner("create_dvr_series_rule", any.clone()).await.0, 422);
+    // The custom playlist's own doesn't, and all it recorded is the login's
+    let own = insert(
+        "dvr_settings",
+        Values::new()
+            .set("custom_playlist_id", custom)
+            .set("user_id", dvr.owner)
+            .set("enabled", true),
+    )
+    .await?;
+    let (status, made) = as_owner("create_dvr_series_rule", any).await;
+    assert_eq!(status, 200, "{made}");
+    insert(
+        "dvr_recordings",
+        Values::new()
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", dvr.owner)
+            .set("dvr_setting_id", own)
+            .set("title", "Channel since removed")
+            .set("status", "completed")
+            .set("scheduled_start", from_now(-300))
+            .set("scheduled_end", from_now(-240)),
+    )
+    .await?;
+    let (_, recordings) = as_owner("get_dvr_recordings", json!({})).await;
+    let titles: Vec<&str> = recordings
+        .as_array()
+        .expect("the recordings")
+        .iter()
+        .filter_map(|row| row["title"].as_str())
+        .collect();
+    assert!(titles.contains(&"Channel since removed"), "{titles:?}");
+    assert!(titles.contains(&"News Show"), "{titles:?}");
+    assert!(!titles.contains(&"Adult Show"), "{titles:?}");
     Ok(())
 }

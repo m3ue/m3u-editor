@@ -46,6 +46,55 @@ const REQUEST_ACTIONS: [&str; 5] = [
     "request_dismiss",
 ];
 
+/// The actions `handle_as()` answers itself, besides the DVR, sports and AIOStreams ones.
+const CORE_ACTIONS: [&str; 34] = [
+    "panel",
+    "get_user_info",
+    "get_account_info",
+    "get_server_info",
+    "get_live_streams",
+    "get_vod_streams",
+    "get_series",
+    "get_vod_info",
+    "get_series_info",
+    "get_actor_filmography",
+    "get_short_epg",
+    "get_simple_data_table",
+    "get_epg_batch",
+    "get_viewers",
+    "create_viewer",
+    "get_progress",
+    "update_progress",
+    "get_series_progress",
+    "get_recently_watched",
+    "get_favorites",
+    "toggle_favorite",
+    "sync_favorites",
+    "request_search",
+    "request_submit",
+    "request_history",
+    "request_status",
+    "request_dismiss",
+    "m3u_editor_register_publisher",
+    "m3u_editor_catalog",
+    "m3u_editor_sync_result",
+    "get_live_categories",
+    "get_vod_categories",
+    "get_series_categories",
+    "m3u_plus",
+];
+
+/// Every action there is. One that isn't listed is refused, so the access matrix
+/// (`tests/suite/access_matrix.rs`) calls them all.
+pub fn actions() -> impl Iterator<Item = &'static str> {
+    CORE_ACTIONS
+        .into_iter()
+        .chain([client_config::ACTION])
+        .chain(sports::ACTIONS)
+        .chain(aiostreams::ACTIONS)
+        .chain(dvr::ACTIONS)
+}
+
 /// What an action reads besides the login: the input, settings and clock, and the
 /// request's URLs.
 pub struct Context {
@@ -187,6 +236,10 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
 
     if let Some(reply) = requests::rate_limit(&context, &action).await? {
         return Ok(Outcome::Reply(reply));
+    }
+
+    if !empty_action && !actions().any(|known| known == action) {
+        return Ok(Outcome::Reply(Reply::error(400, "Invalid action parameter")));
     }
 
     let reply = match action.as_str() {

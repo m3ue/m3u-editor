@@ -563,18 +563,12 @@ fn raw_input(input: &Input, key: &str) -> Value {
 /// `canReachDvrRecording()`: the recording is on a DVR setting the playlist uses and is one
 /// the login may reach.
 async fn can_reach_recording(context: &Context, recording_id: i64) -> laravel::Result<bool> {
-    let Some(playlist) = super::features::effective_playlist(&context.login.playlist).await? else {
+    let auth_id = context.login.playlist_auth.as_ref().map(|auth| auth.id);
+    let Some(reachable) = super::features::reachable_recordings(&context.login.playlist, auth_id, "").await? else {
         return Ok(false);
     };
-    let setting_ids = super::features::dvr_setting_ids(&playlist).await?;
-    if setting_ids.is_empty() {
-        return Ok(false);
-    }
-    let auth_id = context.login.playlist_auth.as_ref().map(|auth| auth.id);
-    let scope = super::features::recording_scope(&context.login.playlist, auth_id, "").await?;
     db::table("dvr_recordings")
-        .filter(col("id").eq(recording_id) & col("dvr_setting_id").is_in(setting_ids))
-        .when_some(scope, |query, scope| query.filter(scope))
+        .filter(col("id").eq(recording_id) & reachable)
         .exists()
         .await
 }
