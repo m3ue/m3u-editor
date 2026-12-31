@@ -287,11 +287,26 @@ pub(super) fn tools() -> Vec<Box<dyn Tool>> {
     ]
 }
 
+fn permissions_label(writes: Writes) -> &'static str {
+    match writes {
+        Writes::Everything => "create/update/delete",
+        Writes::Updates => "update only",
+        Writes::Nothing => "read-only",
+    }
+}
+
 /// The resources, as the system prompt lists them.
 pub fn listing() -> String {
     RESOURCES
         .iter()
-        .map(|resource| format!("- {}: {}", resource.key, resource.plural))
+        .map(|resource| {
+            format!(
+                "- {}: {} ({})",
+                resource.key,
+                resource.plural,
+                permissions_label(resource.writes)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -327,6 +342,24 @@ enum Kind {
     Create,
     Update,
     Delete,
+}
+
+impl Kind {
+    fn allows(self, resource: &Resource) -> bool {
+        match self {
+            Self::Create | Self::Delete => resource.writes == Writes::Everything,
+            Self::Update => resource.writes != Writes::Nothing,
+            _ => true,
+        }
+    }
+
+    fn allowed_keys(self) -> Vec<&'static str> {
+        RESOURCES
+            .iter()
+            .filter(|resource| self.allows(resource))
+            .map(|resource| resource.key)
+            .collect()
+    }
 }
 
 struct Records(Kind);
@@ -370,7 +403,7 @@ impl Tool for Records {
     }
 
     fn parameters(&self, _: &Context) -> Value {
-        let keys: Vec<&str> = RESOURCES.iter().map(|resource| resource.key).collect();
+        let keys = self.0.allowed_keys();
         let mut properties = json!({"resource": {"type": "string", "enum": keys, "description": "The resource's key"}});
         let mut required = vec!["resource"];
         match self.0 {
@@ -431,12 +464,7 @@ impl Tool for Records {
                     resource.plural
                 ));
             }
-            let allowed = match self.0 {
-                Kind::Create | Kind::Delete => resource.writes == Writes::Everything,
-                Kind::Update => resource.writes != Writes::Nothing,
-                _ => true,
-            };
-            if !allowed {
+            if !self.0.allows(resource) {
                 return Ok(format!(
                     "{} can't be changed this way here. Point the user to its page in M3U Editor instead.",
                     resource.plural
@@ -518,9 +546,10 @@ async fn describe(resource: &Resource, user: &User, columns: &[String]) -> larav
     };
     writable.retain(|column| !PROTECTED.contains(&column.as_str()));
     Ok(format!(
-        "{} ({} table)\nFields: {}\nWritable fields: {}",
+        "{} ({} table)\nPermissions: {}\nFields: {}\nWritable fields: {}",
         resource.plural,
         resource.table,
+        permissions_label(resource.writes),
         columns.join(", "),
         writable.join(", ")
     ))
@@ -717,5 +746,32 @@ async fn delete(scoped: &Scoped, arguments: &Value) -> laravel::Result<String> {
             Ok(format!("Deleted {} #{id} successfully.", scoped.resource.label))
         }
         Err(error) => Ok(format!("{} #{id} couldn't be deleted: {error}", scoped.resource.label)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listing_includes_permissions() {
+        let text = listing();
+        assert!(text.contains("- playlist_auths: Playlist Auths (create/update/delete)"));
+        assert!(text.contains("- channels: Live Channels (update only)"));
+        assert!(text.contains("- users: Users (read-only)"));
+    }
+
+    #[test]
+    fn allowed_keys_match_write_permissions() {
+        let create = Kind::Create.allowed_keys();
+        let update = Kind::Update.allowed_keys();
+        let delete = Kind::Delete.allowed_keys();
+        assert_eq!(create, delete);
+        assert!(create.contains(&"playlist_auths"));
+        assert!(create.contains(&"stream_profiles"));
+        assert!(!create.contains(&"channels"));
+        assert!(!create.contains(&"users"));
+        assert!(update.contains(&"channels"));
+        assert!(!update.contains(&"users"));
     }
 }
