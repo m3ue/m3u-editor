@@ -172,6 +172,12 @@ fn condition_fields() -> Vec<Field> {
     ]
 }
 
+/// Whether the user may set a profile's cookies file, a path on the proxy's host: only an admin, as
+/// with any file there. A profile an admin shared keeps its own.
+fn sets_cookies(user: &User) -> bool {
+    user.is_admin
+}
+
 /// The form (`form()`).
 async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<Form> {
     let id = profile.map_or(0, |profile| profile.id);
@@ -240,7 +246,7 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
     .reorderable()
     .column_span_full();
 
-    let fields = vec![
+    let mut fields = vec![
         Field::text("name", "Profile Name")
             .help("A descriptive name for this profile (e.g., \"720p Standard\", \"Twitch Stream\")")
             .column_span_full(),
@@ -249,22 +255,28 @@ async fn form(user: &User, profile: Option<&StreamProfile>) -> laravel::Result<F
             .column_span_full(),
         backend,
         args,
-        Field::text("cookies_path", "Cookies File Path")
-            .placeholder("/app/cookies/cookies.txt")
-            .help("Absolute path to a Netscape-format cookies.txt file on the proxy host. Mount the file into the proxy container and enter its container path here.")
-            .visible_when_equals("backend", resolver.clone())
-            .action(
-                FieldAction::new("verify_cookies_path", "Verify", "/stream-profiles/verify-cookies")
-                    .icon(Icon::CircleCheck)
-                    .sends(&["cookies_path"]),
-            )
-            .column_span_full(),
+    ];
+    if sets_cookies(user) {
+        fields.push(
+            Field::text("cookies_path", "Cookies File Path")
+                .placeholder("/app/cookies/cookies.txt")
+                .help("Absolute path to a Netscape-format cookies.txt file on the proxy host. Mount the file into the proxy container and enter its container path here.")
+                .visible_when_equals("backend", resolver.clone())
+                .action(
+                    FieldAction::new("verify_cookies_path", "Verify", "/stream-profiles/verify-cookies")
+                        .icon(Icon::CircleCheck)
+                        .sends(&["cookies_path"]),
+                )
+                .column_span_full(),
+        );
+    }
+    fields.extend([
         Field::number("max_connections", "Connection Limit", Some(1), None)
             .placeholder("Unlimited")
             .visible_when_equals("backend", resolver)
             .help("Maximum concurrent active streams for this profile across all channels. When the limit is reached the oldest stream is stopped automatically. Leave blank for no limit."),
         format,
-    ];
+    ]);
     let adaptive = FormSection::new(
         Some("Adaptive rules"),
         vec![
@@ -468,15 +480,18 @@ async fn saved(user: &User, profile_id: i64, input: ProfileForm) -> laravel::Res
     if input.backend != "adaptive" {
         values = values.set("args", input.args).set("format", input.format);
         if input.backend == "streamlink" || input.backend == "ytdlp" {
-            let cookies = match input.cookies_path {
-                Sometimes::Present(path) => path.filter(|path| !path.trim().is_empty()),
-                Sometimes::Missing => None,
-            };
             let limit = match input.max_connections {
                 Sometimes::Present(limit) => limit,
                 Sometimes::Missing => None,
             };
-            values = values.set("cookies_path", cookies).set("max_connections", limit);
+            values = values.set("max_connections", limit);
+            if sets_cookies(user) {
+                let cookies = match input.cookies_path {
+                    Sometimes::Present(path) => path.filter(|path| !path.trim().is_empty()),
+                    Sometimes::Missing => None,
+                };
+                values = values.set("cookies_path", cookies);
+            }
         }
         return Ok(values);
     }
@@ -584,6 +599,7 @@ pub async fn verify_cookies(
     Valid(input): Valid<CookiesPath>,
 ) -> laravel::Result<Redirect> {
     access(&user)?;
+    laravel::abort_if(!sets_cookies(&user), 403)?;
     let Some(path) = input.cookies_path.filter(|path| !path.is_empty()) else {
         toast("warning", "No path entered", None)?;
         return Ok(Redirect::back());

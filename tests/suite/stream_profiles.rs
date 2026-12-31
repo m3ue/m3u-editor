@@ -3,6 +3,7 @@
 
 use app::models::User;
 use laravel::db::{self, Values, col};
+use laravel::http::client;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -121,7 +122,7 @@ async fn the_form_saves_a_backend_and_an_adaptive_profile(app: Application) -> l
         .equals("form.values.backend", "ffmpeg")
         .equals("form.values.format", "ts");
 
-    // A Streamlink profile keeps its cookies and limit
+    // A Streamlink profile keeps its limit
     let response = app
         .post("/stream-profiles")
         .acting_as(&alice)
@@ -130,7 +131,6 @@ async fn the_form_saves_a_backend_and_an_adaptive_profile(app: Application) -> l
             "backend": "streamlink",
             "args": "best",
             "format": "ts",
-            "cookies_path": "/app/cookies.txt",
             "max_connections": 2,
         }))
         .await;
@@ -142,13 +142,8 @@ async fn the_form_saves_a_backend_and_an_adaptive_profile(app: Application) -> l
         .or_abort(404)?;
     let row = saved(twitch).await?;
     assert_eq!(
-        (
-            row.backend.as_str(),
-            row.args.as_deref(),
-            row.cookies_path.as_deref(),
-            row.max_connections
-        ),
-        ("streamlink", Some("best"), Some("/app/cookies.txt"), Some(2))
+        (row.backend.as_str(), row.args.as_deref(), row.max_connections),
+        ("streamlink", Some("best"), Some(2))
     );
 
     // An adaptive profile needs its rules, each condition's value, and a fallback
@@ -236,6 +231,75 @@ async fn the_form_saves_a_backend_and_an_adaptive_profile(app: Application) -> l
 
     let edited = saved(twitch).await?;
     assert_eq!(edited.format, "ts");
+    Ok(())
+}
+
+/// A cookies file is a path on the proxy's host, so only an admin sets one or asks whether it's
+/// there. A profile an admin shared keeps its own through a user's edits.
+#[laravel::test]
+async fn only_admins_set_a_cookies_file(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("*", json!({"valid": true, "message": "Readable"}));
+    let admin = user("admin@example.com", true, json!([])).await?;
+    let alice = user("alice@example.com", false, json!(["use_proxy"])).await?;
+    let form = |name: &str, path: &str| {
+        json!({
+            "name": name,
+            "backend": "streamlink",
+            "args": "best",
+            "format": "ts",
+            "cookies_path": path,
+            "max_connections": 2,
+        })
+    };
+
+    for (who, kept) in [(&admin, Some("/app/cookies.txt")), (&alice, None)] {
+        let page = app.get("/stream-profiles/create").acting_as(who).await;
+        assert_eq!(page.text().contains("Cookies File Path"), who.is_admin);
+        app.post("/stream-profiles")
+            .acting_as(who)
+            .json(form(&who.name, "/app/cookies.txt"))
+            .await
+            .assert_redirect();
+        let id = db::table("stream_profiles")
+            .filter(col("user_id").eq(who.id))
+            .value("id")
+            .await?
+            .or_abort(404)?;
+        let row = saved(id).await?;
+        assert_eq!((row.cookies_path.as_deref(), row.max_connections), (kept, Some(2)));
+
+        // Shared with its path, which an edit doesn't change
+        db::table("stream_profiles")
+            .filter(col("id").eq(id))
+            .update(Values::new().set("cookies_path", "/app/shared.txt"))
+            .await?;
+        app.put(format!("/stream-profiles/{id}"))
+            .acting_as(who)
+            .from("/stream-profiles")
+            .json(form("Renamed", "/app/other.txt"))
+            .await
+            .assert_redirect();
+        let row = saved(id).await?;
+        let expected = if who.is_admin {
+            "/app/other.txt"
+        } else {
+            "/app/shared.txt"
+        };
+        assert_eq!(
+            (row.name.as_str(), row.cookies_path.as_deref()),
+            ("Renamed", Some(expected))
+        );
+    }
+
+    let verify = || {
+        app.post("/stream-profiles/verify-cookies")
+            .from("/stream-profiles")
+            .json(json!({"cookies_path": "/etc/passwd"}))
+    };
+    verify().acting_as(&alice).await.assert_forbidden();
+    assert!(http.sent().is_empty());
+    verify().acting_as(&admin).await.assert_redirect();
+    assert_eq!(http.sent().len(), 1);
     Ok(())
 }
 
