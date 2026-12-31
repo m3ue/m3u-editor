@@ -8,11 +8,13 @@ use laravel::db::{self, col};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
+use crate::http::handlers::ui::networks;
 use crate::http::handlers::ui::playlists::aliases::{self, AliasRow};
 use crate::http::handlers::ui::playlists::auths::form::username_taken;
 use crate::http::handlers::ui::playlists::combined::{self, CombinedPlaylist, Kind};
 use crate::http::handlers::ui::playlists::default_auth::breaks_stream_url;
-use crate::models::{Epg, Group, Playlist, User};
+use crate::models::{Epg, Group, Playlist, PlaylistViewer, User};
+use crate::support::{app_time, strings};
 
 /// A record as its page loads it, before a write.
 pub(super) enum Before {
@@ -162,4 +164,159 @@ async fn row_updated(
         _ => {}
     }
     Ok(())
+}
+
+/// Set generated or default values the model's `creating` hook fills in, before inserting.
+pub(super) fn before_create(table: &str, fields: &mut Vec<(String, Option<String>)>) {
+    let set_default = |fields: &mut Vec<(String, Option<String>)>, key: &str, val: String| {
+        if let Some((_, existing)) = fields.iter_mut().find(|(col, _)| col == key) {
+            if existing.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                *existing = Some(val);
+            }
+        } else {
+            fields.push((key.to_owned(), Some(val)));
+        }
+    };
+
+    match table {
+        "custom_playlists" | "merged_playlists" => {
+            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+        }
+        "playlist_aliases" => {
+            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+            fields.retain(|(col, _)| col != "short_urls");
+        }
+        "playlists" => {
+            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+            set_default(
+                fields,
+                "sync_interval",
+                crate::playlist::actions::DEFAULT_SYNC_INTERVAL.to_owned(),
+            );
+            if let Some((_, Some(raw))) = fields.iter_mut().find(|(col, _)| col == "xtream_config")
+                && let Ok(mut config) = serde_json::from_str::<Value>(raw)
+            {
+                crate::playlist::actions::trim_xtream_url(&mut config);
+                if let Ok(updated) = serde_json::to_string(&config) {
+                    *raw = updated;
+                }
+            }
+        }
+        "epgs" => {
+            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+            set_default(
+                fields,
+                "sync_interval",
+                crate::epg::actions::DEFAULT_SYNC_INTERVAL.to_owned(),
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Run the model's `created` hooks after inserting a row in `table`.
+pub(super) async fn created(table: &str, id: i64, now: Timestamp) -> laravel::Result<()> {
+    match table {
+        "custom_playlists" => PlaylistViewer::create_admin("custom_playlist", id, now).await?,
+        "merged_playlists" => PlaylistViewer::create_admin("merged_playlist", id, now).await?,
+        "playlist_aliases" => PlaylistViewer::create_admin("alias", id, now).await?,
+        "playlists" => crate::playlist::actions::created(id, now).await?,
+        "epgs" => crate::epg::actions::created(id).await?,
+        "networks" => crate::network::channels::sync_network(id, now).await?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Delete a record through the app's own delete helper when one exists. Returns `Ok(true)` if
+/// deletion was handled (including deleting the row), or `Ok(false)` to fall through to the
+/// generic query-builder delete.
+pub(super) async fn delete(table: &str, user: &User, id: i64) -> laravel::Result<bool> {
+    match table {
+        "custom_playlists" => {
+            let playlist = combined::find(Kind::Custom, user, id).await?;
+            combined::delete(Kind::Custom, &playlist).await?;
+            Ok(true)
+        }
+        "merged_playlists" => {
+            let playlist = combined::find(Kind::Merged, user, id).await?;
+            combined::delete(Kind::Merged, &playlist).await?;
+            Ok(true)
+        }
+        "playlist_aliases" => {
+            let alias = aliases::find(user, id).await?;
+            aliases::delete(&alias).await?;
+            Ok(true)
+        }
+        "playlists" => {
+            if let Some(playlist) = Playlist::query().find(id).await? {
+                crate::playlist::actions::delete(&playlist).await?;
+            }
+            Ok(true)
+        }
+        "epgs" => {
+            if let Some(epg) = Epg::query().find(id).await? {
+                crate::epg::actions::delete(&epg).await?;
+            }
+            Ok(true)
+        }
+        "networks" => {
+            let network = networks::find(user, id).await?;
+            networks::delete(&network).await?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::before_create;
+
+    #[test]
+    fn before_create_fills_uuid_and_playlist_defaults() {
+        let mut fields = vec![
+            ("name".to_owned(), Some("My Source".to_owned())),
+            (
+                "xtream_config".to_owned(),
+                Some(r#"{"url":"https://example.com/"}"#.to_owned()),
+            ),
+        ];
+        before_create("playlists", &mut fields);
+        assert!(fields.iter().any(|(k, v)| k == "uuid" && v.is_some()));
+        let interval = fields
+            .iter()
+            .find(|(k, _)| k == "sync_interval")
+            .and_then(|(_, v)| v.as_deref());
+        assert_eq!(interval, Some(crate::playlist::actions::DEFAULT_SYNC_INTERVAL));
+        let xtream = fields
+            .iter()
+            .find(|(k, _)| k == "xtream_config")
+            .and_then(|(_, v)| v.as_deref())
+            .unwrap();
+        assert_eq!(xtream, r#"{"url":"https://example.com"}"#);
+    }
+
+    #[test]
+    fn before_create_alias_sets_uuid_and_drops_short_urls() {
+        let mut fields = vec![
+            ("name".to_owned(), Some("Alias".to_owned())),
+            ("short_urls".to_owned(), Some("{}".to_owned())),
+        ];
+        before_create("playlist_aliases", &mut fields);
+        assert!(fields.iter().any(|(k, v)| k == "uuid" && v.is_some()));
+        assert!(fields.iter().all(|(k, _)| k != "short_urls"));
+    }
+
+    #[test]
+    fn before_create_epg_uses_default_sync_interval() {
+        let mut fields = vec![("name".to_owned(), Some("Guide".to_owned()))];
+        before_create("epgs", &mut fields);
+        let interval = fields
+            .iter()
+            .find(|(k, _)| k == "sync_interval")
+            .and_then(|(_, v)| v.as_deref());
+        assert_eq!(interval, Some(crate::epg::actions::DEFAULT_SYNC_INTERVAL));
+        assert!(fields.iter().any(|(k, v)| k == "uuid" && v.is_some()));
+    }
 }

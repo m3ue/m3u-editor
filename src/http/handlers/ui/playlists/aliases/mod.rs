@@ -512,7 +512,7 @@ pub async fn link(
 
 /// `$record->delete()`: the `deleting` hook (its short URLs and viewers), then the row, whose
 /// foreign keys cascade, and the cached guide it leaves behind.
-async fn delete(alias: &AliasRow) -> laravel::Result<()> {
+pub(crate) async fn delete(alias: &AliasRow) -> laravel::Result<()> {
     short_urls::remove(&alias.uuid).await?;
     db::table("playlist_viewers")
         .filter(col("viewerable_type").eq(MORPH) & col("viewerable_id").eq(alias.id))

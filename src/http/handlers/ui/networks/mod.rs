@@ -67,7 +67,7 @@ pub(super) fn access(user: &User) -> laravel::Result<()> {
 
 /// A `networks` row: the columns the pages read and save.
 #[derive(db::FromRow, Clone, Debug, PartialEq)]
-pub(super) struct NetworkRow {
+pub(crate) struct NetworkRow {
     pub id: i64,
     pub user_id: i64,
     pub uuid: Option<Uuid>,
@@ -169,7 +169,7 @@ pub(super) fn owned() -> db::Builder {
 }
 
 /// The user's network, else a 404.
-pub(super) async fn find(user: &User, id: i64) -> laravel::Result<NetworkRow> {
+pub(crate) async fn find(user: &User, id: i64) -> laravel::Result<NetworkRow> {
     owned()
         .filter(col("id").eq(id) & col("user_id").eq(user.id))
         .first::<NetworkRow>()
@@ -929,7 +929,7 @@ pub async fn refresh_logos_selected(
 /// `$record->delete()`: the `deleting` hook (the broadcast stopped by its uuid, as the row is gone
 /// by the time the worker runs, and the channel projection removed), then the row, whose
 /// content and programmes cascade.
-async fn delete(network: &NetworkRow) -> laravel::Result<()> {
+pub(crate) async fn delete(network: &NetworkRow) -> laravel::Result<()> {
     ControlNetworkBroadcast {
         network_id: network.id,
         action: "stop_deleted".to_owned(),
