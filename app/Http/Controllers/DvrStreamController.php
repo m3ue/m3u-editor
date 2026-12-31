@@ -31,7 +31,8 @@ class DvrStreamController extends Controller
      *
      * Authentication mirrors the Xtream stream pattern:
      * - Method 1: PlaylistAuth credentials
-     * - Method 2: the owner's default login (owner name + playlist UUID or custom password)
+     * - Method 2: an alias's own username and password
+     * - Method 3: the owner's default login (owner name + playlist UUID or custom password)
      *
      * Once authenticated, the recording must be one the login's playlist reaches.
      * Supports HTTP range requests for seeking.
@@ -304,9 +305,10 @@ class DvrStreamController extends Controller
     }
 
     /**
-     * Resolve a User from credentials using the same two-step auth as XtreamStreamController:
+     * Resolve a User from credentials, in the order of the Xtream API that gives these URLs out:
      * 1. PlaylistAuth username/password lookup
-     * 2. Fallback: the owner's default login for any playlist owned by that user
+     * 2. An alias's own username and password, until it expires
+     * 3. Fallback: the owner's default login for any playlist owned by that user
      *
      * The actual credential resolution is delegated to the shared
      * `PlaylistCredentialResolver` service. This wrapper remains here
@@ -317,7 +319,7 @@ class DvrStreamController extends Controller
      * XtreamApiController applies to every other DVR query).
      *
      * @return array{0: ?User, 1: ?PlaylistAuth, 2: bool, 3: ?Model} The owning user, the resolved guest
-     *                                                               credential (null for owner auth),
+     *                                                               credential (null for any other login),
      *                                                               whether auth resolved as a guest
      *                                                               credential, and the playlist the
      *                                                               login is for.
@@ -333,8 +335,10 @@ class DvrStreamController extends Controller
             return [$playlist?->user, $playlistAuth, true, $playlist];
         }
 
-        // Method 2: the owner's default login (UUID or custom password, per playlist)
-        $playlist = $this->resolver->resolveDefaultLogin($username, $password);
+        // Methods 2 and 3: an alias's own login, then the owner's default login (UUID or custom
+        // password, per playlist)
+        $playlist = $this->resolver->resolveAliasLogin($username, $password)
+            ?? $this->resolver->resolveDefaultLogin($username, $password);
         if ($playlist) {
             return [$playlist->user, null, false, $playlist];
         }

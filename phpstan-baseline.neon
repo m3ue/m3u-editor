@@ -4971,7 +4971,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 7
+			count: 3
 			path: app/Http/Controllers/Api/TvApiController.php
 
 		-

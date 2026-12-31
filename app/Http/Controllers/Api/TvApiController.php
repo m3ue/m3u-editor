@@ -4,6 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Facades\PlaylistFacade;
 use App\Http\Controllers\Controller;
+use App\Models\CustomPlaylist;
+use App\Models\Episode;
+use App\Models\MergedPlaylist;
+use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\PushDeviceToken;
 use App\Models\TvDevice;
@@ -339,8 +343,8 @@ class TvApiController extends Controller
         $id = $isSeries ? $data['episode_id'] : $data['stream_id'];
 
         $belongsToPlaylist = $isSeries
-            ? (method_exists($playlist, 'episodes') && $playlist->episodes()->whereKey($id)->exists())
-            : (method_exists($playlist, 'channels') && $playlist->channels()->whereKey($id)->exists());
+            ? Episode::whereKey($id)->whereIn('series_id', $playlist->series()->select('series.id'))->exists()
+            : $playlist->channels()->whereKey($id)->exists();
 
         if ($belongsToPlaylist) {
             M3uProxyService::stopStreamSafely($field, (string) $id, $data['client_id'], 'Failed to stop TV player stream');
@@ -416,7 +420,7 @@ class TvApiController extends Controller
      * Resolve the playlist and auth scope from Xtream credentials in the URL path.
      * Returns playlist model, isAdmin flag, and the expected WebSocket channel name.
      *
-     * @return array{playlist: Model, isAdmin: bool, playlistAuthId: ?int, channel: string}
+     * @return array{playlist: Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias, isAdmin: bool, playlistAuthId: ?int, channel: string}
      */
     private function resolveAuth(Request $request): array
     {
