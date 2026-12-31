@@ -65,6 +65,7 @@
     ":count added": "已添加 :count 项",
     ":count already in library": ":count 个已在媒体库中",
     ":count already up to date": ":count 项已是最新",
+    ":count approvals waiting": ":count 个操作等待批准",
     ":count auto-sync playlists have not synced in 48h+": {
         "other": "有 :count 个自动同步播放列表超过 48 小时未同步"
     },
@@ -690,6 +691,7 @@
     "Approval Failed": "批准失败",
     "Approval required": "需要审批",
     "Approve": "批准",
+    "Approve all": "全部批准",
     "Approved": "已批准",
     "Arabic": "阿拉伯",
     "Architecture": "架构",
@@ -4608,6 +4610,7 @@
     "Reinstalling makes this plugin eligible to run again. Settings are preserved unless you deleted its data during uninstall.": "重新安装使该插件可以再次运行。除非您在卸载期间清除了其数据，否则设置将被保留。",
     "Reject": "拒绝",
     "Reject Install": "拒绝安装",
+    "Reject all": "全部拒绝",
     "Reject install failed": "拒绝安装失败",
     "Rejected": "被拒绝",
     "Release Asset URL": "发布资源 URL",
@@ -7029,6 +7032,7 @@
     "and :count more…": "还有 :count 个…",
     "and how to use it": "以及如何使用它",
     "any channel": "任何频道",
+    "approved": "已批准",
     "as": "作为",
     "baseline": "基线",
     "bulk add": "批量添加",
