@@ -16,6 +16,7 @@ use App\Models\DvrRecordingRule;
 use App\Models\DvrSetting;
 use App\Models\Group;
 use App\Models\Playlist;
+use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Services\M3uProxyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -60,8 +61,16 @@ it('creates an any-channel series rule under the enabled source when the first r
     $customPlaylist->channels()->attach($playlistA->channels()->first()->id, ['sort' => 0]);
     $customPlaylist->channels()->attach($playlistB->channels()->first()->id, ['sort' => 1]);
 
+    // A guest's rule is limited to the custom playlist's channels when it's matched. The
+    // owner's login has to name one (see AliasDvrAccessTest).
+    $guest = PlaylistAuth::create([
+        'name' => 'guest', 'username' => 'guest', 'password' => 'secret', 'enabled' => true,
+        'dvr_enabled' => true, 'user_id' => $this->user->id,
+    ]);
+    $customPlaylist->playlistAuths()->attach($guest);
+
     $response = $this->postJson(
-        anyChannelDvrUrl($this->user->name, $customPlaylist->uuid, 'create_dvr_series_rule'),
+        anyChannelDvrUrl('guest', 'secret', 'create_dvr_series_rule'),
         ['title' => 'Morning Show']
     )->assertOk()->assertJson(['success' => true]);
 

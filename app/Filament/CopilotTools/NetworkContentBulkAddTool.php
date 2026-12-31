@@ -62,6 +62,10 @@ class NetworkContentBulkAddTool extends BaseTool implements Approvable
 
     public function handle(Request $request): Stringable|string
     {
+        if (! auth()->user()?->hasPermission('use_integrations')) {
+            return "The user doesn't have the permission to use Networks.";
+        }
+
         $networkId = (int) $request['network_id'];
         $channelIds = array_values(array_filter(array_map('intval', (array) ($request['channel_ids'] ?? []))));
         $weight = max(1, (int) ($request['weight'] ?? 1));

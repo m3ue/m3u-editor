@@ -65,7 +65,7 @@ beforeEach(function () {
 // ── Search Action ─────────────────────────────────────────────────────────────
 
 it('search finds upcoming programmes by title keyword', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $epg = Epg::factory()->for($user)->create();
     $epgChannel = EpgChannel::factory()->for($epg)->for($user)->create([
         'channel_id' => 'channel.123',
@@ -96,7 +96,7 @@ it('search finds upcoming programmes by title keyword', function () {
 });
 
 it('search returns empty message when no matches', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
 
     $this->actingAs($user);
 
@@ -111,8 +111,8 @@ it('search returns empty message when no matches', function () {
 });
 
 it('search scopes to users mapped channels only', function () {
-    $userA = User::factory()->create();
-    $userB = User::factory()->create();
+    $userA = User::factory()->create(['permissions' => ['use_dvr']]);
+    $userB = User::factory()->create(['permissions' => ['use_dvr']]);
 
     $epg = Epg::factory()->for($userA)->create();
     $epgChannel = EpgChannel::factory()->for($epg)->for($userA)->create([
@@ -145,7 +145,7 @@ it('search scopes to users mapped channels only', function () {
 });
 
 it('search does not broaden to every channel when the requested channel name cannot be resolved', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $epg = Epg::factory()->for($user)->create();
     $playlist = Playlist::factory()->for($user)->create();
 
@@ -185,7 +185,7 @@ it('search does not broaden to every channel when the requested channel name can
 });
 
 it('search ignores programmes from another EPG that reuses the channel XMLTV id', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $otherEpg = Epg::factory()->for($user)->create();
     $otherEpgChannel = EpgChannel::factory()->for($otherEpg)->for($user)->create(['channel_id' => '101']);
 
@@ -218,7 +218,7 @@ it('search ignores programmes from another EPG that reuses the channel XMLTV id'
 // ── Schedule Once Action ───────────────────────────────────────────────────────
 
 it('schedule_once creates a Once rule and dispatches DvrSchedulerTick', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $epg = Epg::factory()->for($user)->create();
@@ -256,7 +256,7 @@ it('schedule_once creates a Once rule and dispatches DvrSchedulerTick', function
 });
 
 it('schedule_once prevents duplicate rules', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
     $epg = Epg::factory()->for($user)->create();
@@ -287,7 +287,7 @@ it('schedule_once prevents duplicate rules', function () {
 });
 
 it('schedule_once without dvr_setting_id lists settings', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create(['name' => 'My Playlist']);
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
 
@@ -306,7 +306,7 @@ it('schedule_once without dvr_setting_id lists settings', function () {
 });
 
 it('schedule_once blocks disabled channel when include_disabled_channels is false', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create([
         'include_disabled_channels' => false,
@@ -344,7 +344,7 @@ it('schedule_once blocks disabled channel when include_disabled_channels is fals
 });
 
 it('schedule_once allows disabled channel when include_disabled_channels is true', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create([
         'include_disabled_channels' => true,
@@ -384,7 +384,7 @@ it('schedule_once allows disabled channel when include_disabled_channels is true
 // ── Schedule Series Action ───────────────────────────────────────────────────────
 
 it('schedule_series creates a Series rule', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
 
@@ -410,7 +410,7 @@ it('schedule_series creates a Series rule', function () {
 });
 
 it('schedule_series prevents duplicate rules', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
 
@@ -433,7 +433,7 @@ it('schedule_series prevents duplicate rules', function () {
 });
 
 it('schedule_series with invalid channel_id returns error', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
 
@@ -453,7 +453,7 @@ it('schedule_series with invalid channel_id returns error', function () {
 });
 
 it('schedule_series with series_mode new_only sets correct enum', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
 
@@ -480,7 +480,7 @@ it('schedule_series with series_mode new_only sets correct enum', function () {
 });
 
 it('schedule_series blocks disabled pinned channel when include_disabled_channels is false', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create([
         'include_disabled_channels' => false,
@@ -509,7 +509,7 @@ it('schedule_series blocks disabled pinned channel when include_disabled_channel
 });
 
 it('schedule_series allows disabled pinned channel when include_disabled_channels is true', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create([
         'include_disabled_channels' => true,
@@ -580,7 +580,7 @@ function buildChannelWithProgrammes(User $user, array $slots, string $displayNam
 }
 
 it('around finds the matched programme and returns context before and after on the same channel', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
 
     $setup = buildChannelWithProgrammes($user, [
         ['title' => 'Morning Show', 'hour' => 8, 'duration_min' => 60],
@@ -615,7 +615,7 @@ it('around finds the matched programme and returns context before and after on t
 });
 
 it('around with airing_time picks the match whose start_time is nearest the anchor', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
 
     // Two episodes of the same show at 5h and 8h from now.
     $setup = buildChannelWithProgrammes($user, [
@@ -661,7 +661,7 @@ it('around with airing_time picks the match whose start_time is nearest the anch
 });
 
 it('around requires both query and channel', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $this->actingAs($user);
 
     $tool = makeScheduleTool();
@@ -679,7 +679,7 @@ it('around requires both query and channel', function () {
 });
 
 it('around returns a helpful message when the channel has programmes but none match', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     buildChannelWithProgrammes($user, [
         ['title' => 'News', 'hour' => 3, 'duration_min' => 60],
     ]);
@@ -701,7 +701,7 @@ it('around returns a helpful message when the channel has programmes but none ma
 });
 
 it('around returns an error when the channel is not mapped to the user', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $this->actingAs($user);
 
     $tool = makeScheduleTool();
@@ -715,7 +715,7 @@ it('around returns an error when the channel is not mapped to the user', functio
 });
 
 it('around respects the context_before and context_after bounds', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $setup = buildChannelWithProgrammes($user, [
         ['title' => 'Show A', 'hour' => 1, 'duration_min' => 30],
         ['title' => 'Show B', 'hour' => 2, 'duration_min' => 30],
@@ -751,7 +751,7 @@ it('around respects the context_before and context_after bounds', function () {
 it('search with time_window=today returns only today\'s programmes', function () {
     $this->travelTo(now()->startOfDay()->addHours(12));
 
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $epg = Epg::factory()->for($user)->create();
     $epgChannel = EpgChannel::factory()->for($epg)->for($user)->create([
         'channel_id' => 'channel.today.test',
@@ -792,7 +792,7 @@ it('search with time_window=today returns only today\'s programmes', function ()
 it('search with time_window=tomorrow returns only tomorrow\'s programmes', function () {
     $this->travelTo(now()->startOfDay()->addHours(12));
 
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $epg = Epg::factory()->for($user)->create();
     $epgChannel = EpgChannel::factory()->for($epg)->for($user)->create([
         'channel_id' => 'channel.tomorrow.test',
@@ -829,7 +829,7 @@ it('search with time_window=tomorrow returns only tomorrow\'s programmes', funct
 });
 
 it('search falls back to the 7-day window for unknown time_window values', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_dvr']]);
     $epg = Epg::factory()->for($user)->create();
     $epgChannel = EpgChannel::factory()->for($epg)->for($user)->create([
         'channel_id' => 'channel.fallback.test',

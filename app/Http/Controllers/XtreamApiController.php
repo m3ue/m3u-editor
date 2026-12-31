@@ -2380,20 +2380,20 @@ class XtreamApiController extends Controller
                 return response()->json(['error' => 'DVR access denied'], 403);
             }
 
-            $filteredAlias = DvrAccessScope::filteredAlias($playlist);
+            $limited = DvrAccessScope::limitedPlaylist($playlist);
 
             return match ($action) {
-                'get_dvr_recordings' => $this->getDvrRecordings($request, $dvrPlaylist, $username, $password, $playlistAuth, $filteredAlias),
-                'get_dvr_recording' => $this->getDvrRecording($request, $dvrPlaylist, $username, $password, $playlistAuth, $filteredAlias),
-                'get_dvr_storage' => $this->getDvrStorage($dvrPlaylist, $playlistAuth, $filteredAlias),
-                'schedule_dvr' => $this->scheduleDvr($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
-                'create_dvr_series_rule' => $this->createDvrSeriesRule($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
-                'update_dvr_series_rule' => $this->updateDvrSeriesRule($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
-                'cancel_dvr_recording' => $this->cancelDvrRecording($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
-                'delete_dvr_recording' => $this->deleteDvrRecording($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
-                'list_dvr_series_rules' => $this->listDvrSeriesRules($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
-                'delete_dvr_series_rule' => $this->deleteDvrSeriesRule($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
-                'search_epg_shows' => $this->searchEpgShows($request, $dvrPlaylist, $playlistAuth, $filteredAlias),
+                'get_dvr_recordings' => $this->getDvrRecordings($request, $dvrPlaylist, $username, $password, $playlistAuth, $limited),
+                'get_dvr_recording' => $this->getDvrRecording($request, $dvrPlaylist, $username, $password, $playlistAuth, $limited),
+                'get_dvr_storage' => $this->getDvrStorage($dvrPlaylist, $playlistAuth, $limited),
+                'schedule_dvr' => $this->scheduleDvr($request, $dvrPlaylist, $playlistAuth, $limited),
+                'create_dvr_series_rule' => $this->createDvrSeriesRule($request, $dvrPlaylist, $playlistAuth, $limited),
+                'update_dvr_series_rule' => $this->updateDvrSeriesRule($request, $dvrPlaylist, $playlistAuth, $limited),
+                'cancel_dvr_recording' => $this->cancelDvrRecording($request, $dvrPlaylist, $playlistAuth, $limited),
+                'delete_dvr_recording' => $this->deleteDvrRecording($request, $dvrPlaylist, $playlistAuth, $limited),
+                'list_dvr_series_rules' => $this->listDvrSeriesRules($request, $dvrPlaylist, $playlistAuth, $limited),
+                'delete_dvr_series_rule' => $this->deleteDvrSeriesRule($request, $dvrPlaylist, $playlistAuth, $limited),
+                'search_epg_shows' => $this->searchEpgShows($request, $dvrPlaylist, $playlistAuth, $limited),
             };
         } else {
             return response()->json(['error' => 'Invalid action parameter'], 400);
@@ -4786,9 +4786,12 @@ class XtreamApiController extends Controller
             return $recording->playlist_auth_id === $playlistAuth?->id;
         }
 
-        $filteredAlias = DvrAccessScope::filteredAlias($playlist);
+        $limited = DvrAccessScope::limitedPlaylist($playlist);
 
-        return ! $filteredAlias || $filteredAlias->channels()->where('channels.id', $recording->channel_id)->exists();
+        return ! $limited || DvrRecording::query()
+            ->whereKey($recording->getKey())
+            ->where(fn (Builder $query) => DvrAccessScope::scopeToLogin($query, null, $limited))
+            ->exists();
     }
 
     /**
@@ -4827,21 +4830,12 @@ class XtreamApiController extends Controller
     /**
      * Whether a recording is visible to this credential: on a DVR setting the
      * (alias-resolved) playlist can use and, for a playlist_auth login, recorded
-     * under that login (or, on an alias that limits its groups, from a channel it
-     * serves). Mirrors the get_dvr_recordings / get_dvr_recording scope.
+     * under that login (or, on a playlist that serves only some channels, from one of
+     * them). Mirrors the get_dvr_recordings / get_dvr_recording scope.
      */
     private function canReachDvrRecording($playlist, int $recordingId, ?PlaylistAuth $playlistAuth): bool
     {
-        $dvrPlaylist = $this->resolveDvrPlaylist($playlist);
-        $dvrSettingIds = $dvrPlaylist ? $this->resolveDvrSettingIds($dvrPlaylist) : [];
-        $filteredAlias = DvrAccessScope::filteredAlias($playlist);
-
-        return $dvrSettingIds !== []
-            && DvrRecording::query()
-                ->whereIn('dvr_setting_id', $dvrSettingIds)
-                ->whereKey($recordingId)
-                ->where(fn (Builder $query) => DvrAccessScope::scopeToLogin($query, $playlistAuth, $filteredAlias))
-                ->exists();
+        return DvrAccessScope::reachableRecordings($playlist, $playlistAuth)->whereKey($recordingId)->exists();
     }
 
     private function resolveDvrSettingForWrite($playlist, ?int $channelId = null): ?DvrSetting
@@ -4933,7 +4927,7 @@ class XtreamApiController extends Controller
     /**
      * List DVR recordings for the authenticated playlist, optionally filtered by status.
      */
-    private function getDvrRecordings(Request $request, $playlist, string $username, string $password, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function getDvrRecordings(Request $request, $playlist, string $username, string $password, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $dvrSettingIds = $this->resolveDvrSettingIds($playlist);
 
@@ -4946,7 +4940,7 @@ class XtreamApiController extends Controller
         $offset = (int) $request->input('offset', 0);
 
         $query = DvrRecording::whereIn('dvr_setting_id', $dvrSettingIds)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->with(['channel.epgChannel', 'dvrSetting', 'recordingRule', 'vodChannel', 'vodEpisode.series'])
             ->orderByDesc('scheduled_start')
             // Tie-breaker so limit/offset pages stay stable when recordings
@@ -4969,7 +4963,7 @@ class XtreamApiController extends Controller
     /**
      * Get a single DVR recording by UUID.
      */
-    private function getDvrRecording(Request $request, $playlist, string $username, string $password, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function getDvrRecording(Request $request, $playlist, string $username, string $password, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $uuid = $request->input('recording_id');
 
@@ -4985,7 +4979,7 @@ class XtreamApiController extends Controller
 
         $recording = DvrRecording::whereIn('dvr_setting_id', $dvrSettingIds)
             ->where('uuid', $uuid)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->with(['channel.epgChannel', 'dvrSetting', 'recordingRule', 'vodChannel', 'vodEpisode.series'])
             ->first();
 
@@ -5004,7 +4998,7 @@ class XtreamApiController extends Controller
      * guests never see account-wide totals. The account owner sees the whole
      * DVR setting's usage against its global quota.
      */
-    private function getDvrStorage($playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function getDvrStorage($playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         if ($playlistAuth) {
             $usedBytes = $playlistAuth->storage_used_bytes;
@@ -5045,7 +5039,7 @@ class XtreamApiController extends Controller
             ? null
             : $dvrSettings->sum(fn (DvrSetting $s) => $s->global_disk_quota_gb * 1024 ** 3);
         $recordingCount = DvrRecording::whereIn('dvr_setting_id', $dvrSettingIds)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, null, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, null, $limited))
             ->count();
 
         return response()->json([
@@ -5060,7 +5054,7 @@ class XtreamApiController extends Controller
     /**
      * List all enabled series recording rules for the authenticated playlist.
      */
-    private function listDvrSeriesRules(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function listDvrSeriesRules(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $dvrSettingIds = $this->resolveDvrSettingIds($playlist);
 
@@ -5071,7 +5065,7 @@ class XtreamApiController extends Controller
         $rules = DvrRecordingRule::whereIn('dvr_setting_id', $dvrSettingIds)
             ->where('type', DvrRuleType::Series)
             ->where('enabled', true)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->with('channel')
             ->withCount('recordings')
             ->orderBy('created_at', 'desc')
@@ -5083,7 +5077,7 @@ class XtreamApiController extends Controller
     /**
      * Delete a series recording rule by ID.
      */
-    private function deleteDvrSeriesRule(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function deleteDvrSeriesRule(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $ruleId = (int) $request->input('rule_id');
 
@@ -5100,7 +5094,7 @@ class XtreamApiController extends Controller
         $rule = DvrRecordingRule::whereIn('dvr_setting_id', $dvrSettingIds)
             ->where('id', $ruleId)
             ->where('type', DvrRuleType::Series)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->first();
 
         if (! $rule) {
@@ -5119,7 +5113,7 @@ class XtreamApiController extends Controller
      * normalization — this guarantees that a series rule created from search
      * results will match future EPG programme data for the same show.
      */
-    private function searchEpgShows(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function searchEpgShows(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $q = trim((string) $request->input('q', ''));
 
@@ -5142,12 +5136,12 @@ class XtreamApiController extends Controller
         // created from this result would store.
         $seriesRuleTitles = DvrRecordingRule::whereIn('dvr_setting_id', $dvrSettingIds)
             ->where('type', DvrRuleType::Series)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->pluck('id', 'normalized_title');
 
         // The EPG channels this playlist's channels are mapped to, as a subquery -
         // playlists can have hundreds of thousands of channels.
-        $mappedEpgChannels = ($filteredAlias ?? $playlist)->channels()->getQuery()
+        $mappedEpgChannels = ($limited ?? $playlist)->channels()->getQuery()
             ->whereNotNull('channels.epg_channel_id')
             ->select('channels.epg_channel_id');
 
@@ -5170,7 +5164,7 @@ class XtreamApiController extends Controller
             ->limit(500)
             ->get();
 
-        $channelLookup = $this->searchEpgShowsChannelLookup($filteredAlias ?? $playlist, $programmes);
+        $channelLookup = $this->searchEpgShowsChannelLookup($limited ?? $playlist, $programmes);
 
         // Group by SeriesKey-normalized title — this must match the normalization
         // in DvrRecordingRule::saving so rules created from these results will
@@ -5398,7 +5392,7 @@ class XtreamApiController extends Controller
     /**
      * Schedule a one-shot DVR recording rule from the TV app.
      */
-    private function scheduleDvr(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function scheduleDvr(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $channelId = (int) $request->input('channel_id');
         $title = trim((string) $request->input('title', ''));
@@ -5447,7 +5441,7 @@ class XtreamApiController extends Controller
             return response()->json(['error' => 'Concurrent recording limit reached'], 422);
         }
 
-        $channel = ($filteredAlias ?? $playlist)->channels()->where('channels.id', $channelId)->first();
+        $channel = ($limited ?? $playlist)->channels()->where('channels.id', $channelId)->first();
         if (! $channel) {
             return response()->json(['error' => 'Channel not found'], 404);
         }
@@ -5472,7 +5466,7 @@ class XtreamApiController extends Controller
             ->where('channel_id', $channelId)
             ->where('manual_start', '<', UtcDateTime::forQuery($manualEnd))
             ->where('manual_end', '>', UtcDateTime::forQuery($manualStart))
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->first();
 
         if ($existing) {
@@ -5531,7 +5525,7 @@ class XtreamApiController extends Controller
      * scheduleRuleImmediately() for enabled rules; this action does NOT dispatch
      * DvrSchedulerTick (the model's hook already covers the API path).
      */
-    private function createDvrSeriesRule(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function createDvrSeriesRule(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $rawChannelId = $request->input('channel_id');
         $channelId = ($rawChannelId === null || $rawChannelId === '')
@@ -5558,7 +5552,7 @@ class XtreamApiController extends Controller
         $existing = DvrRecordingRule::where('dvr_setting_id', $dvrSetting->id)
             ->where('type', DvrRuleType::Series)
             ->where('normalized_title', $normalizedTitle)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->first();
 
         if ($existing) {
@@ -5569,14 +5563,12 @@ class XtreamApiController extends Controller
             ], 409);
         }
 
-        // The scheduler limits a guest's rule to the alias's channels; the alias's own login
-        // leaves nothing on the rule to limit it by.
-        if ($channelId === null && $filteredAlias && ! $playlistAuth) {
+        if ($channelId === null && DvrAccessScope::needsChannel($playlistAuth, $limited, $dvrSetting->id)) {
             return response()->json(['error' => 'Choose a channel: this login can only record the channels it is given'], 422);
         }
 
         if ($channelId !== null) {
-            $channel = ($filteredAlias ?? $playlist)->channels()->where('channels.id', $channelId)->first();
+            $channel = ($limited ?? $playlist)->channels()->where('channels.id', $channelId)->first();
             if (! $channel) {
                 return response()->json(['error' => 'Channel not found'], 404);
             }
@@ -5650,7 +5642,7 @@ class XtreamApiController extends Controller
      * applied; absent fields keep their current value. Nothing is nulled out unless
      * the request explicitly says so (see `channel_id` below).
      */
-    private function updateDvrSeriesRule(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function updateDvrSeriesRule(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $ruleId = (int) $request->input('rule_id');
 
@@ -5667,7 +5659,7 @@ class XtreamApiController extends Controller
         $rule = DvrRecordingRule::whereIn('dvr_setting_id', $dvrSettingIds)
             ->where('id', $ruleId)
             ->where('type', DvrRuleType::Series)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->first();
 
         if (! $rule) {
@@ -5683,12 +5675,12 @@ class XtreamApiController extends Controller
                 ? null
                 : (int) $rawChannelId;
 
-            if ($channelId === null && $filteredAlias && ! $playlistAuth) {
+            if ($channelId === null && DvrAccessScope::needsChannel($playlistAuth, $limited, $rule->dvr_setting_id)) {
                 return response()->json(['error' => 'Choose a channel: this login can only record the channels it is given'], 422);
             }
 
             if ($channelId !== null) {
-                $channel = ($filteredAlias ?? $playlist)->channels()->where('channels.id', $channelId)->first();
+                $channel = ($limited ?? $playlist)->channels()->where('channels.id', $channelId)->first();
                 if (! $channel) {
                     return response()->json(['error' => 'Channel not found'], 404);
                 }
@@ -5745,7 +5737,7 @@ class XtreamApiController extends Controller
     /**
      * Cancel a scheduled or in-progress DVR recording.
      */
-    private function cancelDvrRecording(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function cancelDvrRecording(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $uuid = $request->input('recording_id');
 
@@ -5761,7 +5753,7 @@ class XtreamApiController extends Controller
 
         $recording = DvrRecording::whereIn('dvr_setting_id', $dvrSettingIds)
             ->where('uuid', $uuid)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->whereIn('status', [DvrRecordingStatus::Scheduled, DvrRecordingStatus::Recording])
             ->first();
 
@@ -5790,7 +5782,7 @@ class XtreamApiController extends Controller
      * those resources hasn't had a chance to run yet. releaseProxyResources()
      * frees them here instead of leaving them orphaned on the proxy.
      */
-    private function deleteDvrRecording(Request $request, $playlist, ?PlaylistAuth $playlistAuth, ?PlaylistAlias $filteredAlias): \Illuminate\Http\JsonResponse
+    private function deleteDvrRecording(Request $request, $playlist, ?PlaylistAuth $playlistAuth, PlaylistAlias|CustomPlaylist|null $limited): \Illuminate\Http\JsonResponse
     {
         $uuid = $request->input('recording_id');
 
@@ -5806,7 +5798,7 @@ class XtreamApiController extends Controller
 
         $recording = DvrRecording::whereIn('dvr_setting_id', $dvrSettingIds)
             ->where('uuid', $uuid)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
+            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $limited))
             ->whereIn('status', [
                 DvrRecordingStatus::Completed,
                 DvrRecordingStatus::Failed,

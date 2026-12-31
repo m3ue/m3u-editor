@@ -39,6 +39,19 @@ final class WriteGuard
         'channel_scrubbers' => 'use_scrubber',
     ];
 
+    /** The permission the page needs of a table no write may reach. */
+    private const PAGES = [
+        'dvr_settings' => 'use_dvr',
+        'dvr_recordings' => 'use_dvr',
+        'dvr_recording_rules' => 'use_dvr',
+        'aio_streams_match_profiles' => 'use_integrations',
+        'arr_integrations' => 'use_integrations',
+        'arr_queue_events' => 'use_integrations',
+        'emby_library_mappings' => 'use_integrations',
+        'watch_history_integrations' => 'use_integrations',
+        'stream_watch_sessions' => 'use_proxy',
+    ];
+
     /** The columns linking to another record, and its table. */
     private const LINKS = [
         'playlist_id' => 'playlists',
@@ -88,7 +101,7 @@ final class WriteGuard
      */
     public static function mayOpen(string $table, ?User $user): bool
     {
-        $permission = self::TABLES[$table] ?? null;
+        $permission = self::TABLES[$table] ?? self::PAGES[$table] ?? null;
 
         return $permission === null || (bool) $user?->hasPermission($permission);
     }

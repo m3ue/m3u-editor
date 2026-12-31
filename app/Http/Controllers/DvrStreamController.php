@@ -4,14 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\StreamLocalFile;
 use App\Models\DvrRecording;
-use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Services\DvrAccessScope;
 use App\Services\DvrCapabilityGate;
 use App\Services\M3uProxyService;
 use App\Services\PlaylistCredentialResolver;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -34,20 +33,20 @@ class DvrStreamController extends Controller
      * - Method 1: PlaylistAuth credentials
      * - Method 2: the owner's default login (owner name + playlist UUID or custom password)
      *
-     * Once authenticated, the recording must belong to that user.
+     * Once authenticated, the recording must be one the login's playlist reaches.
      * Supports HTTP range requests for seeking.
      */
     public function stream(Request $request, string $username, string $password, string $uuid): Response|StreamedResponse|RedirectResponse
     {
-        [$user, $playlistAuth, $isGuestCredential, $filteredAlias] = $this->resolveUser($username, $password);
+        [$user, $playlistAuth, $isGuestCredential, $playlist] = $this->resolveUser($username, $password);
 
         if (! $user) {
             abort(401, 'Invalid credentials');
         }
 
-        $recording = DvrRecording::where('uuid', $uuid)
+        $recording = DvrAccessScope::reachableRecordings($playlist, $playlistAuth)
+            ->where('uuid', $uuid)
             ->where('user_id', $user->id)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
             ->first();
 
         if (! $recording || ! DvrCapabilityGate::granted($recording->dvrSetting, $playlistAuth, $isGuestCredential)) {
@@ -181,15 +180,15 @@ class DvrStreamController extends Controller
      */
     public function hlsPlaylist(Request $request, string $username, string $password, string $uuid): Response
     {
-        [$user, $playlistAuth, $isGuestCredential, $filteredAlias] = $this->resolveUser($username, $password);
+        [$user, $playlistAuth, $isGuestCredential, $playlist] = $this->resolveUser($username, $password);
 
         if (! $user) {
             abort(401, 'Invalid credentials');
         }
 
-        $recording = DvrRecording::where('uuid', $uuid)
+        $recording = DvrAccessScope::reachableRecordings($playlist, $playlistAuth)
+            ->where('uuid', $uuid)
             ->where('user_id', $user->id)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
             ->servingLivePlaylist()
             ->first();
 
@@ -254,15 +253,15 @@ class DvrStreamController extends Controller
      */
     public function edl(string $username, string $password, string $uuid): JsonResponse
     {
-        [$user, $playlistAuth, $isGuestCredential, $filteredAlias] = $this->resolveUser($username, $password);
+        [$user, $playlistAuth, $isGuestCredential, $playlist] = $this->resolveUser($username, $password);
 
         if (! $user) {
             abort(401, 'Invalid credentials');
         }
 
-        $recording = DvrRecording::where('uuid', $uuid)
+        $recording = DvrAccessScope::reachableRecordings($playlist, $playlistAuth)
+            ->where('uuid', $uuid)
             ->where('user_id', $user->id)
-            ->where(fn (Builder $q) => DvrAccessScope::scopeToLogin($q, $playlistAuth, $filteredAlias))
             ->first();
 
         if (! $recording || ! DvrCapabilityGate::granted($recording->dvrSetting, $playlistAuth, $isGuestCredential)) {
@@ -317,11 +316,11 @@ class DvrStreamController extends Controller
      * owning user (mirrors the playlist_auth_id scoping
      * XtreamApiController applies to every other DVR query).
      *
-     * @return array{0: ?User, 1: ?PlaylistAuth, 2: bool, 3: ?PlaylistAlias} The owning user, the resolved guest
-     *                                                                       credential (null for owner auth),
-     *                                                                       whether auth resolved as a guest
-     *                                                                       credential, and the alias whose
-     *                                                                       groups limit the login.
+     * @return array{0: ?User, 1: ?PlaylistAuth, 2: bool, 3: ?Model} The owning user, the resolved guest
+     *                                                               credential (null for owner auth),
+     *                                                               whether auth resolved as a guest
+     *                                                               credential, and the playlist the
+     *                                                               login is for.
      */
     private function resolveUser(string $username, string $password): array
     {
@@ -331,13 +330,13 @@ class DvrStreamController extends Controller
         if ($playlistAuth) {
             $playlist = $playlistAuth->getAssignedModel();
 
-            return [$playlist?->user, $playlistAuth, true, null];
+            return [$playlist?->user, $playlistAuth, true, $playlist];
         }
 
         // Method 2: the owner's default login (UUID or custom password, per playlist)
         $playlist = $this->resolver->resolveDefaultLogin($username, $password);
         if ($playlist) {
-            return [$playlist->user, null, false, DvrAccessScope::filteredAlias($playlist)];
+            return [$playlist->user, null, false, $playlist];
         }
 
         return [null, null, false, null];

@@ -396,21 +396,21 @@ class DvrSchedulerService
 
     /**
      * The channels a rule with no channel of its own may record: the setting owner's, less
-     * those an alias keeps from the guest who made it.
+     * those a limited playlist keeps from the guest who made it.
      */
     private function reachableChannels(DvrRecordingRule $rule, ?Builder $ownerChannels): ?Builder
     {
         $guest = $rule->playlist_auth_id ? PlaylistAuth::find($rule->playlist_auth_id) : null;
-        $filteredAlias = DvrAccessScope::filteredAlias($guest?->getAssignedModel());
+        $limited = DvrAccessScope::limitedPlaylist($guest?->getAssignedModel());
 
-        if (! $ownerChannels || ! $filteredAlias) {
+        if (! $ownerChannels || ! $limited) {
             return $ownerChannels;
         }
 
         return Channel::query()
             ->select('channels.id')
             ->whereIn('channels.id', $ownerChannels)
-            ->whereIn('channels.id', $filteredAlias->channels()->select('channels.id'));
+            ->whereIn('channels.id', $limited->channels()->select('channels.id'));
     }
 
     /**

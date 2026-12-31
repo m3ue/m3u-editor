@@ -162,11 +162,13 @@ class DispatcharrController extends Controller
             return response()->json($profiles);
         }
 
-        // Build one profile per live group with its enabled channel IDs
+        // Build one profile per live group with its enabled channel IDs. Not every channel of
+        // a source's groups is served through an alias or a merged playlist.
+        $served = fn ($query) => $query->whereIn('channels.id', $playlist->channels()->select('channels.id'));
         $groups = $playlist->groups()
-            ->whereHas('channels', fn ($q) => $q->where('enabled', true)->where('is_vod', false))
+            ->whereHas('channels', fn ($q) => $served($q)->where('enabled', true)->where('is_vod', false))
             ->orderBy('sort_order')
-            ->with(['enabled_live_channels:id,group_id'])
+            ->with(['enabled_live_channels' => fn ($q) => $served($q)->select(['channels.id', 'channels.group_id'])])
             ->get();
 
         foreach ($groups as $group) {

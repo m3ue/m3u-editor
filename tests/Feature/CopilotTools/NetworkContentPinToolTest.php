@@ -20,7 +20,7 @@ beforeEach(function () {
 });
 
 it('pins content to a day and time and returns a success message', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create(['name' => 'My Network']);
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -48,7 +48,7 @@ it('pins content to a day and time and returns a success message', function () {
 });
 
 it('clears a pin when day and time are omitted and returns a success message', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create();
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -75,7 +75,7 @@ it('clears a pin when day and time are omitted and returns a success message', f
 });
 
 it('clears a pin when day and time are passed as null', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create();
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -101,7 +101,7 @@ it('clears a pin when day and time are passed as null', function () {
 });
 
 it('rejects an invalid day of week', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create();
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -126,7 +126,7 @@ it('rejects an invalid day of week', function () {
 });
 
 it('rejects an invalid time format', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create();
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -151,7 +151,7 @@ it('rejects an invalid time format', function () {
 });
 
 it('rejects a pin with a day but no time', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create();
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -174,7 +174,7 @@ it('rejects a pin with a day but no time', function () {
 });
 
 it('rejects a missing network_content_id', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
 
     $this->actingAs($user);
 
@@ -185,7 +185,7 @@ it('rejects a missing network_content_id', function () {
 });
 
 it('rejects a non-existent network_content_id', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
 
     $this->actingAs($user);
 
@@ -198,8 +198,8 @@ it('rejects a non-existent network_content_id', function () {
 });
 
 it('rejects a network_content_id belonging to another user', function () {
-    $userA = User::factory()->create();
-    $userB = User::factory()->create();
+    $userA = User::factory()->create(['permissions' => ['use_integrations']]);
+    $userB = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($userB)->create();
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -225,7 +225,7 @@ it('rejects a network_content_id belonging to another user', function () {
 });
 
 it('mentions automatic regeneration when auto_regenerate_schedule is enabled', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create(['auto_regenerate_schedule' => true]);
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([
@@ -248,7 +248,7 @@ it('mentions automatic regeneration when auto_regenerate_schedule is enabled', f
 });
 
 it('mentions manual regeneration when auto_regenerate_schedule is disabled', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['permissions' => ['use_integrations']]);
     $network = Network::factory()->for($user)->create(['auto_regenerate_schedule' => false]);
     $channel = Channel::factory()->create();
     $nc = NetworkContent::withoutEvents(fn () => NetworkContent::create([

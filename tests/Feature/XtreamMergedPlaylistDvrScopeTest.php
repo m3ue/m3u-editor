@@ -83,6 +83,39 @@ it('excludes DVR recordings from a source playlist fully excluded from the merge
         ->and($uuids)->not->toContain($excludedRecording->uuid);
 });
 
+it('shares neither the recordings nor the live categories of a source merged for its movies', function () {
+    $whole = Playlist::factory()->for($this->user)->create();
+    $movies = Playlist::factory()->for($this->user)->create();
+    $merged = MergedPlaylist::factory()->for($this->user)->create();
+    $recordings = [];
+
+    foreach (['whole' => $whole, 'movies' => $movies] as $name => $source) {
+        foreach (['vod', 'live'] as $type) {
+            $group = Group::factory()->for($this->user)->for($source)->create(['name' => "{$name} {$type}", 'type' => $type]);
+            $channel = Channel::factory()->for($source)->for($group)->for($this->user)
+                ->create(['enabled' => true, 'is_vod' => $type === 'vod']);
+        }
+
+        $setting = DvrSetting::factory()->enabled()->for($this->user)->for($source)->create();
+        $recordings[$name] = DvrRecording::factory()
+            ->for($setting, 'dvrSetting')->for($this->user)->for($channel)
+            ->create(['status' => DvrRecordingStatus::Scheduled])->uuid;
+        $merged->playlists()->attach($source->id, [
+            'include_live' => $name === 'whole',
+            'include_vod' => true,
+            'include_series' => $name === 'whole',
+        ]);
+    }
+
+    $listed = fn (string $action, string $field) => $this
+        ->postJson(mergedPlaylistDvrActionUrl($this->user->name, $merged->uuid, $action))
+        ->assertOk()->collect()->pluck($field)->sort()->values()->all();
+
+    expect($listed('get_dvr_recordings', 'uuid'))->toBe([$recordings['whole']])
+        ->and($listed('get_live_categories', 'category_name'))->toBe(['whole live'])
+        ->and($listed('get_vod_categories', 'category_name'))->toBe(['movies vod', 'whole vod']);
+});
+
 it('falls back to the wrapper DvrSetting when the channel source playlist DvrSetting is disabled', function () {
     $source = Playlist::factory()->for($this->user)->create();
     $group = Group::factory()->for($this->user)->create();
