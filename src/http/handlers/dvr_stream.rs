@@ -21,7 +21,7 @@ use crate::http::response::php_json;
 use crate::media::logo_cache;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
-use crate::xtream::{AuthMethod, Login};
+use crate::xtream::Login;
 
 pub(super) fn routes(router: &mut Router) {
     router.open_to(access::signed(&["client_id"])).group(|router| {
@@ -85,26 +85,12 @@ impl Recording {
     }
 }
 
-/// The login a stream URL's credentials name (`resolveUser()`): a guest's own, else the
-/// owner's default login.
+/// The login a stream URL's credentials name, the same one the Xtream API gives these URLs to
+/// (`resolveUser()`).
 async fn resolve_login(username: &str, password: &str) -> laravel::Result<Option<Login>> {
-    let login = |playlist, method, playlist_auth| Login {
-        playlist,
-        method,
-        username: username.to_owned(),
-        password: password.to_owned(),
-        playlist_auth,
-    };
     // A login's expiry is kept in the editor's wall clock
     let now = app_time::now(&GeneralSettings::load().await?.timezone());
-    if let Some(auth) = crate::xtream::login::active_playlist_auth(username, password, now).await? {
-        // A guest whose login has no playlist has no owner (the editor's 401)
-        let playlist = crate::xtream::login::assigned_playlist(auth.id).await?;
-        return Ok(playlist.map(|playlist| login(playlist, AuthMethod::PlaylistAuth, Some(auth))));
-    }
-    Ok(crate::xtream::login::default_login(username, password)
-        .await?
-        .map(|playlist| login(playlist, AuthMethod::OwnerAuth, None)))
+    crate::xtream::login::credentials(username, password, now).await
 }
 
 /// A recording by uuid, among the login's (or any, for a signed address), live ones only when

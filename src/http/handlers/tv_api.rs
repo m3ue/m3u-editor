@@ -15,7 +15,7 @@ use crate::http::input::Input;
 use crate::http::middleware::throttle::throttle;
 use crate::http::response::php_json;
 use crate::http::validation;
-use crate::playlist::output::series::merged_series_condition;
+use crate::models::Episode;
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::eloquent::{self, Cast, Shape};
 use crate::support::settings::GeneralSettings;
@@ -605,7 +605,7 @@ async fn stop_player_stream(request: Request, username: String, password: String
         ("requested_channel_id", input.get("stream_id").map_or(0, php::int))
     };
     let belongs = if is_series {
-        episode_belongs(&auth.login.playlist, id).await?
+        auth.login.episodes().await?.filter(Episode::id.eq(id)).exists().await?
     } else {
         auth.login
             .channels()
@@ -619,26 +619,6 @@ async fn stop_player_stream(request: Request, username: String, password: String
         crate::proxy::client::stop_by_metadata(field, &id.to_string(), false, client_id.as_deref()).await;
     }
     Ok(Response::new("").with_status(StatusCode::NO_CONTENT))
-}
-
-/// `$playlist->episodes()->whereKey($id)->exists()`: a standard playlist's own episodes, or a
-/// merged playlist's sources'. Other kinds have no episodes relation.
-async fn episode_belongs(playlist: &Playlist, id: i64) -> laravel::Result<bool> {
-    let episodes = match playlist.kind {
-        Kind::Standard => db::table("episodes").filter(col("episodes.playlist_id").eq(playlist.id)),
-        Kind::Merged => db::table("episodes")
-            .join("series", col("series.id").eq(col("episodes.series_id")))
-            .join(
-                "merged_playlist_playlist",
-                col("merged_playlist_playlist.playlist_id").eq(col("episodes.playlist_id")),
-            )
-            .filter(col("merged_playlist_playlist.merged_playlist_id").eq(playlist.id) & merged_series_condition()),
-        _ => return Ok(false),
-    };
-    episodes
-        .filter(col("episodes.id").eq(id) & col("episodes.is_aio_failover_clone").eq(false))
-        .exists()
-        .await
 }
 
 /// `uploadLogs()`: the device's log kept (its newest ten).

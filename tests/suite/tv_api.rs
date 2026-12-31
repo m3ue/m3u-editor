@@ -41,15 +41,7 @@ impl Tv {
         )
         .await?;
         let guest = |username: &'static str| async move {
-            let auth = insert(
-                "playlist_auths",
-                Values::new()
-                    .set("name", username)
-                    .set("username", username)
-                    .set("password", "secret")
-                    .set("user_id", owner),
-            )
-            .await?;
+            let auth = owned_login(owner, username).await?;
             let assigned = Values::new()
                 .set("playlist_auth_id", auth)
                 .set("authenticatable_type", "playlist")
@@ -78,6 +70,16 @@ impl Tv {
         db::table("tv_notifications").insert(notification).await?;
         Ok(id)
     }
+}
+
+/// A guest's login, not assigned to a playlist yet.
+async fn owned_login(owner: i64, username: &str) -> laravel::Result<i64> {
+    let login = Values::new()
+        .set("name", username)
+        .set("username", username)
+        .set("password", "secret")
+        .set("user_id", owner);
+    insert("playlist_auths", login).await
 }
 
 /// A login's path: the owner's by the playlist's UUID, a guest's by its password.
@@ -337,6 +339,87 @@ async fn a_tv_stops_only_its_playlists_streams(app: Application) -> laravel::Res
         assert!(
             url.ends_with(&format!("/streams/by-metadata?{item}&force=false&client_id=tv-1")),
             "{url}"
+        );
+    }
+    Ok(())
+}
+
+/// An alias and a custom playlist stop the episodes of the series they serve, and no others.
+#[laravel::test]
+async fn an_alias_and_a_custom_playlist_stop_their_episodes(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("*/streams/by-metadata*", json!({"deleted_count": 1}));
+    let tv = Tv::new().await?;
+    let named = |name: &str| {
+        Values::new()
+            .set("name", name)
+            .set("user_id", tv.owner)
+            .set("playlist_id", tv.playlist)
+            .set("import_batch_no", "batch")
+    };
+    let mut episodes = Vec::new();
+    for name in ["Kids", "Horror"] {
+        let category = Values::new()
+            .set("name", name)
+            .set("name_internal", name)
+            .set("user_id", tv.owner)
+            .set("playlist_id", tv.playlist);
+        let category = insert("categories", category).await?;
+        let series = named(name)
+            .set("category_id", category)
+            .set("source_category_id", category);
+        let series = insert("series", series).await?;
+        let season = insert("seasons", named("One").set("series_id", series)).await?;
+        let episode = Values::new()
+            .set("title", "Pilot")
+            .set("user_id", tv.owner)
+            .set("playlist_id", tv.playlist)
+            .set("import_batch_no", "batch")
+            .set("series_id", series)
+            .set("season_id", season);
+        episodes.push((series, insert("episodes", episode).await?));
+    }
+    let [(kids, served), (_, hidden)] = episodes[..] else {
+        unreachable!("two series")
+    };
+
+    let owned = |name: &str| {
+        Values::new()
+            .set("name", name)
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", tv.owner)
+    };
+    let alias = owned("Alias")
+        .set("playlist_id", tv.playlist)
+        .set("username", "alias")
+        .set("password", "secret")
+        .set("group_filter", json!({"selected_categories": ["Kids"]}));
+    insert("playlist_aliases", alias).await?;
+    let custom = insert("custom_playlists", owned("Custom")).await?;
+    let serves = Values::new().set("custom_playlist_id", custom).set("series_id", kids);
+    db::table("series_custom_playlist").insert(serves).await?;
+    let guest = owned_login(tv.owner, "custom").await?;
+    let assigned = Values::new()
+        .set("playlist_auth_id", guest)
+        .set("authenticatable_type", "custom_playlist")
+        .set("authenticatable_id", custom);
+    insert("authenticatables", assigned).await?;
+
+    for login in ["alias", "custom"] {
+        let stop = |episode: i64| {
+            app.post(path(login, "player-stream/stop"))
+                .json(json!({"type": "series", "episode_id": episode, "client_id": "tv-1"}))
+        };
+        let before = http.sent().len();
+        stop(hidden).await.assert_status(204);
+        assert_eq!(http.sent().len(), before, "{login}");
+        stop(served).await.assert_status(204);
+        let sent = http.sent();
+        assert_eq!(sent.len(), before + 1, "{login}");
+        assert!(
+            sent[before]
+                .url()
+                .contains(&format!("field=requested_episode_id&value={served}&")),
+            "{login}"
         );
     }
     Ok(())

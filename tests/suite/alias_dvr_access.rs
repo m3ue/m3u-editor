@@ -230,6 +230,18 @@ async fn a_filtered_alias_reaches_only_its_channels_recordings(app: Application)
     let edl = |uuid: &str| format!("/dvr/owner/{}/{uuid}/edl", dvr.alias_uuid);
     app.get(edl(&dvr.hidden_recording)).await.assert_not_found();
     app.get(edl(&dvr.allowed_recording)).await.assert_ok();
+    // The alias's own login plays the ones its list gives it, until it expires
+    let own = |uuid: &str| format!("/dvr/alias/secret/{uuid}/edl");
+    app.get(own(&dvr.allowed_recording)).await.assert_ok();
+    app.get(own(&dvr.hidden_recording)).await.assert_not_found();
+    let expires = |at: Option<Timestamp>| {
+        db::table("playlist_aliases")
+            .filter(col("id").eq(dvr.alias))
+            .update(Values::new().set("expires_at", at))
+    };
+    expires(Some(from_now(-24 * 60))).await?;
+    app.get(own(&dvr.allowed_recording)).await.assert_unauthorized();
+    expires(None).await?;
 
     let allowed = json!({"recording_id": dvr.allowed_recording});
     assert_eq!(ask(&app, "alias", "delete_dvr_recording", allowed).await.0, 200);
