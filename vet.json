@@ -330,8 +330,8 @@
             "hash": "tree-v2:b7356b4d4bd00002707626fe64e1b147f73b00464aa433597fb5915ceee6f917"
         },
         "openspout/openspout": {
-            "version": "v4.33.2",
-            "hash": "tree-v2:f6f50e164037250082d763d34fd4a37291f46cf098ec93ac2640c40bf3dc65d0"
+            "version": "v4.33.3",
+            "hash": "tree-v2:c91ea5e12672327b56543f2d070da0806754559650cf1fa00f89ce03658f3bf4"
         },
         "paragonie/constant_time_encoding": {
             "version": "v3.1.5",
