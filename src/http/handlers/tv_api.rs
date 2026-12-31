@@ -15,13 +15,12 @@ use crate::http::input::Input;
 use crate::http::middleware::throttle::throttle;
 use crate::http::response::php_json;
 use crate::http::validation;
-use crate::playlist::output::channels;
 use crate::playlist::output::series::merged_series_condition;
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::eloquent::{self, Cast, Shape};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php};
-use crate::xtream::login::{self, AuthMethod};
+use crate::xtream::{AuthMethod, Login, login};
 
 /// The log's rules, with `TvDeviceLog::MAX_BYTES`, and `KEEP_PER_DEVICE`.
 const LOG_RULES: &str = "required|string|max:1048576";
@@ -83,10 +82,10 @@ pub(super) fn routes(router: &mut Router) {
     );
 }
 
-/// `resolveAuth()`: the login's playlist, whether it's an admin's own, its Playlist Auth, and
+/// `resolveAuth()`: the login, whether it's an admin's own, its Playlist Auth, and
 /// its private Reverb channel.
 struct Auth {
-    playlist: Playlist,
+    login: Login,
     is_admin: bool,
     playlist_auth_id: Option<i64>,
     channel: String,
@@ -117,7 +116,7 @@ async fn resolve_auth(username: &str, password: &str) -> laravel::Result<Option<
         }
     };
     Ok(Some(Auth {
-        playlist: login.playlist,
+        login,
         is_admin,
         playlist_auth_id,
         channel,
@@ -182,7 +181,7 @@ async fn notifiable_scope(playlist: &Playlist) -> laravel::Result<Condition> {
 /// anyone but an admin.
 async fn visible_notifications(auth: &Auth) -> laravel::Result<Builder> {
     Ok(db::table("tv_notifications")
-        .filter(notifiable_scope(&auth.playlist).await?)
+        .filter(notifiable_scope(&auth.login.playlist).await?)
         .when(!auth.is_admin, |query| query.filter(col("admin_only").eq(false))))
 }
 
@@ -254,8 +253,8 @@ async fn notifications(request: Request, username: String, password: String) -> 
     Ok(php_json(
         200,
         &json!({
-            "notifiable_id": auth.playlist.id,
-            "notifiable_type": auth.playlist.kind.morph(),
+            "notifiable_id": auth.login.playlist.id,
+            "notifiable_type": auth.login.playlist.kind.morph(),
             "is_admin": auth.is_admin,
             "notifications": notifications,
             "available_channels": available,
@@ -329,8 +328,8 @@ async fn touch_device(request: &Request, auth: &Auth, timezone: &laravel::time::
         let stale = device
             .last_seen_at
             .is_none_or(|seen| seen.as_second() < now.as_second() - 300);
-        let unchanged = device.notifiable_type.unwrap_or_default() == auth.playlist.kind.morph()
-            && device.notifiable_id == Some(auth.playlist.id)
+        let unchanged = device.notifiable_type.unwrap_or_default() == auth.login.playlist.kind.morph()
+            && device.notifiable_id == Some(auth.login.playlist.id)
             && device.playlist_auth_id == auth.playlist_auth_id
             && device.device_name.unwrap_or_default() == device_name.clone().unwrap_or_default()
             && device.platform.unwrap_or_default() == platform.clone().unwrap_or_default()
@@ -344,8 +343,8 @@ async fn touch_device(request: &Request, auth: &Auth, timezone: &laravel::time::
     db::table("tv_devices")
         .upsert(
             Values::new()
-                .set("notifiable_type", auth.playlist.kind.morph())
-                .set("notifiable_id", auth.playlist.id)
+                .set("notifiable_type", auth.login.playlist.kind.morph())
+                .set("notifiable_id", auth.login.playlist.id)
                 .set("playlist_auth_id", auth.playlist_auth_id)
                 .set("device_name", device_name)
                 .set("platform", platform)
@@ -515,8 +514,8 @@ async fn register_push_token(request: Request, username: String, password: Strin
             tokens
                 .insert(
                     Values::new()
-                        .set("notifiable_type", auth.playlist.kind.morph())
-                        .set("notifiable_id", auth.playlist.id)
+                        .set("notifiable_type", auth.login.playlist.kind.morph())
+                        .set("notifiable_id", auth.login.playlist.id)
                         .set("token", token)
                         .set("platform", platform)
                         .set("last_seen_at", stamp)
@@ -530,8 +529,8 @@ async fn register_push_token(request: Request, username: String, password: Strin
         }
         Some(id) => {
             let mut changes = Values::new()
-                .set("notifiable_type", auth.playlist.kind.morph())
-                .set("notifiable_id", auth.playlist.id)
+                .set("notifiable_type", auth.login.playlist.kind.morph())
+                .set("notifiable_id", auth.login.playlist.id)
                 .set("platform", platform)
                 .set("last_seen_at", stamp)
                 .set("playlist_auth_id", auth.playlist_auth_id);
@@ -565,8 +564,8 @@ async fn unregister_push_token(request: Request, username: String, password: Str
     }
     db::table("push_device_tokens")
         .filter(
-            col("notifiable_type").eq(auth.playlist.kind.morph())
-                & col("notifiable_id").eq(auth.playlist.id)
+            col("notifiable_type").eq(auth.login.playlist.kind.morph())
+                & col("notifiable_id").eq(auth.login.playlist.id)
                 & col("playlist_auth_id").eq(auth.playlist_auth_id)
                 & col("token").eq(input.string("token").unwrap_or_default()),
         )
@@ -606,9 +605,10 @@ async fn stop_player_stream(request: Request, username: String, password: String
         ("requested_channel_id", input.get("stream_id").map_or(0, php::int))
     };
     let belongs = if is_series {
-        episode_belongs(&auth.playlist, id).await?
+        episode_belongs(&auth.login.playlist, id).await?
     } else {
-        channels::related(&auth.playlist)
+        auth.login
+            .channels()
             .await?
             .filter(col("channels.id").eq(id))
             .exists()

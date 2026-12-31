@@ -9,11 +9,10 @@ use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
-use super::{Context, Reply};
+use super::{Context, Login, Reply};
 use crate::http::input::Input;
 use crate::models::{Channel, Episode, PlaylistViewer, Series, ViewerWatchProgress, serialize_date};
 use crate::playlist::output::m3u::Environment;
-use crate::playlist::output::{Playlist, channels};
 use crate::support::{app_time, json as php, numbers, strings};
 
 /// `now()` as the editor writes it into a `timestamp without time zone` column.
@@ -227,7 +226,7 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
     }
     if !is_aio
         && content_type != "dvr_recording"
-        && is_outside_playlist(&context.login.playlist, &content_type, stream_id).await?
+        && is_outside_playlist(&context.login, &content_type, stream_id).await?
     {
         return Ok(Reply::error(404, "Item not found"));
     }
@@ -563,21 +562,17 @@ fn raw_input(input: &Input, key: &str) -> Value {
 /// `canReachDvrRecording()`: the recording is on a DVR setting the playlist uses and is one
 /// the login may reach.
 async fn can_reach_recording(context: &Context, recording_id: i64) -> laravel::Result<bool> {
-    let auth_id = context.login.playlist_auth.as_ref().map(|auth| auth.id);
-    let Some(reachable) = super::features::reachable_recordings(&context.login.playlist, auth_id, "").await? else {
+    let Some(recordings) = context.login.recordings().await? else {
         return Ok(false);
     };
-    db::table("dvr_recordings")
-        .filter(col("id").eq(recording_id) & reachable)
-        .exists()
-        .await
+    recordings.filter(col("r.id").eq(recording_id)).exists().await
 }
 
-/// Whose items a progress row may point at: what a login's playlist serves or, for the sweeps
+/// Whose items a progress row may point at: what a login reaches or, for the sweeps
 /// over a user's playlists, their whole library. A row can name any id, so what it shows, and
 /// what it's relinked to, is looked up through this.
 enum Library<'a> {
-    Playlist(&'a Playlist),
+    Login(&'a Login),
     Owner(i64),
 }
 
@@ -585,44 +580,39 @@ impl Library<'_> {
     /// Its channels and movies.
     async fn channels(&self) -> laravel::Result<Builder> {
         Ok(match self {
-            Self::Playlist(playlist) => channels::related(playlist).await?,
+            Self::Login(login) => login.channels().await?,
             Self::Owner(user_id) => db::table("channels")
                 .filter(col("channels.user_id").eq(*user_id) & col("channels.is_aio_failover_clone").eq(false)),
         })
     }
 
-    /// The ids of its series.
-    async fn series_ids(&self) -> laravel::Result<Builder> {
-        let series = match self {
-            Self::Playlist(playlist) => {
-                super::streams_series_relation(playlist, channels::is_custom_context(playlist)).await?
-            }
-            Self::Owner(user_id) => db::table("series").filter(col("series.user_id").eq(*user_id)),
-        };
-        Ok(series.select(["series.id"]))
-    }
-
     /// Its episodes.
     async fn episodes(&self) -> laravel::Result<Builder<Episode>> {
-        Ok(Episode::query()
-            .filter(Episode::is_aio_failover_clone.eq(false) & Episode::series_id.is_in(self.series_ids().await?)))
+        Ok(match self {
+            Self::Login(login) => login.episodes().await?,
+            Self::Owner(user_id) => {
+                let series = db::table("series")
+                    .select(["series.id"])
+                    .filter(col("series.user_id").eq(*user_id));
+                Episode::query().filter(Episode::is_aio_failover_clone.eq(false) & Episode::series_id.is_in(series))
+            }
+        })
     }
 }
 
 /// Whether an id names a channel or episode that isn't one of the playlist's. An id that no
 /// longer exists isn't outside: its row is relinked to the item's new id (`ensure_linked`).
-async fn is_outside_playlist(playlist: &Playlist, content_type: &str, stream_id: i64) -> laravel::Result<bool> {
-    let library = Library::Playlist(playlist);
+async fn is_outside_playlist(login: &Login, content_type: &str, stream_id: i64) -> laravel::Result<bool> {
     if content_type == "episode" {
         return Ok(episode(stream_id).await?.is_some()
-            && !library
+            && !login
                 .episodes()
                 .await?
                 .filter(Episode::id.eq(stream_id))
                 .exists()
                 .await?);
     }
-    let listed = library
+    let listed = login
         .channels()
         .await?
         .filter(col("channels.id").eq(stream_id))
@@ -1140,7 +1130,7 @@ pub async fn recently_watched(context: &Context) -> laravel::Result<Reply> {
 
     let playlist = &context.login.playlist;
     let now = now(context);
-    let library = Library::Playlist(playlist);
+    let library = Library::Login(&context.login);
     let mut results = Watched::load(rows, &library).await?;
     for watched in &mut results {
         ensure_linked(watched, &library, now).await?;

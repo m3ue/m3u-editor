@@ -84,6 +84,7 @@ mod keyed_routes;
 mod library_refresh;
 mod log_viewer;
 mod login_expiry;
+mod login_lookups;
 mod logo_repository;
 mod m3u_import_parity;
 mod media_integration_pages;

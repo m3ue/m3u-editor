@@ -9,8 +9,7 @@ use serde_json::{Value, json};
 
 use crate::http::exceptions;
 use crate::http::response::{php_json, redirect};
-use crate::models::{OutputPlaylistAlias, PlaylistAuth};
-use crate::playlist::output::channels;
+use crate::models::{Episode, OutputPlaylistAlias, PlaylistAuth};
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::output::{self, Kind, Playlist, has_expired};
 use crate::proxy::controller::{self, ClientProfile, Played, ProxyCall};
@@ -22,6 +21,7 @@ use crate::proxy::{cached, failover_repair, media_source, profiles};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, numbers};
+use crate::xtream::{AuthMethod, Login};
 
 /// `TIMESHIFT_DIRECT_REDIRECT_MAX_AGE`.
 const TIMESHIFT_DIRECT_REDIRECT_MAX_AGE: u32 = 3600;
@@ -127,11 +127,16 @@ fn respond(request: &Request, played: Played) -> Response {
 
 /// `findAuthenticatedPlaylistAndStreamModel()`'s login: a Playlist Auth's playlist, else the
 /// owner's default login, else an unexpired alias's own login.
-async fn authenticate(
-    username: &str,
-    password: &str,
-    now: laravel::time::Timestamp,
-) -> laravel::Result<Option<(Playlist, Option<PlaylistAuth>)>> {
+async fn authenticate(username: &str, password: &str, now: laravel::time::Timestamp) -> laravel::Result<Option<Login>> {
+    let login = |playlist, method, playlist_auth| {
+        Some(Login {
+            playlist,
+            method,
+            username: username.to_owned(),
+            password: password.to_owned(),
+            playlist_auth,
+        })
+    };
     let auth = PlaylistAuth::query()
         .filter(
             PlaylistAuth::username.eq(username) & PlaylistAuth::password.eq(password) & PlaylistAuth::enabled.eq(true),
@@ -142,10 +147,10 @@ async fn authenticate(
     if let Some(auth) = auth
         && let Some(playlist) = crate::xtream::login::assigned_playlist(auth.id).await?
     {
-        return Ok(Some((playlist, Some(auth))));
+        return Ok(login(playlist, AuthMethod::PlaylistAuth, Some(auth)));
     }
     if let Some(playlist) = crate::xtream::login::default_login(username, password).await? {
-        return Ok(Some((playlist, None)));
+        return Ok(login(playlist, AuthMethod::OwnerAuth, None));
     }
     let aliases = OutputPlaylistAlias::query()
         .filter(OutputPlaylistAlias::username.eq(username) & OutputPlaylistAlias::password.eq(password))
@@ -155,52 +160,41 @@ async fn authenticate(
         if !has_expired(alias.expires_at, now)
             && let Some(playlist) = output::find(Kind::Alias, alias.id).await?
         {
-            return Ok(Some((playlist, None)));
+            return Ok(login(playlist, AuthMethod::AliasAuth, None));
         }
     }
     Ok(None)
 }
 
-/// `getValidatedStreamFromPlaylist()` for a channel: enabled, and one of the playlist's.
-async fn playlist_channel(playlist: &Playlist, stream_id: &str) -> laravel::Result<Option<StreamChannel>> {
+/// `getValidatedStreamFromPlaylist()` for a channel: an enabled one the login reaches.
+async fn login_channel(login: &Login, stream_id: &str) -> laravel::Result<Option<StreamChannel>> {
     let Some(id) = numeric_id(stream_id) else {
         return Ok(None);
     };
-    let found = channels::related(playlist)
+    login
+        .channels()
         .await?
-        .filter(col("channels.id").eq(id) & col("enabled").eq(true))
-        .value::<i64>("channels.id")
-        .await?;
-    match found {
-        Some(id) => StreamChannel::find(id, true).await,
-        None => Ok(None),
-    }
+        .filter(col("channels.id").eq(id) & col("channels.enabled").eq(true))
+        .first()
+        .await
 }
 
-/// `getValidatedStreamFromPlaylist()` for an episode: its series enabled and the playlist's.
-async fn playlist_episode(playlist: &Playlist, stream_id: &str) -> laravel::Result<Option<StreamEpisode>> {
+/// `getValidatedStreamFromPlaylist()` for an episode: one the login reaches, of an enabled
+/// series.
+async fn login_episode(login: &Login, stream_id: &str) -> laravel::Result<Option<StreamEpisode>> {
     let Some(id) = numeric_id(stream_id) else {
         return Ok(None);
     };
-    let Some(episode) = StreamEpisode::find(id).await? else {
-        return Ok(None);
-    };
-    let series = db::table("seasons")
-        .join("series", col("series.id").eq(col("seasons.series_id")))
-        .select(["series.id", "series.enabled"])
-        .filter(col("seasons.id").eq(episode.row.season_id))
-        .first::<(i64, Option<bool>)>()
-        .await?;
-    let Some((series_id, Some(true))) = series else {
-        return Ok(None);
-    };
-    let custom = channels::is_custom_context(playlist);
-    let listed = crate::xtream::streams_series_relation(playlist, custom)
+    let enabled = db::table("series")
+        .select(["series.id"])
+        .filter(col("series.enabled").eq(true));
+    Ok(login
+        .episodes()
         .await?
-        .filter(col("series.id").eq(series_id))
-        .exists()
-        .await?;
-    Ok(listed.then_some(episode))
+        .filter(Episode::id.eq(id) & Episode::series_id.is_in(enabled))
+        .first()
+        .await?
+        .map(|row| StreamEpisode { row }))
 }
 
 /// A path id as the database compares it: a whole number (an id like `1e3` reads as 1000).
@@ -507,10 +501,11 @@ async fn live(request: &Request, username: &str, password: &str, stream_id: &str
     }
     let mut stream = stream_request(request).await?;
     let now = app_time::now(&stream.timezone);
-    let Some((playlist, auth)) = authenticate(username, password, now).await? else {
+    let Some(login) = authenticate(username, password, now).await? else {
         return Ok(error(403, "Unauthorized or stream not found"));
     };
-    let channel = playlist_channel(&playlist, stream_id).await?;
+    let channel = login_channel(&login, stream_id).await?;
+    let (playlist, auth) = (login.playlist, login.playlist_auth);
 
     if playlist.kind == Kind::Standard && playlist.is_network_playlist {
         let Some(network_id) = channel.as_ref().and_then(|channel| channel.row.network_id) else {
@@ -569,12 +564,13 @@ async fn vod(
     let format = format.unwrap_or_else(|| "ts".into());
     let mut stream = stream_request(request).await?;
     let now = app_time::now(&stream.timezone);
-    let Some((playlist, auth)) = authenticate(username, password, now).await? else {
+    let Some(login) = authenticate(username, password, now).await? else {
         return Ok(error(403, "Unauthorized or stream not found"));
     };
-    let Some(channel) = playlist_channel(&playlist, stream_id).await? else {
+    let Some(channel) = login_channel(&login, stream_id).await? else {
         return Ok(error(403, "Unauthorized or stream not found"));
     };
+    let (playlist, auth) = (login.playlist, login.playlist_auth);
     if let Some(response) = cache_hit(
         &stream,
         cached::Item::Channel(&channel),
@@ -633,12 +629,13 @@ async fn series(
     let format = format.unwrap_or_else(|| "mp4".into());
     let mut stream = stream_request(request).await?;
     let now = app_time::now(&stream.timezone);
-    let Some((playlist, auth)) = authenticate(username, password, now).await? else {
+    let Some(login) = authenticate(username, password, now).await? else {
         return Ok(error(403, "Unauthorized or stream not found"));
     };
-    let Some(episode) = playlist_episode(&playlist, stream_id).await? else {
+    let Some(episode) = login_episode(&login, stream_id).await? else {
         return Ok(error(403, "Unauthorized or stream not found"));
     };
+    let (playlist, auth) = (login.playlist, login.playlist_auth);
     if playlist.kind == Kind::Standard {
         failover_repair::prefetch(&episode, &stream.settings).await?;
     }
@@ -704,12 +701,13 @@ async fn timeshift_entry(
     }
     let mut stream = stream_request(&request).await?;
     let now = app_time::now(&stream.timezone);
-    let Some((playlist, auth)) = authenticate(&username, &password, now).await? else {
+    let Some(login) = authenticate(&username, &password, now).await? else {
         return Ok(error(403, "Unauthorized or stream not found"));
     };
-    let Some(channel) = playlist_channel(&playlist, &stream_id).await? else {
+    let Some(channel) = login_channel(&login, &stream_id).await? else {
         return Ok(error(403, "Unauthorized or stream not found"));
     };
+    let (playlist, auth) = (login.playlist, login.playlist_auth);
     stream.requested_channel_id = Some(channel.id());
     let timeshift_channel = catchup_channel(&channel).await?;
 
@@ -851,7 +849,7 @@ async fn dispatcharr_stream(request: Request, id: String) -> laravel::Result<Res
     let Some((login, channel_id)) = crate::xtream::stream_id::resolve(&id, now).await? else {
         return Ok(error(404, "Channel not found"));
     };
-    let Some(channel) = playlist_channel(&login.playlist, &channel_id.to_string()).await? else {
+    let Some(channel) = login_channel(&login, &channel_id.to_string()).await? else {
         return Ok(error(404, "Channel not found"));
     };
 

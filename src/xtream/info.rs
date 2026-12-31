@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::streams::{RatingContext, movie_year, raster_logo_url};
-use super::{Context, Reply, features};
+use super::{Context, Login, Reply, features};
 use crate::media::on_demand::{self, SeriesFetch, VodFetch};
 use crate::playlist::output::channels::{self, Vod};
 use crate::playlist::output::m3u::{Environment, php_truthy};
@@ -59,9 +59,11 @@ impl db::FromRow for VodRow {
     }
 }
 
-/// The channel row by id, failover clones included.
-async fn vod_row(id: i64) -> laravel::Result<Option<VodRow>> {
-    db::table("channels").filter(col("id").eq(id)).first().await
+impl VodRow {
+    /// `$channel->refresh()`: the row as a metadata fetch left it.
+    async fn refresh(&self) -> laravel::Result<Option<Self>> {
+        db::table("channels").filter(col("id").eq(self.id)).first().await
+    }
 }
 
 /// `get_vod_info`.
@@ -79,13 +81,14 @@ pub async fn vod(context: &Context) -> laravel::Result<Reply> {
     };
     let channel_id = php::int(requested);
 
-    // `$playlist->channels()->where('enabled', true)->where('channels.id', ...)->where('is_vod', true)`
-    let found = channels::scope(playlist, Vod::Only)
+    let found: Option<VodRow> = context
+        .login
+        .movies()
         .await?
         .filter(col("channels.id").eq(channel_id))
-        .exists()
+        .first()
         .await?;
-    let Some(row) = (if found { vod_row(channel_id).await? } else { None }) else {
+    let Some(row) = found else {
         return Ok(Reply::error(404, "VOD not found"));
     };
 
@@ -131,7 +134,7 @@ pub async fn vod(context: &Context) -> laravel::Result<Reply> {
     if prefer_tmdb && on_demand::tmdb_config(&context.settings).is_some() {
         on_demand::enrich_now(vec![row.id], Vec::new(), &context.settings, &context.timezone).await?;
     }
-    let Some(row) = vod_row(channel_id).await? else {
+    let Some(row) = row.refresh().await? else {
         return Ok(Reply::error(404, "VOD not found"));
     };
     Ok(Reply::ok(vod_payload(context, &row).await?))
@@ -216,8 +219,7 @@ async fn vod_payload(context: &Context, row: &VodRow) -> laravel::Result<Value> 
     if let Some(recording_id) = row.dvr_recording_id {
         let effective = features::effective_playlist(playlist).await?;
         if features::dvr_granted(effective.as_ref(), &context.login).await?
-            && let Some(recording) = super::dvr_fields::recording(recording_id).await?
-            && super::dvr_fields::visible_to(&recording, &context.login).await?
+            && let Some(recording) = super::dvr_fields::recording(recording_id, &context.login).await?
         {
             for (key, value) in super::dvr_fields::recorded_fields(&recording, &context.timezone) {
                 default_info[key] = value;
@@ -431,7 +433,7 @@ pub(super) async fn related_items(
     }
 
     let movies = library_movies(playlist, &movie_ids).await?;
-    let series = library_series(playlist, &series_ids).await?;
+    let series = library_series(&context.login, &series_ids).await?;
     let environment = Environment::new(context.root_url.clone(), context.settings.clone());
     let mut items = Vec::new();
     for candidate in &candidates {
@@ -504,14 +506,14 @@ async fn library_movies(playlist: &Playlist, tmdb_ids: &[i64]) -> laravel::Resul
 }
 
 /// The playlist's enabled series with these TMDB ids.
-async fn library_series(playlist: &Playlist, tmdb_ids: &[i64]) -> laravel::Result<HashMap<i64, LibraryItem>> {
+async fn library_series(login: &Login, tmdb_ids: &[i64]) -> laravel::Result<HashMap<i64, LibraryItem>> {
     let mut found = HashMap::new();
     if tmdb_ids.is_empty() {
         return Ok(found);
     }
     let texts: Vec<String> = tmdb_ids.iter().map(i64::to_string).collect();
-    let custom = channels::is_custom_context(playlist);
-    let rows = super::streams::series_relation(playlist, custom)
+    let rows = login
+        .series()
         .await?
         .select(["series.id", "series.name", "series.cover", "series.tmdb_id"])
         .filter(col("series.enabled").eq(true) & col("series.tmdb_id").is_in(texts))
@@ -594,7 +596,7 @@ async fn filmography_library(
         }
     }
     let movies = library_movies(playlist, &movie_ids).await?;
-    let series = library_series(playlist, &series_ids).await?;
+    let series = library_series(&context.login, &series_ids).await?;
     Ok(credits
         .into_iter()
         .map(|mut credit| {
@@ -674,8 +676,11 @@ impl db::FromRow for SeriesInfoRow {
     }
 }
 
-async fn series_info_row(id: i64) -> laravel::Result<Option<SeriesInfoRow>> {
-    db::table("series").filter(col("id").eq(id)).first().await
+impl SeriesInfoRow {
+    /// `$series->refresh()`: the row as a metadata fetch left it.
+    async fn refresh(&self) -> laravel::Result<Option<Self>> {
+        db::table("series").filter(col("id").eq(self.id)).first().await
+    }
 }
 
 /// `get_series_info`.
@@ -697,17 +702,14 @@ pub async fn series(context: &Context) -> laravel::Result<Reply> {
         Err(_) => return Err(laravel::Error::msg("invalid input syntax for type bigint")),
     };
 
-    // `$playlist->series()->where('enabled', true)->where('series.id', ...)`
-    let custom = channels::is_custom_context(playlist);
-    let listed = super::streams::series_relation(playlist, custom)
+    let found: Option<SeriesInfoRow> = context
+        .login
+        .series()
         .await?
         .filter(col("series.enabled").eq(true) & col("series.id").eq(series_id))
-        .exists()
+        .first()
         .await?;
-    if !listed {
-        return Ok(Reply::error(404, "Series not found or not enabled"));
-    }
-    let Some(row) = series_info_row(series_id).await? else {
+    let Some(row) = found else {
         return Ok(Reply::error(404, "Series not found or not enabled"));
     };
 
@@ -743,7 +745,7 @@ pub async fn series(context: &Context) -> laravel::Result<Reply> {
     {
         on_demand::enrich_now(Vec::new(), vec![row.id], &context.settings, &context.timezone).await?;
     }
-    let Some(row) = series_info_row(series_id).await? else {
+    let Some(row) = row.refresh().await? else {
         return Ok(Reply::error(404, "Series not found or not enabled"));
     };
     Ok(Reply::ok(super::series_info::payload(context, &row.into()).await?))

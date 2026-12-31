@@ -911,7 +911,7 @@ pub async fn series(context: &Context) -> laravel::Result<Listing> {
         }
         None => None,
     };
-    let listing = series_relation(&playlist, custom)
+    let listing = series_relation(&playlist)
         .await?
         .filter(col("series.enabled").eq(true))
         .filter(filter_condition);
@@ -1173,7 +1173,7 @@ fn php_list(map: Map<String, Value>) -> Value {
 
 /// The series relation (`$playlist->series()`), every series column selected (with the
 /// custom playlist pivot's sort as `pivot_sort`).
-pub(crate) async fn series_relation(playlist: &Playlist, custom: bool) -> laravel::Result<Builder> {
+pub(super) async fn series_relation(playlist: &Playlist) -> laravel::Result<Builder> {
     let series = db::table("series").select(["series.*"]);
     let pivot = |query: Builder, custom_playlist_id: i64| {
         query
@@ -1203,7 +1203,7 @@ pub(crate) async fn series_relation(playlist: &Playlist, custom: bool) -> larave
         (Kind::Alias, Some(alias)) => {
             let scoped = if let Some(merged_playlist_id) = alias.merged_playlist_id {
                 merged(series, merged_playlist_id)
-            } else if let Some(custom_id) = alias.custom_playlist_id.filter(|_| custom) {
+            } else if let Some(custom_id) = alias.custom_playlist_id {
                 // An alias's pivot has no `sort`, so its series sort on their own
                 pivot(series, custom_id)
             } else {

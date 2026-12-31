@@ -8,6 +8,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
+use crate::access_matrix::random_id;
+
 /// When the tests run, half an hour into the guide's "News at Noon".
 const NOW: &str = "2026-12-02T12:30:00Z";
 const PROVIDER: &str = "http://203.0.113.10";
@@ -42,6 +44,8 @@ impl Provider {
         let playlist = insert(
             "playlists",
             playlist
+                // Guides are cached in files named by it, which outlast the run
+                .set("id", random_id())
                 .set("name", "Den TV")
                 .set("uuid", uuid.as_str())
                 .set("user_id", owner),

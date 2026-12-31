@@ -231,7 +231,7 @@ async fn insert(table: &str, values: Values) -> laravel::Result<i64> {
 }
 
 /// A playlist's id. Its guide is cached in a file named for it, which every test shares.
-fn random_id() -> i64 {
+pub(crate) fn random_id() -> i64 {
     i64::from(u32::from_be_bytes(std::array::from_fn(|at| laravel::str::uuid().into_bytes()[at])) >> 1)
 }
 

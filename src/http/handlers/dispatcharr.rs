@@ -13,7 +13,7 @@ use sha2::Sha256;
 use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::playlist::output::channels;
-use crate::playlist::output::{Kind, Playlist, alias, numbering};
+use crate::playlist::output::{Kind, alias, numbering};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, hash, json as php};
 use crate::xtream::login::{self, Login};
@@ -184,7 +184,8 @@ macro_rules! login_or_respond {
 /// `profiles()`: the playlist's live groups (a custom playlist's tags) with their enabled
 /// live channel ids.
 async fn profiles(request: Request) -> laravel::Result<Response> {
-    let Login { playlist, .. } = login_or_respond!(request);
+    let login = login_or_respond!(request);
+    let playlist = &login.playlist;
     let custom = match (&playlist.kind, &playlist.alias) {
         (Kind::Custom, _) => Some((playlist.id, playlist.uuid.clone())),
         (Kind::Alias, Some(alias)) => alias
@@ -193,7 +194,7 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
         _ => None,
     };
     if let Some((custom_playlist_id, tag_type)) = custom {
-        return custom_profiles(&playlist, custom_playlist_id, &tag_type).await;
+        return custom_profiles(&login, custom_playlist_id, &tag_type).await;
     }
 
     // `$playlist->groups()`: a standard playlist's own, a merged playlist's sources' (an
@@ -229,7 +230,7 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
         _ => return Ok(exceptions::server_error(&request)),
     };
     // Not every channel of a source's groups is served through an alias or a merged playlist
-    let served = channels::related(&playlist).await?.select(["channels.id"]);
+    let served = login.channels().await?.select(["channels.id"]);
     let live_channels = db::table("channels").filter(
         col("groups.id").eq(col("channels.group_id"))
             & col("enabled").eq(true)
@@ -273,8 +274,9 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
 
 /// A custom playlist's profiles: its tags carried by its enabled live channels, in tag
 /// order, each with those channels (through `taggables`).
-async fn custom_profiles(playlist: &Playlist, custom_playlist_id: i64, tag_type: &str) -> laravel::Result<Response> {
-    let channel_ids: Vec<i64> = channels::related(playlist)
+async fn custom_profiles(login: &Login, custom_playlist_id: i64, tag_type: &str) -> laravel::Result<Response> {
+    let channel_ids: Vec<i64> = login
+        .channels()
         .await?
         .filter(col("channels.enabled").eq(true) & col("channels.is_vod").eq(false))
         .pluck::<i64>("channels.id")
@@ -316,14 +318,14 @@ async fn custom_profiles(playlist: &Playlist, custom_playlist_id: i64, tag_type:
 /// their streams and probe stats on request, and the total in `X-Total-Count`.
 async fn channel_list(request: Request) -> laravel::Result<Response> {
     let login = login_or_respond!(request);
-    let playlist = &login.playlist;
     let stream_ids = StreamIds::of(&login);
     let input = super::xtream::input(&request);
     let limit = input.get("limit").map_or(2000, php::int).min(10_000);
     let offset = input.get("offset").map_or(0, php::int).max(0);
     let include_streams = input.boolean("include_streams");
 
-    let live = channels::related(playlist)
+    let live = login
+        .channels()
         .await?
         .filter(col("channels.enabled").eq(true) & col("channels.is_vod").eq(false));
     let total = i64::try_from(live.count().await?).unwrap_or(i64::MAX);
@@ -426,17 +428,15 @@ fn stream_id(segment: &str) -> Option<i64> {
 
 /// `resolveVodChannelByStreamId()`: the enabled movie with this internal id, else the one
 /// with this provider id.
-async fn vod_channel(
-    playlist: &Playlist,
-    stream_id: i64,
-) -> laravel::Result<Option<(i64, Option<String>, Option<String>)>> {
+async fn vod_channel(login: &Login, stream_id: i64) -> laravel::Result<Option<(i64, Option<String>, Option<String>)>> {
     for by_id in [true, false] {
         let matches = if by_id {
             col("channels.id").eq(stream_id)
         } else {
             col("channels.source_id").eq(stream_id.to_string())
         };
-        let found = channels::related(playlist)
+        let found = login
+            .movies()
             .await?
             .select([
                 "channels.id",
@@ -444,7 +444,7 @@ async fn vod_channel(
                 "channels.name_custom",
                 "channels.source_id",
             ])
-            .filter(col("channels.is_vod").eq(true) & col("channels.enabled").eq(true) & matches)
+            .filter(matches)
             .first::<(i64, Option<String>, Option<String>, Option<String>)>()
             .await?;
         if let Some((id, name, name_custom, source_id)) = found {
@@ -460,7 +460,7 @@ async fn movie_detail(request: Request, segment: String) -> laravel::Result<Resp
         return Ok(exceptions::route_not_found(&request));
     };
     let login = login_or_respond!(request);
-    match vod_channel(&login.playlist, stream_id).await? {
+    match vod_channel(&login, stream_id).await? {
         Some((id, _, _)) => {
             let uuid = StreamIds::of(&login).map(|ids| ids.id(id));
             Ok(php_json(200, &json!({ "id": id, "uuid": uuid })))
@@ -474,8 +474,8 @@ async fn movie_providers(request: Request, segment: String) -> laravel::Result<R
     let Some(stream_id) = stream_id(&segment) else {
         return Ok(exceptions::route_not_found(&request));
     };
-    let Login { playlist, .. } = login_or_respond!(request);
-    match vod_channel(&playlist, stream_id).await? {
+    let login = login_or_respond!(request);
+    match vod_channel(&login, stream_id).await? {
         Some((id, name, source_id)) => Ok(php_json(
             200,
             &json!([{ "id": id, "stream_id": provider_stream_id(source_id.as_deref(), id), "name": name }]),

@@ -9,9 +9,8 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use super::viewers::{context_viewer, now};
-use super::{Context, Reply};
+use super::{Context, Login, Reply};
 use crate::models::{PlaylistViewer, ViewerFavorite};
-use crate::playlist::output::{Playlist, channels};
 use crate::support::{json as php, numbers};
 
 const CONTENT_TYPES: [&str; 4] = ["live", "vod", "series", "aiostreams"];
@@ -171,7 +170,7 @@ async fn save(viewer_id: i64, key: &Key, attributes: Attributes, now: Timestamp)
 /// client's) when the playlist has them, an AIOStreams item's from its id when it is an IMDb id,
 /// else the client's.
 async fn cross_reference(
-    playlist: &Playlist,
+    login: &Login,
     content_type: &str,
     stream_id: Option<i64>,
     aio_item_id: Option<&str>,
@@ -187,7 +186,8 @@ async fn cross_reference(
                 info: Option<Value>,
                 movie_data: Option<Value>,
             }
-            let found: Option<Ids> = channels::related(playlist)
+            let found: Option<Ids> = login
+                .channels()
                 .await?
                 .filter(col("channels.id").eq(id))
                 .select([
@@ -233,7 +233,8 @@ async fn cross_reference(
                 imdb_id: Option<String>,
                 metadata: Option<Value>,
             }
-            let found: Option<Ids> = super::streams_series_relation(playlist, channels::is_custom_context(playlist))
+            let found: Option<Ids> = login
+                .series()
                 .await?
                 .filter(col("series.id").eq(id))
                 .select(["series.tmdb_id", "series.imdb_id", "series.metadata"])
@@ -331,7 +332,7 @@ pub async fn toggle(context: &Context) -> laravel::Result<Reply> {
             return Ok(Reply::server_error());
         };
         let (imdb_id, tmdb_id) = cross_reference(
-            &context.login.playlist,
+            &context.login,
             content_type,
             stream_id,
             aio_item_id.as_deref(),
@@ -462,7 +463,7 @@ pub async fn sync(context: &Context) -> laravel::Result<Reply> {
         };
         let string = |key: &str| item.get(key).and_then(Value::as_str).map(str::to_owned);
         let (imdb_id, tmdb_id) = cross_reference(
-            &context.login.playlist,
+            &context.login,
             content_type,
             stream_id,
             aio_item_id.as_deref(),

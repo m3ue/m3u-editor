@@ -11,7 +11,6 @@ use super::{Context, Login};
 
 /// A recording as these fields read it.
 pub struct Recording {
-    pub id: i64,
     pub uuid: Option<String>,
     pub status: Option<String>,
     /// `recordedAt()`: the programme's start, else the actual start, else the scheduled one.
@@ -36,8 +35,13 @@ struct RecordingRow {
     setting_comskip: Option<bool>,
 }
 
-/// The recording, with its channel, rule and DVR setting.
-pub async fn recording(id: i64) -> laravel::Result<Option<Recording>> {
+/// The recording, with its channel, rule and DVR setting, when the login may see it
+/// (`dvrRecordingVisibleToCaller()`): a guest only their own, and any other login on a playlist
+/// that serves only some channels theirs. Unlike `Login::recordings()`, it can be on a DVR
+/// setting the playlist doesn't use, as the library item it became can be another playlist's.
+pub async fn recording(id: i64, login: &Login) -> laravel::Result<Option<Recording>> {
+    let auth_id = login.playlist_auth.as_ref().map(|auth| auth.id);
+    let visible = super::features::recording_scope(&login.playlist, auth_id, "r.").await?;
     let row = db::table("dvr_recordings as r")
         .left_join("channels as c", col("c.id").eq(col("r.channel_id")))
         .left_join(
@@ -57,31 +61,16 @@ pub async fn recording(id: i64) -> laravel::Result<Option<Recording>> {
             col("setting.enable_comskip").alias("setting_comskip"),
         ] as [Selection; 9])
         .filter(col("r.id").eq(id))
+        .when_some(visible, |query, visible| query.filter(visible))
         .first::<RecordingRow>()
         .await?;
     Ok(row.map(|row| Recording {
-        id,
         uuid: row.uuid.map(|uuid| uuid.to_string()),
         status: row.status,
         recorded_at: row.programme_start.or(row.actual_start).or(row.scheduled_start),
         channel_name: row.channel_title.or(row.channel_name),
         runs_comskip: row.rule_comskip.unwrap_or_else(|| row.setting_comskip.unwrap_or(false)),
     }))
-}
-
-/// `dvrRecordingVisibleToCaller()`: a Playlist Auth only sees its own recordings, and any other
-/// login on a playlist that serves only some channels theirs.
-pub async fn visible_to(recording: &Recording, login: &Login) -> laravel::Result<bool> {
-    let auth_id = login.playlist_auth.as_ref().map(|auth| auth.id);
-    match super::features::recording_scope(&login.playlist, auth_id, "").await? {
-        None => Ok(true),
-        Some(scope) => {
-            db::table("dvr_recordings")
-                .filter(col("id").eq(recording.id) & scope)
-                .exists()
-                .await
-        }
-    }
 }
 
 /// `dvrRecordedFields()`: the non-blank recording fields.

@@ -44,16 +44,16 @@ pub async fn handle(context: &Context, action: &str) -> laravel::Result<Reply> {
     };
     let setting_ids = features::dvr_setting_ids(&playlist).await?;
     Ok(match action {
-        "get_dvr_recordings" => recordings(context, &setting_ids).await?,
-        "get_dvr_recording" => recording(context, &setting_ids).await?,
+        "get_dvr_recordings" => recordings(context).await?,
+        "get_dvr_recording" => recording(context).await?,
         "get_dvr_storage" => storage(context, &setting_ids).await?,
         "list_dvr_series_rules" => series_rules(context, &setting_ids).await?,
         "update_dvr_series_rule" => update_series_rule(context, &playlist, &setting_ids).await?,
         "delete_dvr_series_rule" => delete_series_rule(context, &setting_ids).await?,
         "create_dvr_series_rule" => create_series_rule(context, &playlist).await?,
         "schedule_dvr" => schedule(context, &playlist).await?,
-        "cancel_dvr_recording" => cancel_recording(context, &setting_ids).await?,
-        "delete_dvr_recording" => delete_recording(context, &setting_ids).await?,
+        "cancel_dvr_recording" => cancel_recording(context).await?,
+        "delete_dvr_recording" => delete_recording(context).await?,
         _ => search_epg_shows(context, &playlist, &setting_ids).await?,
     })
 }
@@ -154,8 +154,8 @@ struct RecordingRow {
     vod_logo: Option<String>,
 }
 
-/// The recordings with what `RecordingRow` reads.
-fn recording_query() -> Builder {
+/// The recordings (`dvr_recordings` as `r`) with what `RecordingRow` reads.
+fn recording_query(recordings: Builder) -> Builder {
     let episode_cover = db::table("episodes as e")
         .left_join("series as se", col("se.id").eq(col("e.series_id")))
         .select(["se.cover"])
@@ -204,7 +204,7 @@ fn recording_query() -> Builder {
         db::expr(episode_cover).alias("episode_cover"),
         db::expr(vod_logo).alias("vod_logo"),
     ]);
-    db::table("dvr_recordings as r")
+    recordings
         .left_join(
             "channels as c",
             col("c.id").eq(col("r.channel_id")) & col("c.is_aio_failover_clone").eq(false),
@@ -305,10 +305,10 @@ fn known_status(status: &str) -> bool {
 }
 
 /// `get_dvr_recordings`.
-async fn recordings(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
-    if setting_ids.is_empty() {
+async fn recordings(context: &Context) -> laravel::Result<Reply> {
+    let Some(reachable) = context.login.recordings().await? else {
         return Ok(Reply::ok(json!([])));
-    }
+    };
     let limit = context.input.get("limit").map_or(50, php::int).min(200);
     let offset = context.input.get("offset").map_or(0, php::int).max(0);
     let status = context
@@ -317,9 +317,7 @@ async fn recordings(context: &Context, setting_ids: &[i64]) -> laravel::Result<R
         .filter(|status| php::truthy(status))
         .map(php::to_string)
         .filter(|status| known_status(status));
-    let rows = recording_query()
-        .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
-        .when_some(login_scope(context, "r.").await?, |query, scope| query.filter(scope))
+    let rows = recording_query(reachable)
         .when_some(status, |query, status| query.filter(col("r.status").eq(status)))
         .order_by(col("r.scheduled_start").desc())
         .order_by(col("r.id").desc())
@@ -336,20 +334,18 @@ async fn recordings(context: &Context, setting_ids: &[i64]) -> laravel::Result<R
 }
 
 /// `get_dvr_recording`.
-async fn recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
+async fn recording(context: &Context) -> laravel::Result<Reply> {
     let uuid = context.input.get("recording_id").filter(|uuid| php::truthy(uuid));
     let Some(uuid) = uuid.map(php::to_string) else {
         return Ok(Reply::error(400, "recording_id parameter is required"));
     };
-    if setting_ids.is_empty() {
+    let Some(reachable) = context.login.recordings().await? else {
         return Ok(Reply::error(404, "DVR not configured for this playlist"));
-    }
+    };
     // The column is a uuid: an id Postgres can't read as one fails the query, as it does
     // the editor's, so the cast stays in the SQL
-    let found = recording_query()
-        .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
+    let found = recording_query(reachable)
         .filter(col("r.uuid").eq(db::raw!("cast({uuid} as uuid)")))
-        .when_some(login_scope(context, "r.").await?, |query, scope| query.filter(scope))
         .first::<RecordingRow>()
         .await;
     match found {
@@ -1001,25 +997,19 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
 }
 
 /// The login's recording `recording_id` names, in one of `statuses`, or the error reply.
-async fn find_target(
-    context: &Context,
-    setting_ids: &[i64],
-    statuses: &[&str],
-    missing: &str,
-) -> laravel::Result<Result<Target, Reply>> {
+async fn find_target(context: &Context, statuses: &[&str], missing: &str) -> laravel::Result<Result<Target, Reply>> {
     let uuid = context.input.get("recording_id").filter(|uuid| php::truthy(uuid));
     let Some(uuid) = uuid.map(php::to_string) else {
         return Ok(Err(Reply::error(400, "recording_id parameter is required")));
     };
-    if setting_ids.is_empty() {
+    let Some(reachable) = context.login.recordings().await? else {
         return Ok(Err(Reply::error(404, "DVR not configured for this playlist")));
-    }
+    };
     // `uuid = cast(? as uuid)`: a malformed id fails the query, which the editor answers
     // with a server error
     let found = Target::query()
-        .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()))
+        .filter(col("id").is_in(reachable.select(["r.id"])))
         .filter(col("uuid").eq(db::raw!("cast({uuid} as uuid)")))
-        .when_some(login_scope(context, "").await?, |query, scope| query.filter(scope))
         .filter(col("status").is_in(statuses.to_vec()))
         .first::<Target>()
         .await;
@@ -1033,10 +1023,9 @@ async fn find_target(
 /// `cancel_dvr_recording` (`DvrRecorderService::cancel()`): the proxy's broadcast stopped, a
 /// once rule removed, then a recording with no footage cancelled outright, or one with
 /// footage stopped into post-processing so what was captured is kept.
-async fn cancel_recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
+async fn cancel_recording(context: &Context) -> laravel::Result<Reply> {
     let target = match find_target(
         context,
-        setting_ids,
         &["scheduled", "recording"],
         "Recording not found or not cancellable",
     )
@@ -1052,10 +1041,9 @@ async fn cancel_recording(context: &Context, setting_ids: &[i64]) -> laravel::Re
 /// `delete_dvr_recording`: a finished (or post-processing) recording's proxy resources
 /// released, its rule removed when spent, the row deleted and the deletion broadcast, then
 /// its file and the library items made from it deleted.
-async fn delete_recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
+async fn delete_recording(context: &Context) -> laravel::Result<Reply> {
     let target = match find_target(
         context,
-        setting_ids,
         &["completed", "failed", "cancelled", "post_processing"],
         "Recording not found or not deletable",
     )

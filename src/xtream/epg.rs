@@ -10,14 +10,13 @@ use laravel::time::tz::{Offset, TimeZone};
 use laravel::time::{Span, Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 
-use super::{Context, Reply};
+use super::{Context, Login, Reply};
 use crate::dvr::programmes::normalize::{EpisodeNum, season_episode};
 use crate::epg::aed::{AedProfile, Extractor};
 use crate::epg::artwork;
 use crate::epg::store::{ByChannel, ProgrammeCache};
 use crate::models::{Epg, NetworkProgramme};
 use crate::playlist::output::Playlist;
-use crate::playlist::output::channels;
 use crate::playlist::output::m3u::Environment;
 use crate::proxy::client as proxy;
 use crate::support::{hash, json as php, numbers, php_url, storage, strings};
@@ -129,16 +128,16 @@ fn bigint_input(value: &Value) -> Option<i64> {
     }
 }
 
-/// The playlist's enabled channels among `ids`, in the relation query's row order, with
+/// The login's enabled channels among `ids`, in the relation query's row order, with
 /// their EPG channels.
-async fn guide_channels(playlist: &Playlist, ids: &[i64]) -> laravel::Result<Vec<GuideChannel>> {
+async fn guide_channels(login: &Login, ids: &[i64]) -> laravel::Result<Vec<GuideChannel>> {
     let wanted = match ids {
         [id] => col("channels.id").eq(*id),
         ids => col("channels.id").is_in(ids.to_vec()),
     };
-    let mut found: Vec<GuideChannel> = channels::related(playlist)
+    let mut found: Vec<GuideChannel> = login
+        .channels()
         .await?
-        .select(["channels.*"])
         .filter(col("enabled").eq(true) & wanted)
         .get()
         .await?;
@@ -652,7 +651,7 @@ pub async fn short_epg(context: &Context) -> laravel::Result<Reply> {
     let Some(stream_id) = bigint_input(stream_id) else {
         return Ok(server_error());
     };
-    let Some(channel) = guide_channels(playlist, &[stream_id]).await?.into_iter().next() else {
+    let Some(channel) = guide_channels(&context.login, &[stream_id]).await?.into_iter().next() else {
         return Ok(Reply::error(404, "Channel not found"));
     };
 
@@ -833,7 +832,7 @@ pub async fn simple_data_table(context: &Context) -> laravel::Result<Reply> {
     let Some(stream_id) = bigint_input(stream_id) else {
         return Ok(server_error());
     };
-    let Some(channel) = guide_channels(playlist, &[stream_id]).await?.into_iter().next() else {
+    let Some(channel) = guide_channels(&context.login, &[stream_id]).await?.into_iter().next() else {
         return Ok(Reply::error(404, "Channel not found"));
     };
     let Some((epg_id, epg_channel_id)) = channel.epg_channel.clone() else {
@@ -939,7 +938,7 @@ pub async fn batch(context: &Context) -> laravel::Result<Reply> {
     };
     let include_details = context.input.boolean("details");
 
-    let channels = guide_channels(playlist, &stream_ids).await?;
+    let channels = guide_channels(&context.login, &stream_ids).await?;
 
     let Some(date_at) = listing.clock.parse(Some(&date_input)) else {
         return Ok(server_error());

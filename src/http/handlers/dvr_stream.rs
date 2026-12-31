@@ -19,10 +19,9 @@ use crate::http::access::{self, OpenTo};
 use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::media::logo_cache;
-use crate::models::PlaylistAuth;
-use crate::playlist::output::Playlist;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
+use crate::xtream::{AuthMethod, Login};
 
 pub(super) fn routes(router: &mut Router) {
     router.open_to(access::signed(&["client_id"])).group(|router| {
@@ -86,58 +85,42 @@ impl Recording {
     }
 }
 
-/// Who a stream URL's credentials name: the playlist owner, and the Playlist Auth for a
-/// guest's own login (`resolveUser()`).
-struct Viewer {
-    user_id: i64,
-    playlist_auth: Option<PlaylistAuth>,
-    /// The playlist the credentials are for.
-    playlist: Playlist,
-}
-
-async fn resolve_viewer(username: &str, password: &str) -> laravel::Result<Option<Viewer>> {
+/// The login a stream URL's credentials name (`resolveUser()`): a guest's own, else the
+/// owner's default login.
+async fn resolve_login(username: &str, password: &str) -> laravel::Result<Option<Login>> {
+    let login = |playlist, method, playlist_auth| Login {
+        playlist,
+        method,
+        username: username.to_owned(),
+        password: password.to_owned(),
+        playlist_auth,
+    };
     // A login's expiry is kept in the editor's wall clock
     let now = app_time::now(&GeneralSettings::load().await?.timezone());
     if let Some(auth) = crate::xtream::login::active_playlist_auth(username, password, now).await? {
         // A guest whose login has no playlist has no owner (the editor's 401)
         let playlist = crate::xtream::login::assigned_playlist(auth.id).await?;
-        return Ok(playlist.map(|playlist| Viewer {
-            user_id: playlist.user_id,
-            playlist_auth: Some(auth),
-            playlist,
-        }));
+        return Ok(playlist.map(|playlist| login(playlist, AuthMethod::PlaylistAuth, Some(auth))));
     }
     Ok(crate::xtream::login::default_login(username, password)
         .await?
-        .map(|playlist| Viewer {
-            user_id: playlist.user_id,
-            playlist_auth: None,
-            playlist,
-        }))
+        .map(|playlist| login(playlist, AuthMethod::OwnerAuth, None)))
 }
 
-/// A recording by uuid, scoped to those the viewer may reach (`features::reachable_recordings()`)
-/// and to live recordings when asked. `Err` when the uuid isn't one (the editor's query fails).
-async fn find(uuid: &str, viewer: Option<&Viewer>, live_only: bool) -> laravel::Result<Result<Option<Recording>, ()>> {
-    let scope = match viewer {
-        Some(viewer) => {
-            let auth_id = viewer.playlist_auth.as_ref().map(|auth| auth.id);
-            let reachable = crate::xtream::features::reachable_recordings(&viewer.playlist, auth_id, "r.").await?;
-            let Some(reachable) = reachable else {
-                return Ok(Ok(None));
-            };
-            Some(reachable)
-        }
-        None => None,
+/// A recording by uuid, among the login's (or any, for a signed address), live ones only when
+/// asked. `Err` when the uuid isn't one (the editor's query fails).
+async fn find(uuid: &str, login: Option<&Login>, live_only: bool) -> laravel::Result<Result<Option<Recording>, ()>> {
+    let among = match login {
+        Some(login) => match login.recordings().await? {
+            Some(recordings) => recordings.filter(col("r.user_id").eq(login.playlist.user_id)),
+            None => return Ok(Ok(None)),
+        },
+        None => db::table("dvr_recordings as r"),
     };
     // `uuid = cast(? as uuid)`: an id Postgres can't read as a uuid fails the query, as the
     // editor's does
-    let found = recordings()
+    let found = with_setting(among)
         .filter(col("r.uuid").eq(db::raw!("cast({uuid} as uuid)")))
-        .when_some(viewer, |query, viewer| {
-            query.filter(col("r.user_id").eq(viewer.user_id))
-        })
-        .when_some(scope, |query, scope| query.filter(scope))
         .when(live_only, |query| {
             query.filter(
                 col("r.status").is_in(["recording", "post_processing"]) & col("r.proxy_network_id").is_not_null(),
@@ -149,8 +132,8 @@ async fn find(uuid: &str, viewer: Option<&Viewer>, live_only: bool) -> laravel::
 }
 
 /// The recordings with their DVR setting's columns (`Recording`).
-fn recordings() -> Builder {
-    db::table("dvr_recordings as r")
+fn with_setting(recordings: Builder) -> Builder {
+    recordings
         .left_join("dvr_settings as s", col("s.id").eq(col("r.dvr_setting_id")))
         .select([
             col("r.status").into(),
@@ -163,18 +146,21 @@ fn recordings() -> Builder {
 
 /// A recording by id (the Dispatcharr-style DVR API's `findRecording()` has scoped it).
 pub(super) async fn by_id(id: i64) -> laravel::Result<Option<Recording>> {
-    recordings().filter(col("r.id").eq(id)).first().await
+    with_setting(db::table("dvr_recordings as r"))
+        .filter(col("r.id").eq(id))
+        .first()
+        .await
 }
 
 /// `DvrCapabilityGate::granted()`.
-fn granted(recording: &Recording, viewer: Option<&Viewer>) -> bool {
+fn granted(recording: &Recording, login: Option<&Login>) -> bool {
     if !crate::xtream::features::dvr_enabled() || !crate::xtream::features::proxy_integration_enabled() {
         return false;
     }
     if !recording.setting_enabled.unwrap_or(false) {
         return false;
     }
-    match viewer.and_then(|viewer| viewer.playlist_auth.as_ref()) {
+    match login.and_then(|login| login.playlist_auth.as_ref()) {
         None => true,
         Some(auth) => auth.dvr_enabled.unwrap_or(false),
     }
@@ -196,11 +182,11 @@ async fn credentialed(
     if uuid.is_empty() {
         return Ok(Err(exceptions::route_not_found(request)));
     }
-    let Some(viewer) = resolve_viewer(username, password).await? else {
+    let Some(login) = resolve_login(username, password).await? else {
         return Ok(Err(exceptions::abort(request, 401, "Invalid credentials")));
     };
-    match find(uuid, Some(&viewer), live_only).await? {
-        Ok(Some(recording)) if granted(&recording, Some(&viewer)) => Ok(Ok(recording)),
+    match find(uuid, Some(&login), live_only).await? {
+        Ok(Some(recording)) if granted(&recording, Some(&login)) => Ok(Ok(recording)),
         Ok(_) => Ok(Err(exceptions::abort(request, 404, not_found(live_only)))),
         Err(()) => Ok(Err(exceptions::server_error(request))),
     }
