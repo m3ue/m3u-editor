@@ -113,5 +113,37 @@ async fn live_channels_logos_are_listed_and_served_by_name(app: Application) -> 
             .assert_redirect_to(url);
     }
     app.get("/logo-repository/logos/hidden.png").await.assert_not_found();
+
+    // Each reader gets the address they came by, whoever asked for the index first
+    for host in ["elsewhere.test", "logos.test", "editor.test"] {
+        let index = app
+            .get("/logo-repository")
+            .header("host", host)
+            .await
+            .assert_ok()
+            .json();
+        let entries = index["logos"].as_array().cloned().unwrap_or_default();
+        assert_eq!(entries.len(), 4);
+        for entry in &entries {
+            let url = entry["repository_url"].as_str().unwrap_or_default();
+            assert!(
+                url.starts_with(&format!("http://{host}/logo-repository/logos/")),
+                "{host}: {url}"
+            );
+        }
+        let logo = |id: i64| {
+            let entry = entries.iter().find(|entry| entry["channel_id"] == json!(id));
+            entry
+                .and_then(|entry| entry["logo"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(logo(first), "http://logos.test/news.png");
+        assert!(
+            logo(sports).starts_with(&format!("http://{host}/logo-proxy/")),
+            "{host}: {}",
+            logo(sports)
+        );
+    }
     Ok(())
 }

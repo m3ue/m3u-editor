@@ -78,6 +78,7 @@ mod failover_review;
 mod groups;
 mod guide_data;
 mod hdhr_overview;
+mod image_routes;
 mod import_sqlite;
 mod keyed_routes;
 mod library_refresh;

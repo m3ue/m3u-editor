@@ -25,6 +25,7 @@ use crate::models::Channel;
 use crate::playlist::output::m3u::Environment;
 use crate::proxy::media_server::Integration;
 use crate::support::settings::GeneralSettings;
+use crate::support::url::console_root;
 use crate::support::{hash, json as php, network_guard, php_url, version};
 
 /// `MediaServerProxyController::IMAGE_CACHE_HOURS`.
@@ -99,7 +100,7 @@ async fn serve_logo(request: Request, encoded: String) -> laravel::Result<Respon
             &file,
             None,
             logo_cache::DEFAULT_MAX_AGE,
-            &logo_headers(),
+            &[],
         ));
     }
     let Some((bytes, content_type)) = fetch_remote_logo(&original).await else {
@@ -110,19 +111,8 @@ async fn serve_logo(request: Request, encoded: String) -> laravel::Result<Respon
         &file,
         Some(&content_type),
         logo_cache::DEFAULT_MAX_AGE,
-        &logo_headers(),
+        &[],
     ))
-}
-
-/// A remote image served from the app's origin never runs script, opened on its own included.
-fn logo_headers() -> [(&'static str, String); 2] {
-    [
-        (
-            "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_owned(),
-        ),
-        ("X-Content-Type-Options", "nosniff".to_owned()),
-    ]
 }
 
 /// `resolveProfile()`: `?p=` by name, or a `?w=` / `?h=` hint snapped to a profile.
@@ -506,7 +496,12 @@ async fn logo_repository(request: Request) -> laravel::Result<Response> {
         return Ok(exceptions::abort(&request, 404, ""));
     }
     let root_url = crate::http::root_url(&request);
-    let logos = build_index(&root_url, &settings).await?;
+    let mut logos = build_index(&settings).await?;
+    for entry in &mut logos {
+        for key in ["logo", "repository_url"] {
+            entry[key] = json!(for_visitor(&php::to_string(&entry[key]), &root_url));
+        }
+    }
     let name = crate::config::editor().app_name.unwrap_or_else(|| "m3u editor".into());
     Ok(php_json(
         200,
@@ -526,7 +521,7 @@ async fn logo_repository_file(request: Request, filename: String) -> laravel::Re
         return Ok(exceptions::abort(&request, 404, ""));
     }
     let root_url = crate::http::root_url(&request);
-    let index = build_index(&root_url, &settings).await?;
+    let index = build_index(&settings).await?;
     let wanted = normalize_slug(php_url::filename(&filename));
     let entry = index
         .iter()
@@ -539,26 +534,35 @@ async fn logo_repository_file(request: Request, filename: String) -> laravel::Re
             })
         });
     match entry {
-        Some(entry) => Ok(redirect(&php::to_string(&entry["logo"]), None)),
+        Some(entry) => Ok(redirect(&for_visitor(&php::to_string(&entry["logo"]), &root_url), None)),
         None => Ok(exceptions::abort(&request, 404, "")),
     }
 }
 
-/// `getIndex()`: the index, cached for half an hour (shared with the editor).
-async fn build_index(root_url: &str, settings: &GeneralSettings) -> laravel::Result<Vec<Value>> {
+/// An address of the app's in the index, under the one this visitor came by.
+fn for_visitor(url: &str, root_url: &str) -> String {
+    match url.strip_prefix(&console_root()).filter(|path| path.starts_with('/')) {
+        Some(path) => format!("{root_url}{path}"),
+        None => url.to_owned(),
+    }
+}
+
+/// `getIndex()`: the index, cached for half an hour (shared with the editor). Its addresses are
+/// the app's own, as every visitor gets the one cached.
+async fn build_index(settings: &GeneralSettings) -> laravel::Result<Vec<Value>> {
     let environment = crate::config::editor().app_env.unwrap_or_else(|| "production".into());
     let key = format!("logo_repository.index.v2.{environment}");
     if let Some(Value::Array(cached)) = crate::support::php_cache::get(&key).await {
         return Ok(cached);
     }
-    let index = fresh_index(root_url, settings).await?;
+    let index = fresh_index(&console_root(), settings).await?;
     crate::support::php_cache::put(&key, &Value::Array(index.clone()), 1800).await;
     Ok(index)
 }
 
 /// "Refresh Logo Repository" (`clearCache()`, then `getIndex()`): the cached index dropped
 /// (with the old version's key) and built again. Returns how many entries it holds.
-pub async fn refresh_logo_repository(root_url: &str) -> laravel::Result<usize> {
+pub async fn refresh_logo_repository() -> laravel::Result<usize> {
     let environment = crate::config::editor().app_env.unwrap_or_else(|| "production".into());
     crate::support::php_cache::forget_many(&[
         "logo_repository.index.v1".to_owned(),
@@ -566,7 +570,7 @@ pub async fn refresh_logo_repository(root_url: &str) -> laravel::Result<usize> {
     ])
     .await;
     let settings = GeneralSettings::load().await?;
-    Ok(build_index(root_url, &settings).await?.len())
+    Ok(build_index(&settings).await?.len())
 }
 
 /// `buildIndex()`.
@@ -648,6 +652,10 @@ fn normalize_slug(value: &str) -> String {
 /// `SchedulesDirectImageProxyController::proxyImage()`.
 async fn schedules_direct_image(request: Request, epg: String, image_hash: String) -> laravel::Result<Response> {
     use crate::epg::schedules_direct::image::{self, Answer};
+    // It's put in the address asked for with the owner's token
+    if image_hash == ".." || image_hash.contains(['/', '\\', '?', '#']) {
+        return Ok(exceptions::route_not_found(&request));
+    }
     let settings = GeneralSettings::load().await?;
     let timezone = settings.timezone();
     let input = crate::http::input::Input::new(request.uri().query().unwrap_or(""), None, &[], true);

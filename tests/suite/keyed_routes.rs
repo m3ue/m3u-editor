@@ -23,6 +23,8 @@ const SIGNED: [&str; 6] = [
     "/aiostreams-media/",
     "/_workflow/resume",
 ];
+/// The artwork made of a channel's logo.
+const ARTWORK: &str = "/dvr/artwork/{kind}/{logo}.jpg";
 const PROXYS: [&str; 2] = ["/api/m3u-proxy/", "/api/dvr/callback"];
 
 /// The routes under these addresses, with each verb.
@@ -196,6 +198,10 @@ impl Files {
                 "/aiostreams-media/{integration}/{kind}/{item}/stream" => {
                     format!("/aiostreams-media/{aio}/channel/{}/stream?v=1", self.movies[at])
                 }
+                ARTWORK => {
+                    let logo = app::support::hash::base64_encode(format!("http://8.8.8.8/{at}.png").as_bytes());
+                    format!("/dvr/artwork/poster/{}.jpg", logo.trim_end_matches('='))
+                }
                 _ => return None,
             })
         }))
@@ -228,7 +234,9 @@ async fn a_signed_address_opens_only_its_own_file(app: Application) -> laravel::
         .with("*", client::response().header("Content-Length", "5").body("media"));
     let files = Files::new().await?;
     let mut wrong = Vec::new();
-    for (method, uri) in routes(&app, &SIGNED) {
+    // `/dvr/{username}/{password}/{file}` leaves these to it
+    let artwork = [(Method::GET, ARTWORK.to_owned())];
+    for (method, uri) in routes(&app, &SIGNED).into_iter().chain(artwork) {
         // The framework's own, which no job here waits on
         if uri == "/_workflow/resume" {
             let refused = app.request(method.clone(), &uri).await.status().as_u16();

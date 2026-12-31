@@ -244,3 +244,135 @@ async fn the_managed_libraries_need_an_admin_key(app: Application) -> laravel::R
         .assert_forbidden();
     Ok(())
 }
+
+/// The companion reports for the libraries of its login's owner, and only through a login the
+/// owner lets publish.
+#[laravel::test]
+async fn only_a_publishing_login_reports_a_sync(app: Application) -> laravel::Result<()> {
+    let queue = laravel::queue::fake();
+    let mut published = Vec::new();
+    for name in ["alice", "bob"] {
+        let owner = integrator(&format!("{name}@example.com")).await?;
+        let playlist = insert(
+            "playlists",
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", laravel::str::uuid())
+                .set("user_id", owner.id),
+        )
+        .await?;
+        for (login, publishes) in [("companion", true), ("viewer", false)] {
+            let auth = insert(
+                "playlist_auths",
+                Values::new()
+                    .set("name", login)
+                    .set("username", format!("{name}-{login}"))
+                    .set("password", "secret")
+                    .set("library_publishing_enabled", publishes)
+                    .set("user_id", owner.id),
+            )
+            .await?;
+            insert(
+                "authenticatables",
+                Values::new()
+                    .set("playlist_auth_id", auth)
+                    .set("authenticatable_type", "playlist")
+                    .set("authenticatable_id", playlist),
+            )
+            .await?;
+        }
+        insert(
+            "playlist_aliases",
+            Values::new()
+                .set("name", "Alias")
+                .set("uuid", laravel::str::uuid())
+                .set("playlist_id", playlist)
+                .set("username", format!("{name}-alias"))
+                .set("password", "secret")
+                .set("user_id", owner.id),
+        )
+        .await?;
+        let emby = insert(
+            "media_server_integrations",
+            Values::new()
+                .set("name", "Den")
+                .set("type", "emby")
+                .set("host", "emby")
+                .set("api_key", "key")
+                .set("user_id", owner.id),
+        )
+        .await?;
+        let library = laravel::str::uuid().to_string();
+        let mapping = insert(
+            "emby_library_mappings",
+            Values::new()
+                .set("uuid", library.as_str())
+                .set("media_server_integration_id", emby)
+                .set("source_kind", "vod")
+                .set("source_identifier", "all")
+                .set("source_label", "Movies")
+                .set("target_library_name", "Movies")
+                .set("collection_type", "movies")
+                .set("output_path", "/media/strm")
+                .set("options", json!({}))
+                .set("last_planned_revision", "a".repeat(64))
+                .set("user_id", owner.id),
+        )
+        .await?;
+        published.push((emby, library, mapping));
+    }
+    let [(emby, library, mapping), (bobs_emby, bobs_library, bobs_mapping)] = &published[..] else {
+        unreachable!("two owners");
+    };
+    let report = async |login: &str, emby: &i64, library: &str, revision: &str, status: &str| {
+        let response = app
+            .post("/player_api.php")
+            .json(json!({
+                "username": login,
+                "password": "secret",
+                "action": "m3u_editor_sync_result",
+                "api_version": 1,
+                "integration_id": emby,
+                "mapping_uuid": library,
+                "revision": revision,
+                "status": status,
+                "error": "POST https://user:hidden@provider.test token=hidden",
+            }))
+            .await;
+        let answer = response.json();
+        (
+            response.status().as_u16(),
+            answer["error"]["code"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    let current = "a".repeat(64);
+
+    for login in ["alice-viewer", "alice-alias"] {
+        let refused = report(login, emby, library, &current, "success").await;
+        assert_eq!(refused, (403, "library_publishing_unavailable".to_owned()), "{login}");
+    }
+    for (emby, library) in [(bobs_emby, bobs_library), (emby, bobs_library), (bobs_emby, library)] {
+        let refused = report("alice-companion", emby, library, &current, "success").await;
+        assert_eq!(refused, (404, "mapping_not_found".to_owned()));
+    }
+    let stale = report("alice-companion", emby, library, &"b".repeat(64), "success").await;
+    assert_eq!(stale, (409, "stale_revision".to_owned()));
+    for id in [mapping, bobs_mapping] {
+        assert_eq!(mapping_column::<String>(*id, "status").await?, "idle");
+    }
+    queue.assert_nothing_pushed();
+
+    let failed = report("alice-companion", emby, library, &current, "failed").await;
+    assert_eq!(failed, (422, "sync_failed".to_owned()));
+    let error = mapping_column::<String>(*mapping, "error_summary").await?;
+    assert!(!error.contains("hidden") && !error.contains("provider.test"), "{error}");
+
+    // The second report of a revision refreshes nothing more
+    for _ in 0..2 {
+        let applied = report("alice-companion", emby, library, &current, "success").await;
+        assert_eq!(applied, (200, String::new()));
+    }
+    assert_eq!(mapping_column::<String>(*mapping, "status").await?, "synced");
+    queue.assert_pushed_times::<app::jobs::RefreshMediaServerLibrary>(1);
+    Ok(())
+}

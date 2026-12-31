@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 use app::models::OutputUser;
 use app::playlist::output::Kind;
+use app::xtream::login;
+use app::xtream::stream_id::StreamIds;
 use laravel::db::{self, AssertSqlSafe, Values, col};
 use laravel::http::client::{self, HttpFake};
 use laravel::http::{Method, header};
@@ -178,10 +180,6 @@ const UNREACHED: &[(&str, &str)] = &[
     ("GET /aiostreams-media/*", SIGNED),
     ("GET /_workflow/resume", SIGNED),
     ("POST /_workflow/resume", SIGNED),
-    (
-        "GET /proxy/ts/stream/{uuid}",
-        "a stream id made for one login and channel (dispatcharr.rs)",
-    ),
     ("POST /api/m3u-proxy/*", PROXY),
     ("POST /api/dvr/callback", PROXY),
     ("GET /laravel-horizon*", NOBODY),
@@ -193,10 +191,13 @@ const UNREACHED: &[(&str, &str)] = &[
         "a signed-in user's channels (keyed_routes.rs)",
     ),
     ("GET /auth/oidc/*", "no SSO provider is set up"),
-    ("GET /schedules-direct/*", "needs a Schedules Direct account"),
+    (
+        "GET /schedules-direct/*",
+        "needs a Schedules Direct account (image_routes.rs)",
+    ),
     (
         "GET /logo-repository*",
-        "off unless an admin publishes the logos to everyone",
+        "off unless an admin publishes the logos to everyone (logo_repository.rs)",
     ),
     ("GET /m3u-tv*", "the web app isn't installed"),
     ("GET /build/{*path}", "no such asset"),
@@ -208,10 +209,6 @@ const UNREACHED: &[(&str, &str)] = &[
     ("PATCH /channel/get", VERB),
     ("PATCH /channel/toggle", VERB),
     ("PATCH /channel/trigger-failover", VERB),
-    (
-        "action m3u_editor_sync_result",
-        "needs a published Emby library (emby_libraries.rs)",
-    ),
 ];
 
 const SIGNED: &str = "the address is signed for one file (keyed_routes.rs)";
@@ -289,7 +286,25 @@ async fn servers(owner: i64, folder: &str, marker: Marker) -> laravel::Result<Id
             .set("user_id", owner),
     )
     .await?;
+    let library = uuid();
+    insert(
+        "emby_library_mappings",
+        Values::new()
+            .set("uuid", library.as_str())
+            .set("media_server_integration_id", emby)
+            .set("source_kind", "vod")
+            .set("source_identifier", "all")
+            .set("source_label", format!("{name} movies"))
+            .set("target_library_name", "Movies")
+            .set("collection_type", "movies")
+            .set("output_path", "/media/strm")
+            .set("options", json!({}))
+            .set("last_planned_revision", "a".repeat(64))
+            .set("user_id", owner),
+    )
+    .await?;
     Ok(Ids::from([
+        ("emby_library", library),
         ("folder", folder.to_owned()),
         ("arr", arr.to_string()),
         ("secret", secret),
@@ -421,7 +436,6 @@ async fn library(owner: i64, playlist: &Ids, marker: Marker) -> laravel::Result<
         .await?;
     }
 
-    let channel_uuid = uuid();
     let stream = |title: &str, group: i64, kind: &str| {
         item()
             .set("title", title)
@@ -435,7 +449,7 @@ async fn library(owner: i64, playlist: &Ids, marker: Marker) -> laravel::Result<
     let channel = insert(
         "channels",
         stream(&format!("{name}-channel"), live, "live")
-            .set("uuid", channel_uuid.as_str())
+            .set("uuid", uuid())
             .set("catchup", "default")
             .set("catchup_source", format!("{PROVIDER}/{name}/catchup"))
             .set("epg_channel_id", epg_channel),
@@ -534,7 +548,6 @@ async fn library(owner: i64, playlist: &Ids, marker: Marker) -> laravel::Result<
     }
     ids.insert("epg_uuid", guide);
     ids.insert("tvg_id", tvg);
-    ids.insert("channel_uuid", channel_uuid);
     ids.insert("network", network);
     ids.insert("cached", cached);
     let key = format!("key{id}{channel}");
@@ -1036,6 +1049,9 @@ impl Session {
                 pair["access"].as_str().map(str::to_owned)
             }
         };
+        // And its stream ids, of the channels it isn't listed too
+        let login = login::credentials(&username, &password, laravel::now().timestamp()).await?;
+        let stream_ids = login.as_ref().and_then(StreamIds::of);
         let logins = || db::table("playlist_auths").filter(col("user_id").eq(world.owner));
         match caller {
             DisabledGuest => {
@@ -1051,7 +1067,13 @@ impl Session {
         let mut targets = world.targets.clone();
         let served = targets.get_mut(&Served).or_abort(500)?;
         served.insert("playlist_uuid", address.clone());
+        let others = world.others[container].clone();
         for ids in targets.values_mut() {
+            let stream = match &stream_ids {
+                Some(stream_ids) => stream_ids.id(ids["channel"].parse().unwrap_or_default()),
+                None => uuid(),
+            };
+            ids.insert("stream_uuid", stream);
             if !ids.contains_key("custom_uuid") {
                 ids.insert("custom_uuid", world.containers["custom_playlist"].1.clone());
             }
@@ -1089,7 +1111,7 @@ impl Session {
             refresh,
             own,
             targets,
-            others: world.others[container].clone(),
+            others,
         })
     }
 }
@@ -1145,7 +1167,7 @@ fn values(method: &Method, uri: &str, param: &str, ids: &Ids, session: &Session)
         "uuid" if under("/dvr/") => id("recording_uuid"),
         "uuid" if under("/custom-playlist/") => id("custom_uuid"),
         "uuid" if under("/epg/") || under("/api/epg/{uuid}") => id("epg_uuid"),
-        "uuid" if under("/proxy/ts/stream/") => id("channel_uuid"),
+        "uuid" if under("/proxy/ts/stream/") => id("stream_uuid"),
         "uuid" => id("playlist_uuid"),
         "record" if uri == "/epgs/{record}/epg.xml" => id("epg_uuid"),
         "record" => id("channel"),
@@ -1411,7 +1433,7 @@ fn inputs(action: &str, ids: &Ids) -> Vec<Value> {
         "id": "tt1",
         "external_id": 7,
         "writable_paths": ["/media"],
-        "mapping_uuid": uuid(),
+        "mapping_uuid": text(ids, "emby_library"),
         "revision": "a".repeat(64),
         "status": "success",
     });

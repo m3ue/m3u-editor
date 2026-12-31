@@ -387,12 +387,9 @@ pub async fn rescan(Authenticated(user): Authenticated<User>) -> laravel::Result
 }
 
 /// "Refresh Logo Repository": its cached index dropped and built again.
-pub async fn refresh_logo_repository(
-    Authenticated(user): Authenticated<User>,
-    request: Request,
-) -> laravel::Result<Redirect> {
+pub async fn refresh_logo_repository(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     access(&user)?;
-    let count = crate::http::handlers::images::refresh_logo_repository(&crate::http::root_url(&request)).await?;
+    let count = crate::http::handlers::images::refresh_logo_repository().await?;
     toast(
         "success",
         "Logo repository refreshed",

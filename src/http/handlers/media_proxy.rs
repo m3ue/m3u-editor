@@ -566,7 +566,8 @@ fn mime_for_url(url: &str) -> &'static str {
     }
 }
 
-/// `resolveStreamContentType()`.
+/// `resolveStreamContentType()`. Only media types are passed on: a page or an image that runs
+/// script would run on the app's address.
 fn stream_content_type(upstream: &str, from_url: &str) -> String {
     let normalized = upstream.split(';').next().unwrap_or("").trim().to_lowercase();
     if normalized.starts_with("video/") {
@@ -575,10 +576,10 @@ fn stream_content_type(upstream: &str, from_url: &str) -> String {
     if from_url != "application/octet-stream" {
         return from_url.to_owned();
     }
-    if upstream.is_empty() {
-        "application/octet-stream".into()
-    } else {
+    if normalized.starts_with("audio/") || normalized.ends_with("mpegurl") || normalized == "application/dash+xml" {
         upstream.to_owned()
+    } else {
+        "application/octet-stream".into()
     }
 }
 

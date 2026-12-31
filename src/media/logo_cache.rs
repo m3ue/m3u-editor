@@ -717,7 +717,8 @@ pub fn http_date(at: i64) -> String {
         .unwrap_or_default()
 }
 
-/// `streamResponse()`: a cached file with client cache headers.
+/// `streamResponse()`: a cached file with client cache headers. An image from another server
+/// never runs script on the app's address, opened on its own included.
 pub fn stream_response(file: &str, content_type: Option<&str>, max_age: i64, extra: &[(&str, String)]) -> Response {
     let path = disk().join(file);
     let bytes = std::fs::read(&path).unwrap_or_default();
@@ -741,6 +742,11 @@ pub fn stream_response(file: &str, content_type: Option<&str>, max_age: i64, ext
         http_date(laravel::now().timestamp().as_second() + max_age),
     );
     set(header::LAST_MODIFIED, http_date(modified));
+    set(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_owned(),
+    );
+    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned());
     for (name, value) in extra {
         if let (Ok(name), Ok(value)) = (
             header::HeaderName::from_bytes(name.as_bytes()),
