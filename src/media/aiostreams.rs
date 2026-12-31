@@ -12,6 +12,7 @@ use crate::media::on_demand;
 use crate::media::tmdb::matching::{Tmdb, empty};
 use crate::support::php_cache::{self, rate_limiter};
 use crate::support::settings::GeneralSettings;
+use crate::support::url::path_segment;
 use crate::support::{json as php, network_guard, numbers, pcre::Pattern, strings};
 use crate::xtream::features::Integration;
 
@@ -172,7 +173,7 @@ impl<'a> AioStreams<'a> {
         for (key, value) in extra {
             parts.push(format!("{key}={}", crate::support::url::rawurlencode(value)));
         }
-        let mut path = format!("catalog/{kind}/{catalog_id}");
+        let mut path = format!("catalog/{}/{}", path_segment(kind), path_segment(catalog_id));
         if !parts.is_empty() {
             path.push('/');
             path.push_str(&parts.join("&"));
@@ -198,7 +199,12 @@ impl<'a> AioStreams<'a> {
     pub async fn fetch_streams(&self, kind: &str, id: &str) -> Option<Value> {
         self.wait_for_rate_limit().await;
         let answer = get_owned(
-            &format!("{}/stream/{kind}/{id}.json", self.base_url),
+            &format!(
+                "{}/stream/{}/{}.json",
+                self.base_url,
+                path_segment(kind),
+                path_segment(id)
+            ),
             30,
             self.integration.user_id,
         )
@@ -328,7 +334,12 @@ impl<'a> AioStreams<'a> {
         }
         self.wait_for_rate_limit().await;
         let answer = get_owned(
-            &format!("{}/meta/{kind}/{id}.json", self.base_url),
+            &format!(
+                "{}/meta/{}/{}.json",
+                self.base_url,
+                path_segment(kind),
+                path_segment(id)
+            ),
             15,
             self.integration.user_id,
         )
@@ -379,7 +390,13 @@ impl<'a> AioStreams<'a> {
         if base.is_empty() {
             return Ok(None);
         }
-        let answer = get(&format!("{}/meta/{kind}/{id}.json", base.trim_end_matches('/')), 15).await?;
+        let url = format!(
+            "{}/meta/{}/{}.json",
+            base.trim_end_matches('/'),
+            path_segment(kind),
+            path_segment(id)
+        );
+        let answer = get(&url, 15).await?;
         if !answer.successful() {
             return Ok(None);
         }

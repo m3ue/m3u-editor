@@ -16,8 +16,10 @@ use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
 
 static SEGMENT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^live[0-9]+$").expect("valid"));
+/// The names FFmpeg gives a broadcast's files. The router decodes a path, so a looser pattern would
+/// let a name lead to the proxy's other addresses.
 static VARIANT: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^live[^/]*\.(?:ts|vtt|m3u8)$").expect("valid"));
+    LazyLock::new(|| regex::Regex::new(r"^live[A-Za-z0-9_-]*\.(?:ts|vtt|m3u8)$").expect("valid"));
 static PLAYLIST_SEGMENT: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?m)^(live\d+\.ts)$").expect("valid"));
 static VARIANT_SEGMENT: LazyLock<regex::Regex> =

@@ -1821,3 +1821,156 @@ async fn every_route_and_action_is_reached_by_someone(app: Application) -> larav
     assert!(stale.is_empty(), "in UNREACHED, but reached or gone: {stale:#?}");
     Ok(())
 }
+
+/// A name that climbs out of its folder or address to `file`, after `valid` (whose extension it
+/// keeps) or alone, with either slash.
+fn climbing(valid: &str, file: &Path) -> Vec<String> {
+    let (stem, extension) = valid.rfind('.').map_or((valid, ""), |dot| valid.split_at(dot));
+    let climb = format!("{}{}{extension}", "../".repeat(24), &file.to_string_lossy()[1..]);
+    vec![
+        climb.clone(),
+        format!("{stem}/{climb}"),
+        format!(r"{stem}\{}", climb.replace('/', r"\")),
+    ]
+}
+
+/// Where a request to a provider or the proxy climbed to `file`: in its own address, or in one it
+/// carries.
+fn climbed(http: &HttpFake, seen: &mut usize, file: &str) -> Option<String> {
+    fn addresses(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) => found.push(text.clone()),
+            Value::Array(items) => items.iter().for_each(|item| addresses(item, found)),
+            Value::Object(fields) => fields.values().for_each(|field| addresses(field, found)),
+            _ => {}
+        }
+    }
+    let sent = http.sent();
+    let mut asked = Vec::new();
+    for request in &sent[*seen..] {
+        asked.push(request.url().to_string());
+        if let Ok(body) = request.json::<Value>() {
+            addresses(&body, &mut asked);
+        }
+    }
+    *seen = sent.len();
+    asked.into_iter().find(|address| {
+        client::reqwest::Url::parse(address).is_ok_and(|url| {
+            url.path_segments()
+                .is_some_and(|mut segments| segments.any(|segment| segment.starts_with(file)))
+        })
+    })
+}
+
+/// The router decodes a path, so a name in one may hold a slash. Each part of every route's path,
+/// and each field of every action, is a name that climbs: none may read a file outside its folder,
+/// or ask a provider or the proxy for another of its addresses.
+async fn assert_names_stay_put(app: &Application, caller: Caller) -> laravel::Result<()> {
+    let _fakes = (queue::fake(), broadcast::fake());
+    let http = upstreams();
+    let world = World::new().await?;
+    let session = Session::new(app, &world, caller).await?;
+    let ids = &session.targets[&Served];
+
+    // Outside every disk, with each extension a route asks for
+    let name = format!("climbed-{}", uuid());
+    let folder = std::fs::canonicalize(std::env::temp_dir())?.join(&name);
+    std::fs::create_dir_all(&folder)?;
+    for extension in ["", ".ts", ".mkv", ".mp4", ".m3u8", ".json"] {
+        std::fs::write(folder.join(format!("{name}{extension}")), &name)?;
+    }
+    let file = folder.join(&name);
+
+    let mut calls: Vec<(String, Method, String, Option<Value>)> = Vec::new();
+    for (method, uri) in routes(app).into_iter().filter(|(_, uri)| !is_xtream(uri)) {
+        for climber in params(&uri) {
+            let Some(valid) = values(&method, &uri, climber, ids, &session) else {
+                continue;
+            };
+            for valid in valid {
+                for climb in climbing(&valid, &file) {
+                    let mut path = uri.clone();
+                    for param in params(&uri) {
+                        let value = if param == climber {
+                            app::support::url::rawurlencode(&climb)
+                        } else {
+                            values(&method, &uri, param, ids, &session).unwrap_or_default()[0].clone()
+                        };
+                        path = path.replacen(&format!("{{{param}}}"), &value, 1);
+                    }
+                    calls.push((
+                        format!("{method} {uri} {{{climber}}}"),
+                        method.clone(),
+                        format!("{path}?username={}&password={}", session.username, session.password),
+                        (method != Method::GET).then(|| body(&uri, ids, &session)),
+                    ));
+                }
+            }
+        }
+    }
+    for action in app::xtream::actions().filter(|action| *action != "m3u_plus") {
+        for mut input in inputs(action, ids) {
+            input["username"] = json!(session.username);
+            input["password"] = json!(session.password);
+            input["action"] = json!(action);
+            let fields: Vec<String> = input
+                .as_object()
+                .map(|input| input.keys().cloned().collect())
+                .unwrap_or_default();
+            for field in fields {
+                if ["username", "password", "action"].contains(&field.as_str()) {
+                    continue;
+                }
+                let valid = match &input[&field] {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                };
+                for climb in climbing(&valid, &file) {
+                    let mut input = input.clone();
+                    input[&field] = json!(climb);
+                    calls.push((
+                        format!("action {action} [{field}]"),
+                        Method::POST,
+                        "/player_api.php".to_owned(),
+                        Some(input),
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut escapes = BTreeSet::new();
+    let mut seen = http.sent().len();
+    for (called, method, uri, body) in calls {
+        let mut request = app
+            .request(method, &uri)
+            .with_ip(random_ip())
+            .header(header::ACCEPT.as_str(), "application/json");
+        if let Some(bearer) = &session.bearer {
+            request = request.token(bearer);
+        }
+        if let Some(body) = &body {
+            request = request.json(body);
+        }
+        let response = request.await;
+        if response.status() == 200 && *response.bytes() == name.as_bytes() {
+            escapes.insert(format!("{called} reads {}", file.display()));
+        }
+        if let Some(address) = climbed(&http, &mut seen, &name) {
+            escapes.insert(format!("{called} asks for {address}"));
+        }
+    }
+    std::fs::remove_dir_all(&folder)?;
+    assert!(escapes.is_empty(), "{caller:?}: {escapes:#?}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_guests_names_never_climb_out(app: Application) -> laravel::Result<()> {
+    assert_names_stay_put(&app, PlaylistGuest).await
+}
+
+#[laravel::test]
+async fn a_tokens_names_never_climb_out(app: Application) -> laravel::Result<()> {
+    assert_names_stay_put(&app, Token).await
+}

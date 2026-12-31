@@ -45,6 +45,25 @@ pub fn rawurlencode(value: &str) -> String {
     encoded
 }
 
+/// A name as one segment of a URL's path. Whatever ends a segment is encoded, `\` included, which a
+/// URL reads as `/`, and a name that is only dots is kept from leading to the segment above.
+/// Everything else stays as it is.
+pub fn path_segment(name: &str) -> String {
+    if matches!(name, "." | "..") {
+        return name.replace('.', "%252E");
+    }
+    let mut segment = String::with_capacity(name.len());
+    for character in name.chars() {
+        match character {
+            '/' | '\\' | '?' | '#' | '%' | '\0'..=' ' | '\x7f' => {
+                segment.push_str(&format!("%{:02X}", u32::from(character)));
+            }
+            other => segment.push(other),
+        }
+    }
+    segment
+}
+
 /// The root `route()` and `url()` build on off a request (`configureConsoleBaseUrl()`, as the
 /// editor's queue workers run): `APP_URL` with `APP_PORT` added when it isn't HTTPS and doesn't
 /// name a port already.
@@ -123,5 +142,30 @@ mod tests {
     fn encodes_like_php() {
         assert_eq!(urlencode("a b&c/é~"), "a+b%26c%2F%C3%A9%7E");
         assert_eq!(rawurlencode("a b&c/é~"), "a%20b%26c%2F%C3%A9~");
+    }
+
+    #[test]
+    fn a_name_keeps_to_its_segment() {
+        assert_eq!(path_segment("tmdb:1399:1:1"), "tmdb:1399:1:1");
+        assert_eq!(path_segment("c54e3b0.tmdb.top"), "c54e3b0.tmdb.top");
+        for name in [
+            "..",
+            ".",
+            "../up",
+            r"..\up",
+            "x?y",
+            "x#y",
+            "%2e%2e",
+            ".\t.",
+            "\n..",
+            "a%2F..%2Fb",
+        ] {
+            let url = format!("https://host.test/base/{}/file.json", path_segment(name));
+            let url = laravel::http::client::reqwest::Url::parse(&url).expect("a URL");
+            let segments: Vec<&str> = url.path_segments().expect("a path").collect();
+            assert_eq!(segments.len(), 3, "{name:?} reads as {url}");
+            assert_eq!((segments[0], segments[2]), ("base", "file.json"));
+            assert_eq!((url.query(), url.fragment()), (None, None));
+        }
     }
 }

@@ -10,7 +10,10 @@ use super::{Context, Reply, features};
 use crate::media::aiostreams::{AioStreams, Unreachable, get_owned};
 use crate::playlist::output::m3u::Environment;
 use crate::proxy::upstream::aiostreams_live_cache_key;
-use crate::support::{json as php, php_cache, url::rawurlencode};
+use crate::support::{
+    json as php, php_cache,
+    url::{path_segment, rawurlencode},
+};
 use features::Integration;
 
 pub const ACTIONS: [&str; 3] = [
@@ -115,7 +118,7 @@ pub(crate) async fn catalog(
     if let Some(genre) = genre {
         extra_parts.push(format!("genre={}", rawurlencode(&genre)));
     }
-    let mut path = format!("catalog/{kind}/{catalog_id}");
+    let mut path = format!("catalog/{}/{}", path_segment(kind), path_segment(catalog_id));
     if !extra_parts.is_empty() {
         path.push('/');
         path.push_str(&extra_parts.join("&"));
@@ -255,7 +258,7 @@ pub(crate) async fn streams(
 
     let base = integration.manifest_base_url().unwrap_or_default();
     let Ok(answer) = get_owned(
-        &format!("{base}/stream/{kind}/{resolved}.json"),
+        &format!("{base}/stream/{}/{}.json", path_segment(kind), path_segment(&resolved)),
         30,
         integration.user_id,
     )
