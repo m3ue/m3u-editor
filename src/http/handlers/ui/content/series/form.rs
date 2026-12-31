@@ -170,6 +170,9 @@ async fn form(user: &User, series: &Series) -> laravel::Result<Form> {
         category_labels.insert(id.to_string(), category.name.unwrap_or_default());
     }
 
+    let location = Field::text("sync_location", "Location Override")
+        .placeholder("/Series")
+        .help("Override the sync location from the profile. Leave empty to use profile location.");
     let mut sections = vec![
         FormSection::new(
             Some("Series Details"),
@@ -207,10 +210,10 @@ async fn form(user: &User, series: &Series) -> laravel::Result<Form> {
                     StreamFileSetting::choices(user.id, "series").await?,
                 )
                 .help("Select a Stream File Setting profile to override global/category settings for this series. Leave empty to use category or global settings."),
-                Field::text("sync_location", "Location Override")
-                    .placeholder("/Series")
-                    .help("Override the sync location from the profile. Leave empty to use profile location."),
-            ],
+            ]
+            .into_iter()
+            .chain(user.has_permission("use_stream_file_sync").then_some(location))
+            .collect(),
         )
         .description("Override global .strm file generation settings for this series."),
     ];
@@ -423,7 +426,9 @@ pub async fn update(
         }
         changes.set("stream_file_setting_id", setting, series.stream_file_setting_id);
     }
-    if let Sometimes::Present(location) = input.sync_location {
+    if let Sometimes::Present(location) = input.sync_location
+        && user.has_permission("use_stream_file_sync")
+    {
         let location = blank(location);
         // `CheckIfUrlOrLocalPath(localOnly: true, isDirectory: true)`
         if let Some(location) = location.as_deref() {

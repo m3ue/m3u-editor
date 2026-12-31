@@ -433,3 +433,102 @@ async fn the_epg_mapper_shows_matches_and_applies_them(_app: Application) -> lar
     assert!(again.starts_with("No valid mappings to apply.\n\nChannel #"), "{again}");
     Ok(())
 }
+
+#[laravel::test]
+async fn a_users_writes_keep_to_plain_fields_and_their_own_records(_app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let mut alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    alice.is_admin = false;
+    let (hers, his) = (playlist(alice.id, "Hers").await?, playlist(bob.id, "His").await?);
+    let mut epg_channels = Vec::new();
+    for owner in [alice.id, bob.id] {
+        let epg: i64 = db::table("epgs")
+            .insert_get_id(Values::new().set("name", "Guide").set("user_id", owner), "id")
+            .await?;
+        epg_channels.push(epg_channel(owner, epg, "news", "News").await?);
+    }
+    let news = channel(alice.id, hers, "News", Values::new()).await?;
+    let hook: i64 = db::table("post_processes")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Hook")
+                .set("event", "synced")
+                .set("metadata", json!({"path": "/bin/true"}))
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+    let context = context(alice).await?;
+    let read = |column: &'static str| {
+        db::table("channels")
+            .filter(col("id").eq(news))
+            .value::<Option<String>>(column)
+    };
+
+    // The record tool and the database tool take the same fields
+    let update = |fields: Value| {
+        let context = &context;
+        async move {
+            let record = json!({"resource": "channels", "id": news, "data": fields.to_string()});
+            let query = json!({
+                "table": "channels",
+                "action": "update",
+                "where": json!([{"column": "id", "operator": "=", "value": news}]).to_string(),
+                "update_data": fields.to_string(),
+            });
+            Ok::<_, laravel::Error>([
+                call(context, "update_record", record).await?,
+                call(context, "execute_database_query", query).await?,
+            ])
+        }
+    };
+    for fields in [
+        json!({"playlist_id": his}),
+        json!({"epg_channel_id": epg_channels[1]}),
+        json!({"url_custom": "http://203.0.113.10/x.ts"}),
+        json!({"sync_location": "/elsewhere"}),
+    ] {
+        let before: Value = db::table("channels")
+            .select([db::raw!("to_jsonb(channels)").alias("row")])
+            .filter(col("id").eq(news))
+            .value("row")
+            .await?
+            .or_abort(404)?;
+        let answers = update(fields.clone()).await?;
+        let after: Value = db::table("channels")
+            .select([db::raw!("to_jsonb(channels)").alias("row")])
+            .filter(col("id").eq(news))
+            .value("row")
+            .await?
+            .or_abort(404)?;
+        assert_eq!(before, after, "{fields}: {answers:?}");
+    }
+    let answers = update(json!({"title_custom": "Evening News", "epg_channel_id": epg_channels[0]})).await?;
+    assert!(
+        answers.iter().all(|answer| answer.contains("uccessfully")),
+        "{answers:?}"
+    );
+    assert_eq!(
+        read("title_custom").await?.flatten().as_deref(),
+        Some("Evening News"),
+        "{answers:?}"
+    );
+
+    // A page they may not open
+    for (tool, arguments) in [
+        ("list_records", json!({"resource": "post_processes"})),
+        (
+            "update_record",
+            json!({"resource": "post_processes", "id": hook, "data": json!({"name": "Mine"}).to_string()}),
+        ),
+        (
+            "execute_database_query",
+            json!({"table": "post_processes", "action": "select"}),
+        ),
+    ] {
+        let answer = call(&context, tool, arguments).await?;
+        assert!(answer.contains("permission"), "{tool}: {answer}");
+    }
+    Ok(())
+}

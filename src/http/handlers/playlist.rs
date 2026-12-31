@@ -257,11 +257,13 @@ async fn hdhr_overview(uuid: String, path: Option<(String, String)>, request: Re
     };
     let (username, password) = hdhr_credentials(&path, &request);
     let now = crate::support::app_time::now(&environment.settings.timezone());
-    let (authorized, _) = auth::resolve(&playlist, username.as_deref(), password.as_deref(), now).await?;
+    let (authorized, used) = auth::resolve(&playlist, username.as_deref(), password.as_deref(), now).await?;
     if !authorized {
         return Ok(error(401, "Unauthorized"));
     }
-    let Some(output::urls::Urls { hdhr, epg, .. }) = output::urls::urls(&playlist, &environment.root_url, now).await?
+    // The addresses carry the login that opened the page, never another guest's
+    let Some(output::urls::Urls { hdhr, epg, .. }) =
+        output::urls::urls_for(&playlist, &environment.root_url, used.as_ref()).await?
     else {
         // `getUrls()` throws for a playlist it has no URLs for
         return Ok(crate::http::exceptions::server_error(&request));

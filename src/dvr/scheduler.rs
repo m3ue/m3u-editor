@@ -212,6 +212,15 @@ impl Scheduler<'_> {
         Ok(None)
     }
 
+    /// The alias of the guest who made the rule, when it limits which channels they're served.
+    async fn guest_alias(rule: &DvrRecordingRule) -> laravel::Result<Option<Playlist>> {
+        let Some(auth_id) = rule.playlist_auth_id else {
+            return Ok(None);
+        };
+        let assigned = crate::xtream::login::assigned_playlist(auth_id).await?;
+        Ok(assigned.filter(|playlist| crate::xtream::features::filtered_alias(playlist).is_some()))
+    }
+
     /// `matchSeriesRuleDryRun()`: the programmes a (possibly unsaved) series rule would
     /// schedule within the lookahead, and those it would skip as already had, creating
     /// nothing.
@@ -412,11 +421,13 @@ impl Scheduler<'_> {
                     .or(name)
                     .unwrap_or_default();
                 Ok(Some(Scope::Owner {
+                    limit: None,
                     owner: Box::new(owner),
                     label: Some(label),
                 }))
             }
             None => Ok(Some(Scope::Owner {
+                limit: Self::guest_alias(rule).await?.map(Box::new),
                 owner: Box::new(owner),
                 label: None,
             })),
@@ -858,7 +869,8 @@ impl Scheduler<'_> {
             if crate::support::strings::falsy(&programme.channel) {
                 None
             } else {
-                Self::channel_for_programme(owner, programme.epg_id, &programme.channel).await?
+                let limit = Self::guest_alias(rule).await?;
+                Self::channel_for_programme(owner, limit.as_ref(), programme.epg_id, &programme.channel).await?
             }
         } else {
             None
@@ -902,17 +914,17 @@ impl Scheduler<'_> {
     /// programme's guide channel (enabled first), else one whose stream id is that channel.
     async fn channel_for_programme(
         owner: &Playlist,
+        limit: Option<&Playlist>,
         epg_id: i64,
         guide_channel: &str,
     ) -> laravel::Result<Option<RecordedChannel>> {
-        let owned = || async { Ok::<_, laravel::Error>(channels::related(owner).await?.select(["channels.id"])) };
         let mapped = db::table("epg_channels")
             .select(["id"])
             .filter(col("epg_id").eq(epg_id) & col("channel_id").eq(guide_channel));
         for condition in [col("epg_channel_id").is_in(mapped), col("stream_id").eq(guide_channel)] {
             let channel = db::table("channels")
                 .select(CHANNEL_COLUMNS)
-                .filter(col("id").is_in(owned().await?))
+                .filter(col("id").is_in(reachable_channels(owner, limit).await?))
                 .filter(condition)
                 .filter(col("channels.is_aio_failover_clone").eq(false))
                 .order_by(col("enabled").desc())
@@ -1034,14 +1046,16 @@ enum Scope {
     /// The owner's EPG-mapped channels, those sharing a pinned channel's label when given.
     Owner {
         owner: Box<Playlist>,
+        /// The alias that limits a guest's rule to the channels it serves.
+        limit: Option<Box<Playlist>>,
         label: Option<String>,
     },
 }
 
 impl Scope {
     /// The owner's mapped channels' `epg_channel_id`s.
-    async fn owner_query(owner: &Playlist, label: Option<&str>) -> laravel::Result<Builder> {
-        let owned = channels::related(owner).await?.select(["channels.id"]);
+    async fn owner_query(owner: &Playlist, limit: Option<&Playlist>, label: Option<&str>) -> laravel::Result<Builder> {
+        let owned = reachable_channels(owner, limit).await?;
         Ok(db::table("channels")
             .select(["channels.epg_channel_id"])
             .filter(col("channels.id").is_in(owned))
@@ -1055,7 +1069,9 @@ impl Scope {
     async fn condition(&self, column: &str) -> laravel::Result<Condition> {
         Ok(match self {
             Self::Ids(ids) => col(column).is_in(ids.clone()),
-            Self::Owner { owner, label } => col(column).is_in(Self::owner_query(owner, label.as_deref()).await?),
+            Self::Owner { owner, limit, label } => {
+                col(column).is_in(Self::owner_query(owner, limit.as_deref(), label.as_deref()).await?)
+            }
         })
     }
 
@@ -1063,9 +1079,25 @@ impl Scope {
     async fn exists(&self) -> laravel::Result<bool> {
         match self {
             Self::Ids(ids) => Ok(!ids.is_empty()),
-            Self::Owner { owner, label } => Self::owner_query(owner, label.as_deref()).await?.exists().await,
+            Self::Owner { owner, limit, label } => {
+                Self::owner_query(owner, limit.as_deref(), label.as_deref())
+                    .await?
+                    .exists()
+                    .await
+            }
         }
     }
+}
+
+/// `reachableChannels()`: the owner's channels' ids, less those `limit` (the alias of the guest
+/// who made the rule) keeps from them.
+async fn reachable_channels(owner: &Playlist, limit: Option<&Playlist>) -> laravel::Result<Builder> {
+    let owned = channels::related(owner).await?.select(["channels.id"]);
+    let Some(alias) = limit else {
+        return Ok(owned);
+    };
+    let served = channels::related(alias).await?.select(["channels.id"]);
+    Ok(owned.filter(col("channels.id").is_in(served)))
 }
 
 /// `StartDvrRecording::dispatch($id)->onQueue('dvr')`.

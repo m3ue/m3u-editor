@@ -560,8 +560,8 @@ fn raw_input(input: &Input, key: &str) -> Value {
     input.get(key).cloned().unwrap_or(Value::Null)
 }
 
-/// `canReachDvrRecording()`: the recording is on a DVR setting the playlist uses and, for a
-/// Playlist Auth, recorded under it.
+/// `canReachDvrRecording()`: the recording is on a DVR setting the playlist uses and is one
+/// the login may reach.
 async fn can_reach_recording(context: &Context, recording_id: i64) -> laravel::Result<bool> {
     let Some(playlist) = super::features::effective_playlist(&context.login.playlist).await? else {
         return Ok(false);
@@ -570,14 +570,13 @@ async fn can_reach_recording(context: &Context, recording_id: i64) -> laravel::R
     if setting_ids.is_empty() {
         return Ok(false);
     }
-    let mut query =
-        db::table("dvr_recordings").filter(col("id").eq(recording_id) & col("dvr_setting_id").is_in(setting_ids));
-    if context.login.is_guest()
-        && let Some(auth) = &context.login.playlist_auth
-    {
-        query = query.filter(col("playlist_auth_id").eq(auth.id));
-    }
-    query.exists().await
+    let auth_id = context.login.playlist_auth.as_ref().map(|auth| auth.id);
+    let scope = super::features::recording_scope(&context.login.playlist, auth_id, "").await?;
+    db::table("dvr_recordings")
+        .filter(col("id").eq(recording_id) & col("dvr_setting_id").is_in(setting_ids))
+        .when_some(scope, |query, scope| query.filter(scope))
+        .exists()
+        .await
 }
 
 /// Whose items a progress row may point at: what a login's playlist serves or, for the sweeps

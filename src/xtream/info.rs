@@ -217,7 +217,7 @@ async fn vod_payload(context: &Context, row: &VodRow) -> laravel::Result<Value> 
         let effective = features::effective_playlist(playlist).await?;
         if features::dvr_granted(effective.as_ref(), &context.login).await?
             && let Some(recording) = super::dvr_fields::recording(recording_id).await?
-            && super::dvr_fields::visible_to(&recording, &context.login)
+            && super::dvr_fields::visible_to(&recording, &context.login).await?
         {
             for (key, value) in super::dvr_fields::recorded_fields(&recording, &context.timezone) {
                 default_info[key] = value;

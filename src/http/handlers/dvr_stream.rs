@@ -19,6 +19,7 @@ use crate::http::exceptions;
 use crate::http::response::php_json;
 use crate::media::logo_cache;
 use crate::models::PlaylistAuth;
+use crate::playlist::output::Playlist;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
 
@@ -85,6 +86,8 @@ impl Recording {
 struct Viewer {
     user_id: i64,
     playlist_auth: Option<PlaylistAuth>,
+    /// The playlist the credentials are for.
+    playlist: Playlist,
 }
 
 async fn resolve_viewer(username: &str, password: &str) -> laravel::Result<Option<Viewer>> {
@@ -96,6 +99,7 @@ async fn resolve_viewer(username: &str, password: &str) -> laravel::Result<Optio
         return Ok(playlist.map(|playlist| Viewer {
             user_id: playlist.user_id,
             playlist_auth: Some(auth),
+            playlist,
         }));
     }
     Ok(crate::xtream::login::default_login(username, password)
@@ -103,23 +107,28 @@ async fn resolve_viewer(username: &str, password: &str) -> laravel::Result<Optio
         .map(|playlist| Viewer {
             user_id: playlist.user_id,
             playlist_auth: None,
+            playlist,
         }))
 }
 
-/// A recording by uuid, scoped to the viewer (a guest to their own recordings) and to live
-/// recordings when asked. `Err` when the uuid isn't one (the editor's query fails).
+/// A recording by uuid, scoped to the viewer (a guest to their own recordings, a filtered alias
+/// to its channels') and to live recordings when asked. `Err` when the uuid isn't one (the editor's query fails).
 async fn find(uuid: &str, viewer: Option<&Viewer>, live_only: bool) -> laravel::Result<Result<Option<Recording>, ()>> {
+    let scope = match viewer {
+        Some(viewer) => {
+            let auth_id = viewer.playlist_auth.as_ref().map(|auth| auth.id);
+            crate::xtream::features::recording_scope(&viewer.playlist, auth_id, "r.").await?
+        }
+        None => None,
+    };
     // `uuid = cast(? as uuid)`: an id Postgres can't read as a uuid fails the query, as the
     // editor's does
     let found = recordings()
         .filter(col("r.uuid").eq(db::raw!("cast({uuid} as uuid)")))
         .when_some(viewer, |query, viewer| {
-            query
-                .filter(col("r.user_id").eq(viewer.user_id))
-                .when_some(viewer.playlist_auth.as_ref(), |query, auth| {
-                    query.filter(col("r.playlist_auth_id").eq(auth.id))
-                })
+            query.filter(col("r.user_id").eq(viewer.user_id))
         })
+        .when_some(scope, |query, scope| query.filter(scope))
         .when(live_only, |query| {
             query.filter(
                 col("r.status").is_in(["recording", "post_processing"]) & col("r.proxy_network_id").is_not_null(),

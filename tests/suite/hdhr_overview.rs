@@ -44,3 +44,56 @@ async fn the_page_names_the_playlist_and_its_tuner_and_guide_urls(app: Applicati
     assert!(body.contains("Now your M3U Editor HDHomeRun tuner"));
     Ok(())
 }
+
+#[laravel::test]
+async fn the_page_shows_the_login_that_opened_it(app: Application) -> laravel::Result<()> {
+    let user_id: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Owner")
+                .set("email", "owner@example.com")
+                .set("password", "unused"),
+            "id",
+        )
+        .await?;
+    let uuid = laravel::str::uuid().to_string();
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Den TV")
+                .set("uuid", uuid.clone())
+                .set("user_id", user_id),
+            "id",
+        )
+        .await?;
+    for name in ["first", "second"] {
+        let auth: i64 = db::table("playlist_auths")
+            .insert_get_id(
+                Values::new()
+                    .set("name", name)
+                    .set("username", name)
+                    .set("password", format!("{name}-secret"))
+                    .set("user_id", user_id),
+                "id",
+            )
+            .await?;
+        db::table("authenticatables")
+            .insert(
+                Values::new()
+                    .set("playlist_auth_id", auth)
+                    .set("authenticatable_type", "playlist")
+                    .set("authenticatable_id", playlist),
+            )
+            .await?;
+    }
+    for (name, other) in [("first", "second"), ("second", "first")] {
+        let page = app
+            .get(format!("/{uuid}/hdhr?username={name}&password={name}-secret"))
+            .await
+            .assert_ok()
+            .text();
+        assert!(page.contains(&format!("{name}-secret")), "{page}");
+        assert!(!page.contains(other), "{page}");
+    }
+    Ok(())
+}

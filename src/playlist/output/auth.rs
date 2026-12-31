@@ -17,30 +17,31 @@ pub struct Credentials {
 /// Whether the credentials sent may read the outputs, and the login they matched (`None` for
 /// the public UUID login).
 ///
-/// Unexpired Playlist Auths (or, with none assigned, an unexpired alias's own login) always
+/// Unexpired Playlist Auths (or, with none enabled, an unexpired alias's own login) always
 /// work. Otherwise the default login decides: UUID login keeps the outputs public while no
-/// auths are assigned (an expired one still counts), Custom Password needs the owner's name
-/// and the password, and Disabled needs an auth.
+/// auths are assigned (an expired or disabled one still counts), Custom Password needs the
+/// owner's name and the password, and Disabled needs an auth.
 pub async fn resolve(
     playlist: &Playlist,
     username: Option<&str>,
     password: Option<&str>,
     now: Timestamp,
 ) -> laravel::Result<(bool, Option<Credentials>)> {
-    let auths = enabled_auths(playlist).await?;
+    let auths = assigned_auths(playlist).await?;
 
     let mut assigned = !auths.is_empty();
+    let any_enabled = auths.iter().any(|auth| auth.enabled == Some(true));
     let mut usable: Vec<Credentials> = auths
         .into_iter()
-        .filter(|auth| !has_expired(auth.expires_at, now))
+        .filter(|auth| auth.enabled == Some(true) && !has_expired(auth.expires_at, now))
         .map(|auth| Credentials {
             username: auth.username,
             password: auth.password,
         })
         .collect();
 
-    // With no auths, an alias's own login stands in
-    if !assigned
+    // With no enabled auths, an alias's own login stands in
+    if !any_enabled
         && playlist.kind == Kind::Alias
         && let Some(alias) = &playlist.alias
         && let Some((username, password)) = alias.auth_object()

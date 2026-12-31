@@ -9,6 +9,7 @@ mod actor_filmography;
 mod aed_profiles;
 mod aiostreams_browse;
 mod aiostreams_resolve;
+mod alias_dvr_access;
 mod api_docs;
 mod api_tokens;
 mod app_env_list;

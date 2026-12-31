@@ -7,6 +7,7 @@ use laravel::db::{self, Condition, Values, col};
 use serde_json::{Value, json};
 
 use super::records::{bound, columns};
+use super::write_guard;
 use crate::copilot::{Context, Tool, integer, json_argument, schema, string};
 
 /// The longest select result the model gets back.
@@ -127,6 +128,9 @@ impl Tool for Query {
                     "Error: You do not have permission to query table '{table}' as it is not user-scoped."
                 ));
             }
+            if !write_guard::may_open(&table, &context.user) {
+                return Ok(format!("Error: You do not have permission to query table '{table}'."));
+            }
             let mut conditions: Vec<Condition> = Vec::new();
             let wheres = match json_argument(&arguments, "where") {
                 Some(Value::Array(wheres)) => wheres,
@@ -179,8 +183,7 @@ impl Tool for Query {
                             "Error: update_data is required and must be an object for update action.".to_owned(),
                         );
                     };
-                    let mut values = Values::new();
-                    let mut any = false;
+                    let mut fields = Vec::new();
                     for (column, value) in data {
                         if column == "user_id" && !context.user.is_admin {
                             continue;
@@ -188,11 +191,17 @@ impl Tool for Query {
                         if !columns.contains(&column) {
                             return Ok(format!("Error: Column '{column}' does not exist in table '{table}'."));
                         }
-                        values = values.set(column.as_str(), bound(&value));
-                        any = true;
+                        fields.push((column, bound(&value)));
                     }
-                    if !any {
+                    if fields.is_empty() {
                         return Ok("Error: update_data has nothing to set.".to_owned());
+                    }
+                    if let Some(message) = write_guard::refusal(&table, &fields, &context.user).await? {
+                        return Ok(format!("Error: {message}"));
+                    }
+                    let mut values = Values::new();
+                    for (column, value) in fields {
+                        values = values.set(column.as_str(), value);
                     }
                     query
                         .update(values)

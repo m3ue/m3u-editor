@@ -348,9 +348,12 @@ async fn an_output_asks_for_its_playlists_login(app: Application) -> laravel::Re
     let logins = db::table("playlist_auths").filter(col("id").eq(auth));
     logins.clone().update(expired).await?;
     assert!(!reads("?username=den&password=secret").await);
-    // Expired, it still counts; switched off, it doesn't
+    // Expired or switched off, it still counts
     assert!(!reads("").await);
-    logins.update(Values::new().set("enabled", false)).await?;
+    logins.clone().update(Values::new().set("enabled", false)).await?;
+    assert!(!reads("").await);
+    assert!(!reads("?username=den&password=secret").await);
+    logins.delete().await?;
     assert!(reads("").await);
 
     // An output that's off is off for everyone, and an unknown playlist isn't there

@@ -507,6 +507,34 @@ async fn creating_and_editing_a_vod(app: Application) -> laravel::Result<()> {
         .await
         .assert_unprocessable();
 
+    // The folder its .strm file goes to is only for those who may use file sync
+    let save = |location: &'static str| {
+        app.put(format!("/vods/{heist}"))
+            .acting_as(&alice)
+            .json(json!({"logo_type": "channel", "sync_location": location}))
+    };
+    save("/elsewhere").await.assert_redirect();
+    assert_eq!(nullable::<String>(heist, "sync_location").await?, None);
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("permissions", json!(["use_stream_file_sync"])))
+        .await?;
+    let alice = User::query()
+        .filter(col("id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let folder = std::env::temp_dir().display().to_string();
+    app.put(format!("/vods/{heist}"))
+        .acting_as(&alice)
+        .json(json!({"logo_type": "channel", "sync_location": folder}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        nullable::<String>(heist, "sync_location").await?.as_deref(),
+        Some(folder.as_str())
+    );
+
     // A live channel isn't edited as a VOD
     let channel = insert(
         "channels",

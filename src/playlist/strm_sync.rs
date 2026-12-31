@@ -430,10 +430,26 @@ fn parent(path: &str) -> PathBuf {
     Path::new(path).parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
+/// Whether a movie's or series' own Location Override counts: it names a folder on the server to
+/// write to, so only when its owner may use stream file sync.
+async fn may_override_location(user_id: Option<i64>) -> laravel::Result<bool> {
+    let Some(user_id) = user_id else {
+        return Ok(false);
+    };
+    Ok(models::User::query()
+        .find(user_id)
+        .await?
+        .is_some_and(|user| user.has_permission("use_stream_file_sync")))
+}
+
 /// The sync over a playlist's enabled VOD channels, then the global cleanup.
 pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Result<VodCounts> {
     let mut counts = VodCounts::default();
-    let sync = VodSync { options, timezone };
+    let sync = VodSync {
+        options,
+        timezone,
+        location_overrides: may_override_location(options.user_id).await?,
+    };
 
     // `getBaseChannelsQuery()`, 50 per batch, 25 per chunk, in id order
     let mut query = models::Channel::query().filter(
@@ -488,6 +504,7 @@ pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
 struct VodSync<'a> {
     options: &'a VodOptions,
     timezone: &'a TimeZone,
+    location_overrides: bool,
 }
 
 impl VodSync<'_> {
@@ -512,7 +529,7 @@ impl VodSync<'_> {
             if let Some(location) = channel
                 .sync_location
                 .as_deref()
-                .filter(|location| !strings::falsy(location))
+                .filter(|location| self.location_overrides && !strings::falsy(location))
             {
                 settings.insert("sync_location".into(), Value::String(location.into()));
             }
@@ -523,6 +540,7 @@ impl VodSync<'_> {
         let location = channel
             .sync_location
             .clone()
+            .filter(|_| self.location_overrides)
             .or_else(|| self.options.legacy_sync_location.clone());
         settings.insert(
             "sync_location".into(),
@@ -2174,7 +2192,11 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
     };
     counts.total = ids.len();
 
-    let sync = SeriesSync { options, timezone };
+    let sync = SeriesSync {
+        options,
+        timezone,
+        location_overrides: may_override_location(Some(options.user_id)).await?,
+    };
     for chunk in ids.chunks(10) {
         sync.chunk(chunk, &mut counts).await?;
     }
@@ -2199,6 +2221,7 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
 struct SeriesSync<'a> {
     options: &'a SeriesOptions,
     timezone: &'a TimeZone,
+    location_overrides: bool,
 }
 
 impl From<models::Series> for SeriesRow {
@@ -2263,7 +2286,7 @@ impl SeriesSync<'_> {
             if let Some(location) = series
                 .sync_location
                 .as_deref()
-                .filter(|location| !strings::falsy(location))
+                .filter(|location| self.location_overrides && !strings::falsy(location))
             {
                 settings.insert("sync_location".into(), Value::String(location.into()));
             }
@@ -2273,6 +2296,7 @@ impl SeriesSync<'_> {
         let location = series
             .sync_location
             .clone()
+            .filter(|_| self.location_overrides)
             .or_else(|| self.options.legacy_sync_location.clone());
         settings.insert(
             "sync_location".into(),

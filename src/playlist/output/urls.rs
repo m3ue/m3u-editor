@@ -22,8 +22,16 @@ pub struct Urls {
 /// M3U URL carries the output login as a query string, the HDHR one in its path, the EPG one
 /// none. `None` when a short URL's key would make PHP fail (an array or a float, say).
 pub async fn urls(playlist: &Playlist, root: &str, now: Timestamp) -> laravel::Result<Option<Urls>> {
-    let credentials = auth::output_credentials(playlist, now).await?;
-    let query_auth = credentials.as_ref().map(|used| {
+    urls_for(playlist, root, auth::output_credentials(playlist, now).await?.as_ref()).await
+}
+
+/// `getUrlsFor()`: the playlist's URLs with these credentials in them (none when `None`).
+pub async fn urls_for(
+    playlist: &Playlist,
+    root: &str,
+    credentials: Option<&auth::Credentials>,
+) -> laravel::Result<Option<Urls>> {
+    let query_auth = credentials.map(|used| {
         format!(
             "?username={}&password={}",
             urlencode(&used.username),
@@ -31,7 +39,6 @@ pub async fn urls(playlist: &Playlist, root: &str, now: Timestamp) -> laravel::R
         )
     });
     let auth_path = credentials
-        .as_ref()
         .map(|used| format!("/{}/{}", rawurlencode(&used.username), rawurlencode(&used.password)))
         .unwrap_or_default();
     let with_auth = |url: Option<String>| url.map(|url| format!("{url}{}", query_auth.as_deref().unwrap_or_default()));

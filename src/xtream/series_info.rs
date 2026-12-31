@@ -283,9 +283,10 @@ async fn episode_item(
     }
 
     let recording = match episode.dvr_recording_id.filter(|_| dvr_granted) {
-        Some(id) => dvr_fields::recording(id)
-            .await?
-            .filter(|recording| dvr_fields::visible_to(recording, &context.login)),
+        Some(id) => match dvr_fields::recording(id).await? {
+            Some(recording) if dvr_fields::visible_to(&recording, &context.login).await? => Some(recording),
+            _ => None,
+        },
         None => None,
     };
     let edl_url = match &recording {

@@ -14,6 +14,7 @@ pub struct Recording {
     pub uuid: Option<String>,
     pub status: Option<String>,
     pub playlist_auth_id: Option<i64>,
+    pub channel_id: Option<i64>,
     /// `recordedAt()`: the programme's start, else the actual start, else the scheduled one.
     pub recorded_at: Option<Timestamp>,
     /// `sourceChannelName()`.
@@ -28,6 +29,7 @@ struct RecordingRow {
     uuid: Option<laravel::str::Uuid>,
     status: Option<String>,
     playlist_auth_id: Option<i64>,
+    channel_id: Option<i64>,
     programme_start: Option<Timestamp>,
     actual_start: Option<Timestamp>,
     scheduled_start: Option<Timestamp>,
@@ -50,6 +52,7 @@ pub async fn recording(id: i64) -> laravel::Result<Option<Recording>> {
             col("r.uuid").into(),
             col("r.status").into(),
             col("r.playlist_auth_id").into(),
+            col("r.channel_id").into(),
             col("r.programme_start").into(),
             col("r.actual_start").into(),
             col("r.scheduled_start").into(),
@@ -57,7 +60,7 @@ pub async fn recording(id: i64) -> laravel::Result<Option<Recording>> {
             col("c.name").alias("channel_name"),
             col("rule.enable_comskip").alias("rule_comskip"),
             col("setting.enable_comskip").alias("setting_comskip"),
-        ] as [Selection; 10])
+        ] as [Selection; 11])
         .filter(col("r.id").eq(id))
         .first::<RecordingRow>()
         .await?;
@@ -65,18 +68,30 @@ pub async fn recording(id: i64) -> laravel::Result<Option<Recording>> {
         uuid: row.uuid.map(|uuid| uuid.to_string()),
         status: row.status,
         playlist_auth_id: row.playlist_auth_id,
+        channel_id: row.channel_id,
         recorded_at: row.programme_start.or(row.actual_start).or(row.scheduled_start),
         channel_name: row.channel_title.or(row.channel_name),
         runs_comskip: row.rule_comskip.unwrap_or_else(|| row.setting_comskip.unwrap_or(false)),
     }))
 }
 
-/// `dvrRecordingVisibleToCaller()`: a Playlist Auth only sees its own recordings.
-pub fn visible_to(recording: &Recording, login: &Login) -> bool {
-    if !login.is_guest() {
-        return true;
+/// `dvrRecordingVisibleToCaller()`: a Playlist Auth only sees its own recordings, and any other
+/// login on an alias that limits its groups those of the channels it serves.
+pub async fn visible_to(recording: &Recording, login: &Login) -> laravel::Result<bool> {
+    if login.is_guest() {
+        return Ok(recording.playlist_auth_id == login.playlist_auth.as_ref().map(|auth| auth.id));
     }
-    recording.playlist_auth_id == login.playlist_auth.as_ref().map(|auth| auth.id)
+    match (super::features::filtered_alias(&login.playlist), recording.channel_id) {
+        (None, _) => Ok(true),
+        (Some(_), None) => Ok(false),
+        (Some(alias), Some(channel_id)) => {
+            crate::playlist::output::channels::related(alias)
+                .await?
+                .filter(col("channels.id").eq(channel_id))
+                .exists()
+                .await
+        }
+    }
 }
 
 /// `dvrRecordedFields()`: the non-blank recording fields.

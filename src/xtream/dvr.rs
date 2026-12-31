@@ -63,6 +63,30 @@ fn auth_id(context: &Context) -> Option<i64> {
     context.login.playlist_auth.as_ref().map(|auth| auth.id)
 }
 
+/// The recordings or rules the login may reach (`features::recording_scope()`).
+async fn login_scope(context: &Context, table: &str) -> laravel::Result<Option<Condition>> {
+    features::recording_scope(&context.login.playlist, auth_id(context), table).await
+}
+
+/// The playlist whose channels the login may record: the filtered alias it came through, else
+/// the playlist behind it.
+fn recordable<'a>(context: &'a Context, playlist: &'a Playlist) -> &'a Playlist {
+    features::filtered_alias(&context.login.playlist).unwrap_or(playlist)
+}
+
+/// The refusal of a series rule on any channel from an alias's own login, when the alias limits
+/// its groups. The scheduler limits a guest's rule to the alias's channels; the alias's own
+/// login leaves nothing on the rule to limit it by.
+fn needs_channel(context: &Context, channel_id: Option<i64>) -> Option<Reply> {
+    (channel_id.is_none() && auth_id(context).is_none() && features::filtered_alias(&context.login.playlist).is_some())
+        .then(|| {
+            Reply::error(
+                422,
+                "Choose a channel: this login can only record the channels it is given",
+            )
+        })
+}
+
 /// An instant as `toIso8601String()` in the app's timezone.
 fn iso(at: Option<Timestamp>, context: &Context) -> Value {
     at.map_or(Value::Null, |at| json!(iso_at(at, context)))
@@ -289,9 +313,7 @@ async fn recordings(context: &Context, setting_ids: &[i64]) -> laravel::Result<R
         .filter(|status| known_status(status));
     let rows = recording_query()
         .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
-        .when_some(auth_id(context), |query, auth| {
-            query.filter(col("r.playlist_auth_id").eq(auth))
-        })
+        .when_some(login_scope(context, "r.").await?, |query, scope| query.filter(scope))
         .when_some(status, |query, status| query.filter(col("r.status").eq(status)))
         .order_by(col("r.scheduled_start").desc())
         .order_by(col("r.id").desc())
@@ -321,9 +343,7 @@ async fn recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Re
     let found = recording_query()
         .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
         .filter(col("r.uuid").eq(db::raw!("cast({uuid} as uuid)")))
-        .when_some(auth_id(context), |query, auth| {
-            query.filter(col("r.playlist_auth_id").eq(auth))
-        })
+        .when_some(login_scope(context, "r.").await?, |query, scope| query.filter(scope))
         .first::<RecordingRow>()
         .await;
     match found {
@@ -421,7 +441,12 @@ async fn storage(context: &Context, setting_ids: &[i64]) -> laravel::Result<Repl
                 .sum::<i64>(),
         )
     };
-    let recording_count = recording_count(col("dvr_setting_id").is_in(setting_ids.to_vec())).await?;
+    let filed = col("dvr_setting_id").is_in(setting_ids.to_vec());
+    let recording_count = recording_count(match login_scope(context, "").await? {
+        Some(scope) => filed & scope,
+        None => filed,
+    })
+    .await?;
     Ok(Reply::ok(json!({
         "used_bytes": used,
         "quota_bytes": quota,
@@ -467,9 +492,7 @@ async fn series_rules(context: &Context, setting_ids: &[i64]) -> laravel::Result
         ] as [Selection; 2])
         .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()))
         .filter(col("type").eq("series") & col("enabled").eq(true))
-        .when_some(auth_id(context), |query, auth| {
-            query.filter(col("playlist_auth_id").eq(auth))
-        })
+        .when_some(login_scope(context, "").await?, |query, scope| query.filter(scope))
         .order_by(col("created_at").desc())
         .get::<ListedRule>()
         .await?;
@@ -523,8 +546,8 @@ async fn find_series_rule(context: &Context, setting_ids: &[i64]) -> laravel::Re
             & DvrRecordingRule::id.eq(rule_id)
             & DvrRecordingRule::r#type.eq("series"),
     );
-    if let Some(auth) = auth_id(context) {
-        query = query.filter(DvrRecordingRule::playlist_auth_id.eq(auth));
+    if let Some(scope) = login_scope(context, "").await? {
+        query = query.filter(scope);
     }
     Ok(query
         .first()
@@ -629,8 +652,11 @@ async fn update_series_rule(context: &Context, playlist: &Playlist, setting_ids:
             Value::String(text) if text.is_empty() => None,
             value => Some(php::int(value)),
         };
+        if let Some(reply) = needs_channel(context, channel_id) {
+            return Ok(reply);
+        }
         if let Some(channel_id) = channel_id
-            && !playlist_has_channel(playlist, channel_id).await?
+            && !playlist_has_channel(recordable(context, playlist), channel_id).await?
         {
             return Ok(Reply::error(404, "Channel not found"));
         }
@@ -765,8 +791,8 @@ async fn create_series_rule(context: &Context, playlist: &Playlist) -> laravel::
             & DvrRecordingRule::r#type.eq("series")
             & DvrRecordingRule::normalized_title.eq(normalized.clone()),
     );
-    if let Some(auth) = auth_id(context) {
-        duplicate = duplicate.filter(DvrRecordingRule::playlist_auth_id.eq(auth));
+    if let Some(scope) = login_scope(context, "").await? {
+        duplicate = duplicate.filter(scope);
     }
     if let Some(existing) = duplicate.first().await? {
         return Ok(Reply::status(
@@ -774,8 +800,11 @@ async fn create_series_rule(context: &Context, playlist: &Playlist) -> laravel::
             json!({ "error": "A series rule for this show already exists", "rule_id": existing.id, "duplicate": true }),
         ));
     }
+    if let Some(reply) = needs_channel(context, channel_id) {
+        return Ok(reply);
+    }
     if let Some(channel_id) = channel_id
-        && !playlist_has_channel(playlist, channel_id).await?
+        && !playlist_has_channel(recordable(context, playlist), channel_id).await?
     {
         return Ok(Reply::error(404, "Channel not found"));
     }
@@ -911,7 +940,7 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
             return Ok(Reply::error(422, "Concurrent recording limit reached"));
         }
     }
-    if !playlist_has_channel(playlist, channel_id).await? {
+    if !playlist_has_channel(recordable(context, playlist), channel_id).await? {
         return Ok(Reply::error(404, "Channel not found"));
     }
     let duplicate = DvrRecordingRule::query()
@@ -923,9 +952,7 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
                 & DvrRecordingRule::manual_start.lt(Clock::utc(end))
                 & DvrRecordingRule::manual_end.gt(Clock::utc(start)),
         )
-        .when_some(auth_id(context), |query, auth| {
-            query.filter(DvrRecordingRule::playlist_auth_id.eq(auth))
-        })
+        .when_some(login_scope(context, "").await?, |query, scope| query.filter(scope))
         .value(DvrRecordingRule::id)
         .await?;
     if let Some(id) = duplicate {
@@ -986,9 +1013,7 @@ async fn find_target(
     let found = Target::query()
         .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()))
         .filter(col("uuid").eq(db::raw!("cast({uuid} as uuid)")))
-        .when_some(auth_id(context), |query, auth| {
-            query.filter(col("playlist_auth_id").eq(auth))
-        })
+        .when_some(login_scope(context, "").await?, |query, scope| query.filter(scope))
         .filter(col("status").is_in(statuses.to_vec()))
         .first::<Target>()
         .await;
@@ -1122,9 +1147,7 @@ async fn search_epg_shows(context: &Context, playlist: &Playlist, setting_ids: &
     let rules = db::table("dvr_recording_rules")
         .select(["id", "normalized_title"])
         .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()) & col("type").eq("series"))
-        .when_some(auth_id(context), |query, auth| {
-            query.filter(col("playlist_auth_id").eq(auth))
-        })
+        .when_some(login_scope(context, "").await?, |query, scope| query.filter(scope))
         .get::<(i64, Option<String>)>()
         .await?;
     let mut rule_titles: HashMap<String, i64> = HashMap::new();
@@ -1141,7 +1164,7 @@ async fn search_epg_shows(context: &Context, playlist: &Playlist, setting_ids: &
     };
     let cutoff = Timestamp::from_second(now.as_second() - 86_400).unwrap_or(now);
     // The editor's query (its row order: no ordering, 500 rows at most)
-    let mapped = channels::related(playlist)
+    let mapped = channels::related(recordable(context, playlist))
         .await?
         .select(["channels.epg_channel_id"])
         .filter(col("channels.epg_channel_id").is_not_null());
@@ -1173,7 +1196,7 @@ async fn search_epg_shows(context: &Context, playlist: &Playlist, setting_ids: &
             episode: row.episode,
         })
         .collect();
-    let lookup = channel_lookup(playlist, &programmes).await?;
+    let lookup = channel_lookup(recordable(context, playlist), &programmes).await?;
 
     // Grouped by series title, in first-seen order
     let mut groups: Vec<ShowGroup> = Vec::new();

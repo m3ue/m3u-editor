@@ -1053,3 +1053,38 @@ async fn adding_series_from_a_provider_category(app: Application) -> laravel::Re
         .assert_invalid(&["playlist"]);
     Ok(())
 }
+
+#[laravel::test]
+async fn a_series_folder_is_only_for_those_who_may_use_file_sync(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let drama = series(&alice, provider, "Drama", Values::new()).await?;
+    let folder = std::env::temp_dir().display().to_string();
+    for (permissions, saved) in [
+        (json!([]), None),
+        (json!(["use_stream_file_sync"]), Some(folder.as_str())),
+    ] {
+        db::table("users")
+            .filter(col("id").eq(alice.id))
+            .update(Values::new().set("permissions", permissions))
+            .await?;
+        let alice = User::query()
+            .filter(col("id").eq(alice.id))
+            .first()
+            .await?
+            .or_abort(404)?;
+        app.put(format!("/series/{drama}"))
+            .acting_as(&alice)
+            .json(json!({"name": "Drama", "sync_location": folder}))
+            .await
+            .assert_redirect();
+        let location: Option<String> = db::table("series")
+            .filter(col("id").eq(drama))
+            .value::<Option<String>>("sync_location")
+            .await?
+            .flatten();
+        assert_eq!(location.as_deref(), saved);
+    }
+    Ok(())
+}

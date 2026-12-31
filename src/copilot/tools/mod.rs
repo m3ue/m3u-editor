@@ -10,6 +10,7 @@ mod dvr;
 mod epg;
 mod record_hooks;
 pub mod records;
+mod write_guard;
 
 use serde_json::Value;
 

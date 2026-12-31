@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use laravel::time::Timestamp;
 
-use super::record_hooks;
+use super::{record_hooks, write_guard};
 use crate::copilot::{Context, Tool, integer, json_argument, schema, string};
 use crate::models::User;
 use crate::support::app_time;
@@ -425,6 +425,12 @@ impl Tool for Records {
             if !owned && !context.user.is_admin {
                 return Ok(format!("Only admins can reach {}.", resource.plural));
             }
+            if !write_guard::may_open(resource.table, &context.user) {
+                return Ok(format!(
+                    "The user doesn't have the permission to use {}.",
+                    resource.plural
+                ));
+            }
             let allowed = match self.0 {
                 Kind::Create | Kind::Delete => resource.writes == Writes::Everything,
                 Kind::Update => resource.writes != Writes::Nothing,
@@ -444,11 +450,11 @@ impl Tool for Records {
                 now,
             };
             match self.0 {
-                Kind::Describe => Ok(describe(resource, &columns)),
+                Kind::Describe => describe(resource, &context.user, &columns).await,
                 Kind::List => list(&scoped, &arguments).await,
                 Kind::Search => search(&scoped, &arguments).await,
                 Kind::View => view(&scoped, &arguments).await,
-                Kind::Create => create(&scoped, &columns, &arguments).await,
+                Kind::Create => create(&scoped, &context.user, &columns, &arguments).await,
                 Kind::Update => update(&scoped, &context.user, &columns, &arguments).await,
                 Kind::Delete => delete(&scoped, &arguments).await,
             }
@@ -504,19 +510,20 @@ impl Scoped {
     }
 }
 
-fn describe(resource: &Resource, columns: &[String]) -> String {
-    let writable: Vec<&str> = columns
-        .iter()
-        .map(String::as_str)
-        .filter(|column| !PROTECTED.contains(column))
-        .collect();
-    format!(
+async fn describe(resource: &Resource, user: &User, columns: &[String]) -> laravel::Result<String> {
+    let mut writable = match (resource.writes, user.is_admin) {
+        (Writes::Nothing, _) => Vec::new(),
+        (_, true) => columns.to_vec(),
+        (_, false) => write_guard::writable(resource.table).await?,
+    };
+    writable.retain(|column| !PROTECTED.contains(&column.as_str()));
+    Ok(format!(
         "{} ({} table)\nFields: {}\nWritable fields: {}",
         resource.plural,
         resource.table,
         columns.join(", "),
         writable.join(", ")
-    )
+    ))
 }
 
 /// `formatRecord()`: the row's filled columns, long values cut short.
@@ -633,11 +640,14 @@ fn writable(columns: &[String], arguments: &Value) -> Result<Vec<(String, Option
     Ok(fields)
 }
 
-async fn create(scoped: &Scoped, columns: &[String], arguments: &Value) -> laravel::Result<String> {
+async fn create(scoped: &Scoped, user: &User, columns: &[String], arguments: &Value) -> laravel::Result<String> {
     let fields = match writable(columns, arguments) {
         Ok(fields) => fields,
         Err(message) => return Ok(message),
     };
+    if let Some(message) = write_guard::refusal(scoped.resource.table, &fields, user).await? {
+        return Ok(message);
+    }
     let mut values = Values::new();
     for (column, value) in fields {
         values = values.set(column.as_str(), value);
@@ -664,6 +674,9 @@ async fn update(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
         Err(message) => return Ok(message),
     };
     let table = scoped.resource.table;
+    if let Some(message) = write_guard::refusal(table, &fields, user).await? {
+        return Ok(message);
+    }
     if let Some(message) = record_hooks::refused(table, &fields).await? {
         return Ok(message);
     }

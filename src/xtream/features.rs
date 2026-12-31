@@ -2,12 +2,13 @@
 //! behind it): DVR, content requests, AIOStreams, the proxy and its profiles, and library
 //! publishing.
 
-use laravel::db::{self, col};
+use laravel::db::{self, Condition, col};
 use laravel::model::model;
 use serde_json::{Value, json};
 
 use super::Login;
 use crate::models::ArrIntegration;
+use crate::playlist::output::alias::ContentType;
 use crate::playlist::output::{self, Kind, Playlist};
 use crate::support::json;
 
@@ -166,6 +167,35 @@ pub async fn dvr_setting_ids(playlist: &Playlist) -> laravel::Result<Vec<i64>> {
         }
     }
     Ok(unique)
+}
+
+/// `DvrAccessScope::filteredAlias()`: the playlist, when it's an alias that limits which live
+/// groups it serves. Its recordings are limited to those channels too, though they're filed
+/// under the playlist behind it.
+pub fn filtered_alias(playlist: &Playlist) -> Option<&Playlist> {
+    playlist
+        .alias
+        .as_ref()
+        .is_some_and(|alias| playlist.kind == Kind::Alias && alias.is_content_filtered(ContentType::Live))
+        .then_some(playlist)
+}
+
+/// `DvrAccessScope::scopeToLogin()`: which recordings or rules a login may reach, on the columns
+/// of `table` (an alias with its dot, or empty): a guest's own, or (for any other login on a
+/// filtered alias) those of the channels the alias serves. `None` when it reaches them all.
+pub async fn recording_scope(
+    playlist: &Playlist,
+    playlist_auth_id: Option<i64>,
+    table: &str,
+) -> laravel::Result<Option<Condition>> {
+    if let Some(auth_id) = playlist_auth_id {
+        return Ok(Some(col(format!("{table}playlist_auth_id").as_str()).eq(auth_id)));
+    }
+    let Some(alias) = filtered_alias(playlist) else {
+        return Ok(None);
+    };
+    let served = output::channels::related(alias).await?.select(["channels.id"]);
+    Ok(Some(col(format!("{table}channel_id").as_str()).is_in(served)))
 }
 
 /// `DvrCapabilityGate::granted()` over the settings (`DvrAccessScope::grantedForSettingIds()`).

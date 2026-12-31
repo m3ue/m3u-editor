@@ -100,10 +100,17 @@ async fn a_sync_location_that_cant_be_created_is_reported(_app: Application) -> 
     let failure = strm_finish::total_failure(Kind::Vod, &counts.errors, &counts.blocked);
     assert!(failure.is_some_and(|reason| reason.contains(&blocked.display().to_string())));
 
-    // One movie has a location of its own that works
+    // One movie has a location of its own that works, for an owner who may use file sync
     db::table("channels")
         .filter(col("id").eq(movies[0]))
         .update(Values::new().set("sync_location", root.join("other").display().to_string()))
+        .await?;
+    let counts = sync_vod(&options, &TimeZone::UTC).await?;
+    assert_eq!(counts.blocked.count, 2);
+    assert!(!root.join("other").exists());
+    db::table("users")
+        .filter(col("id").eq(user_id))
+        .update(Values::new().set("permissions", json!(["use_stream_file_sync"])))
         .await?;
     let counts = sync_vod(&options, &TimeZone::UTC).await?;
     assert_eq!(counts.blocked.count, 1);

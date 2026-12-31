@@ -256,6 +256,10 @@ pub(in crate::http::handlers::ui::content) async fn sections(
                 .help(help),
         });
     }
+    let location = Field::text("sync_location", "Location Override")
+        .column_span_full()
+        .placeholder("/VOD/movies")
+        .help("Override the sync location from the profile. Leave empty to use profile location.");
     Ok(vec![
         FormSection::new(Some("VOD Settings"), settings).columns(2),
         FormSection::new(
@@ -268,11 +272,10 @@ pub(in crate::http::handlers::ui::content) async fn sections(
                 )
                 .column_span_full()
                 .help("Select a Stream File Setting profile to override global/group settings for this VOD channel. Leave empty to use group or global settings. Priority: VOD > Group > Global."),
-                Field::text("sync_location", "Location Override")
-                    .column_span_full()
-                    .placeholder("/VOD/movies")
-                    .help("Override the sync location from the profile. Leave empty to use profile location."),
-            ],
+            ]
+            .into_iter()
+            .chain(user.has_permission("use_stream_file_sync").then_some(location))
+            .collect(),
         ),
     ])
 }
@@ -412,7 +415,9 @@ pub(in crate::http::handlers::ui::content) async fn prepare(
             channel.and_then(|channel| channel.stream_file_setting_id),
         );
     }
-    if let Sometimes::Present(location) = std::mem::replace(&mut input.sync_location, Sometimes::Missing) {
+    if let Sometimes::Present(location) = std::mem::replace(&mut input.sync_location, Sometimes::Missing)
+        && user.has_permission("use_stream_file_sync")
+    {
         let location = blank(location);
         // `CheckIfUrlOrLocalPath(localOnly: true, isDirectory: true)`
         if let Some(location) = location.as_deref() {
