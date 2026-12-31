@@ -22,11 +22,11 @@ use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
 /// In the name of everything Alice owns.
-const MARKER: &str = "alice-secret";
+pub(crate) const MARKER: &str = "alice-secret";
 
 /// The sections whose records no user owns: admins manage them for everyone (and the sweep's
-/// users aren't admins, so these refuse both). The admin-only sweep covers them.
-const GLOBAL: [&str; 8] = [
+/// users aren't admins, so these refuse both). `keyed_routes.rs` covers them.
+pub(crate) const GLOBAL: [&str; 8] = [
     "/users",
     "/plugins",
     "/plugin-install-reviews",
@@ -40,9 +40,9 @@ const GLOBAL: [&str; 8] = [
 /// Routes Bob can't call without ending the sweep (signing out, deleting his account).
 const SKIPPED: [&str; 3] = ["/logout", "/profile", "/user/"];
 
-type Seed = BTreeMap<&'static str, String>;
+pub(crate) type Seed = BTreeMap<&'static str, String>;
 
-async fn user(email: &str, name: &str) -> laravel::Result<User> {
+pub(crate) async fn user(email: &str, name: &str) -> laravel::Result<User> {
     let permissions: Vec<&str> = User::PERMISSIONS.iter().map(|(name, _)| *name).collect();
     let id: i64 = db::table("users")
         .insert_get_id(
@@ -67,7 +67,7 @@ async fn insert(table: &str, values: Values) -> laravel::Result<String> {
 
 /// One record of every kind for `user`, named with `prefix`, by the names `value` fills
 /// parameters from.
-async fn seed(user: &User, prefix: &str) -> laravel::Result<Seed> {
+pub(crate) async fn seed(user: &User, prefix: &str) -> laravel::Result<Seed> {
     let uid = user.id;
     let name = |thing: &str| format!("{prefix}-{thing}");
     let now = laravel::now();
@@ -698,7 +698,7 @@ fn params(uri: &str) -> Vec<String> {
 
 /// A fingerprint of every row Alice owns (by `user_id`, or holding `MARKER`), to tell whether
 /// a request changed one.
-async fn fingerprint(alice: &User) -> laravel::Result<String> {
+pub(crate) async fn fingerprint(alice: &User) -> laravel::Result<String> {
     let tables: Vec<String> = db::table("information_schema.tables")
         .filter(col("table_schema").eq("public") & col("table_type").eq("BASE TABLE"))
         .order_by("table_name")
@@ -861,7 +861,7 @@ async fn no_route_reaches_another_users_records(app: Application) -> laravel::Re
     Ok(())
 }
 
-async fn unpermitted(email: &str) -> laravel::Result<User> {
+pub(crate) async fn unpermitted(email: &str) -> laravel::Result<User> {
     let id: i64 = db::table("users")
         .insert_get_id(
             Values::new()

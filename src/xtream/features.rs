@@ -117,7 +117,7 @@ pub async fn request_setting(playlist: &Playlist) -> laravel::Result<Option<Requ
 }
 
 /// `DvrAccessScope::settingIdsForPlaylist()`: the playlist's own DVR setting, and for a custom
-/// or merged playlist the settings of the playlists behind it.
+/// or merged playlist the settings of the playlists its live channels come from.
 pub async fn dvr_setting_ids(playlist: &Playlist) -> laravel::Result<Vec<i64>> {
     let own = dvr_setting(playlist).await?.map(|setting| setting.id);
     if playlist.kind == Kind::Standard {
@@ -126,10 +126,7 @@ pub async fn dvr_setting_ids(playlist: &Playlist) -> laravel::Result<Vec<i64>> {
     let source_ids: Vec<i64> = match playlist.kind {
         Kind::Merged => {
             db::table("merged_playlist_playlist")
-                .filter(
-                    col("merged_playlist_id").eq(playlist.id)
-                        & (col("include_live").eq(true) | col("include_vod").eq(true) | col("include_series").eq(true)),
-                )
+                .filter(col("merged_playlist_id").eq(playlist.id) & col("include_live").eq(true))
                 .pluck("playlist_id")
                 .await?
         }

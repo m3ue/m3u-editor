@@ -186,6 +186,9 @@ impl Tool for VodSearch {
     }
 }
 
+/// The answer to a user who may not open the networks' pages.
+const NOT_PERMITTED: &str = "The user doesn't have the permission to use Networks.";
+
 /// The user's network `id`: its name and schedule type.
 async fn network(id: i64, user_id: i64) -> laravel::Result<Option<(String, String, bool)>> {
     db::table("networks")
@@ -229,6 +232,9 @@ impl Tool for NetworkBulkAdd {
 
     fn run<'a>(&'a self, context: &'a Context, arguments: Value) -> BoxFuture<'a, laravel::Result<String>> {
         Box::pin(async move {
+            if !context.user.has_permission("use_integrations") {
+                return Ok(NOT_PERMITTED.into());
+            }
             let user_id = context.user.id;
             let network_id = integer(&arguments, "network_id").unwrap_or(0);
             let channel_ids: Vec<i64> = match &arguments["channel_ids"] {
@@ -368,6 +374,9 @@ impl Tool for NetworkPin {
 
     fn run<'a>(&'a self, context: &'a Context, arguments: Value) -> BoxFuture<'a, laravel::Result<String>> {
         Box::pin(async move {
+            if !context.user.has_permission("use_integrations") {
+                return Ok(NOT_PERMITTED.into());
+            }
             let id = integer(&arguments, "network_content_id").unwrap_or(0);
             // `isset()`: a present value, even an empty one, sets the pin
             let present = |name: &str| !arguments[name].is_null();

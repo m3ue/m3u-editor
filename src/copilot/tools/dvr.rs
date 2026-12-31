@@ -138,6 +138,9 @@ async fn format_recordings(
         .collect())
 }
 
+/// The answer to a user who may not open the DVR's pages.
+const NOT_PERMITTED: &str = "The user doesn't have the permission to use the DVR.";
+
 pub struct Overview;
 
 const VIEWS: [&str; 4] = ["status", "rules", "capacity", "recent"];
@@ -176,6 +179,9 @@ impl Tool for Overview {
 
     fn run<'a>(&'a self, context: &'a Context, arguments: Value) -> BoxFuture<'a, laravel::Result<String>> {
         Box::pin(async move {
+            if !context.user.has_permission("use_dvr") {
+                return Ok(NOT_PERMITTED.into());
+            }
             let view = string(&arguments, "view")
                 .unwrap_or_else(|| "status".into())
                 .to_lowercase();
@@ -564,6 +570,18 @@ impl Tool for Schedule {
         )
     }
 
+    /// The guide's text comes from providers, so what it leads the model to record or delete
+    /// waits for the user. A recording without a DVR setting only lists them.
+    fn approval(&self, arguments: &Value) -> Option<String> {
+        let picked = positive(arguments, "dvr_setting_id").is_some();
+        match string(arguments, "action")?.to_lowercase().as_str() {
+            "schedule_once" | "remind" if picked => Some(lang::get!("This schedules a DVR recording.")),
+            "schedule_series" if picked => Some(lang::get!("This records a series whenever it airs.")),
+            "delete_rule" => Some(lang::get!("This deletes a DVR recording rule.")),
+            _ => None,
+        }
+    }
+
     fn run<'a>(&'a self, context: &'a Context, arguments: Value) -> BoxFuture<'a, laravel::Result<String>> {
         Box::pin(async move {
             let Some(action) = string(&arguments, "action").map(|action| action.to_lowercase()) else {
@@ -571,6 +589,11 @@ impl Tool for Schedule {
             };
             let user_id = context.user.id;
             let timezone = context.settings.timezone();
+            // The guide is anyone's to ask about
+            let records = ["schedule_once", "remind", "schedule_series", "delete_rule"].contains(&action.as_str());
+            if records && !context.user.has_permission("use_dvr") {
+                return Ok(NOT_PERMITTED.into());
+            }
             match action.as_str() {
                 "now_playing" => now_playing(&arguments, user_id, &timezone).await,
                 "search" => search(&arguments, user_id, &timezone).await,

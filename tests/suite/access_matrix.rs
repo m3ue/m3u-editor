@@ -1,8 +1,9 @@
 //! Who reaches what on the routes that sign nobody in: the outputs, the Xtream API, streams,
 //! recordings, the token APIs and the guides.
 //!
-//! One library is shared out through a playlist, an alias of it that limits its groups and a
-//! custom playlist of part of it, each with an owner's login and guests'. Each kind of login (and
+//! One library is shared out through a playlist, an alias of it that limits its groups, a custom
+//! playlist of part of it, a merged playlist it's a source of and an alias of that, each with an
+//! owner's login and guests'. Each kind of login (and
 //! each that shouldn't work: none, a wrong password, a disabled guest, an expired one, another
 //! user's token) then calls every route and every Xtream action, asking for what it's served,
 //! what's kept from it, another playlist's and another user's. Everything is named for who may
@@ -37,7 +38,7 @@ enum Marker {
     Served,
     /// Only in the whole playlist.
     Hidden,
-    /// In another playlist of the owner's.
+    /// In another playlist of the owner's, a source the merged playlist takes nothing from.
     Elsewhere,
     /// Another user's.
     Foreign,
@@ -80,6 +81,11 @@ enum Caller {
     AliasGuest,
     CustomOwner,
     CustomGuest,
+    MergedOwner,
+    MergedGuest,
+    /// The logins of an alias of the merged playlist, which limits its groups by their source.
+    MergedAliasOwner,
+    MergedAliasGuest,
     /// The owner's API token.
     Token,
     NoLogin,
@@ -92,18 +98,19 @@ enum Caller {
 }
 
 use Caller::{
-    AliasGuest, AliasLogin, AliasOwner, CustomGuest, CustomOwner, DisabledGuest, ExpiredGuest, ForeignToken, NoLogin,
-    PlaylistGuest, PlaylistOwner, Token, WrongPassword,
+    AliasGuest, AliasLogin, AliasOwner, CustomGuest, CustomOwner, DisabledGuest, ExpiredGuest, ForeignToken,
+    MergedAliasGuest, MergedAliasOwner, MergedGuest, MergedOwner, NoLogin, PlaylistGuest, PlaylistOwner, Token,
+    WrongPassword,
 };
 
 impl Caller {
     /// What it may see.
     fn sees(self) -> &'static [Marker] {
         match self {
-            PlaylistOwner => &[Served, Hidden, Owners, Others],
-            PlaylistGuest => &[Served, Hidden],
-            AliasOwner | AliasLogin | CustomOwner => &[Served, Owners, Others],
-            AliasGuest | CustomGuest => &[Served],
+            PlaylistOwner | MergedOwner => &[Served, Hidden, Owners, Others],
+            PlaylistGuest | MergedGuest => &[Served, Hidden],
+            AliasOwner | AliasLogin | CustomOwner | MergedAliasOwner => &[Served, Owners, Others],
+            AliasGuest | CustomGuest | MergedAliasGuest => &[Served],
             Token => &[Served, Hidden, Elsewhere, Owners, Others, Private],
             ForeignToken => &[Foreign],
             NoLogin | WrongPassword | DisabledGuest | ExpiredGuest => &[],
@@ -114,8 +121,19 @@ impl Caller {
         match self {
             AliasOwner | AliasLogin | AliasGuest => "alias",
             CustomOwner | CustomGuest => "custom_playlist",
+            MergedOwner | MergedGuest => "merged_playlist",
+            MergedAliasOwner | MergedAliasGuest => "merged_alias",
             _ => "playlist",
         }
+    }
+}
+
+/// The morph of one of the world's playlists.
+fn morph(container: &'static str) -> &'static str {
+    if container == "merged_alias" {
+        "alias"
+    } else {
+        container
     }
 }
 
@@ -166,11 +184,14 @@ const UNREACHED: &[(&str, &str)] = &[
     ),
     ("POST /api/m3u-proxy/*", PROXY),
     ("POST /api/dvr/callback", PROXY),
-    ("GET /laravel-horizon*", ADMIN),
-    ("POST /laravel-horizon*", ADMIN),
-    ("DELETE /laravel-horizon*", ADMIN),
+    ("GET /laravel-horizon*", NOBODY),
+    ("POST /laravel-horizon*", NOBODY),
+    ("DELETE /laravel-horizon*", NOBODY),
     ("GET /docs/api*", ADMIN),
-    ("POST /broadcasting/auth", "a signed-in user's channels"),
+    (
+        "POST /broadcasting/auth",
+        "a signed-in user's channels (keyed_routes.rs)",
+    ),
     ("GET /auth/oidc/*", "no SSO provider is set up"),
     ("GET /schedules-direct/*", "needs a Schedules Direct account"),
     (
@@ -193,9 +214,10 @@ const UNREACHED: &[(&str, &str)] = &[
     ),
 ];
 
-const SIGNED: &str = "the address is signed for one file";
-const PROXY: &str = "takes the proxy's own token";
-const ADMIN: &str = "admins only";
+const SIGNED: &str = "the address is signed for one file (keyed_routes.rs)";
+const PROXY: &str = "takes the proxy's own token (keyed_routes.rs)";
+const ADMIN: &str = "admins only (keyed_routes.rs)";
+const NOBODY: &str = "closed in production (keyed_routes.rs)";
 const VERB: &str = "falls to a route its last part isn't an id for";
 
 /// Nothing listens here, so the checks that open a stream fail at once.
@@ -668,6 +690,34 @@ async fn custom_playlist(owner: i64, name: &str, library: &mut Ids) -> laravel::
     Ok((id, address))
 }
 
+/// A merged playlist of all of one playlist and, though it's a source, nothing of another: its id
+/// and uuid.
+async fn merged_playlist(owner: i64, whole: &Ids, nothing: &Ids) -> laravel::Result<(i64, String)> {
+    let address = uuid();
+    let id = insert(
+        "merged_playlists",
+        Values::new()
+            .set("id", random_id())
+            .set("name", "Merged")
+            .set("uuid", address.as_str())
+            .set("user_id", owner),
+    )
+    .await?;
+    for (source, included) in [(whole, true), (nothing, false)] {
+        db::table("merged_playlist_playlist")
+            .insert(
+                Values::new()
+                    .set("merged_playlist_id", id)
+                    .set("playlist_id", source["playlist"].parse::<i64>().unwrap_or_default())
+                    .set("include_live", included)
+                    .set("include_vod", included)
+                    .set("include_series", included),
+            )
+            .await?;
+    }
+    Ok((id, address))
+}
+
 /// A login's profile on a playlist, with what it watched, liked, asked for and was told.
 async fn profile(
     marker: Marker,
@@ -766,9 +816,9 @@ struct World {
     foreigner: i64,
     /// What there is to ask for, by who may see it.
     targets: BTreeMap<Marker, Ids>,
-    /// Another guest's things on each playlist, by its morph.
+    /// Another guest's things on each playlist.
     others: BTreeMap<&'static str, Ids>,
-    /// The three playlists' ids and uuids, by morph.
+    /// The playlists' ids and uuids, by name (see `morph`).
     containers: BTreeMap<&'static str, (String, String)>,
     guests: BTreeMap<&'static str, i64>,
     /// The owner's profile on each.
@@ -861,16 +911,42 @@ impl World {
         let served = targets[&Served].clone();
         containers.insert("custom_playlist", (id.to_string(), custom));
 
+        let (id, merged) = merged_playlist(owner, &provider, &targets[&Elsewhere]).await?;
+        containers.insert("merged_playlist", (id.to_string(), merged));
+        let from =
+            |kind: &str| json!([{"playlist_id": number(&provider, "playlist"), "name": format!("{name} {kind}")}]);
+        let address = uuid();
+        let alias = insert(
+            "playlist_aliases",
+            Values::new()
+                .set("id", random_id())
+                .set("name", "Merged alias")
+                .set("uuid", address.as_str())
+                .set("merged_playlist_id", id)
+                .set(
+                    "group_filter",
+                    json!({
+                        "selected_groups": from("live"),
+                        "selected_vod_groups": from("vod"),
+                        "selected_categories": from("series"),
+                    }),
+                )
+                .set("user_id", owner),
+        )
+        .await?;
+        containers.insert("merged_alias", (alias.to_string(), address));
+
         let mut others = BTreeMap::new();
         let mut guests = BTreeMap::new();
         let mut owners = BTreeMap::new();
-        for (morph, (id, _)) in &containers {
-            let other = guest(owner, morph, id, &format!("{morph}-other")).await?;
+        for (name, (id, _)) in &containers {
+            let on = (morph(name), id.as_str());
+            let other = guest(owner, on.0, id, &format!("{name}-other")).await?;
             let mut ids = record(owner, &served, Others, Some(other)).await?;
-            ids.extend(profile(Private, (morph, id), Some(other), &served).await?);
-            others.insert(*morph, ids);
-            owners.insert(*morph, profile(Owners, (morph, id), None, &served).await?);
-            guests.insert(*morph, guest(owner, morph, id, &format!("{morph}-guest")).await?);
+            ids.extend(profile(Private, on, Some(other), &served).await?);
+            others.insert(*name, ids);
+            owners.insert(*name, profile(Owners, on, None, &served).await?);
+            guests.insert(*name, guest(owner, on.0, id, &format!("{name}-guest")).await?);
         }
         Ok(Self {
             folder,
@@ -928,16 +1004,17 @@ struct Session {
 
 impl Session {
     async fn new(app: &Application, world: &World, caller: Caller) -> laravel::Result<Self> {
-        let morph = caller.container();
-        let (_, address) = &world.containers[morph];
-        let guest_name = format!("{morph}-guest");
+        let container = caller.container();
+        let (_, address) = &world.containers[container];
+        let guest_name = format!("{container}-guest");
         let (username, password) = match caller {
-            PlaylistOwner | AliasOwner | CustomOwner => ("alice".to_owned(), address.clone()),
+            PlaylistOwner | AliasOwner | CustomOwner | MergedOwner | MergedAliasOwner => {
+                ("alice".to_owned(), address.clone())
+            }
             AliasLogin => ("alias".to_owned(), "secret".to_owned()),
             WrongPassword => (guest_name, "wrong".to_owned()),
-            PlaylistGuest | AliasGuest | CustomGuest | DisabledGuest | ExpiredGuest => {
-                (guest_name, "secret".to_owned())
-            }
+            PlaylistGuest | AliasGuest | CustomGuest | MergedGuest | MergedAliasGuest | DisabledGuest
+            | ExpiredGuest => (guest_name, "secret".to_owned()),
             NoLogin | Token | ForeignToken => ("nobody".to_owned(), "nothing".to_owned()),
         };
         // A login's token is taken before the login stops working
@@ -980,19 +1057,28 @@ impl Session {
             }
         }
         // A guest has recordings and a profile of its own
-        if [PlaylistGuest, AliasGuest, CustomGuest].contains(&caller) {
-            let auth = world.guests[morph];
-            let ids = &world.containers[morph].0;
+        if [PlaylistGuest, AliasGuest, CustomGuest, MergedGuest, MergedAliasGuest].contains(&caller) {
+            let auth = world.guests[container];
+            let ids = &world.containers[container].0;
             let library = targets[&Served].clone();
             let mut mine = record(world.owner, &library, Served, Some(auth)).await?;
-            mine.extend(profile(Served, (morph, ids), Some(auth), &library).await?);
+            mine.extend(profile(Served, (morph(container), ids), Some(auth), &library).await?);
             targets.get_mut(&Served).or_abort(500)?.extend(mine);
         }
-        if [PlaylistOwner, AliasOwner, AliasLogin, CustomOwner].contains(&caller) {
+        if [
+            PlaylistOwner,
+            AliasOwner,
+            AliasLogin,
+            CustomOwner,
+            MergedOwner,
+            MergedAliasOwner,
+        ]
+        .contains(&caller)
+        {
             let served = targets.get_mut(&Served).or_abort(500)?;
-            served.insert("tv_channel", format!("private-tv.{morph}.{address}"));
-            served.insert("notification", world.owners[morph]["notification"].clone());
-            served.insert("viewer", world.owners[morph]["viewer"].clone());
+            served.insert("tv_channel", format!("private-tv.{}.{address}", morph(container)));
+            served.insert("notification", world.owners[container]["notification"].clone());
+            served.insert("viewer", world.owners[container]["viewer"].clone());
         }
         let own = targets[if caller == ForeignToken { &Foreign } else { &Served }].clone();
         Ok(Self {
@@ -1003,7 +1089,7 @@ impl Session {
             refresh,
             own,
             targets,
-            others: world.others[morph].clone(),
+            others: world.others[container].clone(),
         })
     }
 }
@@ -1669,6 +1755,10 @@ callers! {
     an_aliass_guest_reaches_only_what_it_serves: AliasGuest,
     a_custom_playlists_owner_login_reaches_only_what_it_serves: CustomOwner,
     a_custom_playlists_guest_reaches_only_what_it_serves: CustomGuest,
+    a_merged_playlists_owner_login_reaches_only_what_it_serves: MergedOwner,
+    a_merged_playlists_guest_reaches_only_what_it_serves: MergedGuest,
+    a_merged_aliass_owner_login_reaches_only_what_it_serves: MergedAliasOwner,
+    a_merged_aliass_guest_reaches_only_what_it_serves: MergedAliasGuest,
     a_token_reaches_only_its_users_things: Token,
     another_users_token_reaches_nothing: ForeignToken,
     no_login_reaches_nothing: NoLogin,

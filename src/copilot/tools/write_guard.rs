@@ -30,6 +30,19 @@ const TABLES: &[(&str, Option<&str>)] = &[
     ("channel_scrubbers", Some("use_scrubber")),
 ];
 
+/// The permission the page needs of a table no write may reach.
+const PAGES: &[(&str, &str)] = &[
+    ("dvr_settings", "use_dvr"),
+    ("dvr_recordings", "use_dvr"),
+    ("dvr_recording_rules", "use_dvr"),
+    ("aio_streams_match_profiles", "use_integrations"),
+    ("arr_integrations", "use_integrations"),
+    ("arr_queue_events", "use_integrations"),
+    ("emby_library_mappings", "use_integrations"),
+    ("watch_history_integrations", "use_integrations"),
+    ("stream_watch_sessions", "use_proxy"),
+];
+
 /// The columns linking to another record, and its table.
 const LINKS: &[(&str, &str)] = &[
     ("playlist_id", "playlists"),
@@ -134,6 +147,7 @@ pub(super) fn may_open(table: &str, user: &User) -> bool {
         .iter()
         .find(|(name, _)| *name == table)
         .and_then(|(_, permission)| *permission)
+        .or_else(|| PAGES.iter().find(|(name, _)| *name == table).map(|(_, needed)| *needed))
         .is_none_or(|permission| user.has_permission(permission))
 }
 

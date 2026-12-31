@@ -247,6 +247,15 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
             )
             .add_select([col("merged_playlist_playlist.merged_playlist_id").alias("laravel_through_key")])
             .filter(col("merged_playlist_playlist.merged_playlist_id").eq(merged_playlist_id))
+            // Only of the sources merged for this kind of channel
+            .filter(
+                col(if is_vod {
+                    "merged_playlist_playlist.include_vod"
+                } else {
+                    "merged_playlist_playlist.include_live"
+                })
+                .eq(true),
+            )
             .filter(alias.and_then(|alias| alias.merged_groups_condition())),
         _ => return Ok(Vec::new()),
     };

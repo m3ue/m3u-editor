@@ -225,6 +225,35 @@ async fn the_dvr_tools_report_and_record_from_the_guide(_app: Application) -> la
 }
 
 #[laravel::test]
+async fn the_dvr_asks_before_it_records_or_stops_recording(_app: Application) -> laravel::Result<()> {
+    let bob = user("bob@example.com").await?;
+    let context = context(bob).await?;
+    let tools = tools::for_context(&context);
+    let schedule = tools.iter().find(|tool| tool.name() == "dvr_schedule").or_abort(404)?;
+    for asks in [
+        json!({"action": "schedule_once", "programme_id": 1, "dvr_setting_id": 1}),
+        json!({"action": " Remind ", "programme_id": 1, "dvr_setting_id": "1"}),
+        json!({"action": "schedule_series", "title": "News", "dvr_setting_id": 1}),
+        json!({"action": "delete_rule", "rule_id": 1}),
+    ] {
+        assert!(schedule.approval(&asks).is_some(), "{asks} doesn't ask");
+    }
+    for runs in [
+        json!({"action": "now_playing", "channel": "News"}),
+        json!({"action": "search", "query": "News", "dvr_setting_id": 1}),
+        json!({"action": "around", "query": "News"}),
+        json!({"action": "channel_schedule", "channel": "News"}),
+        // These list the settings to pick from
+        json!({"action": "schedule_once", "programme_id": 1}),
+        json!({"action": "schedule_series", "title": "News"}),
+        json!({}),
+    ] {
+        assert!(schedule.approval(&runs).is_none(), "{runs} asks");
+    }
+    Ok(())
+}
+
+#[laravel::test]
 async fn movies_are_found_added_to_a_network_and_pinned(_app: Application) -> laravel::Result<()> {
     let _queue = queue::fake();
     let bob = user("bob@example.com").await?;
