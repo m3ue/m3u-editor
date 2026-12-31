@@ -6,6 +6,7 @@ use App\Jobs\UnmergeChannels;
 use App\Models\Bouquet;
 use App\Models\Category;
 use App\Models\Channel;
+use App\Models\EpgChannel;
 use App\Models\Episode;
 use App\Models\Group;
 use App\Models\Playlist;
@@ -324,6 +325,27 @@ it('returns an empty list for get live streams when there are no channels', func
     $response = $this->getJson(getXtreamApiUrl($this->username, $this->password, 'get_live_streams'));
     $response->assertStatus(200)->assertExactJson([]);
 });
+
+it('uses the custom EPG channel icon for stream_icon', function (string $action, bool $isVod) {
+    $epgChannel = EpgChannel::factory()->for($this->user)->create([
+        'icon' => 'https://example.com/provider.png',
+        'icon_custom' => 'https://example.com/custom.png',
+    ]);
+    Channel::factory()->for($this->playlist)->create([
+        'enabled' => true,
+        'is_vod' => $isVod,
+        'logo' => null,
+        'logo_type' => ChannelLogoType::Epg,
+        'epg_channel_id' => $epgChannel->id,
+    ]);
+
+    $this->getJson(getXtreamApiUrl($this->username, $this->password, $action))
+        ->assertOk()
+        ->assertJsonPath('0.stream_icon', 'https://example.com/custom.png');
+})->with([
+    'live' => ['get_live_streams', false],
+    'vod' => ['get_vod_streams', true],
+]);
 
 // Tests for get_vod_streams - returns VOD channels (movies), not Series
 it('returns vod streams successfully', function () {
