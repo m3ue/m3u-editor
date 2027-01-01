@@ -261,9 +261,8 @@ const SENSITIVE: &[&str] = &[
     "two_factor_recovery_codes",
     "app_authentication_secret",
 ];
-/// Whether `column` may never be written on `table` via the record tools. `playlist_auths`
-/// stores its own required streaming password as plain text, so only account/secret passwords
-/// stay blocked from writes (existing passwords stay hidden via `SENSITIVE`).
+/// Whether the record tools never write `column` of `table`. A Playlist Auth needs its streaming
+/// password to be created, so an admin may set that one, which the tools still never show.
 fn is_protected(table: &str, column: &str) -> bool {
     if table == "playlist_auths" && column == "password" {
         return false;
@@ -687,6 +686,9 @@ async fn create(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
     if let Some(message) = write_guard::refusal(scoped.resource.table, &fields, user).await? {
         return Ok(message);
     }
+    if let Some(message) = record_hooks::refused(scoped.resource.table, 0, &fields).await? {
+        return Ok(message);
+    }
     let mut values = Values::new();
     for (column, value) in fields {
         values = values.set(column.as_str(), value);
@@ -716,7 +718,7 @@ async fn update(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
     if let Some(message) = write_guard::refusal(table, &fields, user).await? {
         return Ok(message);
     }
-    if let Some(message) = record_hooks::refused(table, &fields).await? {
+    if let Some(message) = record_hooks::refused(table, id, &fields).await? {
         return Ok(message);
     }
     let before = record_hooks::before(table, user, id, row).await?;
