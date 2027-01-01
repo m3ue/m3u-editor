@@ -251,6 +251,151 @@ async fn a_change_waits_for_the_users_approval(app: Application) -> laravel::Res
     Ok(())
 }
 
+/// A turn waiting on two changes of one step, which rename the auths `first` and `second`: its
+/// conversation, its calls, and the provider, faked while it's held.
+async fn two_renames_waiting(
+    app: &Application,
+    admin: &User,
+) -> laravel::Result<(String, Vec<String>, client::HttpFake)> {
+    let mut ids = Vec::new();
+    for name in ["first", "second"] {
+        let id: i64 = db::table("playlist_auths")
+            .insert_get_id(
+                Values::new()
+                    .set("name", name)
+                    .set("user_id", admin.id)
+                    .set("username", name)
+                    .set("password", "secret"),
+                "id",
+            )
+            .await?;
+        ids.push(id);
+    }
+    let rename = |call: &str, id: i64| {
+        json!({
+            "type": "tool_use",
+            "id": call,
+            "name": "update_record",
+            "input": {"resource": "playlist_auths", "id": id, "data": {"name": "Renamed"}},
+        })
+    };
+    let http = client::fake().with(
+        "https://api.anthropic.com/v1/messages",
+        client::sequence()
+            .push(json!({
+                "content": [rename("toolu_1", ids[0]), rename("toolu_2", ids[1])],
+                "usage": {"input_tokens": 100, "output_tokens": 10},
+            }))
+            .push(text("All done.")),
+    );
+    app.post("/copilot/messages")
+        .acting_as(admin)
+        .json(json!({"content": "Rename both auths"}))
+        .await
+        .assert_ok();
+    let conversation = CopilotConversation::query().first().await?.or_abort(404)?;
+    let calls = CopilotToolCall::query()
+        .order_by(col("provider_id").asc())
+        .get()
+        .await?;
+    assert!(calls.iter().all(|call| call.status == "pending"));
+    Ok((
+        conversation.id.trim().to_owned(),
+        calls.iter().map(|call| call.id.trim().to_owned()).collect(),
+        http,
+    ))
+}
+
+async fn statuses() -> laravel::Result<Vec<String>> {
+    db::table("copilot_tool_calls")
+        .order_by(col("provider_id").asc())
+        .pluck("status")
+        .await
+}
+
+async fn auth_names() -> laravel::Result<Vec<String>> {
+    db::table("playlist_auths")
+        .order_by(col("id").asc())
+        .pluck("name")
+        .await
+}
+
+/// A decision on one of a step's calls leaves the others waiting, and the turn goes on once each
+/// has one.
+#[laravel::test]
+async fn a_step_waits_for_a_decision_on_each_of_its_calls(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true, json!([])).await?;
+    switch_on().await?;
+    let (conversation, calls, _http) = two_renames_waiting(&app, &admin).await?;
+    let decide = |id: &str, approved: bool| {
+        app.post(format!("/copilot/conversations/{conversation}/decisions"))
+            .acting_as(&admin)
+            .json(json!({"decisions": [{"id": id, "approved": approved}]}))
+    };
+
+    let response = decide(&calls[0], true).await;
+    response.assert_ok();
+    // Approved, and not running yet
+    assert!(response.text().contains("\"status\":\"approved\""));
+    assert!(!response.text().contains("All done."));
+    assert_eq!(statuses().await?, ["approved", "pending"]);
+    assert_eq!(auth_names().await?, ["first", "second"]);
+    let thread: serde_json::Value = app
+        .get(format!("/copilot/conversations/{conversation}"))
+        .acting_as(&admin)
+        .await
+        .json();
+    let mut shown: Vec<_> = thread["messages"][0]["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|call| call["status"].as_str())
+        .collect();
+    shown.sort_unstable();
+    assert_eq!(shown, ["approved", "pending"]);
+
+    let response = decide(&calls[1], false).await;
+    response.assert_ok();
+    assert!(response.text().contains("All done."));
+    assert_eq!(statuses().await?, ["executed", "rejected"]);
+    assert_eq!(auth_names().await?, ["Renamed", "second"]);
+    let asked = CopilotMessage::query()
+        .filter(col("role").eq("user"))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert!(asked.metadata.is_none());
+    Ok(())
+}
+
+/// A new message sets aside the calls approved already along with those undecided.
+#[laravel::test]
+async fn moving_on_sets_a_half_decided_step_aside(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true, json!([])).await?;
+    switch_on().await?;
+    let (conversation, calls, _http) = two_renames_waiting(&app, &admin).await?;
+    app.post(format!("/copilot/conversations/{conversation}/decisions"))
+        .acting_as(&admin)
+        .json(json!({"decisions": [{"id": calls[0], "approved": true}]}))
+        .await
+        .assert_ok();
+
+    app.post("/copilot/messages")
+        .acting_as(&admin)
+        .json(json!({"conversation_id": conversation, "content": "Never mind"}))
+        .await
+        .assert_ok();
+    assert_eq!(statuses().await?, ["rejected", "rejected"]);
+    assert_eq!(auth_names().await?, ["first", "second"]);
+    let asked = CopilotMessage::query()
+        .filter(col("content").eq("Rename both auths"))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert!(asked.metadata.is_none());
+    Ok(())
+}
+
 fn completion_call(id: &str, name: &str, arguments: serde_json::Value) -> serde_json::Value {
     json!({
         "choices": [{

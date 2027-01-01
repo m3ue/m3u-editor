@@ -90,7 +90,8 @@ impl CallView {
             },
             arguments,
             output: call.tool_output.clone(),
-            status: if call.status == "approved" {
+            // An approved call still marked for approval waits on the rest of its step
+            status: if call.status == "approved" && !call.requires_approval {
                 "running".to_owned()
             } else {
                 call.status.clone()
@@ -287,7 +288,6 @@ pub async fn decide(
         if approved {
             update!(call {
                 status: "approved",
-                requires_approval: false,
                 updated_at: Some(now)
             })
             .await?;
@@ -563,6 +563,7 @@ impl Recorder {
             Some(mut row) => {
                 update!(row {
                     status: "approved",
+                    requires_approval: false,
                     tool_input: Some(call.arguments.clone()),
                     updated_at: Some(now)
                 })
@@ -698,6 +699,7 @@ async fn release_turn(message: &mut CopilotMessage) -> laravel::Result<()> {
         return Ok(());
     }
     metadata.remove("usage");
+    metadata.remove("pending_decisions");
     let metadata = (!metadata.is_empty()).then_some(Value::Object(metadata));
     update!(message { metadata: metadata }).await?;
     Ok(())
@@ -721,12 +723,21 @@ async fn waiting_calls(message: &CopilotMessage) -> laravel::Result<Vec<CopilotT
         .await
 }
 
-/// A new message moves on from a turn still waiting on the user: its calls are rejected.
+/// A new message moves on from a turn still waiting on the user: its calls are rejected, with
+/// those approved already, which waited on the rest.
 async fn reject_waiting(conversation: &CopilotConversation) -> laravel::Result<()> {
     let Some(mut message) = latest_user_message(conversation).await? else {
         return Ok(());
     };
-    for mut call in waiting_calls(&message).await? {
+    let undecided = CopilotToolCall::query()
+        .filter(
+            col("message_id").eq(message.id.as_str())
+                & col("status").is_in(["pending", "approved"])
+                & col("requires_approval").eq(true),
+        )
+        .get()
+        .await?;
+    for mut call in undecided {
         update!(call {
             status: "rejected",
             tool_output: Some("The user moved on without deciding.".to_owned())
