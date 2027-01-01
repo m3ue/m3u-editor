@@ -6152,8 +6152,6 @@
     "These saved entries are no longer selectable and are kept until they return or you remove them (use the clean up action on the bouquet list):": "这些已保存的条目不再可选，将保留到它们恢复或您将其移除为止（请使用节目包列表中的清理操作）：",
     "These series rules will record matching episodes as they air. Individual recordings appear here once scheduled (within 30 minutes of the episode start time).": "这些系列规则将在播出时记录匹配的剧集。一旦安排好（在剧集开始时间的 30 分钟内），单独的录音就会出现在此处。",
     "These settings are used by hook-triggered runs, scheduled runs, and as defaults for manual actions.": "这些设置用于钩子触发运行、计划运行，并作为手动操作的默认值。",
-    "Thinking...": "思考中...",
-    "Thinking... :elapsed": "思考中... :elapsed",
     "Thinking... :elapsed / :timeout": "思考中... :elapsed / :timeout",
     "This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs.": "This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs.",
     "This MKV file has no video track.": "此 MKV 文件没有视频轨道。",

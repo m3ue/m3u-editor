@@ -46,7 +46,8 @@ pub struct CopilotProps {
     quick_actions: Vec<QuickAction>,
     model: Option<String>,
     provider: Option<String>,
-    timeout_seconds: Option<i64>,
+    /// How long a turn may run before it fails.
+    timeout_seconds: i64,
 }
 
 /// The shared prop: `None` while the Copilot is off, not set up, or not the user's to use.
@@ -61,11 +62,6 @@ pub fn props(user: &User, settings: &GeneralSettings) -> Option<CopilotProps> {
             .iter()
             .find(|(key, _)| *key == provider.name)
             .map_or_else(|| provider.name.clone(), |(_, label)| (*label).to_owned())
-    });
-    let timeout_seconds = settings.value("copilot_timeout_seconds").and_then(|value| match value {
-        Value::Number(number) => number.as_i64().filter(|seconds| *seconds > 0),
-        Value::String(text) => text.trim().parse::<i64>().ok().filter(|seconds| *seconds > 0),
-        _ => None,
     });
     // `buildQuickActions()`: the EPG mapper's first while its tool is on
     let epg_mapper = settings
@@ -101,7 +97,7 @@ pub fn props(user: &User, settings: &GeneralSettings) -> Option<CopilotProps> {
         quick_actions,
         model,
         provider,
-        timeout_seconds,
+        timeout_seconds: crate::ai::TIMEOUT_SECONDS,
     })
 }
 
@@ -132,30 +128,24 @@ pub struct ContextWindowView {
     context_window: Option<i64>,
 }
 
-/// Best-effort lookup of the active model's maximum context window (cached for 10 minutes).
+/// The tokens the picked model takes at once, kept for 10 minutes once its provider says.
 pub async fn context_window(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<ContextWindowView>> {
-    use std::sync::{Mutex, OnceLock};
-    use std::time::{Duration, Instant};
-
     let context = context(user).await?;
     let Some(provider) = crate::ai::Provider::configured(&context.settings) else {
         return Ok(Json(ContextWindowView { context_window: None }));
     };
-    let key = (provider.name.clone(), provider.url.clone(), provider.model.clone());
-    static CACHE: OnceLock<Mutex<Option<((String, String, String), Instant, Option<i64>)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((cached_key, cached_at, value)) = guard.as_ref()
-        && *cached_key == key
-        && cached_at.elapsed() < Duration::from_secs(600)
-    {
-        return Ok(Json(ContextWindowView { context_window: *value }));
+    let key = format!(
+        "copilot-context-window:{}:{}:{}",
+        provider.name, provider.url, provider.model
+    );
+    let mut context_window = laravel::cache::get::<i64>(&key).await?;
+    if context_window.is_none() {
+        context_window = provider.context_window().await;
+        if let Some(tokens) = context_window {
+            laravel::cache::put(&key, tokens, 10.minutes()).await?;
+        }
     }
-    let value = provider.context_window().await;
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((key, Instant::now(), value));
-    }
-    Ok(Json(ContextWindowView { context_window: value }))
+    Ok(Json(ContextWindowView { context_window }))
 }
 
 /// The user's conversations, newest first.

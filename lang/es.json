@@ -6188,8 +6188,6 @@
     "These saved entries are no longer selectable and are kept until they return or you remove them (use the clean up action on the bouquet list):": "Estas entradas guardadas ya no se pueden seleccionar y se conservan hasta que vuelvan a estar disponibles o las elimines (usa la acción de limpieza en la lista de bouquets):",
     "These series rules will record matching episodes as they air. Individual recordings appear here once scheduled (within 30 minutes of the episode start time).": "Estas reglas de la serie registrarán episodios coincidentes a medida que se transmitan. Las grabaciones individuales aparecen aquí una vez programadas (dentro de los 30 minutos posteriores a la hora de inicio del episodio).",
     "These settings are used by hook-triggered runs, scheduled runs, and as defaults for manual actions.": "Estas configuraciones se utilizan en ejecuciones activadas por gancho, ejecuciones programadas y como valores predeterminados para acciones manuales.",
-    "Thinking...": "Pensando...",
-    "Thinking... :elapsed": "Pensando... :elapsed",
     "Thinking... :elapsed / :timeout": "Pensando... :elapsed / :timeout",
     "This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs.": "This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs.",
     "This MKV file has no video track.": "Este archivo MKV no tiene pista de video.",

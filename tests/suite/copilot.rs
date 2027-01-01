@@ -399,3 +399,61 @@ async fn a_turn_paused_in_the_old_format_is_set_aside(app: Application) -> larav
     http.assert_nothing_sent();
     Ok(())
 }
+
+/// The chat's context meter: the prompt of the turn's last step, out of what Ollama loaded the
+/// model with rather than what the model was made for, asked again until Ollama says.
+#[laravel::test]
+async fn the_chat_shows_how_full_the_models_context_is(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true, json!([])).await?;
+    setting("copilot_enabled", json!(true)).await?;
+    setting("copilot_provider", json!("ollama")).await?;
+    setting("copilot_url", json!("http://ollama.test:11434")).await?;
+    let loaded = json!({"models": [{"name": "llama3:latest", "context_length": 4096}]});
+    let _http = client::fake()
+        .with(
+            "http://ollama.test:11434/v1/chat/completions",
+            client::sequence()
+                .push(completion_call("call_1", "remember", json!({"key": "a", "value": "b"})))
+                .push(completion("Noted.")),
+        )
+        .with(
+            "http://ollama.test:11434/api/ps",
+            client::sequence().push(json!({"models": []})).push(loaded),
+        )
+        .with(
+            "http://ollama.test:11434/api/show",
+            json!({"model_info": {"llama.context_length": 131072}}),
+        );
+    let context_window = || async {
+        let response = app.get("/copilot/context").acting_as(&admin).await;
+        response.assert_ok();
+        let body: serde_json::Value = response.json();
+        body["context_window"].clone()
+    };
+
+    let page = app.get("/").acting_as(&admin).await;
+    page.assert_inertia()
+        .equals("copilot.model", json!("llama3"))
+        .equals("copilot.timeout_seconds", json!(120));
+    assert_eq!(context_window().await, json!(null));
+    let response = app
+        .post("/copilot/messages")
+        .acting_as(&admin)
+        .json(json!({"content": "Remember this"}))
+        .await;
+    response.assert_ok();
+    // The last step's prompt, not the two steps' added up
+    assert!(response.text().contains("\"context_tokens\":60"));
+    assert_eq!(context_window().await, json!(4096));
+    // Kept: the sequence has no third answer
+    assert_eq!(context_window().await, json!(4096));
+
+    let conversation = CopilotConversation::query().first().await?.or_abort(404)?;
+    let thread: serde_json::Value = app
+        .get(format!("/copilot/conversations/{}", conversation.id.trim()))
+        .acting_as(&admin)
+        .await
+        .json();
+    assert_eq!(thread["messages"][1]["context_tokens"], json!(60));
+    Ok(())
+}

@@ -119,8 +119,9 @@ const OPENAI_URL: &str = "https://api.openai.com/v1";
 /// The OpenCode Go base URL a user may paste, which `normalizeUrl()` completes.
 const OPENCODE_GO_BASE_URL: &str = "https://opencode.ai/inference/go";
 
-/// How long a prompt may take: models think for a while on a long answer.
-const TIMEOUT_SECONDS: i64 = 120;
+/// How long a prompt, or a Copilot turn up to its answer or next pause, may take: models think
+/// for a while on a long answer.
+pub const TIMEOUT_SECONDS: i64 = 120;
 
 /// The model a provider uses unless Settings names one.
 pub fn default_model(provider: Option<&str>) -> &'static str {
@@ -284,8 +285,9 @@ impl Provider {
         }
     }
 
-    /// Best-effort lookup of the model's maximum context window in tokens.
-    /// Returns `None` when the provider does not expose it or the lookup fails.
+    /// The tokens the model takes at once, or `None` when its provider doesn't say or can't be
+    /// reached. Ollama loads a model with less than it was made for unless told otherwise, and
+    /// cuts a longer prompt short, so there it's what the model is loaded with.
     pub async fn context_window(&self) -> Option<i64> {
         use laravel::http::client;
         let timeout = 3.seconds();
@@ -293,20 +295,22 @@ impl Provider {
             "ollama" => {
                 let base = self.url.trim_end_matches('/');
                 let base = base.strip_suffix("/v1").unwrap_or(base);
-                let mut req = client::post(format!("{base}/api/show"))
+                let key = self.key.as_deref().filter(|key| !key.is_empty());
+                let mut running = client::get(format!("{base}/api/ps")).timeout(timeout);
+                let mut show = client::post(format!("{base}/api/show"))
                     .timeout(timeout)
-                    .json(serde_json::json!({ "name": self.model }));
-                if let Some(key) = &self.key
-                    && !key.is_empty()
-                {
-                    req = req.token(key);
+                    .json(serde_json::json!({ "model": self.model }));
+                if let Some(key) = key {
+                    running = running.token(key);
+                    show = show.token(key);
                 }
-                let response = req.send().await.ok()?;
-                if !response.successful() {
-                    return None;
+                let response = running.send().await.ok()?;
+                let body: serde_json::Value = response.json().unwrap_or_default();
+                if let Some(loaded) = parse_ollama_loaded_context(&body, &self.model) {
+                    return Some(loaded);
                 }
-                let body: serde_json::Value = response.json().ok()?;
-                parse_ollama_context_window(&body)
+                let response = show.send().await.ok()?;
+                parse_ollama_num_ctx(&response.json().ok()?)
             }
             "gemini" => {
                 let key = self.key.as_deref().filter(|key| !key.is_empty())?;
@@ -347,24 +351,26 @@ fn positive_i64(value: Option<&serde_json::Value>) -> Option<i64> {
     value.and_then(serde_json::Value::as_i64).filter(|n| *n > 0)
 }
 
-fn parse_ollama_context_window(body: &serde_json::Value) -> Option<i64> {
-    if let Some(params) = body.get("parameters").and_then(serde_json::Value::as_str) {
-        for line in params.lines() {
-            let mut parts = line.split_whitespace();
-            if parts.next() == Some("num_ctx")
-                && let Some(raw) = parts.next()
-                && let Ok(n) = raw.parse::<i64>()
-                && n > 0
-            {
-                return Some(n);
-            }
-        }
-    }
-    body.get("model_info")
-        .and_then(serde_json::Value::as_object)?
-        .iter()
-        .find(|(key, _)| key.ends_with(".context_length"))
-        .and_then(|(_, value)| positive_i64(Some(value)))
+/// The context a running model is loaded with (`/api/ps`), which lists `llama3` as `llama3:latest`.
+fn parse_ollama_loaded_context(body: &serde_json::Value, model: &str) -> Option<i64> {
+    let model = if model.contains(':') {
+        model.to_owned()
+    } else {
+        format!("{model}:latest")
+    };
+    let running = body.get("models")?.as_array()?;
+    let entry = running.iter().find(|entry| entry["name"] == model.as_str())?;
+    positive_i64(entry.get("context_length"))
+}
+
+/// The context a model's own parameters ask for (`/api/show`).
+fn parse_ollama_num_ctx(body: &serde_json::Value) -> Option<i64> {
+    body.get("parameters")?
+        .as_str()?
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("num_ctx"))
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|tokens| *tokens > 0)
 }
 
 fn parse_gemini_context_window(body: &serde_json::Value) -> Option<i64> {
@@ -419,16 +425,24 @@ mod tests {
 
     #[test]
     fn parses_context_windows() {
-        let ollama = serde_json::json!({
-            "model_info": { "qwen3.context_length": 40960 }
+        let running = serde_json::json!({
+            "models": [
+                { "name": "qwen3:8b", "context_length": 4096 },
+                { "name": "llama3:latest", "context_length": 8192 },
+            ]
         });
-        assert_eq!(parse_ollama_context_window(&ollama), Some(40960));
+        assert_eq!(parse_ollama_loaded_context(&running, "qwen3:8b"), Some(4096));
+        assert_eq!(parse_ollama_loaded_context(&running, "llama3"), Some(8192));
+        assert_eq!(parse_ollama_loaded_context(&running, "qwen3"), None);
 
-        let ollama_override = serde_json::json!({
-            "parameters": "temperature 0.7\nnum_ctx 65536\n",
+        let asked = serde_json::json!({
+            "parameters": "temperature 0.7\nnum_ctx                        65536\n",
             "model_info": { "qwen3.context_length": 40960 }
         });
-        assert_eq!(parse_ollama_context_window(&ollama_override), Some(65536));
+        assert_eq!(parse_ollama_num_ctx(&asked), Some(65536));
+        // What the model was made for isn't what it's loaded with
+        let made_for = serde_json::json!({ "model_info": { "qwen3.context_length": 40960 } });
+        assert_eq!(parse_ollama_num_ctx(&made_for), None);
 
         let gemini = serde_json::json!({ "inputTokenLimit": 1048576 });
         assert_eq!(parse_gemini_context_window(&gemini), Some(1048576));

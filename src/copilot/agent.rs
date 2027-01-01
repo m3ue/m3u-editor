@@ -673,6 +673,7 @@ async fn release_turn(message: &mut CopilotMessage) -> laravel::Result<()> {
     if metadata.remove("turn").is_none() {
         return Ok(());
     }
+    metadata.remove("context_tokens");
     metadata.remove("usage");
     let metadata = (!metadata.is_empty()).then_some(Value::Object(metadata));
     update!(message { metadata: metadata }).await?;

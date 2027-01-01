@@ -145,7 +145,7 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
                     quickActions={props.copilot?.quick_actions ?? []}
                     model={props.copilot?.model ?? null}
                     provider={props.copilot?.provider ?? null}
-                    timeoutSeconds={props.copilot?.timeout_seconds ?? null}
+                    timeoutSeconds={props.copilot?.timeout_seconds ?? 0}
                 />
             )}
         </Context.Provider>
@@ -183,7 +183,7 @@ function CopilotSheet({
     quickActions: { label: string; prompt: string }[];
     model: string | null;
     provider: string | null;
-    timeoutSeconds: number | null;
+    timeoutSeconds: number;
 }) {
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [conversation, setConversation] = useState<{ id: string; title: string } | null>(null);
@@ -196,23 +196,23 @@ function CopilotSheet({
     const bottom = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        if (!open) {
+        // Asked again after each turn: Ollama only says once it has loaded the model
+        if (!open || running) {
             return;
         }
         let cancelled = false;
-        void fetchJson('/copilot/context').then(async (response) => {
-            if (!response.ok || cancelled) {
-                return;
-            }
-            const data = (await response.json()) as { context_window: number | null };
-            if (!cancelled) {
-                setContextWindow(data.context_window ?? null);
-            }
-        });
+        void fetchJson('/copilot/context')
+            .then(async (response) => (response.ok ? ((await response.json()) as { context_window: number | null }).context_window : null))
+            .catch(() => null)
+            .then((tokens) => {
+                if (!cancelled) {
+                    setContextWindow(tokens);
+                }
+            });
         return () => {
             cancelled = true;
         };
-    }, [open, model, provider]);
+    }, [open, running, model, provider]);
 
     useEffect(() => {
         if (!running) {
@@ -229,9 +229,8 @@ function CopilotSheet({
 
     const modelSummary = [provider, model].filter(Boolean).join(' / ');
     const latestContextTokens =
-        [...messages]
-            .reverse()
-            .find((message) => message.role === 'assistant' && message.context_tokens !== null && message.context_tokens > 0)?.context_tokens ?? null;
+        [...messages].reverse().find((message) => message.role === 'assistant' && message.context_tokens !== null && message.context_tokens > 0)
+            ?.context_tokens ?? null;
     const contextUsage =
         contextWindow !== null && contextWindow > 0 && latestContextTokens !== null && latestContextTokens > 0
             ? {
@@ -240,7 +239,7 @@ function CopilotSheet({
                   percent: Math.round((latestContextTokens / contextWindow) * 100),
               }
             : null;
-    const nearTimeout = timeoutSeconds !== null && timeoutSeconds > 0 && elapsed >= timeoutSeconds * 0.8;
+    const nearTimeout = timeoutSeconds > 0 && elapsed >= timeoutSeconds * 0.8;
 
     const loadConversations = useCallback(async () => {
         const response = await fetchJson('/copilot/conversations');
@@ -438,12 +437,10 @@ function CopilotSheet({
                                     )}
                                 >
                                     <Spinner className="size-4" />
-                                    {timeoutSeconds !== null && timeoutSeconds > 0
-                                        ? __('Thinking... :elapsed / :timeout', {
-                                              elapsed: formatDuration(elapsed),
-                                              timeout: formatDuration(timeoutSeconds),
-                                          })
-                                        : __('Thinking... :elapsed', { elapsed: formatDuration(elapsed) })}
+                                    {__('Thinking... :elapsed / :timeout', {
+                                        elapsed: formatDuration(elapsed),
+                                        timeout: formatDuration(timeoutSeconds),
+                                    })}
                                 </div>
                             )}
                             {error && (

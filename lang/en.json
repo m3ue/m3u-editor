@@ -6046,8 +6046,6 @@
     "These saved entries are no longer selectable and are kept until they return or you remove them (use the clean up action on the bouquet list):": "These saved entries are no longer selectable and are kept until they return or you remove them (use the clean up action on the bouquet list):",
     "These series rules will record matching episodes as they air. Individual recordings appear here once scheduled (within 30 minutes of the episode start time).": "These series rules will record matching episodes as they air. Individual recordings appear here once scheduled (within 30 minutes of the episode start time).",
     "These settings are used by hook-triggered runs, scheduled runs, and as defaults for manual actions.": "These settings are used by hook-triggered runs, scheduled runs, and as defaults for manual actions.",
-    "Thinking...": "Thinking...",
-    "Thinking... :elapsed": "Thinking... :elapsed",
     "Thinking... :elapsed / :timeout": "Thinking... :elapsed / :timeout",
     "This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs.": "This EPG's source does not appear to match the selected playlist's provider. The link still works, but DNS sync and optimized import are designed for same-provider pairs.",
     "This MKV file has no video track.": "This MKV file has no video track.",
