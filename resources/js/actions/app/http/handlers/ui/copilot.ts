@@ -3,6 +3,14 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../wayfinder';
 
+/** `GET|HEAD /copilot/context`: `app::http::handlers::ui::copilot::context_window` */
+export const contextWindow = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::copilot::context_window',
+    methods: ['get', 'head'],
+    uri: '/copilot/context',
+    segments: ['copilot', 'context'],
+});
+
 /** `GET|HEAD /copilot/conversations`: `app::http::handlers::ui::copilot::conversations` */
 export const conversations = $action<void, ['get', 'head']>({
     handler: 'app::http::handlers::ui::copilot::conversations',
@@ -51,4 +59,4 @@ export const show = $action<{ record: $Value } | [record: $Value] | $Value, ['ge
     segments: ['copilot', 'conversations', ['', { name: 'record' }]],
 });
 
-export default { conversations, decide, destroy, rate, send, show };
+export default { contextWindow, conversations, decide, destroy, rate, send, show };

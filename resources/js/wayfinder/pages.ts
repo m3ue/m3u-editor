@@ -235,7 +235,11 @@ duration: string | null, percent: number, };
 /**
  * The Copilot as every page sees it, while the user may chat with it.
  */
-export type CopilotProps = { quick_actions: Array<QuickAction>, };
+export type CopilotProps = { quick_actions: Array<QuickAction>, model: string | null, provider: string | null, 
+/**
+ * How long a turn may run before it fails.
+ */
+timeout_seconds: number, };
 
 /**
  * A dialog that makes a new option for a select (Filament's `createOptionForm()` and

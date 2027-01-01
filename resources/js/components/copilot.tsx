@@ -52,7 +52,32 @@ type Call = {
 };
 
 /** A message, as `crate::copilot::agent::MessageView` sends it. */
-type Message = { id: string; role: 'user' | 'assistant'; content: string; rating: string | null; tool_calls: Call[] };
+type Message = {
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    rating: string | null;
+    context_tokens: number | null;
+    tool_calls: Call[];
+};
+
+function formatDuration(totalSeconds: number): string {
+    const seconds = Math.max(0, Math.floor(totalSeconds));
+    if (seconds < 60) {
+        return `${seconds}s`;
+    }
+    const minutes = Math.floor(seconds / 60);
+    const remainder = seconds % 60;
+    return remainder === 0 ? `${minutes}m` : `${minutes}m ${remainder}s`;
+}
+
+function formatTokens(count: number): string {
+    if (count >= 1000) {
+        const value = count / 1000;
+        return `${value >= 10 ? Math.round(value) : value.toFixed(1)}k`;
+    }
+    return String(count);
+}
 
 type Conversation = { id: string; title: string; ago: string };
 
@@ -113,7 +138,16 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
     return (
         <Context.Provider value={{ available, open, setOpen }}>
             {children}
-            {available && <CopilotSheet open={open} onOpenChange={setOpen} quickActions={props.copilot?.quick_actions ?? []} />}
+            {available && (
+                <CopilotSheet
+                    open={open}
+                    onOpenChange={setOpen}
+                    quickActions={props.copilot?.quick_actions ?? []}
+                    model={props.copilot?.model ?? null}
+                    provider={props.copilot?.provider ?? null}
+                    timeoutSeconds={props.copilot?.timeout_seconds ?? 0}
+                />
+            )}
         </Context.Provider>
     );
 }
@@ -140,18 +174,72 @@ function CopilotSheet({
     open,
     onOpenChange,
     quickActions,
+    model,
+    provider,
+    timeoutSeconds,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     quickActions: { label: string; prompt: string }[];
+    model: string | null;
+    provider: string | null;
+    timeoutSeconds: number;
 }) {
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [conversation, setConversation] = useState<{ id: string; title: string } | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
     const [running, setRunning] = useState(false);
+    const [elapsed, setElapsed] = useState(0);
+    const [contextWindow, setContextWindow] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
     const bottom = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        // Asked again after each turn: Ollama only says once it has loaded the model
+        if (!open || running) {
+            return;
+        }
+        let cancelled = false;
+        void fetchJson('/copilot/context')
+            .then(async (response) => (response.ok ? ((await response.json()) as { context_window: number | null }).context_window : null))
+            .catch(() => null)
+            .then((tokens) => {
+                if (!cancelled) {
+                    setContextWindow(tokens);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, running, model, provider]);
+
+    useEffect(() => {
+        if (!running) {
+            setElapsed(0);
+            return;
+        }
+        const started = Date.now();
+        setElapsed(0);
+        const timer = window.setInterval(() => {
+            setElapsed(Math.floor((Date.now() - started) / 1000));
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [running]);
+
+    const modelSummary = [provider, model].filter(Boolean).join(' / ');
+    const latestContextTokens =
+        [...messages].reverse().find((message) => message.role === 'assistant' && message.context_tokens !== null && message.context_tokens > 0)
+            ?.context_tokens ?? null;
+    const contextUsage =
+        contextWindow !== null && contextWindow > 0 && latestContextTokens !== null && latestContextTokens > 0
+            ? {
+                  used: latestContextTokens,
+                  limit: contextWindow,
+                  percent: Math.round((latestContextTokens / contextWindow) * 100),
+              }
+            : null;
+    const nearTimeout = timeoutSeconds > 0 && elapsed >= timeoutSeconds * 0.8;
 
     const loadConversations = useCallback(async () => {
         const response = await fetchJson('/copilot/conversations');
@@ -278,7 +366,7 @@ function CopilotSheet({
                     <div className="grid min-w-0 flex-1">
                         <SheetTitle className="truncate text-base">{conversation?.title ?? __('AI Copilot')}</SheetTitle>
                         <SheetDescription className="truncate text-xs">
-                            {conversation ? __('AI Copilot') : __('Ask about your playlists, guide data and settings.')}
+                            {modelSummary || (conversation ? __('AI Copilot') : __('Ask about your playlists, guide data and settings.'))}
                         </SheetDescription>
                     </div>
                     <DropdownMenu>
@@ -342,9 +430,17 @@ function CopilotSheet({
                                 ),
                             )}
                             {running && (
-                                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                <div
+                                    className={cn(
+                                        'flex items-center gap-2 text-sm',
+                                        nearTimeout ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
+                                    )}
+                                >
                                     <Spinner className="size-4" />
-                                    {__('Thinking...')}
+                                    {__('Thinking... :elapsed / :timeout', {
+                                        elapsed: formatDuration(elapsed),
+                                        timeout: formatDuration(timeoutSeconds),
+                                    })}
                                 </div>
                             )}
                             {error && (
@@ -364,6 +460,7 @@ function CopilotSheet({
                     onSend={() => send(draft)}
                     disabled={running}
                     placeholder={question ? __('Type your answer...') : __('Ask the Copilot...')}
+                    contextUsage={contextUsage}
                 />
             </SheetContent>
         </Sheet>
@@ -587,12 +684,14 @@ function Composer({
     onSend,
     disabled,
     placeholder,
+    contextUsage,
 }: {
     value: string;
     onChange: (value: string) => void;
     onSend: () => void;
     disabled: boolean;
     placeholder: string;
+    contextUsage: { used: number; limit: number; percent: number } | null;
 }) {
     const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -621,9 +720,27 @@ function Composer({
                     <ArrowUp />
                 </Button>
             </div>
-            <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">
-                {__('Enter to send, Shift+Enter for a new line. The Copilot can make mistakes.')}
-            </p>
+            <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
+                <p>{__('Enter to send, Shift+Enter for a new line. The Copilot can make mistakes.')}</p>
+                {contextUsage && (
+                    <span
+                        className={cn(
+                            'shrink-0 tabular-nums',
+                            contextUsage.percent >= 90
+                                ? 'text-destructive'
+                                : contextUsage.percent >= 75
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : undefined,
+                        )}
+                    >
+                        {__(':used / :limit ctx (:percent%)', {
+                            used: formatTokens(contextUsage.used),
+                            limit: formatTokens(contextUsage.limit),
+                            percent: String(contextUsage.percent),
+                        })}
+                    </span>
+                )}
+            </div>
         </div>
     );
 }
