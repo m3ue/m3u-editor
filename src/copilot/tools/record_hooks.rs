@@ -9,7 +9,9 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::http::handlers::ui::playlists::aliases::{self, AliasRow};
+use crate::http::handlers::ui::playlists::auths::form::username_taken;
 use crate::http::handlers::ui::playlists::combined::{self, CombinedPlaylist, Kind};
+use crate::http::handlers::ui::playlists::default_auth::breaks_stream_url;
 use crate::models::{Epg, Group, Playlist, User};
 
 /// A record as its page loads it, before a write.
@@ -40,8 +42,13 @@ pub(super) async fn before(table: &str, user: &User, id: i64, row: Map<String, V
     })
 }
 
-/// Why a write may not happen, as the model's `saving` hooks refuse it.
-pub(super) async fn refused(table: &str, fields: &[(String, Option<String>)]) -> laravel::Result<Option<String>> {
+/// Why a write may not happen, as the model's `saving` hooks refuse it, or for a login as its
+/// form does. `id` is the record's, or 0 for a new one.
+pub(super) async fn refused(
+    table: &str,
+    id: i64,
+    fields: &[(String, Option<String>)],
+) -> laravel::Result<Option<String>> {
     // `ChannelObserver::saving()`: a merged group only passes its children's channels through
     if table == "channels"
         && let Some((_, Some(group))) = fields.iter().find(|(column, _)| column == "group_id")
@@ -54,6 +61,22 @@ pub(super) async fn refused(table: &str, fields: &[(String, Option<String>)]) ->
         return Ok(Some(
             "Channels cannot be assigned to a merged group; assign them to one of its child groups instead.".to_owned(),
         ));
+    }
+    if table == "playlist_auths" {
+        for (column, value) in fields {
+            if !matches!(column.as_str(), "username" | "password") {
+                continue;
+            }
+            let value = value.as_deref().unwrap_or_default();
+            if value.is_empty() || breaks_stream_url(value) {
+                return Ok(Some(format!(
+                    "The {column} can't be empty or contain spaces or the characters / \\ ? # % because it is embedded in stream URLs."
+                )));
+            }
+            if column == "username" && username_taken(value, id).await? {
+                return Ok(Some(format!("The username '{value}' has already been taken.")));
+            }
+        }
     }
     Ok(None)
 }

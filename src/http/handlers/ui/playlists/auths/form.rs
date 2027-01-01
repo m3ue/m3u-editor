@@ -444,6 +444,19 @@ fn id_of(value: Option<&Value>) -> Option<i64> {
     }
 }
 
+/// `Rule::unique('playlist_auths')->ignore($record)` and `Rule::unique('playlist_aliases')`:
+/// whether another login, besides the auth `own`, has this username.
+pub(crate) async fn username_taken(username: &str, own: i64) -> laravel::Result<bool> {
+    Ok(db::table("playlist_auths")
+        .filter(col("username").eq(username) & col("id").ne(own))
+        .exists()
+        .await?
+        || db::table("playlist_aliases")
+            .filter(col("username").eq(username))
+            .exists()
+            .await?)
+}
+
 /// The checked form: the columns to save, and the picked playlist (`morph|id`) when the field
 /// was sent (`Some(None)` clears the assignment).
 #[allow(clippy::type_complexity)]
@@ -455,17 +468,8 @@ async fn prepare(
     let mut errors = InvalidInput::new();
     let own = auth.map_or(0, |auth| auth.id);
 
-    // `Rule::unique('playlist_auths')->ignore($record)` and `Rule::unique('playlist_aliases')`
     let username = input.username.trim().to_owned();
-    let taken = db::table("playlist_auths")
-        .filter(col("username").eq(username.clone()) & col("id").ne(own))
-        .exists()
-        .await?
-        || db::table("playlist_aliases")
-            .filter(col("username").eq(username.clone()))
-            .exists()
-            .await?;
-    if taken {
+    if username_taken(&username, own).await? {
         errors.add(
             "username",
             message("The :attribute has already been taken.", "Username"),

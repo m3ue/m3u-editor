@@ -3,10 +3,10 @@
 //! `tabs`).
 
 pub(crate) mod aliases;
-mod auths;
+pub(crate) mod auths;
 pub(crate) mod combined;
 pub(in crate::http::handlers::ui) mod custom;
-mod default_auth;
+pub(crate) mod default_auth;
 mod merged;
 pub(in crate::http::handlers::ui) mod sources;
 pub(super) mod sports;

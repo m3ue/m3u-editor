@@ -2,7 +2,7 @@
 //! Xtream API, each assigned to at most one playlist, with their DVR recordings and storage.
 //! The create and edit form is in `form`.
 
-mod form;
+pub(crate) mod form;
 
 use std::collections::HashMap;
 

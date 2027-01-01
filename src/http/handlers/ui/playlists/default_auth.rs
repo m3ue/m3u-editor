@@ -43,15 +43,19 @@ pub fn section() -> FormSection {
 /// (`/live/{username}/{password}/{id}.{ext}`).
 pub struct UrlSafeCredential;
 
+/// Whether `value`, as a username or password, breaks a stream URL's path.
+pub(crate) fn breaks_stream_url(value: &str) -> bool {
+    value
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#' | '%'))
+}
+
 impl ValidationRule for UrlSafeCredential {
     async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
         let Some(value) = field.value.and_then(|value| value.as_str()) else {
             return Ok(());
         };
-        if value
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#' | '%'))
-        {
+        if breaks_stream_url(value) {
             return Err(field.reject(
                 "The :attribute cannot contain spaces or the characters / \\ ? # % because it is embedded in stream URLs.",
             ));

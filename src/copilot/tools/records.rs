@@ -261,6 +261,15 @@ const SENSITIVE: &[&str] = &[
     "two_factor_recovery_codes",
     "app_authentication_secret",
 ];
+/// Whether the record tools never write `column` of `table`. A Playlist Auth needs its streaming
+/// password to be created, so an admin may set that one, which the tools still never show.
+fn is_protected(table: &str, column: &str) -> bool {
+    if table == "playlist_auths" && column == "password" {
+        return false;
+    }
+    PROTECTED.contains(&column)
+}
+
 const PROTECTED: &[&str] = &[
     "id",
     "created_at",
@@ -544,7 +553,7 @@ async fn describe(resource: &Resource, user: &User, columns: &[String]) -> larav
         (_, true) => columns.to_vec(),
         (_, false) => write_guard::writable(resource.table).await?,
     };
-    writable.retain(|column| !PROTECTED.contains(&column.as_str()));
+    writable.retain(|column| !is_protected(resource.table, column));
     Ok(format!(
         "{} ({} table)\nPermissions: {}\nFields: {}\nWritable fields: {}",
         resource.plural,
@@ -649,13 +658,13 @@ async fn view(scoped: &Scoped, arguments: &Value) -> laravel::Result<String> {
 }
 
 /// The fields a write may set: known columns, without the protected ones.
-fn writable(columns: &[String], arguments: &Value) -> Result<Vec<(String, Option<String>)>, String> {
+fn writable(table: &str, columns: &[String], arguments: &Value) -> Result<Vec<(String, Option<String>)>, String> {
     let Some(Value::Object(data)) = json_argument(arguments, "data") else {
         return Err("Invalid JSON provided in data parameter.".to_owned());
     };
     let mut fields = Vec::new();
     for (key, value) in data {
-        if PROTECTED.contains(&key.as_str()) {
+        if is_protected(table, &key) {
             continue;
         }
         if !columns.contains(&key) {
@@ -670,11 +679,14 @@ fn writable(columns: &[String], arguments: &Value) -> Result<Vec<(String, Option
 }
 
 async fn create(scoped: &Scoped, user: &User, columns: &[String], arguments: &Value) -> laravel::Result<String> {
-    let fields = match writable(columns, arguments) {
+    let fields = match writable(scoped.resource.table, columns, arguments) {
         Ok(fields) => fields,
         Err(message) => return Ok(message),
     };
     if let Some(message) = write_guard::refusal(scoped.resource.table, &fields, user).await? {
+        return Ok(message);
+    }
+    if let Some(message) = record_hooks::refused(scoped.resource.table, 0, &fields).await? {
         return Ok(message);
     }
     let mut values = Values::new();
@@ -698,7 +710,7 @@ async fn update(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
     let Some(row) = scoped.find(id).await? else {
         return Ok(format!("{} #{id} not found.", scoped.resource.label));
     };
-    let fields = match writable(columns, arguments) {
+    let fields = match writable(scoped.resource.table, columns, arguments) {
         Ok(fields) => fields,
         Err(message) => return Ok(message),
     };
@@ -706,7 +718,7 @@ async fn update(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
     if let Some(message) = write_guard::refusal(table, &fields, user).await? {
         return Ok(message);
     }
-    if let Some(message) = record_hooks::refused(table, &fields).await? {
+    if let Some(message) = record_hooks::refused(table, id, &fields).await? {
         return Ok(message);
     }
     let before = record_hooks::before(table, user, id, row).await?;
@@ -773,5 +785,12 @@ mod tests {
         assert!(!create.contains(&"users"));
         assert!(update.contains(&"channels"));
         assert!(!update.contains(&"users"));
+    }
+
+    #[test]
+    fn playlist_auth_password_is_writable_but_user_password_stays_protected() {
+        assert!(!is_protected("playlist_auths", "password"));
+        assert!(is_protected("users", "password"));
+        assert!(is_protected("playlist_auths", "user_id"));
     }
 }

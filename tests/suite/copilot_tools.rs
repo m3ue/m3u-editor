@@ -561,3 +561,56 @@ async fn a_users_writes_keep_to_plain_fields_and_their_own_records(_app: Applica
     }
     Ok(())
 }
+
+/// The Copilot sets a Playlist Auth's login as its form would, for an admin only, and never
+/// shows its password.
+#[laravel::test]
+async fn an_admin_sets_a_playlist_auths_login(_app: Application) -> laravel::Result<()> {
+    let mut context = context_for("admin@example.com").await?;
+    context.user.is_admin = true;
+    let create = |username: &str, password: &str| {
+        let data = json!({"name": "Den", "username": username, "password": password});
+        json!({"resource": "playlist_auths", "data": data.to_string()})
+    };
+    let passwords = || {
+        db::table("playlist_auths")
+            .order_by(col("id").asc())
+            .pluck::<String>("password")
+    };
+
+    let answer = call(&context, "create_record", create("den", "s3cret")).await?;
+    assert!(answer.contains("successfully"), "{answer}");
+    assert_eq!(passwords().await?, ["s3cret"]);
+    for (username, password) in [("den", "other"), ("a/b", "fine"), ("attic", "two words"), ("attic", "")] {
+        let answer = call(&context, "create_record", create(username, password)).await?;
+        assert!(!answer.contains("successfully"), "{username} {password}: {answer}");
+    }
+    assert_eq!(passwords().await?, ["s3cret"]);
+
+    let id: i64 = db::table("playlist_auths").value("id").await?.or_abort(404)?;
+    let update = |data: Value| json!({"resource": "playlist_auths", "id": id, "data": data.to_string()});
+    // Its own username isn't taken
+    let answer = call(
+        &context,
+        "update_record",
+        update(json!({"username": "den", "password": "n3w"})),
+    )
+    .await?;
+    assert!(answer.contains("successfully"), "{answer}");
+    assert_eq!(passwords().await?, ["n3w"]);
+    let answer = call(&context, "update_record", update(json!({"password": "a/b"}))).await?;
+    assert!(!answer.contains("successfully"), "{answer}");
+    let shown = call(&context, "view_record", json!({"resource": "playlist_auths", "id": id})).await?;
+    assert!(shown.contains("den") && !shown.contains("n3w"), "{shown}");
+
+    context.user.is_admin = false;
+    for (tool, arguments) in [
+        ("create_record", create("bob", "fine")),
+        ("update_record", update(json!({"password": "mine"}))),
+    ] {
+        let answer = call(&context, tool, arguments).await?;
+        assert!(!answer.contains("successfully"), "{tool}: {answer}");
+    }
+    assert_eq!(passwords().await?, ["n3w"]);
+    Ok(())
+}
