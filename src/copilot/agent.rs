@@ -90,7 +90,8 @@ impl CallView {
             },
             arguments,
             output: call.tool_output.clone(),
-            status: if call.status == "approved" {
+            // An approved call still marked for approval waits on the rest of its step
+            status: if call.status == "approved" && !call.requires_approval {
                 "running".to_owned()
             } else {
                 call.status.clone()
@@ -242,7 +243,7 @@ pub async fn decide(
     decisions: Vec<Decision>,
     events: mpsc::UnboundedSender<Event>,
 ) -> laravel::Result<bool> {
-    let Some(message) = latest_user_message(&conversation).await? else {
+    let Some(mut message) = latest_user_message(&conversation).await? else {
         return Ok(false);
     };
     let waiting = waiting_calls(&message).await?;
@@ -261,14 +262,73 @@ pub async fn decide(
         reject_waiting(&conversation).await?;
         return Ok(false);
     };
-    let usage = Usage::from_metadata(message.metadata.as_ref());
     let tools = tools::for_context(&context);
-    let mut answers = ai::Decisions::new();
+    let mut metadata = message.metadata.clone().unwrap_or_else(|| json!({}));
+    let mut saved = metadata
+        .get("pending_decisions")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut still_waiting = Vec::new();
+    let now = fresh_timestamp().await?;
     for mut call in waiting {
-        let decision = decisions.iter().find(|decision| decision.call_id == call.id.trim());
-        let approved = decision.is_some_and(|decision| decision.approved);
+        let key = call.id.trim().to_owned();
+        let Some(decision) = decisions.iter().find(|decision| decision.call_id == key) else {
+            still_waiting.push(call);
+            continue;
+        };
+        let approved = decision.approved || call.tool_name == ASK_USER;
+        saved.insert(
+            key,
+            json!({
+                "approved": approved,
+                "answer": decision.answer,
+            }),
+        );
+        if approved {
+            update!(call {
+                status: "approved",
+                updated_at: Some(now)
+            })
+            .await?;
+        } else {
+            update!(call {
+                status: "rejected",
+                tool_output: Some(REJECTED.to_owned()),
+                updated_at: Some(now)
+            })
+            .await?;
+        }
+        let _ = events.send(Event::Tool {
+            message_id: message.id.trim().to_owned(),
+            call: CallView::of(&call, &tools),
+        });
+    }
+    // Wait until every pending call in this step has a decision before resuming the turn.
+    if !still_waiting.is_empty() {
+        metadata["pending_decisions"] = Value::Object(saved);
+        update!(message {
+            metadata: Some(metadata),
+            updated_at: Some(now)
+        })
+        .await?;
+        return Ok(true);
+    }
+    // All pending calls are decided: build the full batch of decisions and resume.
+    let all_calls: Vec<CopilotToolCall> = CopilotToolCall::query()
+        .filter(col("message_id").eq(message.id.as_str()))
+        .order_by(col("created_at").asc())
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    let mut answers = ai::Decisions::new();
+    for call in all_calls {
+        let Some(entry) = saved.get(call.id.trim()) else {
+            continue;
+        };
         let call_id = call.provider_id.clone().unwrap_or_default();
-        let answer = decision.and_then(|decision| decision.answer.clone());
+        let approved = entry.get("approved").and_then(Value::as_bool).unwrap_or(false);
+        let answer = entry.get("answer").and_then(Value::as_str).map(str::to_owned);
         answers = match answer {
             Some(answer) if call.tool_name == ASK_USER => {
                 let mut arguments = call.tool_input.clone().unwrap_or_else(|| json!({}));
@@ -276,22 +336,18 @@ pub async fn decide(
                 answers.with(call_id, ai::Decision::edit(arguments))
             }
             _ if approved || call.tool_name == ASK_USER => answers.with(call_id, ai::Decision::approve()),
-            _ => {
-                let now = fresh_timestamp().await?;
-                update!(call {
-                    status: "rejected",
-                    tool_output: Some(REJECTED.to_owned()),
-                    updated_at: Some(now)
-                })
-                .await?;
-                let _ = events.send(Event::Tool {
-                    message_id: message.id.trim().to_owned(),
-                    call: CallView::of(&call, &tools),
-                });
-                answers.with(call_id, ai::Decision::reject(REJECTED))
-            }
+            _ => answers.with(call_id, ai::Decision::reject(REJECTED)),
         };
     }
+    if let Some(map) = metadata.as_object_mut() {
+        map.remove("pending_decisions");
+    }
+    update!(message {
+        metadata: Some(metadata),
+        updated_at: Some(now)
+    })
+    .await?;
+    let usage = Usage::from_metadata(message.metadata.as_ref());
     laravel::task::spawn(async move {
         let turn = Turn::Resume {
             messages,
@@ -507,6 +563,7 @@ impl Recorder {
             Some(mut row) => {
                 update!(row {
                     status: "approved",
+                    requires_approval: false,
                     tool_input: Some(call.arguments.clone()),
                     updated_at: Some(now)
                 })
@@ -642,6 +699,7 @@ async fn release_turn(message: &mut CopilotMessage) -> laravel::Result<()> {
         return Ok(());
     }
     metadata.remove("usage");
+    metadata.remove("pending_decisions");
     let metadata = (!metadata.is_empty()).then_some(Value::Object(metadata));
     update!(message { metadata: metadata }).await?;
     Ok(())
@@ -665,12 +723,21 @@ async fn waiting_calls(message: &CopilotMessage) -> laravel::Result<Vec<CopilotT
         .await
 }
 
-/// A new message moves on from a turn still waiting on the user: its calls are rejected.
+/// A new message moves on from a turn still waiting on the user: its calls are rejected, with
+/// those approved already, which waited on the rest.
 async fn reject_waiting(conversation: &CopilotConversation) -> laravel::Result<()> {
     let Some(mut message) = latest_user_message(conversation).await? else {
         return Ok(());
     };
-    for mut call in waiting_calls(&message).await? {
+    let undecided = CopilotToolCall::query()
+        .filter(
+            col("message_id").eq(message.id.as_str())
+                & col("status").is_in(["pending", "approved"])
+                & col("requires_approval").eq(true),
+        )
+        .get()
+        .await?;
+    for mut call in undecided {
         update!(call {
             status: "rejected",
             tool_output: Some("The user moved on without deciding.".to_owned())

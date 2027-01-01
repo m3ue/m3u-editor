@@ -66,6 +66,7 @@
     ":count added": ":count hinzugefügt",
     ":count already in library": ":count bereits in der Bibliothek",
     ":count already up to date": ":count bereits aktuell",
+    ":count approvals waiting": ":count Genehmigungen ausstehend",
     ":count auto-sync playlists have not synced in 48h+": {
         "one": ":count Playlist mit Auto-Sync wurde seit über 48 Stunden nicht synchronisiert",
         "other": ":count Playlists mit Auto-Sync wurden seit über 48 Stunden nicht synchronisiert"
@@ -725,6 +726,7 @@
     "Approval Failed": "Genehmigung fehlgeschlagen",
     "Approval required": "Genehmigung erforderlich",
     "Approve": "Genehmigen",
+    "Approve all": "Alle genehmigen",
     "Approved": "Genehmigt",
     "Arabic": "Arabisch",
     "Architecture": "Architektur",
@@ -4643,6 +4645,7 @@
     "Reinstalling makes this plugin eligible to run again. Settings are preserved unless you deleted its data during uninstall.": "Durch eine Neuinstallation kann dieses Plugin erneut ausgeführt werden. Die Einstellungen bleiben erhalten, es sei denn, Sie haben die Daten während der Deinstallation gelöscht.",
     "Reject": "Ablehnen",
     "Reject Install": "Installation ablehnen",
+    "Reject all": "Alle ablehnen",
     "Reject install failed": "Installation ablehnen fehlgeschlagen",
     "Rejected": "Abgelehnt",
     "Release Asset URL": "Asset-URL freigeben",
@@ -7066,6 +7069,7 @@
     "and :count more…": "und :count weitere…",
     "and how to use it": "und wie man es benutzt",
     "any channel": "jeder Kanal",
+    "approved": "genehmigt",
     "as": "als",
     "baseline": "Basislinie",
     "bulk add": "Massenhinzufügen",

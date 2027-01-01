@@ -46,7 +46,7 @@ type Call = {
     label: string;
     arguments: Record<string, unknown>;
     output: string | null;
-    status: 'running' | 'pending' | 'executed' | 'rejected' | 'failed';
+    status: 'running' | 'pending' | 'approved' | 'executed' | 'rejected' | 'failed';
     reason: string | null;
     options: string[];
 };
@@ -405,6 +405,7 @@ function UserTurn({
     running: boolean;
     onDecide: (decisions: { id: string; approved: boolean; answer?: string }[]) => void;
 }) {
+    const pendingApprovals = message.tool_calls.filter((call) => call.status === 'pending' && call.name !== 'ask_user');
     return (
         <div className="grid grid-cols-1 gap-2">
             <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm break-words whitespace-pre-wrap text-primary-foreground">
@@ -421,6 +422,30 @@ function UserTurn({
                     )}
                 </div>
             )}
+            {pendingApprovals.length >= 2 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/50 bg-amber-500/5 px-3 py-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                        {__(':count approvals waiting', { count: pendingApprovals.length })}
+                    </span>
+                    <div className="flex gap-2">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={running}
+                            onClick={() => onDecide(pendingApprovals.map((call) => ({ id: call.id, approved: false })))}
+                        >
+                            {__('Reject all')}
+                        </Button>
+                        <Button
+                            size="sm"
+                            disabled={running}
+                            onClick={() => onDecide(pendingApprovals.map((call) => ({ id: call.id, approved: true })))}
+                        >
+                            {__('Approve all')}
+                        </Button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -428,6 +453,7 @@ function UserTurn({
 const STATUS_ICONS = {
     running: <Spinner className="size-3.5" />,
     pending: <Spinner className="size-3.5" />,
+    approved: <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />,
     executed: <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />,
     rejected: <X className="size-3.5 text-muted-foreground" />,
     failed: <CircleAlert className="size-3.5 text-destructive" />,
@@ -442,6 +468,7 @@ function ToolCall({ call }: { call: Call }) {
                 <span className="flex h-5 shrink-0 items-center">{STATUS_ICONS[call.status]}</span>
                 <span className="min-w-0 flex-1 break-words">
                     {question ? String(call.arguments.question ?? __('Ask the user')) : __(call.label)}
+                    {call.status === 'approved' && <span className="ml-1.5 text-xs">({__('approved')})</span>}
                     {call.status === 'rejected' && <span className="ml-1.5 text-xs">({__('rejected')})</span>}
                 </span>
                 <span className="flex h-5 shrink-0 items-center">
