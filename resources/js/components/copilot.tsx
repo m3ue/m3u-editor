@@ -57,8 +57,7 @@ type Message = {
     role: 'user' | 'assistant';
     content: string;
     rating: string | null;
-    input_tokens: number | null;
-    output_tokens: number | null;
+    context_tokens: number | null;
     tool_calls: Call[];
 };
 
@@ -70,6 +69,14 @@ function formatDuration(totalSeconds: number): string {
     const minutes = Math.floor(seconds / 60);
     const remainder = seconds % 60;
     return remainder === 0 ? `${minutes}m` : `${minutes}m ${remainder}s`;
+}
+
+function formatTokens(count: number): string {
+    if (count >= 1000) {
+        const value = count / 1000;
+        return `${value >= 10 ? Math.round(value) : value.toFixed(1)}k`;
+    }
+    return String(count);
 }
 
 type Conversation = { id: string; title: string; ago: string };
@@ -183,9 +190,29 @@ function CopilotSheet({
     const [messages, setMessages] = useState<Message[]>([]);
     const [running, setRunning] = useState(false);
     const [elapsed, setElapsed] = useState(0);
+    const [contextWindow, setContextWindow] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
     const bottom = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+        let cancelled = false;
+        void fetchJson('/copilot/context').then(async (response) => {
+            if (!response.ok || cancelled) {
+                return;
+            }
+            const data = (await response.json()) as { context_window: number | null };
+            if (!cancelled) {
+                setContextWindow(data.context_window ?? null);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, model, provider]);
 
     useEffect(() => {
         if (!running) {
@@ -201,13 +228,18 @@ function CopilotSheet({
     }, [running]);
 
     const modelSummary = [provider, model].filter(Boolean).join(' / ');
-    const usageTotal = messages.reduce(
-        (acc, message) => ({
-            input: acc.input + (message.input_tokens ?? 0),
-            output: acc.output + (message.output_tokens ?? 0),
-        }),
-        { input: 0, output: 0 },
-    );
+    const latestContextTokens =
+        [...messages]
+            .reverse()
+            .find((message) => message.role === 'assistant' && message.context_tokens !== null && message.context_tokens > 0)?.context_tokens ?? null;
+    const contextUsage =
+        contextWindow !== null && contextWindow > 0 && latestContextTokens !== null && latestContextTokens > 0
+            ? {
+                  used: latestContextTokens,
+                  limit: contextWindow,
+                  percent: Math.round((latestContextTokens / contextWindow) * 100),
+              }
+            : null;
     const nearTimeout = timeoutSeconds !== null && timeoutSeconds > 0 && elapsed >= timeoutSeconds * 0.8;
 
     const loadConversations = useCallback(async () => {
@@ -431,7 +463,7 @@ function CopilotSheet({
                     onSend={() => send(draft)}
                     disabled={running}
                     placeholder={question ? __('Type your answer...') : __('Ask the Copilot...')}
-                    usageTotal={usageTotal.input > 0 || usageTotal.output > 0 ? usageTotal : null}
+                    contextUsage={contextUsage}
                 />
             </SheetContent>
         </Sheet>
@@ -592,7 +624,6 @@ function PendingCall({
 }
 
 function AssistantMessage({ message, onRate }: { message: Message; onRate: (message: Message, rating: 'up' | 'down') => void }) {
-    const hasTokens = (message.input_tokens ?? 0) > 0 || (message.output_tokens ?? 0) > 0;
     return (
         <div className="group/answer grid gap-1">
             <Markdown source={message.content} className="text-sm leading-relaxed break-words" />
@@ -618,14 +649,6 @@ function AssistantMessage({ message, onRate }: { message: Message; onRate: (mess
                 >
                     <ThumbsDown />
                 </Button>
-                {hasTokens && (
-                    <span className="ml-2 text-[11px] tabular-nums">
-                        {__(':input in / :output out', {
-                            input: (message.input_tokens ?? 0).toLocaleString(),
-                            output: (message.output_tokens ?? 0).toLocaleString(),
-                        })}
-                    </span>
-                )}
             </div>
         </div>
     );
@@ -637,14 +660,14 @@ function Composer({
     onSend,
     disabled,
     placeholder,
-    usageTotal,
+    contextUsage,
 }: {
     value: string;
     onChange: (value: string) => void;
     onSend: () => void;
     disabled: boolean;
     placeholder: string;
-    usageTotal: { input: number; output: number } | null;
+    contextUsage: { used: number; limit: number; percent: number } | null;
 }) {
     const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -675,11 +698,21 @@ function Composer({
             </div>
             <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
                 <p>{__('Enter to send, Shift+Enter for a new line. The Copilot can make mistakes.')}</p>
-                {usageTotal && (
-                    <span className="shrink-0 tabular-nums">
-                        {__(':input in / :output out this chat', {
-                            input: usageTotal.input.toLocaleString(),
-                            output: usageTotal.output.toLocaleString(),
+                {contextUsage && (
+                    <span
+                        className={cn(
+                            'shrink-0 tabular-nums',
+                            contextUsage.percent >= 90
+                                ? 'text-destructive'
+                                : contextUsage.percent >= 75
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : undefined,
+                        )}
+                    >
+                        {__(':used / :limit ctx (:percent%)', {
+                            used: formatTokens(contextUsage.used),
+                            limit: formatTokens(contextUsage.limit),
+                            percent: String(contextUsage.percent),
                         })}
                     </span>
                 )}

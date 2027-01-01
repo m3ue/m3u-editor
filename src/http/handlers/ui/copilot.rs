@@ -22,6 +22,7 @@ use crate::support::settings::GeneralSettings;
 use laravel::lang;
 
 pub fn routes(route: &mut Router) {
+    route.get("/copilot/context", context_window);
     route.get("/copilot/conversations", conversations);
     route.get("/copilot/conversations/{record}", show);
     route.delete("/copilot/conversations/{record}", destroy);
@@ -124,6 +125,37 @@ pub struct ConversationItem {
     id: String,
     title: String,
     ago: String,
+}
+
+#[derive(Serialize)]
+pub struct ContextWindowView {
+    context_window: Option<i64>,
+}
+
+/// Best-effort lookup of the active model's maximum context window (cached for 10 minutes).
+pub async fn context_window(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<ContextWindowView>> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    let context = context(user).await?;
+    let Some(provider) = crate::ai::Provider::configured(&context.settings) else {
+        return Ok(Json(ContextWindowView { context_window: None }));
+    };
+    let key = (provider.name.clone(), provider.url.clone(), provider.model.clone());
+    static CACHE: OnceLock<Mutex<Option<((String, String, String), Instant, Option<i64>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_key, cached_at, value)) = guard.as_ref()
+        && *cached_key == key
+        && cached_at.elapsed() < Duration::from_secs(600)
+    {
+        return Ok(Json(ContextWindowView { context_window: *value }));
+    }
+    let value = provider.context_window().await;
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((key, Instant::now(), value));
+    }
+    Ok(Json(ContextWindowView { context_window: value }))
 }
 
 /// The user's conversations, newest first.

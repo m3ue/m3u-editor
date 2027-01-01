@@ -53,8 +53,7 @@ pub struct MessageView {
     pub role: String,
     pub content: String,
     pub rating: Option<String>,
-    pub input_tokens: Option<i32>,
-    pub output_tokens: Option<i32>,
+    pub context_tokens: Option<i64>,
     pub tool_calls: Vec<CallView>,
 }
 
@@ -147,8 +146,12 @@ pub async fn messages(context: &Context, conversation: &CopilotConversation) -> 
             role: message.role,
             content: message.content.unwrap_or_default(),
             rating: message.rating,
-            input_tokens: message.input_tokens,
-            output_tokens: message.output_tokens,
+            context_tokens: message
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("context_tokens"))
+                .and_then(Value::as_i64)
+                .filter(|tokens| *tokens > 0),
         })
         .collect())
 }
@@ -202,8 +205,7 @@ pub async fn send(
         role: "user".to_owned(),
         content: content.clone(),
         rating: None,
-        input_tokens: None,
-        output_tokens: None,
+        context_tokens: None,
         tool_calls: Vec::new(),
     };
     laravel::task::spawn(async move {
@@ -374,6 +376,14 @@ async fn run(
         events: events.clone(),
         failed: Arc::default(),
     };
+    let last_context_tokens: Arc<Mutex<Option<i64>>> = Arc::new(Mutex::new(
+        message
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("context_tokens"))
+            .and_then(Value::as_i64)
+            .filter(|tokens| *tokens > 0),
+    ));
     let system = system_prompt(&context, &provider).await?;
     let mut agent = provider
         .agent(system)
@@ -395,9 +405,15 @@ async fn run(
         })
         .on_step_finish({
             let recorder = recorder.clone();
+            let last_context_tokens = Arc::clone(&last_context_tokens);
             move |step| {
                 let (recorder, results) = (recorder.clone(), step.tool_results.clone());
+                let step_input = i64::try_from(step.usage.input_tokens).ok().filter(|n| *n > 0);
+                let last_context_tokens = Arc::clone(&last_context_tokens);
                 async move {
+                    if let Some(tokens) = step_input {
+                        *last_context_tokens.lock().unwrap_or_else(PoisonError::into_inner) = Some(tokens);
+                    }
                     for result in results {
                         // A call of a tool that doesn't exist, which never started
                         let missing = recorder.row(&result.id).await.map(|row| row.is_none());
@@ -469,6 +485,9 @@ async fn run(
             .unwrap_or_else(|| json!({}));
         metadata["turn"] = serde_json::to_value(&response.messages)?;
         metadata["usage"] = json!({"input": usage.input, "output": usage.output});
+        if let Some(tokens) = *last_context_tokens.lock().unwrap_or_else(PoisonError::into_inner) {
+            metadata["context_tokens"] = json!(tokens);
+        }
         update!(message {
             metadata: Some(metadata)
         })
@@ -485,7 +504,8 @@ async fn run(
     } else {
         response.text
     };
-    answer(conversation, &mut message, content, usage, events).await
+    let context_tokens = *last_context_tokens.lock().unwrap_or_else(PoisonError::into_inner);
+    answer(conversation, &mut message, content, usage, context_tokens, events).await
 }
 
 /// Keeps a turn's tool calls in `copilot_tool_calls` and tells the chat about each.
@@ -604,12 +624,14 @@ async fn answer(
     message: &mut CopilotMessage,
     content: String,
     usage: Usage,
+    context_tokens: Option<i64>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> laravel::Result<()> {
     release_turn(message).await?;
     let now = fresh_timestamp().await?;
     let input_tokens = usage.input.clamp(0, i32::MAX as i64) as i32;
     let output_tokens = usage.output.clamp(0, i32::MAX as i64) as i32;
+    let metadata = context_tokens.map(|tokens| json!({"context_tokens": tokens}));
     let saved = create!(CopilotMessage {
         id: new_key(),
         conversation_id: conversation.id.trim(),
@@ -617,6 +639,7 @@ async fn answer(
         content: content.clone(),
         input_tokens,
         output_tokens,
+        metadata: metadata,
         created_at: Some(now),
         updated_at: Some(now),
     })
@@ -628,8 +651,7 @@ async fn answer(
             role: "assistant".to_owned(),
             content,
             rating: None,
-            input_tokens: Some(input_tokens),
-            output_tokens: Some(output_tokens),
+            context_tokens,
             tool_calls: Vec::new(),
         },
     });

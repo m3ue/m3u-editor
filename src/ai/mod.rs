@@ -283,6 +283,102 @@ impl Provider {
             Err(error) => Err(described(error)),
         }
     }
+
+    /// Best-effort lookup of the model's maximum context window in tokens.
+    /// Returns `None` when the provider does not expose it or the lookup fails.
+    pub async fn context_window(&self) -> Option<i64> {
+        use laravel::http::client;
+        let timeout = 3.seconds();
+        match self.name.as_str() {
+            "ollama" => {
+                let base = self.url.trim_end_matches('/');
+                let base = base.strip_suffix("/v1").unwrap_or(base);
+                let mut req = client::post(format!("{base}/api/show"))
+                    .timeout(timeout)
+                    .json(serde_json::json!({ "name": self.model }));
+                if let Some(key) = &self.key
+                    && !key.is_empty()
+                {
+                    req = req.token(key);
+                }
+                let response = req.send().await.ok()?;
+                if !response.successful() {
+                    return None;
+                }
+                let body: serde_json::Value = response.json().ok()?;
+                parse_ollama_context_window(&body)
+            }
+            "gemini" => {
+                let key = self.key.as_deref().filter(|key| !key.is_empty())?;
+                let base = self.url.trim_end_matches('/');
+                let response = client::get(format!("{base}/models/{}", self.model))
+                    .header("x-goog-api-key", key)
+                    .timeout(timeout)
+                    .send()
+                    .await
+                    .ok()?;
+                if !response.successful() {
+                    return None;
+                }
+                let body: serde_json::Value = response.json().ok()?;
+                parse_gemini_context_window(&body)
+            }
+            "anthropic" => None,
+            _ => {
+                let base = self.url.trim_end_matches('/');
+                let mut req = client::get(format!("{base}/models")).timeout(timeout);
+                if let Some(key) = &self.key
+                    && !key.is_empty()
+                {
+                    req = req.token(key);
+                }
+                let response = req.send().await.ok()?;
+                if !response.successful() {
+                    return None;
+                }
+                let body: serde_json::Value = response.json().ok()?;
+                parse_openai_context_window(&body, &self.model)
+            }
+        }
+    }
+}
+
+fn positive_i64(value: Option<&serde_json::Value>) -> Option<i64> {
+    value.and_then(serde_json::Value::as_i64).filter(|n| *n > 0)
+}
+
+fn parse_ollama_context_window(body: &serde_json::Value) -> Option<i64> {
+    if let Some(params) = body.get("parameters").and_then(serde_json::Value::as_str) {
+        for line in params.lines() {
+            let mut parts = line.split_whitespace();
+            if parts.next() == Some("num_ctx")
+                && let Some(raw) = parts.next()
+                && let Ok(n) = raw.parse::<i64>()
+                && n > 0
+            {
+                return Some(n);
+            }
+        }
+    }
+    body.get("model_info")
+        .and_then(serde_json::Value::as_object)?
+        .iter()
+        .find(|(key, _)| key.ends_with(".context_length"))
+        .and_then(|(_, value)| positive_i64(Some(value)))
+}
+
+fn parse_gemini_context_window(body: &serde_json::Value) -> Option<i64> {
+    positive_i64(body.get("inputTokenLimit"))
+}
+
+fn parse_openai_context_window(body: &serde_json::Value, model: &str) -> Option<i64> {
+    let entries = body.get("data").and_then(serde_json::Value::as_array)?;
+    let entry = entries
+        .iter()
+        .find(|item| item.get("id").and_then(serde_json::Value::as_str) == Some(model))?;
+    positive_i64(entry.get("context_length"))
+        .or_else(|| positive_i64(entry.get("max_context_length")))
+        .or_else(|| positive_i64(entry.get("context_window")))
 }
 
 /// Ollama's OpenAI-compatible API, under `/v1` of the server's URL (which Settings saves without it).
@@ -319,5 +415,31 @@ mod tests {
         assert_eq!(ollama_url("http://localhost:11434"), "http://localhost:11434/v1");
         assert_eq!(ollama_url("http://ollama:11434/"), "http://ollama:11434/v1");
         assert_eq!(ollama_url("http://ollama:11434/v1/"), "http://ollama:11434/v1");
+    }
+
+    #[test]
+    fn parses_context_windows() {
+        let ollama = serde_json::json!({
+            "model_info": { "qwen3.context_length": 40960 }
+        });
+        assert_eq!(parse_ollama_context_window(&ollama), Some(40960));
+
+        let ollama_override = serde_json::json!({
+            "parameters": "temperature 0.7\nnum_ctx 65536\n",
+            "model_info": { "qwen3.context_length": 40960 }
+        });
+        assert_eq!(parse_ollama_context_window(&ollama_override), Some(65536));
+
+        let gemini = serde_json::json!({ "inputTokenLimit": 1048576 });
+        assert_eq!(parse_gemini_context_window(&gemini), Some(1048576));
+
+        let openai = serde_json::json!({
+            "data": [
+                { "id": "other", "context_length": 8192 },
+                { "id": "my-model", "context_length": 131072 }
+            ]
+        });
+        assert_eq!(parse_openai_context_window(&openai, "my-model"), Some(131072));
+        assert_eq!(parse_openai_context_window(&openai, "missing"), None);
     }
 }
