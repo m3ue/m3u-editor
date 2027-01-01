@@ -73,7 +73,8 @@ async fn an_aed_profile_is_created_tested_copied_and_deleted(app: Application) -
         .component("aed-profiles/Index")
         .equals("table.rows.0.cells.name", "Sports")
         .equals("table.rows.0.cells.channels_count", 0)
-        .equals("table.rows.0.cells.event_duration_minutes", 120);
+        .equals("table.rows.0.cells.event_duration_minutes", 120)
+        .equals("table.rows.0.actions", json!(["copy", "delete", "edit"]));
     app.get("/aed-profiles")
         .acting_as(&bob)
         .await

@@ -111,8 +111,6 @@ pub async fn index(
     } else {
         Vec::new()
     };
-    let actions = ["menu", "edit"];
-
     let rows = profiles
         .into_iter()
         .map(|profile| {
@@ -121,6 +119,15 @@ pub async fn index(
             let created = profile
                 .created_at
                 .map(|at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format));
+            let refresh = profile.sports_matching && sports;
+            let mut actions = Vec::with_capacity(4);
+            if user.is_admin {
+                actions.push("copy");
+            }
+            if refresh {
+                actions.push("refresh_games");
+            }
+            actions.extend(["delete", "edit"]);
             let mut row = Row::new(profile.id.to_string())
                 .cell("name", profile.name.clone())
                 .cell("channels_count", count(&channels))
@@ -129,7 +136,7 @@ pub async fn index(
                 .cell("output_timezone", profile.output_timezone.clone())
                 .cell("created_at", json!(created))
                 .actions(&actions);
-            if profile.sports_matching && sports {
+            if refresh {
                 row = row.action(menu(&user, Some(&profile.name), &users));
             }
             row
