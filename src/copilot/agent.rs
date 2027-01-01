@@ -53,6 +53,8 @@ pub struct MessageView {
     pub role: String,
     pub content: String,
     pub rating: Option<String>,
+    pub input_tokens: Option<i32>,
+    pub output_tokens: Option<i32>,
     pub tool_calls: Vec<CallView>,
 }
 
@@ -145,6 +147,8 @@ pub async fn messages(context: &Context, conversation: &CopilotConversation) -> 
             role: message.role,
             content: message.content.unwrap_or_default(),
             rating: message.rating,
+            input_tokens: message.input_tokens,
+            output_tokens: message.output_tokens,
         })
         .collect())
 }
@@ -198,6 +202,8 @@ pub async fn send(
         role: "user".to_owned(),
         content: content.clone(),
         rating: None,
+        input_tokens: None,
+        output_tokens: None,
         tool_calls: Vec::new(),
     };
     laravel::task::spawn(async move {
@@ -602,13 +608,15 @@ async fn answer(
 ) -> laravel::Result<()> {
     release_turn(message).await?;
     let now = fresh_timestamp().await?;
+    let input_tokens = usage.input.clamp(0, i32::MAX as i64) as i32;
+    let output_tokens = usage.output.clamp(0, i32::MAX as i64) as i32;
     let saved = create!(CopilotMessage {
         id: new_key(),
         conversation_id: conversation.id.trim(),
         role: "assistant",
         content: content.clone(),
-        input_tokens: usage.input.clamp(0, i32::MAX as i64) as i32,
-        output_tokens: usage.output.clamp(0, i32::MAX as i64) as i32,
+        input_tokens,
+        output_tokens,
         created_at: Some(now),
         updated_at: Some(now),
     })
@@ -620,6 +628,8 @@ async fn answer(
             role: "assistant".to_owned(),
             content,
             rating: None,
+            input_tokens: Some(input_tokens),
+            output_tokens: Some(output_tokens),
             tool_calls: Vec::new(),
         },
     });

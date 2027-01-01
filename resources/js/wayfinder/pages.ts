@@ -235,7 +235,7 @@ duration: string | null, percent: number, };
 /**
  * The Copilot as every page sees it, while the user may chat with it.
  */
-export type CopilotProps = { quick_actions: Array<QuickAction>, };
+export type CopilotProps = { quick_actions: Array<QuickAction>, model: string | null, provider: string | null, timeout_seconds: number | null, };
 
 /**
  * A dialog that makes a new option for a select (Filament's `createOptionForm()` and

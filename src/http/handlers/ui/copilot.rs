@@ -43,6 +43,9 @@ pub struct QuickAction {
 #[derive(Debug, Clone, Serialize)]
 pub struct CopilotProps {
     quick_actions: Vec<QuickAction>,
+    model: Option<String>,
+    provider: Option<String>,
+    timeout_seconds: Option<i64>,
 }
 
 /// The shared prop: `None` while the Copilot is off, not set up, or not the user's to use.
@@ -50,6 +53,19 @@ pub fn props(user: &User, settings: &GeneralSettings) -> Option<CopilotProps> {
     if !available_to(user, settings) {
         return None;
     }
+    let configured = crate::ai::Provider::configured(settings);
+    let model = configured.as_ref().map(|provider| provider.model.clone());
+    let provider = configured.as_ref().map(|provider| {
+        crate::ai::PROVIDERS
+            .iter()
+            .find(|(key, _)| *key == provider.name)
+            .map_or_else(|| provider.name.clone(), |(_, label)| (*label).to_owned())
+    });
+    let timeout_seconds = settings.value("copilot_timeout_seconds").and_then(|value| match value {
+        Value::Number(number) => number.as_i64().filter(|seconds| *seconds > 0),
+        Value::String(text) => text.trim().parse::<i64>().ok().filter(|seconds| *seconds > 0),
+        _ => None,
+    });
     // `buildQuickActions()`: the EPG mapper's first while its tool is on
     let epg_mapper = settings
         .value("copilot_global_tools")
@@ -80,7 +96,12 @@ pub fn props(user: &User, settings: &GeneralSettings) -> Option<CopilotProps> {
                 .filter(|action| !action.label.is_empty() && !action.prompt.is_empty()),
         )
         .collect();
-    Some(CopilotProps { quick_actions })
+    Some(CopilotProps {
+        quick_actions,
+        model,
+        provider,
+        timeout_seconds,
+    })
 }
 
 pub(super) fn access(user: &User, settings: &GeneralSettings) -> laravel::Result<()> {

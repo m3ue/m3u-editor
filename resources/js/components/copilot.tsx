@@ -52,7 +52,25 @@ type Call = {
 };
 
 /** A message, as `crate::copilot::agent::MessageView` sends it. */
-type Message = { id: string; role: 'user' | 'assistant'; content: string; rating: string | null; tool_calls: Call[] };
+type Message = {
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    rating: string | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    tool_calls: Call[];
+};
+
+function formatDuration(totalSeconds: number): string {
+    const seconds = Math.max(0, Math.floor(totalSeconds));
+    if (seconds < 60) {
+        return `${seconds}s`;
+    }
+    const minutes = Math.floor(seconds / 60);
+    const remainder = seconds % 60;
+    return remainder === 0 ? `${minutes}m` : `${minutes}m ${remainder}s`;
+}
 
 type Conversation = { id: string; title: string; ago: string };
 
@@ -113,7 +131,16 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
     return (
         <Context.Provider value={{ available, open, setOpen }}>
             {children}
-            {available && <CopilotSheet open={open} onOpenChange={setOpen} quickActions={props.copilot?.quick_actions ?? []} />}
+            {available && (
+                <CopilotSheet
+                    open={open}
+                    onOpenChange={setOpen}
+                    quickActions={props.copilot?.quick_actions ?? []}
+                    model={props.copilot?.model ?? null}
+                    provider={props.copilot?.provider ?? null}
+                    timeoutSeconds={props.copilot?.timeout_seconds ?? null}
+                />
+            )}
         </Context.Provider>
     );
 }
@@ -140,18 +167,48 @@ function CopilotSheet({
     open,
     onOpenChange,
     quickActions,
+    model,
+    provider,
+    timeoutSeconds,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     quickActions: { label: string; prompt: string }[];
+    model: string | null;
+    provider: string | null;
+    timeoutSeconds: number | null;
 }) {
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [conversation, setConversation] = useState<{ id: string; title: string } | null>(null);
     const [messages, setMessages] = useState<Message[]>([]);
     const [running, setRunning] = useState(false);
+    const [elapsed, setElapsed] = useState(0);
     const [error, setError] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
     const bottom = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!running) {
+            setElapsed(0);
+            return;
+        }
+        const started = Date.now();
+        setElapsed(0);
+        const timer = window.setInterval(() => {
+            setElapsed(Math.floor((Date.now() - started) / 1000));
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [running]);
+
+    const modelSummary = [provider, model].filter(Boolean).join(' / ');
+    const usageTotal = messages.reduce(
+        (acc, message) => ({
+            input: acc.input + (message.input_tokens ?? 0),
+            output: acc.output + (message.output_tokens ?? 0),
+        }),
+        { input: 0, output: 0 },
+    );
+    const nearTimeout = timeoutSeconds !== null && timeoutSeconds > 0 && elapsed >= timeoutSeconds * 0.8;
 
     const loadConversations = useCallback(async () => {
         const response = await fetchJson('/copilot/conversations');
@@ -278,7 +335,7 @@ function CopilotSheet({
                     <div className="grid min-w-0 flex-1">
                         <SheetTitle className="truncate text-base">{conversation?.title ?? __('AI Copilot')}</SheetTitle>
                         <SheetDescription className="truncate text-xs">
-                            {conversation ? __('AI Copilot') : __('Ask about your playlists, guide data and settings.')}
+                            {modelSummary || (conversation ? __('AI Copilot') : __('Ask about your playlists, guide data and settings.'))}
                         </SheetDescription>
                     </div>
                     <DropdownMenu>
@@ -342,9 +399,19 @@ function CopilotSheet({
                                 ),
                             )}
                             {running && (
-                                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                <div
+                                    className={cn(
+                                        'flex items-center gap-2 text-sm',
+                                        nearTimeout ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
+                                    )}
+                                >
                                     <Spinner className="size-4" />
-                                    {__('Thinking...')}
+                                    {timeoutSeconds !== null && timeoutSeconds > 0
+                                        ? __('Thinking... :elapsed / :timeout', {
+                                              elapsed: formatDuration(elapsed),
+                                              timeout: formatDuration(timeoutSeconds),
+                                          })
+                                        : __('Thinking... :elapsed', { elapsed: formatDuration(elapsed) })}
                                 </div>
                             )}
                             {error && (
@@ -364,6 +431,7 @@ function CopilotSheet({
                     onSend={() => send(draft)}
                     disabled={running}
                     placeholder={question ? __('Type your answer...') : __('Ask the Copilot...')}
+                    usageTotal={usageTotal.input > 0 || usageTotal.output > 0 ? usageTotal : null}
                 />
             </SheetContent>
         </Sheet>
@@ -524,6 +592,7 @@ function PendingCall({
 }
 
 function AssistantMessage({ message, onRate }: { message: Message; onRate: (message: Message, rating: 'up' | 'down') => void }) {
+    const hasTokens = (message.input_tokens ?? 0) > 0 || (message.output_tokens ?? 0) > 0;
     return (
         <div className="group/answer grid gap-1">
             <Markdown source={message.content} className="text-sm leading-relaxed break-words" />
@@ -549,6 +618,14 @@ function AssistantMessage({ message, onRate }: { message: Message; onRate: (mess
                 >
                     <ThumbsDown />
                 </Button>
+                {hasTokens && (
+                    <span className="ml-2 text-[11px] tabular-nums">
+                        {__(':input in / :output out', {
+                            input: (message.input_tokens ?? 0).toLocaleString(),
+                            output: (message.output_tokens ?? 0).toLocaleString(),
+                        })}
+                    </span>
+                )}
             </div>
         </div>
     );
@@ -560,12 +637,14 @@ function Composer({
     onSend,
     disabled,
     placeholder,
+    usageTotal,
 }: {
     value: string;
     onChange: (value: string) => void;
     onSend: () => void;
     disabled: boolean;
     placeholder: string;
+    usageTotal: { input: number; output: number } | null;
 }) {
     const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -594,9 +673,17 @@ function Composer({
                     <ArrowUp />
                 </Button>
             </div>
-            <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">
-                {__('Enter to send, Shift+Enter for a new line. The Copilot can make mistakes.')}
-            </p>
+            <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
+                <p>{__('Enter to send, Shift+Enter for a new line. The Copilot can make mistakes.')}</p>
+                {usageTotal && (
+                    <span className="shrink-0 tabular-nums">
+                        {__(':input in / :output out this chat', {
+                            input: usageTotal.input.toLocaleString(),
+                            output: usageTotal.output.toLocaleString(),
+                        })}
+                    </span>
+                )}
+            </div>
         </div>
     );
 }
