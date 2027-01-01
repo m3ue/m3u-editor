@@ -264,13 +264,15 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
     let child = db::table("groups as laravel_reserved_0").filter(
         col("groups.id").eq(col("laravel_reserved_0.parent_id"))
             & channel_constraint(playlist, "laravel_reserved_0.id", is_vod, alias_filter, hides_unmatched).await?
-            & col("laravel_reserved_0.deleted_at").is_null(),
+            & col("laravel_reserved_0.deleted_at").is_null()
+            & col("laravel_reserved_0.sports_only").eq(false),
     );
     let groups: Vec<GroupRow> = owned
         .filter(
             channel_constraint(playlist, "groups.id", is_vod, alias_filter, hides_unmatched).await? | db::exists(child),
         )
         .filter(col("groups.deleted_at").is_null())
+        .when(!is_vod, |query| query.filter(col("groups.sports_only").eq(false)))
         .get()
         .await?;
     let parents = parent_groups(groups.iter().filter_map(|group| group.parent_id).collect()).await?;
@@ -346,8 +348,12 @@ async fn custom_channel_ids(playlist: &Playlist, custom_playlist_id: i64, is_vod
             "channel_custom_playlist",
             col("channels.id").eq(col("channel_custom_playlist.channel_id")),
         )
+        .left_join("groups", col("channels.group_id").eq(col("groups.id")))
         .filter(col("channel_custom_playlist.custom_playlist_id").eq(custom_playlist_id))
         .filter(alias_condition)
+        .when(!is_vod, |query| {
+            query.filter(col("groups.sports_only").is_null() | col("groups.sports_only").eq(false))
+        })
         .filter(col("enabled").eq(true) & col("is_vod").eq(is_vod) & col("channels.is_aio_failover_clone").eq(false))
         .pluck::<i64>("channels.id")
         .await

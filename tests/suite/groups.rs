@@ -1009,3 +1009,41 @@ async fn dragging_groups_and_their_channels_into_a_new_order(app: Application) -
         .assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn sports_only_groups_stay_out_of_output_scope(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let source = playlist(&alice, "Provider", Values::new()).await?;
+    let regular = group(&alice, source, "News", Values::new().set("type", "live")).await?;
+    let sports = group(&alice, source, "NFL", Values::new().set("type", "live")).await?;
+    let regular_channel = sorted_channel(&alice, source, regular, 1.0, true).await?;
+    let sports_channel = sorted_channel(&alice, source, sports, 2.0, true).await?;
+
+    app.put(format!("/groups/{sports}/flags"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"sports_only": true}))
+        .await
+        .assert_redirect_to("/groups");
+    assert!(column::<bool>("groups", sports, "sports_only").await?);
+
+    let output = app::playlist::output::find(app::playlist::output::Kind::Standard, source)
+        .await?
+        .or_abort(404)?;
+    let visible: Vec<i64> = app::playlist::output::channels::scope(&output, app::playlist::output::channels::Vod::None)
+        .await?
+        .pluck("channels.id")
+        .await?;
+    let matching: Vec<i64> = app::playlist::output::channels::scope_including_sports_only(
+        &output,
+        app::playlist::output::channels::Vod::None,
+    )
+    .await?
+    .pluck("channels.id")
+    .await?;
+
+    assert_eq!(visible, vec![regular_channel]);
+    assert!(matching.contains(&regular_channel));
+    assert!(matching.contains(&sports_channel));
+    Ok(())
+}

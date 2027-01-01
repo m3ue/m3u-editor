@@ -47,8 +47,18 @@ pub enum Vod {
 
 /// `getChannelQuery($playlist, $isVod)`'s joins and conditions, without its columns or
 /// ordering: the playlist's enabled channels of the asked types, for a caller selecting its
-/// own columns.
+/// own columns. Sports-only groups are left out of normal output queries.
 pub async fn scope(playlist: &Playlist, vod: Vod) -> laravel::Result<Builder> {
+    scope_filtered(playlist, vod, false).await
+}
+
+/// Same as `scope()`, but keeps channels in Sports-only groups so Sports matching can find
+/// them while playlist outputs and channel lists omit them.
+pub async fn scope_including_sports_only(playlist: &Playlist, vod: Vod) -> laravel::Result<Builder> {
+    scope_filtered(playlist, vod, true).await
+}
+
+async fn scope_filtered(playlist: &Playlist, vod: Vod, include_sports_only: bool) -> laravel::Result<Builder> {
     let is_vod = match vod {
         Vod::Only => Some(true),
         Vod::None => Some(false),
@@ -67,6 +77,9 @@ pub async fn scope(playlist: &Playlist, vod: Vod) -> laravel::Result<Builder> {
         )
         .filter(relation_condition(playlist).await?)
         .filter(col("channels.enabled").eq(true))
+        .when(!include_sports_only, |query| {
+            query.filter(col("groups.sports_only").is_null() | col("groups.sports_only").eq(false))
+        })
         .when_some(is_vod, |query, is_vod| query.filter(col("channels.is_vod").eq(is_vod)))
         .filter(col("channels.is_aio_failover_clone").eq(false)))
 }
