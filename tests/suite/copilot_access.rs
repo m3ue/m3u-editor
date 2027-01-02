@@ -219,6 +219,43 @@ async fn calls(tool: &str, own: &Seed, target: &Seed) -> laravel::Result<Option<
             "pin_day_of_week": "friday",
             "pin_time_of_day": "20:00",
         })],
+        "custom_playlist_items" => {
+            let mut calls = vec![
+                json!({"action": "list_items", "custom_playlist_id": id("custom_playlist")}),
+                json!({
+                    "action": "detach",
+                    "custom_playlist_id": id("custom_playlist"),
+                    "ids": [id("channel")],
+                }),
+            ];
+            for (playlist, item) in [(target, target), (own, target), (target, own)] {
+                calls.push(json!({
+                    "action": "add_items",
+                    "custom_playlist_id": number(playlist, "custom_playlist"),
+                    "ids": [number(item, "channel")],
+                }));
+                calls.push(json!({
+                    "action": "add_groups",
+                    "custom_playlist_id": number(playlist, "custom_playlist"),
+                    "ids": [number(item, "group")],
+                }));
+            }
+            calls
+        }
+        "playlist_action" => [
+            json!({"id": id("playlist"), "action": "process"}),
+            json!({"id": id("playlist"), "action": "reset"}),
+            json!({"id": id("playlist"), "action": "duplicate", "name": "Copied"}),
+            json!({"id": id("playlist"), "action": "fetch_vod_metadata"}),
+            json!({"id": id("playlist"), "action": "fetch_series_metadata"}),
+        ]
+        .to_vec(),
+        "epg_action" => [
+            json!({"id": id("epg"), "action": "process"}),
+            json!({"id": id("epg"), "action": "cache"}),
+            json!({"id": id("epg"), "action": "reset"}),
+        ]
+        .to_vec(),
         _ => return Ok(None),
     }))
 }

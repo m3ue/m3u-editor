@@ -84,6 +84,22 @@ pub fn integer(arguments: &Value, name: &str) -> Option<i64> {
     }
 }
 
+/// A list of positive integer arguments (a JSON array or a single value).
+pub fn integers(arguments: &Value, name: &str) -> Vec<i64> {
+    match &arguments[name] {
+        Value::Array(values) => values
+            .iter()
+            .filter_map(|value| integer(&json!({ "id": value }), "id"))
+            .filter(|id| *id > 0)
+            .collect(),
+        Value::Null => Vec::new(),
+        other => integer(&json!({ "id": other }), "id")
+            .filter(|id| *id > 0)
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// A JSON argument the PHP tools took as JSON text (`data`, `where`), which models also send as
 /// the value itself.
 pub fn json_argument(arguments: &Value, name: &str) -> Option<Value> {

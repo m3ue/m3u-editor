@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use laravel::db::{self, AssertSqlSafe, Expr, Values, col};
 use serde_json::{Value, json};
 
-use crate::copilot::{Context, Tool, integer, schema, string};
+use crate::copilot::{Context, Tool, integer, integers, schema, string};
 use crate::http::handlers::ui::networks::content::{item_title, regenerate_after_change};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::models::NetworkContent;
@@ -237,15 +237,7 @@ impl Tool for NetworkBulkAdd {
             }
             let user_id = context.user.id;
             let network_id = integer(&arguments, "network_id").unwrap_or(0);
-            let channel_ids: Vec<i64> = match &arguments["channel_ids"] {
-                Value::Array(values) => values
-                    .iter()
-                    .filter_map(|value| integer(&json!({ "id": value }), "id"))
-                    .filter(|id| *id != 0)
-                    .collect(),
-                Value::Null => Vec::new(),
-                other => integer(&json!({ "id": other }), "id").into_iter().collect(),
-            };
+            let channel_ids = integers(&arguments, "channel_ids");
             let weight = integer(&arguments, "weight").unwrap_or(1).max(1);
             if channel_ids.is_empty() {
                 return Ok("No channel IDs provided.".into());

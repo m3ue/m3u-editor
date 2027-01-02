@@ -2,6 +2,7 @@
 //! the editor's resources) and the global ones Settings > AI Copilot switches on, by the PHP
 //! class names it saves.
 
+mod actions;
 mod content;
 mod core;
 mod database;
@@ -80,6 +81,19 @@ pub const GLOBAL_TOOLS: &[Global] = &[
         "Content: Pin to Timeslot",
         || vec![Box::new(content::NetworkPin)],
     ),
+    global(
+        "App\\Filament\\CopilotTools\\CustomPlaylistItemsTool",
+        "Content: Custom Playlist Items",
+        || vec![Box::new(actions::CustomPlaylistItems)],
+    ),
+    global(
+        "App\\Filament\\CopilotTools\\PlaylistActionTool",
+        "Playlists: Run Actions",
+        || vec![Box::new(actions::PlaylistAction)],
+    ),
+    global("App\\Filament\\CopilotTools\\EpgActionTool", "EPG: Run Actions", || {
+        vec![Box::new(actions::EpgAction)]
+    }),
 ];
 
 /// The global tools switched on in `context`'s settings.
