@@ -112,6 +112,11 @@ async fn form(kind: Kind, user: &User, group: &Group) -> laravel::Result<Form> {
         match kind {
             Kind::Live => {
                 fields.push(
+                    Field::toggle("sports_only", "Sports Only")
+                        .help("Keep channels in this group out of playlist outputs and channel lists while allowing Sports matching and playback."),
+                );
+                values.insert("sports_only".to_owned(), json!(group.sports_only));
+                fields.push(
                     Field::select(
                         "aed_profile_id",
                         "AED Profile (Advanced EPG Dummy)",
@@ -377,6 +382,7 @@ pub struct GroupForm {
     #[validate(required, max_length(255), label = "Name")]
     name: Sometimes<Option<String>>,
     enabled: Sometimes<bool>,
+    sports_only: Sometimes<bool>,
     #[validate(required, min_value(0), label = "Sort Order")]
     sort_order: Sometimes<Option<i64>>,
     aed_profile_id: Sometimes<Option<String>>,
@@ -410,6 +416,13 @@ async fn update_kind(kind: Kind, user: &User, id: i64, input: GroupForm) -> lara
             && Some(enabled) != group.enabled
         {
             values = values.set("enabled", enabled);
+            dirty = true;
+        }
+        if kind == Kind::Live
+            && let Sometimes::Present(sports_only) = input.sports_only
+            && sports_only != group.sports_only
+        {
+            values = values.set("sports_only", sports_only);
             dirty = true;
         }
         if kind == Kind::Live

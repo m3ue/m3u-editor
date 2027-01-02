@@ -78,6 +78,7 @@ impl Kind {
 const SORTABLE: &[&str] = &[
     "sort_order",
     "enabled",
+    "sports_only",
     "name_internal",
     "custom",
     "is_merged",
@@ -348,6 +349,7 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
                 .cell("sort_order", group_actions::decimal(&group.sort_order).to_string())
                 .placeholder("sort_order", lang::get!("Sort Order"))
                 .cell("enabled", enables_all || group.enabled.unwrap_or(false))
+                .cell("sports_only", group.sports_only)
                 .cell("name_internal", group.name_internal.clone())
                 .cell(&channels_count, total)
                 .description(&channels_count, format!("Enabled: {enabled}"))
@@ -372,12 +374,15 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
             if enables_all {
                 row = row.disable("enabled");
             }
+            if group.is_merged {
+                row = row.disable("sports_only");
+            }
             row
         })
         .collect();
 
     let playlist_choices = playlist_choices(&playlists);
-    let columns = vec![
+    let mut columns = vec![
         Column::text_input("name", "Name", format!("{path}/{{key}}/cells"))
             .sortable()
             .toggleable(),
@@ -389,6 +394,16 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
             .sortable()
             .toggleable()
             .tooltip("Auto enable newly added group channels"),
+    ];
+    if kind == Kind::Live {
+        columns.push(
+            Column::toggle("sports_only", "Sports Only", format!("{path}/{{key}}/flags"))
+                .sortable()
+                .toggleable()
+                .tooltip("Hide from playlist outputs while keeping available for Sports matching and playback"),
+        );
+    }
+    columns.extend([
         Column::text("name_internal", "Default name").sortable(),
         Column::text(
             &channels_count,
@@ -408,7 +423,7 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
         Column::badge("children_count", "Children").sortable().toggleable(),
         Column::text("created_at", "Created at").sortable().hidden(),
         Column::text("updated_at", "Updated at").sortable().hidden(),
-    ];
+    ]);
     Ok(Table {
         tabs,
         active_tab,
@@ -987,11 +1002,12 @@ async fn reorder_kind(kind: Kind, user: &User, input: &Reorder) -> laravel::Resu
     Ok(Redirect::back())
 }
 
-/// The Auto Enable switch.
+/// The Auto Enable and Sports Only switches.
 #[laravel::input]
 #[validate(anyone)]
 pub struct Flags {
     enabled: Option<bool>,
+    sports_only: Option<bool>,
 }
 
 pub async fn flags(
@@ -1012,14 +1028,25 @@ pub async fn vod_flags(
 
 async fn save_flags(kind: Kind, user: &User, id: i64, input: Flags) -> laravel::Result<Redirect> {
     let group = find(user, kind, id).await?;
+    let mut values = db::Values::new();
+    let mut dirty = false;
     if let Some(enabled) = input.enabled.filter(|enabled| Some(*enabled) != group.enabled) {
+        values = values.set("enabled", enabled);
+        dirty = true;
+    }
+    if kind == Kind::Live
+        && !group.is_merged
+        && let Some(sports_only) = input
+            .sports_only
+            .filter(|sports_only| *sports_only != group.sports_only)
+    {
+        values = values.set("sports_only", sports_only);
+        dirty = true;
+    }
+    if dirty {
         groups()
             .filter(Group::id.eq(group.id))
-            .update_values(
-                db::Values::new()
-                    .set("enabled", enabled)
-                    .set("updated_at", fresh_timestamp().await?),
-            )
+            .update_values(values.set("updated_at", fresh_timestamp().await?))
             .await?;
     }
     Ok(Redirect::back())

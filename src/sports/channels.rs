@@ -160,7 +160,7 @@ async fn matched(
         })
     };
 
-    let rows: Vec<LiveChannel> = channels::scope(playlist, Vod::None)
+    let rows: Vec<LiveChannel> = channels::scope_including_sports_only(playlist, Vod::None)
         .await?
         .select([
             "channels.id",
