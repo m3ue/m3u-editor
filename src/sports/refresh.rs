@@ -43,10 +43,9 @@ pub async fn queue_aed_refreshes() -> laravel::Result<usize> {
 
 impl Refresher {
     pub fn new(settings: &GeneralSettings, now: Timestamp) -> Self {
-        Self {
-            sports: Sports::new(settings, now, TimeZone::UTC),
-            now,
-        }
+        let mut sports = Sports::new(settings, now, TimeZone::UTC);
+        sports.espn.set_background_fetch_wait();
+        Self { sports, now }
     }
 
     pub fn is_enabled(&self) -> bool {

@@ -28,11 +28,16 @@ pub struct RefreshSportsAedProfile {
 }
 
 // Releases count as attempts, so a limit on time replaces one on tries. Unique per profile
-// (`$uniqueFor`): one refresh covers every request that saw gaps, the lock kept across releases
+// (`$uniqueFor`): one refresh covers every request that saw gaps, the lock kept across releases.
+// Forced manual refreshes use their own key so a queued scheduled run cannot drop them.
 #[job(name = "sports.refresh-aed-profile", timeout = 5.minutes(), retry_for = 2.hours(), max_errors = 1, unique_for = 30.minutes())]
 impl RefreshSportsAedProfile {
-    fn unique_id(&self) -> i64 {
-        self.profile_id
+    fn unique_id(&self) -> String {
+        if self.force {
+            format!("{}:force", self.profile_id)
+        } else {
+            self.profile_id.to_string()
+        }
     }
 
     async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
