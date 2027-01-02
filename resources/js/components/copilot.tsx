@@ -193,7 +193,7 @@ function CopilotSheet({
     const [contextWindow, setContextWindow] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
-    const bottom = useRef<HTMLDivElement>(null);
+    const scroller = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         // Asked again after each turn: Ollama only says once it has loaded the model
@@ -255,8 +255,17 @@ function CopilotSheet({
     }, [open, loadConversations]);
 
     useEffect(() => {
-        bottom.current?.scrollIntoView({ block: 'end' });
-    }, [messages, running]);
+        if (!open) {
+            return;
+        }
+        const frame = window.requestAnimationFrame(() => {
+            const el = scroller.current;
+            if (el) {
+                el.scrollTop = el.scrollHeight;
+            }
+        });
+        return () => window.cancelAnimationFrame(frame);
+    }, [open, conversation?.id, messages, running]);
 
     const apply = useCallback((event: StreamEvent) => {
         if (event.type === 'conversation') {
@@ -417,7 +426,7 @@ function CopilotSheet({
                     </Tooltip>
                 </SheetHeader>
 
-                <div className="min-h-0 flex-1 overflow-y-auto">
+                <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
                     {messages.length === 0 ? (
                         <EmptyState quickActions={quickActions} onPick={send} />
                     ) : (
@@ -449,7 +458,6 @@ function CopilotSheet({
                                     <AlertDescription className="min-w-0 break-words">{error}</AlertDescription>
                                 </Alert>
                             )}
-                            <div ref={bottom} />
                         </div>
                     )}
                 </div>
