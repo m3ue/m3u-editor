@@ -15,9 +15,9 @@ use crate::copilot::{Context, Tool, integer, json_argument, schema, string};
 use crate::models::User;
 use crate::support::app_time;
 
-/// What the record tools may write to a resource. A row written here skips the app's own create
-/// and delete work (an import, a UUID, a channel or files to clean up), so only resources without
-/// any take creates and deletes; the rest take updates of their fields, or nothing.
+/// What the record tools may write to a resource. Resources with app-level create/delete hooks
+/// (UUIDs, viewers, imports, file cleanup, network sync) go through `record_hooks`; the rest
+/// take updates of their fields, or nothing.
 #[derive(Clone, Copy, PartialEq)]
 enum Writes {
     Nothing,
@@ -72,7 +72,8 @@ pub const RESOURCES: &[Resource] = &[
         "playlists",
         &["name", "url"],
         None,
-    ),
+    )
+    .writes(Writes::Everything),
     resource(
         "merged_playlists",
         "Merged Playlist",
@@ -80,7 +81,8 @@ pub const RESOURCES: &[Resource] = &[
         "merged_playlists",
         &["name"],
         None,
-    ),
+    )
+    .writes(Writes::Everything),
     resource(
         "custom_playlists",
         "Custom Playlist",
@@ -88,7 +90,8 @@ pub const RESOURCES: &[Resource] = &[
         "custom_playlists",
         &["name"],
         None,
-    ),
+    )
+    .writes(Writes::Everything),
     resource(
         "playlist_aliases",
         "Playlist Alias",
@@ -96,7 +99,8 @@ pub const RESOURCES: &[Resource] = &[
         "playlist_aliases",
         &["name"],
         None,
-    ),
+    )
+    .writes(Writes::Everything),
     resource(
         "playlist_auths",
         "Playlist Auth",
@@ -115,7 +119,7 @@ pub const RESOURCES: &[Resource] = &[
         None,
     )
     .writes(Writes::Nothing),
-    resource("epgs", "EPG", "EPGs", "epgs", &["name", "url"], None),
+    resource("epgs", "EPG", "EPGs", "epgs", &["name", "url"], None).writes(Writes::Everything),
     resource("epg_maps", "EPG Map", "EPG Maps", "epg_maps", &["name"], None),
     resource(
         "epg_channels",
@@ -187,7 +191,7 @@ pub const RESOURCES: &[Resource] = &[
         &["name", "name_internal"],
         None,
     ),
-    resource("networks", "Network", "Networks", "networks", &["name"], None),
+    resource("networks", "Network", "Networks", "networks", &["name"], None).writes(Writes::Everything),
     resource(
         "media_servers",
         "Media Server",
@@ -493,7 +497,7 @@ impl Tool for Records {
                 Kind::View => view(&scoped, &arguments).await,
                 Kind::Create => create(&scoped, &context.user, &columns, &arguments).await,
                 Kind::Update => update(&scoped, &context.user, &columns, &arguments).await,
-                Kind::Delete => delete(&scoped, &arguments).await,
+                Kind::Delete => delete(&scoped, &context.user, &arguments).await,
             }
         })
     }
@@ -679,14 +683,16 @@ fn writable(table: &str, columns: &[String], arguments: &Value) -> Result<Vec<(S
 }
 
 async fn create(scoped: &Scoped, user: &User, columns: &[String], arguments: &Value) -> laravel::Result<String> {
-    let fields = match writable(scoped.resource.table, columns, arguments) {
+    let table = scoped.resource.table;
+    let mut fields = match writable(table, columns, arguments) {
         Ok(fields) => fields,
         Err(message) => return Ok(message),
     };
-    if let Some(message) = write_guard::refusal(scoped.resource.table, &fields, user).await? {
+    if let Some(message) = write_guard::refusal(table, &fields, user).await? {
         return Ok(message);
     }
-    if let Some(message) = record_hooks::refused(scoped.resource.table, 0, &fields).await? {
+    record_hooks::before_create(table, &mut fields, crate::support::app_time::instant());
+    if let Some(message) = record_hooks::refused(table, 0, &fields).await? {
         return Ok(message);
     }
     let mut values = Values::new();
@@ -699,8 +705,11 @@ async fn create(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
     if columns.iter().any(|column| column == "created_at") {
         values = values.set("created_at", scoped.now).set("updated_at", scoped.now);
     }
-    match db::table(scoped.resource.table).insert_get_id(values, "id").await {
-        Ok(id) => Ok(format!("Created {} #{id} successfully.", scoped.resource.label)),
+    match db::table(table).insert_get_id(values, "id").await {
+        Ok(id) => {
+            record_hooks::created(table, id, scoped.now).await?;
+            Ok(format!("Created {} #{id} successfully.", scoped.resource.label))
+        }
         Err(error) => Ok(format!("The {} couldn't be created: {error}", scoped.resource.label)),
     }
 }
@@ -739,18 +748,22 @@ async fn update(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
     }
 }
 
-async fn delete(scoped: &Scoped, arguments: &Value) -> laravel::Result<String> {
+async fn delete(scoped: &Scoped, user: &User, arguments: &Value) -> laravel::Result<String> {
     let id = integer(arguments, "id").unwrap_or_default();
     if scoped.find(id).await?.is_none() {
         return Ok(format!("{} #{id} not found.", scoped.resource.label));
     }
+    let table = scoped.resource.table;
+    if record_hooks::delete(table, user, id).await? {
+        return Ok(format!("Deleted {} #{id} successfully.", scoped.resource.label));
+    }
     // The model's `deleting` and `deleted` hooks: the cached guides with its programmes (#1930)
-    let cached = if scoped.resource.table == "aed_profiles" {
+    let cached = if table == "aed_profiles" {
         Some(crate::playlist::output::epg::aed_profile_cache_targets(id).await?)
     } else {
         None
     };
-    match db::table(scoped.resource.table).filter(col("id").eq(id)).delete().await {
+    match db::table(table).filter(col("id").eq(id)).delete().await {
         Ok(_) => {
             if let Some(cached) = cached {
                 cached.clear().await?;

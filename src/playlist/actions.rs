@@ -20,6 +20,19 @@ use crate::support::settings::GeneralSettings;
 /// `ProcessPlaylists::MEDIA_SERVER_SOURCES`.
 pub const MEDIA_SERVER_SOURCES: [&str; 4] = ["emby", "jellyfin", "plex", "aiostreams"];
 
+/// Default sync schedule used when creating or saving a playlist without one.
+pub const DEFAULT_SYNC_INTERVAL: &str = "0 0 * * *";
+
+/// Remove a trailing slash from `xtream_config.url`, if present.
+pub fn trim_xtream_url(config: &mut serde_json::Value) {
+    if let Some(url) = config.get("url").and_then(serde_json::Value::as_str)
+        && url.ends_with('/')
+    {
+        let trimmed = url.trim_end_matches('/').to_owned();
+        config["url"] = json!(trimmed);
+    }
+}
+
 /// What "Sync and Process" started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Processing {
@@ -390,7 +403,7 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
     // `Playlist::updating`
     let mut after = after.clone();
     if after.sync_interval.is_empty() {
-        after.sync_interval = "0 0 * * *".to_owned();
+        after.sync_interval = DEFAULT_SYNC_INTERVAL.to_owned();
     }
     if let Some(config) = after.xtream_config.as_mut()
         && let Some(url) = config.get("url").and_then(serde_json::Value::as_str)
@@ -484,14 +497,10 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
 pub async fn create(playlist: &Playlist, now: Timestamp) -> laravel::Result<i64> {
     let mut playlist = playlist.clone();
     if playlist.sync_interval.is_empty() {
-        playlist.sync_interval = "0 0 * * *".to_owned();
+        playlist.sync_interval = DEFAULT_SYNC_INTERVAL.to_owned();
     }
-    if let Some(config) = playlist.xtream_config.as_mut()
-        && let Some(url) = config.get("url").and_then(serde_json::Value::as_str)
-        && url.ends_with('/')
-    {
-        let trimmed = url.trim_end_matches('/').to_owned();
-        config["url"] = json!(trimmed);
+    if let Some(config) = playlist.xtream_config.as_mut() {
+        trim_xtream_url(config);
     }
     macro_rules! every {
         ($playlist:expr, $($column:ident),* $(,)?) => {{

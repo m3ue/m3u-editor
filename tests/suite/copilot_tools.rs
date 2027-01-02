@@ -614,3 +614,92 @@ async fn an_admin_sets_a_playlist_auths_login(_app: Application) -> laravel::Res
     assert_eq!(passwords().await?, ["n3w"]);
     Ok(())
 }
+
+#[laravel::test]
+async fn playlists_and_networks_can_be_created_and_deleted(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let bob = user("bob@example.com").await?;
+    let context = context(bob).await?;
+
+    let created = call(
+        &context,
+        "create_record",
+        json!({
+            "resource": "playlists",
+            "data": json!({
+                "name": "Hooked Playlist",
+                "xtream_config": json!({"url": "https://example.com/"}).to_string()
+            }).to_string()
+        }),
+    )
+    .await?;
+    assert!(created.contains("successfully"), "{created}");
+    let playlist_id: i64 = db::table("playlists")
+        .filter(col("name").eq("Hooked Playlist"))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    let uuid: Option<String> = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value("uuid")
+        .await?;
+    assert!(uuid.as_deref().is_some_and(|s| !s.is_empty()));
+    let sync_interval: Option<String> = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value("sync_interval")
+        .await?;
+    assert_eq!(
+        sync_interval.as_deref(),
+        Some(app::playlist::actions::DEFAULT_SYNC_INTERVAL)
+    );
+    let xtream_config: Option<Value> = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value("xtream_config")
+        .await?;
+    assert_eq!(
+        xtream_config
+            .as_ref()
+            .and_then(|v| v.get("url"))
+            .and_then(Value::as_str),
+        Some("https://example.com")
+    );
+    let deleted = call(
+        &context,
+        "delete_record",
+        json!({"resource": "playlists", "id": playlist_id}),
+    )
+    .await?;
+    assert!(deleted.contains("successfully"), "{deleted}");
+    assert_eq!(
+        db::table("playlists").filter(col("id").eq(playlist_id)).count().await?,
+        0
+    );
+
+    let created = call(
+        &context,
+        "create_record",
+        json!({
+            "resource": "networks",
+            "data": json!({"name": "Hooked Network"}).to_string()
+        }),
+    )
+    .await?;
+    assert!(created.contains("successfully"), "{created}");
+    let network_id: i64 = db::table("networks")
+        .filter(col("name").eq("Hooked Network"))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    let deleted = call(
+        &context,
+        "delete_record",
+        json!({"resource": "networks", "id": network_id}),
+    )
+    .await?;
+    assert!(deleted.contains("successfully"), "{deleted}");
+    assert_eq!(db::table("networks").filter(col("id").eq(network_id)).count().await?, 0);
+    queue.assert_pushed_where::<app::jobs::ControlNetworkBroadcast>(|job| {
+        job.network_id == network_id && job.action == "stop_deleted"
+    });
+    Ok(())
+}

@@ -915,7 +915,7 @@ pub(super) async fn assign_auths(
 /// `$record->delete()`: the `deleting` hook (its short URLs, its DVR recordings through their
 /// own delete, its viewers; a custom playlist's tags too), then the row, whose foreign keys
 /// cascade, and the cached guide it leaves behind.
-pub(super) async fn delete(kind: Kind, playlist: &CombinedPlaylist) -> laravel::Result<()> {
+pub(crate) async fn delete(kind: Kind, playlist: &CombinedPlaylist) -> laravel::Result<()> {
     short_urls::remove(&playlist.uuid).await?;
     crate::playlist::actions::delete_dvr_recordings(kind.owner_column(), playlist.id).await?;
     if kind == Kind::Custom {
