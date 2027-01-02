@@ -25,8 +25,27 @@ use crate::models::copilot::{PANEL_ID, PARTICIPANT_TYPE, new_key};
 use crate::models::{CopilotConversation, CopilotMessage, CopilotToolCall};
 use crate::support::app_time;
 
-/// The most steps (model calls) one turn takes before it stops.
-const MAX_STEPS: usize = 15;
+/// The default maximum steps (model calls) one turn takes before it stops.
+pub const DEFAULT_MAX_STEPS: usize = 15;
+pub const MIN_MAX_STEPS: usize = 1;
+pub const MAX_MAX_STEPS: usize = 100;
+
+/// The configured step limit for a turn, clamped to `MIN_MAX_STEPS..=MAX_MAX_STEPS`.
+fn max_steps(settings: &crate::support::settings::GeneralSettings) -> usize {
+    settings
+        .value("copilot_max_steps")
+        .map_or(DEFAULT_MAX_STEPS, max_steps_from_value)
+}
+
+fn max_steps_from_value(value: &Value) -> usize {
+    let raw = value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()));
+    match raw.and_then(|n| (n > 0).then(|| usize::try_from(n).unwrap_or(MAX_MAX_STEPS))) {
+        Some(value) => value.clamp(MIN_MAX_STEPS, MAX_MAX_STEPS),
+        None => DEFAULT_MAX_STEPS,
+    }
+}
 
 /// The most earlier messages the model is told.
 const HISTORY: u64 = 30;
@@ -440,10 +459,11 @@ async fn run(
             .and_then(Value::as_i64)
             .filter(|tokens| *tokens > 0),
     ));
+    let step_limit = max_steps(&context.settings);
     let system = system_prompt(&context, &provider).await?;
     let mut agent = provider
         .agent(system)
-        .max_steps(MAX_STEPS)
+        .max_steps(step_limit)
         .repair_unknown_tools(true)
         .on_tool_start({
             let recorder = recorder.clone();
@@ -552,7 +572,7 @@ async fn run(
     }
     let content = if response.stopped_by == ai::StoppedBy::MaxSteps {
         format!(
-            "{}\n\nI stopped after {MAX_STEPS} steps without finishing. Tell me how you'd like to continue.",
+            "{}\n\nI stopped after {step_limit} steps without finishing. Tell me how you'd like to continue.",
             response.text
         )
         .trim()
@@ -875,4 +895,24 @@ Never limit a genre search to a single keyword. Expand by theme:
 ## Tools Guidance
 If the user asks for something you cannot do, call get_available_tools to see which tools are enabled, identify the missing capability, and tell the user the exact tool to enable in Settings > AI Copilot > Global Tools."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn max_steps_falls_back_and_clamps() {
+        assert_eq!(max_steps_from_value(&json!(null)), DEFAULT_MAX_STEPS);
+        assert_eq!(max_steps_from_value(&json!(0)), DEFAULT_MAX_STEPS);
+        assert_eq!(max_steps_from_value(&json!(-5)), DEFAULT_MAX_STEPS);
+        assert_eq!(max_steps_from_value(&json!("invalid")), DEFAULT_MAX_STEPS);
+        assert_eq!(max_steps_from_value(&json!(true)), DEFAULT_MAX_STEPS);
+        assert_eq!(max_steps_from_value(&json!(1)), 1);
+        assert_eq!(max_steps_from_value(&json!(25)), 25);
+        assert_eq!(max_steps_from_value(&json!(" 30 ")), 30);
+        assert_eq!(max_steps_from_value(&json!(500)), MAX_MAX_STEPS);
+    }
 }
