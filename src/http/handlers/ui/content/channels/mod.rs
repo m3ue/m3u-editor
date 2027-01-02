@@ -1158,6 +1158,7 @@ pub(super) async fn update_flags(channel: &Channel, input: Flags, vod: bool) -> 
     let locked = vod && channel.aio_integration_id.is_some();
     let mut values = db::Values::new();
     let mut dirty = false;
+    let manual_merge = !vod && input.can_merge.is_some();
     for (column, value, current) in [
         ("enabled", input.enabled, channel.enabled.unwrap_or(false)),
         ("can_merge", input.can_merge, channel.can_merge.unwrap_or(false)),
@@ -1167,12 +1168,15 @@ pub(super) async fn update_flags(channel: &Channel, input: Flags, vod: bool) -> 
         if locked && matches!(column, "can_merge" | "probe_enabled") {
             continue;
         }
-        if let Some(value) = value.filter(|value| *value != current) {
+        if let Some(value) = value.filter(|value| *value != current || (manual_merge && column == "can_merge")) {
             values = values.set(column, value);
             dirty = true;
         }
     }
-    if dirty {
+    if manual_merge {
+        let values = values.set("updated_at", fresh_timestamp().await?);
+        crate::playlist::channels::manual_merge(&[channel.id], values, None).await?;
+    } else if dirty {
         save(channel, values).await?;
     }
     if !vod && input.enabled.is_some() {

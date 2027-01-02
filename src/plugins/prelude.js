@@ -128,10 +128,14 @@
             streamProfiles: Object.freeze({ list: () => call('streamProfiles.list', {}) }),
 
             channels: Object.freeze({
-                /** A page by `after_id`. `with: ['health', 'failovers']` adds what's saved of each. */
+                /** Page by after_id. Both reads accept health and failovers in with.
+                 * With live_policy, 'holds' adds held_by_this_plugin for the calling user. */
                 list: (filter = {}) => call('channels.list', filter),
                 get: (id, options = {}) => call('channels.get', { ...options, id }),
                 update: (id, fields) => call('channels.update', { id, fields }),
+                /** Apply a previewed live service only if its inputs still match. */
+                planLive: (selection) => call('channels.planLive', { selection }),
+                applyLive: (selection, revision) => call('channels.applyLive', { selection, revision }),
                 updateMany: (rows) => call('channels.updateMany', { rows }),
                 /** The channels this plugin made (marked with its id in their info). */
                 listOwned: () => call('channels.listOwned', {}),

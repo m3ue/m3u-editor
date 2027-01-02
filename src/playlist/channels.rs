@@ -115,17 +115,14 @@ pub async fn update(ids: &[i64], update: Update, vod: bool, now: Timestamp) -> l
     let change = update.change();
     let mut updated = 0;
     for chunk in ids.chunks(UPDATE_BATCH) {
-        let mut query = query().filter(Channel::id.is_in(chunk.iter().copied()));
-        if let Some(scope) = &change.scope {
-            query = query.filter(scope.clone());
-        }
-        updated += query
-            .update_values(
-                Values::new()
-                    .set(change.column, change.value.clone())
-                    .set("updated_at", now),
-            )
-            .await?;
+        let values = Values::new()
+            .set(change.column, change.value.clone())
+            .set("updated_at", now);
+        updated += if change.column == "can_merge" {
+            manual_merge(chunk, values, change.scope.clone()).await?
+        } else {
+            update_chunk(chunk, values, change.scope.clone()).await?
+        };
         if change.column == "aed_profile_id" {
             // A query update skips the Channel::updated cache clear
             epg::clear_cache_for_channel_ids(chunk).await?;
@@ -138,6 +135,36 @@ pub async fn update(ids: &[i64], update: Update, vod: bool, now: Timestamp) -> l
         crate::jobs::SyncPlexDvr::queue_if_configured(None, &format!("{kind}_bulk_{change}")).await?;
     }
     Ok(updated)
+}
+
+async fn update_chunk(ids: &[i64], values: Values, scope: Option<Condition>) -> laravel::Result<u64> {
+    let mut channels = query().filter(Channel::id.is_in(ids.iter().copied()));
+    if let Some(scope) = scope {
+        channels = channels.filter(scope);
+    }
+    channels.update_values(values).await
+}
+
+/// The caller has authorized this selection. Lock live channels before holds,
+/// in the same order as the plugin planner. An explicit Disable Merge also
+/// takes back a hold when the flag was already false and the update skips it.
+pub(crate) async fn manual_merge(ids: &[i64], values: Values, scope: Option<Condition>) -> laravel::Result<u64> {
+    db::transaction(async |_| {
+        let live = db::table("channels")
+            .filter(db::col("id").is_in(ids) & db::col("is_vod").eq(false) & db::col("is_aio_failover_clone").eq(false))
+            .order_by("id")
+            .lock_for_update()
+            .pluck::<i64>("id")
+            .await?;
+        if !live.is_empty() {
+            db::table("extension_plugin_channel_holds")
+                .filter(db::col("channel_id").is_in(live))
+                .delete()
+                .await?;
+        }
+        update_chunk(ids, values, scope).await
+    })
+    .await
 }
 
 /// `RecountChannels` (`SortService::bulkRecountChannels()`): the selected channels numbered from

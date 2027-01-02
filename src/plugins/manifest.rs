@@ -57,6 +57,10 @@ pub const HOOKS: &[(&str, &str)] = &[
 pub const PERMISSIONS: &[(&str, &str)] = &[
     ("db_read", "Read plugin-relevant database records"),
     ("db_write", "Write plugin-relevant database records"),
+    (
+        "live_policy",
+        "Select a live primary, manage backups and hold or release live channels",
+    ),
     ("plugin_state", "Keep its own saved state for each user"),
     ("schema_manage", "Ask the host to create or remove plugin-owned schema"),
     ("filesystem_read", "Read plugin-owned files from storage"),

@@ -520,6 +520,16 @@ pub async fn uninstall(plugin: &ExtensionPlugin, purge: bool) -> laravel::Result
         ));
     }
     let now = laravel::now();
+    if purge
+        && db::table("extension_plugin_channel_holds")
+            .filter(col("extension_plugin_id").eq(plugin.id))
+            .exists()
+            .await?
+    {
+        return Err(message(laravel::lang::get!(
+            "This plugin still holds live channels. Release the holds or use Disable Merge on those channels before deleting plugin data."
+        )));
+    }
     runs()
         .filter(col("status").eq("pending"))
         .update(
