@@ -2,19 +2,24 @@
 //! `get_sports_fixture_details`, `get_sports_teams`, the follows), and the panel's `sports`
 //! capability. Every action is gated on the setting that advertises the feature.
 
+use std::collections::{HashMap, HashSet};
+
+use laravel::db::col;
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::validation::{Rule, failing_fields};
 use super::viewers::{context_viewer, now as wall_now};
-use super::{Context, Reply};
+use super::{Context, Reply, streams};
 use crate::models::{PlaylistViewer, ViewerSportsFollow};
-use crate::playlist::output::m3u::Environment;
+use crate::playlist::output::channels::{self as playlist_channels, OutputChannel, Vod};
+use crate::playlist::output::m3u::{self, Environment};
 use crate::sports::{MAX_RANGE_DAYS, Sports, channels, thesportsdb};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
+use crate::support::url::rawurlencode;
 
 /// The Sports actions.
 pub const ACTIONS: [&str; 7] = [
@@ -75,6 +80,7 @@ pub async fn capability(settings: &GeneralSettings) -> laravel::Result<Value> {
         "max_range_days": MAX_RANGE_DAYS,
         "leagues": sports.client_leagues(),
         "sport_names": sport_names(&sports),
+        "enriched_channels": true,
     }))
 }
 
@@ -169,7 +175,79 @@ async fn channels_action(context: &Context) -> laravel::Result<Reply> {
         instant(context, "to"),
     )
     .await?;
-    Ok(Reply::ok(json!({ "channels": found })))
+    let enriched = enrich_channels(context, found).await?;
+    Ok(Reply::ok(json!({ "channels": enriched })))
+}
+
+/// Adds safe playback metadata for channels matched by `get_sports_channels`, scoped to the
+/// caller's own playlist so sports-only channels resolve even though live listings omit them.
+async fn enrich_channels(context: &Context, found: Value) -> laravel::Result<Value> {
+    let Value::Object(games) = found else {
+        return Ok(found);
+    };
+    let ids: HashSet<i64> = games
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|entry| entry.get("stream_id").and_then(Value::as_i64))
+        .collect();
+    if ids.is_empty() {
+        return Ok(Value::Object(games));
+    }
+
+    let records: HashMap<i64, OutputChannel> =
+        playlist_channels::scope_including_sports_only(&context.login.playlist, Vod::None)
+            .await?
+            .select(["channels.*", "epg_channels.icon as epg_icon"])
+            .filter(col("channels.id").is_in(ids))
+            .get::<OutputChannel>()
+            .await?
+            .into_iter()
+            .map(|channel| (channel.id, channel))
+            .collect();
+
+    let environment = environment(context);
+    let base_url = context.base_url.trim_end_matches('/');
+    let username = rawurlencode(&context.login.username);
+    let password = rawurlencode(&context.login.password);
+    let proxy_format = m3u::proxy_output_format(None, &context.login.playlist);
+    let proxy_logos = context.login.playlist.enable_logo_proxy;
+    let proxy_enabled = context.login.playlist.enable_proxy;
+
+    let mut out = Map::with_capacity(games.len());
+    for (game_key, matches) in games {
+        let mut enriched = Vec::new();
+        for entry in matches.as_array().into_iter().flatten() {
+            let Some(stream_id) = entry.get("stream_id").and_then(Value::as_i64) else {
+                continue;
+            };
+            let Some(channel) = records.get(&stream_id) else {
+                continue;
+            };
+            let container_extension = if proxy_enabled {
+                proxy_format.clone()
+            } else {
+                channel
+                    .container_extension
+                    .clone()
+                    .filter(|ext| !ext.trim().is_empty())
+                    .unwrap_or_else(|| proxy_format.clone())
+            };
+            let icon = streams::stream_icon(channel, &environment, &context.base_url, proxy_logos, None);
+            let url = format!("{base_url}/live/{username}/{password}/{stream_id}.{container_extension}");
+            let program_title = entry.get("program_title").cloned().unwrap_or(Value::Null);
+            enriched.push(json!({
+                "stream_id": stream_id,
+                "program_title": program_title,
+                "name": channel.title_custom.clone().or_else(|| channel.title.clone()),
+                "stream_icon": icon,
+                "container_extension": container_extension,
+                "url": url,
+            }));
+        }
+        out.insert(game_key, Value::Array(enriched));
+    }
+    Ok(Value::Object(out))
 }
 
 /// `get_sports_fixture_details`.

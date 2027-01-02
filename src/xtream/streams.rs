@@ -181,7 +181,7 @@ async fn channel_filter(playlist: &Playlist, category: &Value, allow_dynamic: bo
 
 /// A channel's stream icon: its logo, its EPG icon, or the placeholder (proxied when the
 /// playlist proxies logos).
-fn stream_icon(
+pub(crate) fn stream_icon(
     channel: &OutputChannel,
     environment: &Environment,
     base_url: &str,

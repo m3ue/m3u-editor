@@ -1047,3 +1047,227 @@ async fn sports_only_groups_stay_out_of_output_scope(app: Application) -> larave
     assert!(matching.contains(&sports_channel));
     Ok(())
 }
+
+#[laravel::test]
+async fn sports_only_channels_enrich_sports_api_and_stay_isolated(app: Application) -> laravel::Result<()> {
+    let from = app::support::app_time::instant().as_second() - 3600;
+    let to = from + 86_400;
+    let game_start = laravel::time::Timestamp::from_second(from + 7200)
+        .expect("valid timestamp")
+        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%dT%H:%MZ")
+        .to_string();
+    let _http = laravel::http::client::fake().with(
+        "*",
+        json!({
+            "events": [{
+                "id": "9001",
+                "date": game_start,
+                "name": "Kansas City Chiefs at Buffalo Bills",
+                "status": {"type": {"state": "pre", "shortDetail": "Pre", "name": "STATUS_SCHEDULED"}},
+                "competitions": [{
+                    "competitors": [
+                        {"homeAway": "home", "team": {"id": "2", "displayName": "Buffalo Bills", "abbreviation": "BUF"}},
+                        {"homeAway": "away", "team": {"id": "12", "displayName": "Kansas City Chiefs", "abbreviation": "KC"}},
+                    ],
+                }],
+            }],
+        }),
+    );
+
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq("sports_espn_enabled"))
+        .delete()
+        .await?;
+    db::table("settings")
+        .upsert(
+            vec![
+                Values::new()
+                    .set("group", "general")
+                    .set("name", "sports_espn_enabled")
+                    .set("payload", db::Json(json!(true))),
+            ],
+            ["group", "name"],
+            ["payload", "locked"],
+        )
+        .await?;
+
+    let alice = user("alice-sports@example.com").await?;
+    let bob = user("bob-sports@example.com").await?;
+    let alice_uuid = laravel::str::uuid().to_string();
+    let bob_uuid = laravel::str::uuid().to_string();
+    let alice_playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Alice Provider")
+            .set("uuid", alice_uuid.clone())
+            .set("user_id", alice.id)
+            .set("xapi_enabled", true)
+            .set("default_auth_mode", "uuid"),
+    )
+    .await?;
+    let bob_playlist = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Bob Provider")
+            .set("uuid", bob_uuid.clone())
+            .set("user_id", bob.id)
+            .set("xapi_enabled", true)
+            .set("default_auth_mode", "uuid"),
+    )
+    .await?;
+
+    let regular_group = group(&alice, alice_playlist, "News", Values::new().set("type", "live")).await?;
+    let sports_group = group(
+        &alice,
+        alice_playlist,
+        "NFL",
+        Values::new().set("type", "live").set("sports_only", true),
+    )
+    .await?;
+    let regular_channel = insert(
+        "channels",
+        Values::new()
+            .set("name", "Local News")
+            .set("title", "Local News")
+            .set("url", "https://provider.secret/token/news.ts")
+            .set("user_id", alice.id)
+            .set("playlist_id", alice_playlist)
+            .set("group_id", regular_group)
+            .set("enabled", true)
+            .set("is_vod", false),
+    )
+    .await?;
+    let sports_channel = insert(
+        "channels",
+        Values::new()
+            .set("name", "Chiefs vs Bills")
+            .set("title", "Kansas City Chiefs at Buffalo Bills")
+            .set("url", "https://provider.secret/token/sports.ts")
+            .set("logo", "https://logos.example.com/nfl.png")
+            .set("user_id", alice.id)
+            .set("playlist_id", alice_playlist)
+            .set("group_id", sports_group)
+            .set("enabled", true)
+            .set("is_vod", false),
+    )
+    .await?;
+    let disabled_sports_channel = insert(
+        "channels",
+        Values::new()
+            .set("name", "Disabled Game")
+            .set("title", "Kansas City Chiefs at Buffalo Bills")
+            .set("url", "https://provider.secret/token/disabled.ts")
+            .set("user_id", alice.id)
+            .set("playlist_id", alice_playlist)
+            .set("group_id", sports_group)
+            .set("enabled", false)
+            .set("is_vod", false),
+    )
+    .await?;
+
+    // Clear any leftover cache entries from earlier test runs whose DB IDs restarted.
+    let alice_output = app::playlist::output::find(app::playlist::output::Kind::Standard, alice_playlist)
+        .await?
+        .or_abort(404)?;
+    let bob_output = app::playlist::output::find(app::playlist::output::Kind::Standard, bob_playlist)
+        .await?
+        .or_abort(404)?;
+    let leagues = vec!["football/nfl".to_owned()];
+    let from_ts = laravel::time::Timestamp::from_second(from).expect("valid timestamp");
+    let to_ts = laravel::time::Timestamp::from_second(to).expect("valid timestamp");
+    app::sports::channels::forget(&alice_output, &leagues, from_ts, to_ts).await;
+    app::sports::channels::forget(&bob_output, &leagues, from_ts, to_ts).await;
+
+    let alice_user = app::support::url::rawurlencode(&alice.name);
+    let alice_pass = app::support::url::rawurlencode(&alice_uuid);
+    let bob_user = app::support::url::rawurlencode(&bob.name);
+    let bob_pass = app::support::url::rawurlencode(&bob_uuid);
+
+    // 1. Panel advertises the enriched_channels capability.
+    let panel = app
+        .get(format!("/player_api.php?username={alice_user}&password={alice_pass}"))
+        .await;
+    panel.assert_ok();
+    assert_eq!(panel.json()["m3u_editor"]["sports"]["enriched_channels"], json!(true));
+
+    // 2. Live categories and streams still omit sports_only groups/channels.
+    let categories = app
+        .get(format!(
+            "/player_api.php?username={alice_user}&password={alice_pass}&action=get_live_categories"
+        ))
+        .await;
+    categories.assert_ok();
+    let categories_json = categories.json();
+    let cat_names: Vec<&str> = categories_json
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["category_name"].as_str())
+        .collect();
+    assert_eq!(cat_names, vec!["News"]);
+
+    let streams = app
+        .get(format!(
+            "/player_api.php?username={alice_user}&password={alice_pass}&action=get_live_streams"
+        ))
+        .await;
+    streams.assert_ok();
+    let stream_ids: Vec<i64> = streams
+        .json()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["stream_id"].as_i64())
+        .collect();
+    assert_eq!(stream_ids, vec![regular_channel]);
+
+    // 3. get_sports_channels includes Alice's enabled sports_only channel with enriched fields
+    //    and never leaks the raw upstream URL or disabled channel.
+    let sports_response = app
+        .get(format!(
+            "/player_api.php?username={alice_user}&password={alice_pass}&action=get_sports_channels&leagues=football/nfl&from={from}&to={to}"
+        ))
+        .await;
+    sports_response.assert_ok();
+    let body = sports_response.json();
+    let matches = body["channels"]["football/nfl:9001"]
+        .as_array()
+        .expect("matched game channels");
+    assert_eq!(matches.len(), 1);
+    let entry = &matches[0];
+    assert_eq!(entry["stream_id"], json!(sports_channel));
+    assert_eq!(entry["program_title"], json!(null));
+    assert_eq!(entry["name"], json!("Kansas City Chiefs at Buffalo Bills"));
+    assert_eq!(entry["stream_icon"], json!("https://logos.example.com/nfl.png"));
+    assert_eq!(entry["container_extension"], json!("ts"));
+    let play_url = entry["url"].as_str().expect("enriched url");
+    assert!(
+        play_url.ends_with(&format!("/live/{alice_user}/{alice_pass}/{sports_channel}.ts")),
+        "unexpected play url: {play_url}"
+    );
+    assert!(!body.to_string().contains("provider.secret"));
+
+    // 4. Cross-user isolation: Bob cannot see Alice's sports_only channel.
+    let bob_sports = app
+        .get(format!(
+            "/player_api.php?username={bob_user}&password={bob_pass}&action=get_sports_channels&leagues=football/nfl&from={from}&to={to}"
+        ))
+        .await;
+    bob_sports.assert_ok();
+    assert_eq!(bob_sports.json()["channels"], json!({}));
+
+    // 5. Playback authorization: Alice can play her enabled sports_only channel; Bob cannot,
+    //    and disabled sports_only channels remain blocked.
+    app.get(format!("/live/{alice_user}/{alice_pass}/{sports_channel}.ts"))
+        .await
+        .assert_status(302);
+    app.get(format!("/live/{bob_user}/{bob_pass}/{sports_channel}.ts"))
+        .await
+        .assert_forbidden();
+    app.get(format!("/live/{alice_user}/{alice_pass}/{disabled_sports_channel}.ts"))
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
