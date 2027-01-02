@@ -219,14 +219,14 @@ fn ucfirst(text: &str) -> String {
         .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// The Networks tab: the user's Networks playlist and EPG URLs, and how many are on.
-pub(super) async fn networks_tab(server: &MediaServerIntegration, root: &str) -> laravel::Result<FormTab> {
+/// The Networks tab: how many of the server's networks are on. Their links are their output
+/// playlist's: no URL lists a user's or a server's networks (GHSA-hfj4-3rvv-295f).
+pub(super) async fn networks_tab(server: &MediaServerIntegration) -> laravel::Result<FormTab> {
     let count = laravel::db::table("networks")
         .filter(laravel::db::col("media_server_integration_id").eq(server.id) & laravel::db::col("enabled").eq(true))
         .count()
         .await?;
     let networks = format!("{count} {}", if count == 1 { "network" } else { "networks" });
-    let root = root.trim_end_matches('/');
     Ok(FormTab::new(
         "networks",
         "Networks",
@@ -234,20 +234,8 @@ pub(super) async fn networks_tab(server: &MediaServerIntegration, root: &str) ->
             FormSection::new(
                 Some("Networks (Pseudo-Live Channels)"),
                 vec![
-                    Field::display(
-                        "networks_playlist_url",
-                        "Networks Playlist URL",
-                        format!("{root}/networks/{}/playlist.m3u", server.user_id),
-                    )
-                    .help("M3U playlist containing all your Networks as live channels"),
-                    Field::display(
-                        "networks_epg_url",
-                        "Networks EPG URL",
-                        format!("{root}/networks/{}/epg.xml", server.user_id),
-                    )
-                    .help("EPG data for your Networks"),
                     Field::display("networks_count", "Networks", networks)
-                        .help("Create Networks in the Networks section to build pseudo-live channels"),
+                        .help("Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links."),
                 ],
             )
             .description("Create live TV channels from your media server content"),

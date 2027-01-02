@@ -1452,7 +1452,7 @@
     "Create Merged Playlist with Local Media": "创建包含本地媒体的合并播放列表",
     "Create Missing Channels": "创建缺失频道",
     "Create Network": "创建虚拟频道",
-    "Create Networks in the Networks section to build pseudo-live channels": "在虚拟频道页面创建虚拟频道，以构建伪直播频道",
+    "Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links.": "在虚拟频道页面创建虚拟频道，以构建伪直播频道。要观看它们，请为每个虚拟频道选择一个输出播放列表，并使用该播放列表的链接。",
     "Create New Auth": "创建新身份验证",
     "Create New Category": "创建新分类",
     "Create New Group": "创建新分组",

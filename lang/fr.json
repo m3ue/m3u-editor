@@ -1483,7 +1483,7 @@
     "Create Merged Playlist with Local Media": "Créer une playlist fusionnée avec les médias locaux",
     "Create Missing Channels": "Créer des chaînes manquantes",
     "Create Network": "Créer un réseau",
-    "Create Networks in the Networks section to build pseudo-live channels": "Créez des réseaux dans la section Réseaux pour créer des chaînes pseudo-live",
+    "Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links.": "Créez des réseaux dans la section Réseaux pour créer des chaînes pseudo-live. Pour les regarder, choisissez une liste de lecture de sortie pour chaque réseau et utilisez les liens de cette liste.",
     "Create New Auth": "Créer une nouvelle authentification",
     "Create New Category": "Créer une nouvelle catégorie",
     "Create New Group": "Créer un nouveau groupe",

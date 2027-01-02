@@ -654,6 +654,9 @@ async fn managing_a_plex_server(app: Application) -> laravel::Result<()> {
         .equals("form.tabs.3.name", "status")
         .equals("form.tabs.4.name", "plex")
         .equals("form.tabs.5.name", "networks")
+        // Only the count: nothing serves a list of a user's networks (GHSA-hfj4-3rvv-295f)
+        .equals("form.tabs.5.sections.0.fields.0.name", "networks_count")
+        .missing("form.tabs.5.sections.0.fields.1")
         .equals("actions.0.name", "plex");
 
     // Removing the DVR forgets it and its tuners
