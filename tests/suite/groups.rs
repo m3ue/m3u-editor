@@ -1016,8 +1016,8 @@ async fn sports_only_groups_stay_out_of_output_scope(app: Application) -> larave
     let source = playlist(&alice, "Provider", Values::new()).await?;
     let regular = group(&alice, source, "News", Values::new().set("type", "live")).await?;
     let sports = group(&alice, source, "NFL", Values::new().set("type", "live")).await?;
-    let regular_channel = sorted_channel(&alice, source, regular, 1.0, true).await?;
-    let sports_channel = sorted_channel(&alice, source, sports, 2.0, true).await?;
+    let regular_channel = sorted_channel(&alice, source, regular, 1.0, false).await?;
+    let sports_channel = sorted_channel(&alice, source, sports, 2.0, false).await?;
 
     app.put(format!("/groups/{sports}/flags"))
         .acting_as(&alice)

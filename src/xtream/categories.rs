@@ -354,7 +354,11 @@ async fn custom_channel_ids(playlist: &Playlist, custom_playlist_id: i64, is_vod
         .when(!is_vod, |query| {
             query.filter(col("groups.sports_only").is_null() | col("groups.sports_only").eq(false))
         })
-        .filter(col("enabled").eq(true) & col("is_vod").eq(is_vod) & col("channels.is_aio_failover_clone").eq(false))
+        .filter(
+            col("channels.enabled").eq(true)
+                & col("channels.is_vod").eq(is_vod)
+                & col("channels.is_aio_failover_clone").eq(false),
+        )
         .pluck::<i64>("channels.id")
         .await
 }
