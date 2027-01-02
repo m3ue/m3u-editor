@@ -119,9 +119,31 @@ const OPENAI_URL: &str = "https://api.openai.com/v1";
 /// The OpenCode Go base URL a user may paste, which `normalizeUrl()` completes.
 const OPENCODE_GO_BASE_URL: &str = "https://opencode.ai/inference/go";
 
-/// How long a prompt, or a Copilot turn up to its answer or next pause, may take: models think
-/// for a while on a long answer.
-pub const TIMEOUT_SECONDS: i64 = 120;
+/// How long a prompt, or a Copilot turn up to its answer or next approval, may take by default:
+/// models think for a while on a long answer.
+pub const DEFAULT_TIMEOUT_SECONDS: i64 = 120;
+/// The shortest request timeout allowed in Settings > AI Copilot.
+pub const MIN_TIMEOUT_SECONDS: i64 = 10;
+/// The longest request timeout allowed in Settings > AI Copilot (30 minutes).
+pub const MAX_TIMEOUT_SECONDS: i64 = 1800;
+
+/// Parse and clamp `copilot_timeout_seconds`, falling back to `DEFAULT_TIMEOUT_SECONDS`.
+pub fn timeout_from_value(value: Option<&serde_json::Value>) -> i64 {
+    let raw = match value {
+        Some(serde_json::Value::Number(number)) => number.as_i64(),
+        Some(serde_json::Value::String(text)) => text.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match raw {
+        Some(seconds) if seconds > 0 => seconds.clamp(MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS),
+        _ => DEFAULT_TIMEOUT_SECONDS,
+    }
+}
+
+/// The configured request timeout in seconds (`copilot_timeout_seconds`).
+pub fn timeout_seconds(settings: &GeneralSettings) -> i64 {
+    timeout_from_value(settings.value("copilot_timeout_seconds"))
+}
 
 /// The model a provider uses unless Settings names one.
 pub fn default_model(provider: Option<&str>) -> &'static str {
@@ -203,6 +225,7 @@ pub struct Provider {
     pub model: String,
     pub key: Option<String>,
     pub url: String,
+    pub timeout_seconds: i64,
 }
 
 impl Provider {
@@ -221,7 +244,14 @@ impl Provider {
             .or_else(|| url_env.and_then(|env| filled(std::env::var(env).ok())))
             .unwrap_or_else(|| default_url(Some(&name)).to_owned());
         let model = filled(settings.string("copilot_model")).unwrap_or_else(|| default_model(Some(&name)).to_owned());
-        Some(Self { name, model, key, url })
+        let timeout_seconds = timeout_seconds(settings);
+        Some(Self {
+            name,
+            model,
+            key,
+            url,
+            timeout_seconds,
+        })
     }
 
     /// The provider as the AI SDK runs it: Anthropic's messages, Gemini's interactions, and the
@@ -270,7 +300,7 @@ impl Provider {
         let agent = ai::agent(instructions)
             .provider(self.target())
             .model(self.model.as_str())
-            .timeout(TIMEOUT_SECONDS.seconds());
+            .timeout(self.timeout_seconds.seconds());
         match self.name.as_str() {
             "anthropic" => agent.max_tokens(8192),
             _ => agent,
@@ -397,6 +427,11 @@ fn ollama_url(url: &str) -> String {
     }
 }
 
+fn is_timeout(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("timed out") || lower.contains("timeout")
+}
+
 /// A provider's error as the chat and the forms show it, with the status it answered.
 pub fn described(error: laravel::Error) -> laravel::Error {
     match error.downcast_ref::<ProviderError>() {
@@ -405,10 +440,22 @@ pub fn described(error: laravel::Error) -> laravel::Error {
             message,
             ..
         }) => laravel::Error::msg(format!("The AI provider answered {status}: {message}")),
+        Some(ProviderError { message, .. }) if is_timeout(message) => laravel::Error::msg(format!(
+            "The AI request timed out. If you're using a local AI model, try increasing Request Timeout in Settings > AI Copilot. ({message})"
+        )),
         Some(ProviderError { message, .. }) => {
             laravel::Error::msg(format!("The AI provider couldn't be reached: {message}"))
         }
-        None => error,
+        None => {
+            let message = error.to_string();
+            if is_timeout(&message) {
+                laravel::Error::msg(format!(
+                    "The AI request timed out. If you're using a local AI model, try increasing Request Timeout in Settings > AI Copilot. ({message})"
+                ))
+            } else {
+                error
+            }
+        }
     }
 }
 
@@ -455,5 +502,34 @@ mod tests {
         });
         assert_eq!(parse_openai_context_window(&openai, "my-model"), Some(131072));
         assert_eq!(parse_openai_context_window(&openai, "missing"), None);
+    }
+
+    #[test]
+    fn timeout_falls_back_and_clamps() {
+        assert_eq!(timeout_from_value(None), DEFAULT_TIMEOUT_SECONDS);
+        assert_eq!(
+            timeout_from_value(Some(&serde_json::Value::Null)),
+            DEFAULT_TIMEOUT_SECONDS
+        );
+        assert_eq!(timeout_from_value(Some(&serde_json::json!(0))), DEFAULT_TIMEOUT_SECONDS);
+        assert_eq!(
+            timeout_from_value(Some(&serde_json::json!(-5))),
+            DEFAULT_TIMEOUT_SECONDS
+        );
+        assert_eq!(timeout_from_value(Some(&serde_json::json!(3))), MIN_TIMEOUT_SECONDS);
+        assert_eq!(timeout_from_value(Some(&serde_json::json!(9999))), MAX_TIMEOUT_SECONDS);
+        assert_eq!(timeout_from_value(Some(&serde_json::json!(" 300 "))), 300);
+        assert_eq!(
+            timeout_from_value(Some(&serde_json::json!("abc"))),
+            DEFAULT_TIMEOUT_SECONDS
+        );
+    }
+
+    #[test]
+    fn described_timeout_mentions_settings() {
+        let error = described(laravel::Error::msg("operation timed out"));
+        let message = error.to_string();
+        assert!(message.contains("Request Timeout in Settings > AI Copilot"));
+        assert!(message.contains("operation timed out"));
     }
 }

@@ -97,7 +97,7 @@ pub fn props(user: &User, settings: &GeneralSettings) -> Option<CopilotProps> {
         quick_actions,
         model,
         provider,
-        timeout_seconds: crate::ai::TIMEOUT_SECONDS,
+        timeout_seconds: crate::ai::timeout_seconds(settings),
     })
 }
 
