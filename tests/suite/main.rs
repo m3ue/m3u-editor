@@ -179,5 +179,6 @@ mod xtream_api;
 mod xtream_dvr;
 mod xtream_dvr_rules;
 mod xtream_import;
+mod xtream_port;
 mod xtream_progress;
 mod xtream_request_status;
