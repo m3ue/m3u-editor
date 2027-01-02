@@ -22,6 +22,7 @@ const BULK_SOCCER_MIN_LEAGUES: usize = 3;
 const MATCHING_STALE_MINUTES: i64 = 30;
 const FETCH_LOCK_SECONDS: u64 = 120;
 const FETCH_LOCK_WAIT_SECONDS: u64 = 10;
+const FETCH_LOCK_WAIT_JOB_SECONDS: u64 = 60;
 const PAUSE_MINUTES: i64 = 10;
 const PAUSE_MIN_FAILURES: usize = 3;
 const LIVE_DETAILS_CACHE_SECONDS: i64 = 30;
@@ -116,6 +117,7 @@ pub struct Espn {
     pub enabled: bool,
     api_url: String,
     now: Timestamp,
+    fetch_lock_wait: u64,
 }
 
 /// A league-day (or, without a league, an all-leagues soccer day) to fetch.
@@ -138,7 +140,13 @@ impl Espn {
             enabled: settings.bool("sports_espn_enabled", false),
             api_url: api_url.trim_end_matches('/').to_owned(),
             now,
+            fetch_lock_wait: FETCH_LOCK_WAIT_SECONDS,
         }
+    }
+
+    /// Background refreshes can wait longer for another worker's ESPN fetch to finish.
+    pub fn set_background_fetch_wait(&mut self) {
+        self.fetch_lock_wait = FETCH_LOCK_WAIT_JOB_SECONDS;
     }
 
     fn prefix(&self) -> String {
@@ -318,11 +326,15 @@ impl Espn {
             return (with_soccer_days(results, &soccer_days, &soccer_ids), missing);
         }
 
-        // A wide matching fetch goes one at a time; a second waits briefly, then reads the cache
+        // A wide matching fetch goes one at a time; a second waits, then reads the cache
         if !misses.is_empty() && !live_scores && !holds_lock {
-            let Some(lock) = CacheLock::block(&self.lock_key(), FETCH_LOCK_SECONDS, FETCH_LOCK_WAIT_SECONDS).await
-            else {
+            let Some(lock) = CacheLock::block(&self.lock_key(), FETCH_LOCK_SECONDS, self.fetch_lock_wait).await else {
                 let missing = misses.len();
+                tracing::warn!(
+                    missing,
+                    wait_seconds = self.fetch_lock_wait,
+                    "ESPN scoreboard fetch lock timed out; returning cached results"
+                );
                 return (with_soccer_days(results, &soccer_days, &soccer_ids), missing);
             };
             let fetched = Box::pin(self.scoreboards(leagues, days, live_scores, fetch_missing, true)).await;
@@ -629,8 +641,12 @@ impl Espn {
             return teams;
         }
         if !misses.is_empty() && !holds_lock {
-            let Some(lock) = CacheLock::block(&self.lock_key(), FETCH_LOCK_SECONDS, FETCH_LOCK_WAIT_SECONDS).await
-            else {
+            let Some(lock) = CacheLock::block(&self.lock_key(), FETCH_LOCK_SECONDS, self.fetch_lock_wait).await else {
+                tracing::warn!(
+                    missing = misses.len(),
+                    wait_seconds = self.fetch_lock_wait,
+                    "ESPN teams fetch lock timed out; returning cached results"
+                );
                 return teams;
             };
             let fetched = Box::pin(self.teams_by_league_locked(league_ids, fetch_missing, true)).await;

@@ -343,3 +343,20 @@ async fn the_schedule_queues_each_sports_matching_profile_while_sports_is_on(_ap
     queue.assert_pushed_where::<RefreshSportsAedProfile>(|job| job.profile_id == matching && !job.force);
     Ok(())
 }
+
+#[laravel::test]
+async fn forced_refresh_is_not_dropped_by_scheduled_refresh(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<RefreshSportsAedProfile>();
+    let fixture = Fixture::new().await?;
+    let profile_id = fixture.profile(&[]).await?;
+
+    RefreshSportsAedProfile::queue(profile_id).await?;
+    RefreshSportsAedProfile::queue_forced(profile_id).await?;
+    // A second forced click still deduplicates.
+    RefreshSportsAedProfile::queue_forced(profile_id).await?;
+
+    queue.assert_pushed_times::<RefreshSportsAedProfile>(2);
+    queue.assert_pushed_where::<RefreshSportsAedProfile>(|job| job.profile_id == profile_id && !job.force);
+    queue.assert_pushed_where::<RefreshSportsAedProfile>(|job| job.profile_id == profile_id && job.force);
+    Ok(())
+}
