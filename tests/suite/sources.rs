@@ -1191,13 +1191,17 @@ async fn the_processing_tab_saves_import_preferences_and_columns(app: Applicatio
         .equals("form.values.selected_groups", json!(["Sports"]))
         .equals("form.values.channel_default_mapping_enabled", true)
         .equals("form.values.probe_timeout", 15)
-        .equals("form.tabs.4.sections.1.fields.0.input.type", "table_select")
+        .equals("form.tabs.4.sections.0.fields.3.input.type", "table_select")
+        // Boxed with the prefixes, inside Source Processing
+        .equals("form.tabs.4.sections.0.fields.3.fieldset.label", "Live groups")
+        .equals("form.tabs.4.sections.0.fields.4.fieldset.label", "Live groups")
+        .equals("form.tabs.4.sections.0.fields.2.fieldset", json!(null))
         .equals(
-            "form.tabs.4.sections.1.fields.0.input.url",
+            "form.tabs.4.sections.0.fields.3.input.url",
             format!("/playlists/{news}/source-groups/live"),
         )
         .equals(
-            "form.tabs.4.sections.1.fields.0.input.labels",
+            "form.tabs.4.sections.0.fields.3.input.labels",
             json!({"Sports": "Sport (provider: Sports)"}),
         );
 
@@ -1565,9 +1569,9 @@ async fn auto_add_rules_save_and_search_the_sources_channels(app: Application) -
             "form.values.auto_sync_to_custom_config.0.groups",
             json!([sports.to_string()]),
         )
-        .equals("form.tabs.4.sections.21.label", "Auto-Add to Custom Playlist")
+        .equals("form.tabs.4.sections.12.label", "Auto-Add to Custom Playlist")
         .equals(
-            "form.tabs.4.sections.21.fields.0.input.fields.4.input.labels",
+            "form.tabs.4.sections.12.fields.0.input.fields.4.input.labels",
             json!({ (espn.clone()): "ESPN" }),
         );
     Ok(())
@@ -1629,7 +1633,7 @@ async fn dynamic_group_rules_save_with_their_tmdb_params(app: Application) -> la
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("form.tabs.4.sections.5.label", "Dynamic Groups (TMDB)")
+        .equals("form.tabs.4.sections.1.label", "Dynamic Groups (TMDB)")
         .equals("form.values.dynamic_groups_config.0.network_id", "213")
         .equals("form.values.dynamic_groups_config.1.time_window", "day");
     let genres = app

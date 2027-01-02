@@ -172,6 +172,10 @@
         "other": ":count Medienanfragen warten auf Prüfung"
     },
     ":count movie(s) rescanning, check back shortly": ":count Film(e) werden erneut gescannt, schau gleich noch einmal nach",
+    ":count networks enabled": {
+        "one": ":count Netzwerk aktiviert",
+        "other": ":count Netzwerke aktiviert"
+    },
     ":count not found in the library": ":count nicht in der Bibliothek gefunden",
     ":count of :total selected": ":count von :total ausgewählt",
     ":count playlist syncs failed in the last 24h": {
@@ -1487,7 +1491,6 @@
     "Create Merged Playlist with Local Media": "Zusammengeführte Playlist mit lokalen Medien erstellen",
     "Create Missing Channels": "Erstellen Sie fehlende Kanäle",
     "Create Network": "Netzwerk erstellen",
-    "Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links.": "Erstellen Sie im Abschnitt „Netzwerke“ Netzwerke, um Pseudo-Live-Kanäle zu erstellen. Um sie anzusehen, wählen Sie für jedes Netzwerk eine Ausgabe-Playlist und verwenden Sie die Links dieser Playlist.",
     "Create New Auth": "Neue Authentifizierung erstellen",
     "Create New Category": "Neue Kategorie erstellen",
     "Create New Group": "Neue Gruppe erstellen",
@@ -3034,7 +3037,6 @@
     "Live TV: Favorites First": "Live-TV: Favoriten zuerst",
     "Live and VOD merge behavior": "Zusammenführungsverhalten für Live und VOD",
     "Live channel groups": "Live-Kanalgruppen",
-    "Live channel processing": "Live-Kanalverarbeitung",
     "Live channels": "Live-Kanäle",
     "Live channels in scope for this mapping (selected groups, or the whole playlist) that have EPG mapping enabled. VOD channels and channels with EPG mapping turned off are not counted. Counted when the latest run started.": "Live-Kanäle im Bereich dieser Zuordnung (ausgewählte Gruppen oder die ganze Playlist), bei denen die EPG-Zuordnung aktiviert ist. VOD-Kanäle und Kanäle mit deaktivierter EPG-Zuordnung werden nicht gezählt. Gezählt beim Start des letzten Laufs.",
     "Live channels, movies, and episodes streamed through the proxy, and who watched them.": "Über den Proxy gestreamte Live-Kanäle, Filme und Episoden und wer sie angesehen hat.",
@@ -5389,7 +5391,6 @@
     "Series mode: all, new_only, unique_se. Default: all. (optional for schedule_series)": "Serienmodus: all, new_only, unique_se. Standard: alle. (optional für Schedule_series)",
     "Series moved to category": "Serie wurde in die Kategorie verschoben",
     "Series poster URL": "URL des Serienposters",
-    "Series processing": "Serienbearbeitung",
     "Series record not found.": "Seriendatensatz nicht gefunden.",
     "Series removal threshold": "Schwellenwert für die Serienentfernung",
     "Series rescan": "Serie erneut scannen",
@@ -6344,6 +6345,7 @@
     "To": "Zu",
     "To Email Address": "An E-Mail-Adresse",
     "To use as the master for the selected channel.": "Zur Verwendung als Master für den ausgewählten Kanal.",
+    "To watch your networks, pick an Output Playlist for each one and use that playlist's links.": "Um Ihre Netzwerke anzusehen, wählen Sie für jedes eine Ausgabe-Playlist und verwenden Sie die Links dieser Playlist.",
     "Today": "Heute",
     "Toggle URL visibility": "URL-Sichtbarkeit umschalten",
     "Toggle auth status": "Authentifizierungsstatus umschalten",
@@ -6682,7 +6684,6 @@
     "VOD groups": "VOD-Gruppen",
     "VOD groups to import": "Zu importierende VOD-Gruppen",
     "VOD matching": "VOD-Zuordnung",
-    "VOD processing": "VOD-Verarbeitung",
     "VOD record not found.": "VOD-Eintrag nicht gefunden.",
     "VOD stream file settings": "Einstellungen für VOD-Stream-Dateien",
     "VOD stream probing": "VOD-Stream-Prüfung",
@@ -6761,6 +6762,7 @@
     "View filmography": "Filmografie anzeigen",
     "View job history →": "Jobverlauf anzeigen →",
     "View log details": "Protokolldetails anzeigen",
+    "View networks": "Netzwerke anzeigen",
     "View on GitHub": "Auf GitHub ansehen",
     "View on TMDB": "Auf TMDB ansehen",
     "View scrubber logs": "Scrubber-Protokolle anzeigen",

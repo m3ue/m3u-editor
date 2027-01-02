@@ -36,6 +36,7 @@ import { CronHelper } from './cron-helper';
 import { AssetPicker } from './asset-picker';
 import { FieldActionButton } from './field-action-button';
 import { icons } from './icons';
+import { InfoPanel } from './info-panel';
 import { ListInput } from './list-input';
 import { MultiSelect } from './multi-select';
 import { PreviewButton } from './preview-button';
@@ -53,7 +54,7 @@ import { useRemoteOptions } from './use-remote-options';
 export type FieldValue = string | boolean | string[] | RepeaterItem[] | File | null;
 
 /** Inputs that only show something, and send nothing. */
-export const showsOnly = new Set(['display', 'summary', 'image', 'callout', 'actions', 'preview']);
+export const showsOnly = new Set(['display', 'summary', 'image', 'callout', 'panel', 'actions', 'preview']);
 
 /** A field's starting value: the row's, else the field's default. */
 export function initialValue(field: FieldDefinition, values?: Record<string, unknown>): FieldValue {
@@ -82,6 +83,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'summary':
         case 'image':
         case 'callout':
+        case 'panel':
         case 'actions':
         case 'preview':
             return null;
@@ -711,6 +713,19 @@ export function FormField({
 
     if (field.input.type === 'summary') {
         return <SummaryCard {...field.input} />;
+    }
+
+    if (field.input.type === 'panel') {
+        return (
+            <InfoPanel
+                icon={field.input.icon}
+                value={field.input.value}
+                help={field.help}
+                actions={field.actions.filter((action) => isVisible(action, context ?? {}))}
+                running={running}
+                onAction={onAction}
+            />
+        );
     }
 
     if (field.input.type === 'callout') {

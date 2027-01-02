@@ -452,7 +452,12 @@ asset_picker: AssetPicker | null,
  * A "Create" button beside a select's or multi-select's label (Filament's
  * `createOptionForm()`): a multi-select adds the new option to its picks, a select picks it.
  */
-create_option: CreateOption | null, };
+create_option: CreateOption | null, 
+/**
+ * The fieldset it's drawn in (`FormSection::fieldset`), with the fields beside it that name
+ * the same one.
+ */
+fieldset: FieldsetHead | null, };
 
 /**
  * A button beside a field (or on each item of a list) that posts some of the form's values
@@ -481,6 +486,15 @@ link: boolean, new_tab: boolean, };
  * A link beside a field's label, opened in a new tab.
  */
 export type FieldLink = { label: string, url: string, };
+
+/**
+ * A fieldset's title, and how its fields are laid out.
+ */
+export type FieldsetHead = { label: string, description: string | null, 
+/**
+ * Its own grid's columns on wider screens, as a section's.
+ */
+columns: number, };
 
 /**
  * How a filter picks its value.
@@ -557,7 +571,7 @@ options_field: string | null, } | { "type": "callout", title: string | null, des
 /**
  * A snippet drawn as code below the description (`callout_code()`).
  */
-code: string | null, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, 
+code: string | null, } | { "type": "panel", icon: Icon, value: string, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, 
 /**
  * Sent as a JSON POST (lists intact) rather than a query string.
  */

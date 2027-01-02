@@ -80,7 +80,7 @@ pub async fn edit(
         extra.push(plex::tab(plex).await?);
     }
     if server.kind != "aiostreams" {
-        extra.push(plex::networks_tab(&server).await?);
+        extra.push(plex::networks_tab(&user, &server).await?);
     }
     let at = form
         .tabs

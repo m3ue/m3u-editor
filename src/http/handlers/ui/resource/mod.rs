@@ -1051,6 +1051,9 @@ pub struct Field {
     /// A "Create" button beside a select's or multi-select's label (Filament's
     /// `createOptionForm()`): a multi-select adds the new option to its picks, a select picks it.
     pub create_option: Option<CreateOption>,
+    /// The fieldset it's drawn in (`FormSection::fieldset`), with the fields beside it that name
+    /// the same one.
+    pub fieldset: Option<FieldsetHead>,
 }
 
 /// A media URL field's Upload and Browse Library buttons (`Field::asset_picker`), which use
@@ -1546,6 +1549,12 @@ pub enum Input {
         /// A snippet drawn as code below the description (`callout_code()`).
         code: Option<String>,
     },
+    /// A fact to read, in a panel: an icon, the fact (`value`, translated already), the field's
+    /// help below it and its `action()` buttons.
+    Panel {
+        icon: Icon,
+        value: String,
+    },
     /// A row of buttons (Filament's `Actions` component).
     Actions {
         actions: Vec<FieldAction>,
@@ -1874,6 +1883,7 @@ impl Field {
             copyable: false,
             asset_picker: None,
             create_option: None,
+            fieldset: None,
         }
     }
 
@@ -2382,6 +2392,20 @@ impl Field {
         self
     }
 
+    /// A panel showing a fact that isn't a setting: `value` (translated already) beside its icon,
+    /// with the `help()` below it and a button for each `action()`. A warning is a `callout`.
+    pub fn panel(name: &str, icon: Icon, value: impl Into<String>) -> Self {
+        Self::new(
+            name,
+            "",
+            Input::Panel {
+                icon,
+                value: value.into(),
+            },
+        )
+        .column_span_full()
+    }
+
     /// A row of buttons.
     pub fn buttons_row(name: &str, actions: Vec<FieldAction>) -> Self {
         Self::new(name, "", Input::Actions { actions })
@@ -2673,6 +2697,7 @@ impl Field {
             | Input::StreamPicker { .. }
             | Input::List { .. }
             | Input::Callout { .. }
+            | Input::Panel { .. }
             | Input::Actions { .. }
             | Input::Preview { .. }
             | Input::Repeater { .. }
@@ -2850,6 +2875,104 @@ pub struct FormSection {
     pub fields: Vec<Field>,
 }
 
+/// Related fields boxed together under a title inside a section or a dialog (Filament's
+/// `Fieldset`): a toggle's own options, or one of several parts of a long section. The form sees
+/// plain fields, each naming its fieldset, so saving and rules don't change; the box hides with
+/// its last visible field.
+pub struct Fieldset {
+    head: FieldsetHead,
+    fields: Vec<Field>,
+}
+
+/// A fieldset's title, and how its fields are laid out.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct FieldsetHead {
+    pub label: String,
+    pub description: Option<String>,
+    /// Its own grid's columns on wider screens, as a section's.
+    pub columns: u8,
+}
+
+impl Fieldset {
+    pub fn new(label: &str, fields: Vec<Field>) -> Self {
+        Self {
+            head: FieldsetHead {
+                label: label.to_owned(),
+                description: None,
+                columns: 1,
+            },
+            fields,
+        }
+    }
+
+    pub fn description(mut self, description: &str) -> Self {
+        self.head.description = Some(description.to_owned());
+        self
+    }
+
+    /// Lays its fields out in `columns` columns (at most four).
+    pub fn columns(mut self, columns: u8) -> Self {
+        self.head.columns = columns.clamp(1, 4);
+        self
+    }
+
+    /// Shown only while the `toggle` is on.
+    pub fn visible_when(self, toggle: &str) -> Self {
+        self.visible_when_equals(toggle, true)
+    }
+
+    /// Shown only while `field` holds `value`.
+    pub fn visible_when_equals(mut self, field: &str, value: impl Into<Value>) -> Self {
+        show_while(&mut self.fields, field, &value.into());
+        self
+    }
+
+    /// Hidden while every one of `conditions` holds; its fields mustn't have conditions of
+    /// their own.
+    pub fn hidden_when_all(mut self, conditions: &[(&str, Value)]) -> Self {
+        hide_while_all(&mut self.fields, conditions);
+        self
+    }
+
+    /// Its fields, each naming it (for an action's dialog).
+    pub fn into_fields(self) -> Vec<Field> {
+        let Self { head, mut fields } = self;
+        for field in &mut fields {
+            field.fieldset = Some(head.clone());
+        }
+        fields
+    }
+}
+
+/// Shows each field only while `field` holds `value`.
+fn show_while(fields: &mut [Field], field: &str, value: &Value) -> Condition {
+    let condition = Condition {
+        field: field.to_owned(),
+        value: value.clone(),
+    };
+    for item in fields {
+        item.visible_when.push(condition.clone());
+    }
+    condition
+}
+
+/// Hides each field while every one of `conditions` holds.
+fn hide_while_all(fields: &mut [Field], conditions: &[(&str, Value)]) -> Vec<Condition> {
+    let conditions: Vec<Condition> = conditions
+        .iter()
+        .map(|(field, value)| Condition {
+            field: (*field).to_owned(),
+            value: value.clone(),
+        })
+        .collect();
+    for field in fields {
+        debug_assert!(field.hidden_when.is_empty(), "{} has its own hidden_when", field.name);
+        field.hidden_when.clone_from(&conditions);
+    }
+    conditions
+}
+
 impl Form {
     /// Marks each field required, or required while other fields hold values, as `T`, an input
     /// type the form's handler validates, declares it: the rules live on the input, once, and the
@@ -2903,18 +3026,7 @@ impl FormSection {
     /// Hidden while every one of `conditions` holds (Filament's `hidden(! a && ! b)`), as are
     /// its fields, which mustn't have conditions of their own.
     pub fn hidden_when_all(mut self, conditions: &[(&str, Value)]) -> Self {
-        let conditions: Vec<Condition> = conditions
-            .iter()
-            .map(|(field, value)| Condition {
-                field: (*field).to_owned(),
-                value: value.clone(),
-            })
-            .collect();
-        for field in &mut self.fields {
-            debug_assert!(field.hidden_when.is_empty(), "{} has its own hidden_when", field.name);
-            field.hidden_when.clone_from(&conditions);
-        }
-        self.hidden_when = conditions;
+        self.hidden_when = hide_while_all(&mut self.fields, conditions);
         self
     }
 
@@ -2925,23 +3037,26 @@ impl FormSection {
 
     /// Shown only while `field` holds `value`, as are its fields.
     pub fn visible_when_equals(mut self, field: &str, value: impl Into<Value>) -> Self {
-        let value = value.into();
-        for item in &mut self.fields {
-            item.visible_when.push(Condition {
-                field: field.to_owned(),
-                value: value.clone(),
-            });
-        }
-        self.visible_when.push(Condition {
-            field: field.to_owned(),
-            value,
-        });
+        let condition = show_while(&mut self.fields, field, &value.into());
+        self.visible_when.push(condition);
         self
     }
 
     /// Lays its fields out in `columns` columns (at most four).
     pub fn columns(mut self, columns: u8) -> Self {
         self.columns = columns.clamp(1, 4);
+        self
+    }
+
+    /// Adds a fieldset after the fields it has. Conditions put on the section go after these.
+    pub fn fieldset(mut self, fieldset: Fieldset) -> Self {
+        self.fields.extend(fieldset.into_fields());
+        self
+    }
+
+    /// Adds fields after a fieldset.
+    pub fn then(mut self, fields: Vec<Field>) -> Self {
+        self.fields.extend(fields);
         self
     }
 

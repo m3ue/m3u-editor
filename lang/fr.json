@@ -168,6 +168,10 @@
         "other": ":count demandes de contenu en attente de révision"
     },
     ":count movie(s) rescanning, check back shortly": ":count film(s) en cours de réanalyse, revenez dans un instant",
+    ":count networks enabled": {
+        "one": ":count réseau activé",
+        "other": ":count réseaux activés"
+    },
     ":count not found in the library": ":count introuvables dans la bibliothèque",
     ":count of :total selected": ":count sur :total sélectionnés",
     ":count playlist syncs failed in the last 24h": {
@@ -1483,7 +1487,6 @@
     "Create Merged Playlist with Local Media": "Créer une playlist fusionnée avec les médias locaux",
     "Create Missing Channels": "Créer des chaînes manquantes",
     "Create Network": "Créer un réseau",
-    "Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links.": "Créez des réseaux dans la section Réseaux pour créer des chaînes pseudo-live. Pour les regarder, choisissez une liste de lecture de sortie pour chaque réseau et utilisez les liens de cette liste.",
     "Create New Auth": "Créer une nouvelle authentification",
     "Create New Category": "Créer une nouvelle catégorie",
     "Create New Group": "Créer un nouveau groupe",
@@ -3030,7 +3033,6 @@
     "Live TV: Favorites First": "TV en direct: Favoris en premier",
     "Live and VOD merge behavior": "Comportement de fusion en direct et VOD",
     "Live channel groups": "Groupes de chaînes en direct",
-    "Live channel processing": "Traitement des canaux en direct",
     "Live channels": "Chaînes en direct",
     "Live channels in scope for this mapping (selected groups, or the whole playlist) that have EPG mapping enabled. VOD channels and channels with EPG mapping turned off are not counted. Counted when the latest run started.": "Chaînes en direct dans le périmètre de ce mappage (groupes sélectionnés ou toute la playlist) dont le mappage EPG est activé. Les chaînes VOD et celles dont le mappage EPG est désactivé ne sont pas comptées. Compté au démarrage de la dernière exécution.",
     "Live channels, movies, and episodes streamed through the proxy, and who watched them.": "Chaînes en direct, films et épisodes diffusés via le proxy, et qui les a regardés.",
@@ -5385,7 +5387,6 @@
     "Series mode: all, new_only, unique_se. Default: all. (optional for schedule_series)": "Mode série : all, new_only, unique_se. Par défaut : tous. (facultatif pour Schedule_series)",
     "Series moved to category": "Série déplacée vers la catégorie",
     "Series poster URL": "URL de l'affiche de la série",
-    "Series processing": "Traitement en série",
     "Series record not found.": "Enregistrement de la série introuvable.",
     "Series removal threshold": "Seuil de suppression des séries",
     "Series rescan": "Réanalyse de la série",
@@ -6340,6 +6341,7 @@
     "To": "À",
     "To Email Address": "À l'adresse e-mail",
     "To use as the master for the selected channel.": "À utiliser comme maître pour le canal sélectionné.",
+    "To watch your networks, pick an Output Playlist for each one and use that playlist's links.": "Pour regarder vos réseaux, choisissez une liste de lecture de sortie pour chacun et utilisez les liens de cette liste.",
     "Today": "Aujourd'hui",
     "Toggle URL visibility": "Afficher ou masquer les URL",
     "Toggle auth status": "Changer le statut d'authentification",
@@ -6678,7 +6680,6 @@
     "VOD groups": "Groupes VOD",
     "VOD groups to import": "Groupes VOD à importer",
     "VOD matching": "Association VOD",
-    "VOD processing": "Traitement VOD",
     "VOD record not found.": "Enregistrement VOD introuvable.",
     "VOD stream file settings": "Paramètres du fichier de flux VOD",
     "VOD stream probing": "Sondage de flux VOD",
@@ -6757,6 +6758,7 @@
     "View filmography": "Afficher la filmographie",
     "View job history →": "Voir l'historique des tâches →",
     "View log details": "Afficher les détails du journal",
+    "View networks": "Voir les réseaux",
     "View on GitHub": "Voir sur GitHub",
     "View on TMDB": "Voir sur TMDB",
     "View scrubber logs": "Afficher les journaux du nettoyeur",

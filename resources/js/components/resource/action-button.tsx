@@ -26,6 +26,7 @@ import { type Action } from '@/wayfinder/pages';
 import { type RowSelection } from './selection';
 
 import { GroupModal, sectionsOf } from './action-modal';
+import { FieldLayout } from './field-layout';
 import { effectsOf, type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
 import { icons } from './icons';
 
@@ -240,23 +241,24 @@ export function ActionDialog({
                     </DialogHeader>
                     {visible.length > 0 && (
                         <FieldGroup>
-                            {visible.map((field) => (
-                                <FormField
-                                    key={field.name}
-                                    field={field}
-                                    value={form.data[field.name] as FieldValue}
-                                    error={errors[field.name]}
-                                    context={form.data}
-                                    onChange={(value, others) =>
-                                        form.setData((data) => ({
-                                            ...data,
-                                            [field.name]: value,
-                                            ...(effectsOf(field, value, data) as Record<string, FieldValue>),
-                                            ...(others as Record<string, FieldValue>),
-                                        }))
-                                    }
-                                />
-                            ))}
+                            <FieldLayout fields={visible}>
+                                {(field) => (
+                                    <FormField
+                                        field={field}
+                                        value={form.data[field.name] as FieldValue}
+                                        error={errors[field.name]}
+                                        context={form.data}
+                                        onChange={(value, others) =>
+                                            form.setData((data) => ({
+                                                ...data,
+                                                [field.name]: value,
+                                                ...(effectsOf(field, value, data) as Record<string, FieldValue>),
+                                                ...(others as Record<string, FieldValue>),
+                                            }))
+                                        }
+                                    />
+                                )}
+                            </FieldLayout>
                         </FieldGroup>
                     )}
                     {errors.keys && <p className="text-sm text-destructive">{errors.keys}</p>}

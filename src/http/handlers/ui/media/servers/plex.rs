@@ -4,13 +4,17 @@
 //! the libraries (`PlexManagementService`); and the Networks tab's playlist and EPG URLs.
 
 use laravel::auth::Authenticated;
+use laravel::lang;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use super::{PATH, find, timezone};
+use crate::http::handlers::ui::gate::Section;
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
-use crate::http::handlers::ui::resource::{Action, Field, FormSection, FormTab, Icon, Tone, Variant, persistent_toast};
+use crate::http::handlers::ui::resource::{
+    Action, Field, FieldAction, FormSection, FormTab, Icon, Tone, Variant, persistent_toast,
+};
 use crate::media::plex_dvr::{self, Waits};
 use crate::models::{MediaServerIntegration, OutputCustomPlaylist, OutputMergedPlaylist, OutputPlaylist, User};
 use crate::playlist::output::{self, auth, m3u::Environment};
@@ -221,24 +225,29 @@ fn ucfirst(text: &str) -> String {
 
 /// The Networks tab: how many of the server's networks are on. Their links are their output
 /// playlist's: no URL lists a user's or a server's networks (GHSA-hfj4-3rvv-295f).
-pub(super) async fn networks_tab(server: &MediaServerIntegration) -> laravel::Result<FormTab> {
+pub(super) async fn networks_tab(user: &User, server: &MediaServerIntegration) -> laravel::Result<FormTab> {
     let count = laravel::db::table("networks")
         .filter(laravel::db::col("media_server_integration_id").eq(server.id) & laravel::db::col("enabled").eq(true))
         .count()
         .await?;
-    let networks = format!("{count} {}", if count == 1 { "network" } else { "networks" });
+    let count = i64::try_from(count).unwrap_or(i64::MAX);
+    let mut panel = Field::panel(
+        "networks_count",
+        Icon::Tv,
+        lang::choice!(count, ":count network enabled", ":count networks enabled"),
+    )
+    .help("To watch your networks, pick an Output Playlist for each one and use that playlist's links.");
+    if Section::Networks.allows(user).await {
+        panel = panel
+            .action(FieldAction::link("networks", "View networks", "/networks", false).icon(Icon::List))
+            .action(FieldAction::link("create_network", "Create Network", "/networks/create", false).icon(Icon::Plus));
+    }
     Ok(FormTab::new(
         "networks",
         "Networks",
         vec![
-            FormSection::new(
-                Some("Networks (Pseudo-Live Channels)"),
-                vec![
-                    Field::display("networks_count", "Networks", networks)
-                        .help("Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links."),
-                ],
-            )
-            .description("Create live TV channels from your media server content"),
+            FormSection::new(Some("Networks (Pseudo-Live Channels)"), vec![panel])
+                .description("Create live TV channels from your media server content"),
         ],
     )
     .icon(Icon::Tv))

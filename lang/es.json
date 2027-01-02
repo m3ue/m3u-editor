@@ -172,6 +172,10 @@
         "other": ":count solicitudes de contenido pendientes de revisión"
     },
     ":count movie(s) rescanning, check back shortly": ":count película(s) volviendo a escanearse, vuelve a comprobar en breve",
+    ":count networks enabled": {
+        "one": ":count red activada",
+        "other": ":count redes activadas"
+    },
     ":count not found in the library": ":count no encontrados en la biblioteca",
     ":count of :total selected": ":count de :total seleccionados",
     ":count playlist syncs failed in the last 24h": {
@@ -1487,7 +1491,6 @@
     "Create Merged Playlist with Local Media": "Crear lista combinada con medios locales",
     "Create Missing Channels": "Crear canales faltantes",
     "Create Network": "Crear red",
-    "Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links.": "Cree redes en la sección Redes para crear canales pseudo-en vivo. Para verlos, elija una lista de reproducción de salida para cada red y use los enlaces de esa lista.",
     "Create New Auth": "Crear nueva autenticación",
     "Create New Category": "Crear categoría nueva",
     "Create New Group": "Crear grupo nuevo",
@@ -3034,7 +3037,6 @@
     "Live TV: Favorites First": "TV en directo: Favoritos primero",
     "Live and VOD merge behavior": "Comportamiento de combinación en vivo y VOD",
     "Live channel groups": "Grupos de canales en vivo",
-    "Live channel processing": "Procesamiento de canales en vivo",
     "Live channels": "Canales en vivo",
     "Live channels in scope for this mapping (selected groups, or the whole playlist) that have EPG mapping enabled. VOD channels and channels with EPG mapping turned off are not counted. Counted when the latest run started.": "Canales en vivo dentro del alcance de este mapeo (grupos seleccionados o toda la playlist) con el mapeo EPG activado. No se cuentan los canales VOD ni los canales con el mapeo EPG desactivado. Se cuentan al iniciar la última ejecución.",
     "Live channels, movies, and episodes streamed through the proxy, and who watched them.": "Canales en directo, películas y episodios transmitidos a través del proxy, y quién los vio.",
@@ -5389,7 +5391,6 @@
     "Series mode: all, new_only, unique_se. Default: all. (optional for schedule_series)": "Modo serie: todo, nuevo_solo, único_se. Predeterminado: todos. (opcional para Schedule_series)",
     "Series moved to category": "Serie movida a categoría",
     "Series poster URL": "URL del póster de la serie",
-    "Series processing": "Procesamiento en serie",
     "Series record not found.": "Registro de serie no encontrado.",
     "Series removal threshold": "Umbral de eliminación de series",
     "Series rescan": "Reescaneo de serie",
@@ -6344,6 +6345,7 @@
     "To": "A",
     "To Email Address": "A la dirección de correo electrónico",
     "To use as the master for the selected channel.": "Para utilizar como maestro para el canal seleccionado.",
+    "To watch your networks, pick an Output Playlist for each one and use that playlist's links.": "Para ver sus redes, elija una lista de reproducción de salida para cada una y use los enlaces de esa lista.",
     "Today": "Hoy",
     "Toggle URL visibility": "Alternar visibilidad de URL",
     "Toggle auth status": "Alternar estado de autenticación",
@@ -6682,7 +6684,6 @@
     "VOD groups": "Grupos VOD",
     "VOD groups to import": "Grupos VOD para importar",
     "VOD matching": "Emparejamiento VOD",
-    "VOD processing": "Procesamiento de VOD",
     "VOD record not found.": "Registro VOD no encontrado.",
     "VOD stream file settings": "Configuración del archivo de transmisión VOD",
     "VOD stream probing": "Sondeo de flujo VOD",
@@ -6761,6 +6762,7 @@
     "View filmography": "Ver filmografía",
     "View job history →": "Ver historial de trabajos →",
     "View log details": "Ver detalles del registro",
+    "View networks": "Ver redes",
     "View on GitHub": "Ver en GitHub",
     "View on TMDB": "Ver en TMDB",
     "View scrubber logs": "Ver registros de depuración",

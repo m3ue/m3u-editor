@@ -18,7 +18,7 @@ pub(super) use crate::http::handlers::ui::content::merge::{
 };
 use crate::http::handlers::ui::content::merge::{PRIORITY_ATTRIBUTES, merge_group_choices};
 use crate::http::handlers::ui::resource::{
-    Choice, Field, FormSection, FormTab, Icon, Picked, RegexTester, TableSelectColumn, TableSelectPage,
+    Choice, Field, Fieldset, FormSection, FormTab, Icon, Picked, RegexTester, TableSelectColumn, TableSelectPage,
     TableSelectQuery, TableSelectRow,
 };
 use crate::models::{Category, Channel, Group, OutputCustomPlaylist, Playlist, SourceCategory, SourceGroup};
@@ -86,9 +86,9 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
             ],
         )
         .description("Processing settings for the source")
-        .columns(2),
-        FormSection::new(
-            Some("Live channel processing"),
+        .columns(2)
+        .fieldset(Fieldset::new(
+            "Live groups",
             vec![
                 picker(
                     playlist,
@@ -104,9 +104,9 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
             ],
         )
         .visible_when("preprocess")
-        .columns(2),
-        FormSection::new(
-            Some("VOD processing"),
+        .columns(2))
+        .fieldset(Fieldset::new(
+            "VOD groups",
             vec![
                 picker(
                     playlist,
@@ -123,9 +123,9 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         )
         .visible_when("preprocess")
         .visible_when_equals("xtream", "1")
-        .columns(2),
-        FormSection::new(
-            Some("Series processing"),
+        .columns(2))
+        .fieldset(Fieldset::new(
+            "Series categories",
             vec![
                 picker(
                     playlist,
@@ -142,14 +142,12 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         )
         .visible_when("preprocess")
         .visible_when_equals("xtream", "1")
-        .columns(2),
-        FormSection::new(
-            None,
-            vec![
+        .columns(2))
+        .then(vec![
                 Field::tags("ignored_file_types", "Ignored file types", &[".avi", ".mkv", ".mp4"])
-                    .help("Press [tab] or [return] to add item. You can ignore certain file types from being imported (.e.g.: \".mkv\", \".mp4\", etc.) This is useful for ignoring VOD or other unwanted content."),
-            ],
-        ),
+                    .help("Press [tab] or [return] to add item. You can ignore certain file types from being imported (.e.g.: \".mkv\", \".mp4\", etc.) This is useful for ignoring VOD or other unwanted content.")
+                .column_span_full(),
+        ]),
         url_rules_section(),
         probing_section(),
         auto_enable_section(),
@@ -211,11 +209,11 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         );
     }
 
-    // Beside the file types, as the panel nested it in Playlist Processing
+    // After what's imported, as the panel nested it in Playlist Processing
     if super::dynamic_groups::enabled() {
-        sections.insert(5, super::dynamic_groups::section(playlist).await?);
+        sections.insert(1, super::dynamic_groups::section(playlist).await?);
     }
-    sections.extend(auto_merge_sections(playlist).await?);
+    sections.push(auto_merge_section(playlist).await?);
     sections.extend(rules_sections(playlist).await?);
     sections.push(auto_add_section(playlist).await?);
 
@@ -232,6 +230,12 @@ fn probing_section() -> FormSection {
     };
     FormSection::new(
         Some("Stream Probing"),
+        Vec::new(),
+    )
+    .description("Configure automatic stream probing after each source sync.")
+    .columns(2)
+    .fieldset(Fieldset::new(
+        "Live",
         vec![
             Field::toggle("auto_probe_streams", "Probe Live streams after sync")
                 .column_span_full()
@@ -247,6 +251,12 @@ fn probing_section() -> FormSection {
             Field::toggle("auto_probe_streams_include_disabled", "Include disabled Live streams")
                 .visible_when("auto_probe_streams")
                 .info("Also probes disabled Live streams after sync while still respecting the per-channel probe opt-out setting."),
+        ],
+    )
+    .columns(2))
+    .fieldset(Fieldset::new(
+        "VOD & Series",
+        vec![
             Field::toggle("auto_probe_vod_streams", "Probe VOD & series streams after sync")
                 .column_span_full()
                 .info("When enabled, both VOD movies and series episodes are automatically probed after each sync. This significantly increases sync time but enables Trash Guide naming with stream-stat-based quality/codec/HDR detection. It falls back to existing TMDB metadata where probing is not possible."),
@@ -293,6 +303,10 @@ fn probing_section() -> FormSection {
             .column_span_full()
             .visible_when("auto_probe_vod_streams")
             .info("Episodes of a season usually share codec, resolution, HDR and audio tracks. Probing only the first episode of each season or series and reusing its stream info for the others makes series probing much faster on large catalogs."),
+        ],
+    )
+    .columns(2))
+    .then(vec![
             either_probes(
                 Field::toggle("probe_use_batching", "Parallel processing")
                     .info("Process in parallel rather than one-at-a-time for significantly faster results."),
@@ -302,10 +316,7 @@ fn probing_section() -> FormSection {
                     .default("15")
                     .info("Seconds to wait per stream (5 to 60). Streams that do not respond within this window will be skipped."),
             ),
-        ],
-    )
-    .description("Configure automatic stream probing after each source sync.")
-    .columns(2)
+    ])
 }
 
 /// Auto-Enable Settings, with the default options for new Live and VOD channels.
@@ -316,36 +327,53 @@ fn auto_enable_section() -> FormSection {
             Field::toggle("enable_channels", "Enable new Live channels")
                 .column_span_full()
                 .help("When enabled, newly added Live channels will be enabled by default."),
-            Field::toggle("channel_default_mapping_enabled", "Enable EPG mapping by default")
-                .on()
-                .visible_when("enable_channels")
-                .help("When enabled, newly added channels will have EPG mapping enabled by default on sync."),
-            Field::toggle("channel_default_merge_enabled", "Enable merging by default")
-                .on()
-                .visible_when("enable_channels")
-                .help("When enabled, newly added channels will have merging enabled by default on sync."),
-            Field::toggle("channel_default_probe_enabled", "Enable stream probing by default")
-                .on()
-                .visible_when("enable_channels")
-                .help("When enabled, newly added channels will be included in automatic stream probing after sync."),
-            Field::toggle("enable_vod_channels", "Enable new VOD channels")
-                .column_span_full()
-                .visible_when_equals("xtream", "1")
-                .help("When enabled, newly added VOD channels will be enabled by default."),
-            Field::toggle("vod_channel_default_merge_enabled", "Enable merging by default")
-                .on()
-                .column_span_full()
-                .visible_when_equals("xtream", "1")
-                .visible_when("enable_vod_channels")
-                .help("When enabled, newly added VOD channels will have merging enabled by default on sync."),
-            Field::toggle("enable_series", "Enable new series")
-                .column_span_full()
-                .visible_when_equals("xtream", "1")
-                .help("When enabled, newly added series will be enabled by default on sync."),
         ],
     )
     .description("Settings for automatically enabling new content")
-    .columns(2)
+    .fieldset(
+        Fieldset::new(
+            "Default options for new Live channels",
+            vec![
+                Field::toggle("channel_default_mapping_enabled", "Enable EPG mapping by default")
+                    .on()
+                    .help("When enabled, newly added channels will have EPG mapping enabled by default on sync."),
+                Field::toggle("channel_default_merge_enabled", "Enable merging by default")
+                    .on()
+                    .help("When enabled, newly added channels will have merging enabled by default on sync."),
+                Field::toggle("channel_default_probe_enabled", "Enable stream probing by default")
+                    .on()
+                    .help(
+                        "When enabled, newly added channels will be included in automatic stream probing after sync.",
+                    ),
+            ],
+        )
+        .columns(2)
+        .visible_when("enable_channels"),
+    )
+    .then(vec![
+        Field::toggle("enable_vod_channels", "Enable new VOD channels")
+            .column_span_full()
+            .visible_when_equals("xtream", "1")
+            .help("When enabled, newly added VOD channels will be enabled by default."),
+    ])
+    .fieldset(
+        Fieldset::new(
+            "Default options for new VOD channels",
+            vec![
+                Field::toggle("vod_channel_default_merge_enabled", "Enable merging by default")
+                    .on()
+                    .help("When enabled, newly added VOD channels will have merging enabled by default on sync."),
+            ],
+        )
+        .visible_when_equals("xtream", "1")
+        .visible_when("enable_vod_channels"),
+    )
+    .then(vec![
+        Field::toggle("enable_series", "Enable new series")
+            .column_span_full()
+            .visible_when_equals("xtream", "1")
+            .help("When enabled, newly added series will be enabled by default on sync."),
+    ])
 }
 
 /// Whether the source is a media server's own (`isMediaServerPlaylist()`).
@@ -1161,7 +1189,7 @@ pub(super) const AUTO_MERGE_TOGGLES: [(&str, bool); 9] = [
 
 /// Auto-Merge Processing: what merges after each sync, from which playlists, and how a master
 /// is picked. Its groups show once something merges.
-async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSection>> {
+async fn auto_merge_section(playlist: &Playlist) -> laravel::Result<FormSection> {
     let merges_nothing = [
         ("auto_merge_channels_enabled", json!(false)),
         ("merge_vod", json!(false)),
@@ -1179,9 +1207,10 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
             .collect()
     };
 
-    Ok(vec![
-        FormSection::new(
-            Some("Auto-Merge Processing"),
+    Ok(FormSection::new(Some("Auto-Merge Processing"), Vec::new())
+        .description("After each sync, link duplicates across your sources as failovers. Turn on each type of content you want merged.")
+        .fieldset(Fieldset::new(
+            "What to merge",
             vec![
                 Field::toggle("auto_merge_channels_enabled", "Live channels").help("Match Live channels by stream ID."),
                 Field::toggle("merge_vod", "VOD channels").help("Match movies by the VOD Merge key below."),
@@ -1190,10 +1219,9 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                     .help("Match series by TMDB or TVDB ID, then link their episodes."),
             ],
         )
-        .description("After each sync, link duplicates across your sources as failovers. Turn on each type of content you want merged.")
-        .columns(3),
-        FormSection::new(
-            Some("Merge sources"),
+        .columns(3))
+        .fieldset(Fieldset::new(
+            "Merge sources",
             vec![
                 Field::select("preferred_playlist_id", "Preferred Source (optional)", pairs(&playlists))
                     .placeholder("Use this playlist only")
@@ -1213,9 +1241,9 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                 .help("Sources to take failovers from, in order. Leave empty to only merge duplicates within this source."),
             ],
         )
-        .hidden_when_all(&merges_nothing),
-        FormSection::new(
-            Some("VOD matching"),
+        .hidden_when_all(&merges_nothing))
+        .fieldset(Fieldset::new(
+            "VOD matching",
             vec![
                 Field::select(
                     "merge_key",
@@ -1226,9 +1254,9 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                 .help("Use TMDB ID to merge the same movie across providers when stream IDs differ. VOD channels without a TMDB ID are skipped."),
             ],
         )
-        .visible_when("merge_vod"),
-        FormSection::new(
-            Some("Live and VOD merge behavior"),
+        .visible_when("merge_vod"))
+        .fieldset(Fieldset::new(
+            "Live and VOD merge behavior",
             vec![
                 Field::tags("regex_patterns", "Regex merge patterns", &[])
                     .placeholder(r"/^BBC\s*One$/i")
@@ -1255,9 +1283,9 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
             ],
         )
         .hidden_when_all(&merges_no_channels)
-        .columns(2),
-        FormSection::new(
-            Some("Fallback matching for channels without IDs"),
+        .columns(2))
+        .fieldset(Fieldset::new(
+            "Fallback matching for channels without IDs",
             vec![
                 Field::toggle("fallback_name_matching_enabled", "Enable name or alias fallback")
                     .help("Only channels without a usable stream ID are matched by name or alias. Quality labels such as HD, FHD, UHD and 4K are not removed automatically to avoid merging SD and HD variants by accident."),
@@ -1290,9 +1318,9 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
             ],
         )
         .hidden_when_all(&merges_no_channels)
-        .columns(2),
-        FormSection::new(
-            Some("Advanced Priority Scoring (optional)"),
+        .columns(2))
+        .fieldset(Fieldset::new(
+            "Advanced Priority Scoring (optional)",
             vec![
                 Field::select(
                     "prefer_codec",
@@ -1346,8 +1374,7 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
             ],
         )
         .hidden_when_all(&merges_no_channels)
-        .columns(2),
-    ])
+        .columns(2))    )
 }
 
 /// The Auto-Merge fields' values, from `auto_merge_config` (each unset one at its default)

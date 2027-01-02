@@ -149,6 +149,9 @@
         "other": ":count 条媒体请求待审核"
     },
     ":count movie(s) rescanning, check back shortly": "正在重新扫描 :count 部电影，请稍后再查看",
+    ":count networks enabled": {
+        "other": "已启用 :count 个虚拟频道"
+    },
     ":count not found in the library": ":count 项未在库中找到",
     ":count of :total selected": "已选择 :count / :total 项",
     ":count playlist syncs failed in the last 24h": {
@@ -1452,7 +1455,6 @@
     "Create Merged Playlist with Local Media": "创建包含本地媒体的合并播放列表",
     "Create Missing Channels": "创建缺失频道",
     "Create Network": "创建虚拟频道",
-    "Create Networks in the Networks section to build pseudo-live channels. To watch them, pick an Output Playlist for each network and use that playlist's links.": "在虚拟频道页面创建虚拟频道，以构建伪直播频道。要观看它们，请为每个虚拟频道选择一个输出播放列表，并使用该播放列表的链接。",
     "Create New Auth": "创建新身份验证",
     "Create New Category": "创建新分类",
     "Create New Group": "创建新分组",
@@ -2999,7 +3001,6 @@
     "Live TV: Favorites First": "直播电视: 收藏优先",
     "Live and VOD merge behavior": "直播和 VOD 合并行为",
     "Live channel groups": "直播频道组",
-    "Live channel processing": "直播频道处理",
     "Live channels": "直播频道",
     "Live channels in scope for this mapping (selected groups, or the whole playlist) that have EPG mapping enabled. VOD channels and channels with EPG mapping turned off are not counted. Counted when the latest run started.": "此映射范围内(所选分组或整个播放列表)已启用 EPG 映射的直播频道。不计入 VOD 频道和已关闭 EPG 映射的频道。在最近一次运行开始时统计。",
     "Live channels, movies, and episodes streamed through the proxy, and who watched them.": "通过代理串流的直播频道、电影和剧集，以及观看者。",
@@ -5353,7 +5354,6 @@
     "Series mode: all, new_only, unique_se. Default: all. (optional for schedule_series)": "系列模式：全部、new_only、unique_se。默认值：全部。 （schedule_series 可选）",
     "Series moved to category": "剧集已移至分类",
     "Series poster URL": "剧集海报 URL",
-    "Series processing": "剧集处理",
     "Series record not found.": "未找到剧集记录。",
     "Series removal threshold": "剧集删除阈值",
     "Series rescan": "重新扫描剧集",
@@ -6308,6 +6308,7 @@
     "To": "到",
     "To Email Address": "至电子邮件地址",
     "To use as the master for the selected channel.": "用作所选频道的主频道。",
+    "To watch your networks, pick an Output Playlist for each one and use that playlist's links.": "要观看您的虚拟频道，请为每个虚拟频道选择一个输出播放列表，并使用该播放列表的链接。",
     "Today": "今天",
     "Toggle URL visibility": "切换 URL 可见性",
     "Toggle auth status": "切换身份验证状态",
@@ -6646,7 +6647,6 @@
     "VOD groups": "点播群组",
     "VOD groups to import": "要导入的 VOD 分组",
     "VOD matching": "VOD 匹配",
-    "VOD processing": "VOD 处理",
     "VOD record not found.": "未找到 VOD 记录。",
     "VOD stream file settings": "VOD 流文件设置",
     "VOD stream probing": "VOD 流探测",
@@ -6725,6 +6725,7 @@
     "View filmography": "查看影视作品",
     "View job history →": "查看任务历史 →",
     "View log details": "查看日志详情",
+    "View networks": "查看虚拟频道",
     "View on GitHub": "在 GitHub 上查看",
     "View on TMDB": "在 TMDB 上查看",
     "View scrubber logs": "查看失效检测工具日志",

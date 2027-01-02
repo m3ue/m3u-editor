@@ -23,29 +23,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
 import { uploadErrors } from '@/lib/upload-errors';
 import { cn } from '@/lib/utils';
-import { type ColumnSpan, type FieldAction, type Form, type FormTab } from '@/wayfinder/pages';
+import { type FieldAction, type Form, type FormTab } from '@/wayfinder/pages';
 
+import { FieldLayout, gridColumns } from './field-layout';
 import { effectsOf, type FieldValue, FormField, initialValue, isVisible, payload, showsOnly } from './form-field';
 import { icons } from './icons';
-
-/** A section's grid on wider screens (`FormSection::columns`); one column on narrow ones. */
-const gridColumns: Record<number, string> = {
-    1: 'grid-cols-1',
-    2: 'grid-cols-1 md:grid-cols-2',
-    3: 'grid-cols-1 md:grid-cols-3',
-    4: 'grid-cols-1 md:grid-cols-4',
-};
-
-/** A field's width in its section's grid (`Field::column_span`). */
-function columnSpan(span: ColumnSpan): string | undefined {
-    if (span === 'full') {
-        return 'col-span-full';
-    }
-    if (span === 'one') {
-        return undefined;
-    }
-    return { 2: 'md:col-span-2', 3: 'md:col-span-3', 4: 'md:col-span-4' }[span.columns];
-}
 
 /** `value` with `written` at `path` inside it (`['2', 'max_streams']`), copied, not changed. */
 function writeAt(value: unknown, path: string[], written: unknown): FieldValue {
@@ -369,8 +351,8 @@ export function ResourceForm({
                                             rows && 'gap-0 divide-y [&>div:first-child>div]:pt-0 [&>div:last-child>div]:pb-0',
                                         )}
                                     >
-                                        {visible.map((field) => (
-                                            <div key={field.name} className={columnSpan(field.column_span)}>
+                                        <FieldLayout fields={visible}>
+                                            {(field) => (
                                                 <FormField
                                                     field={field}
                                                     value={state.data[field.name] ?? null}
@@ -388,8 +370,8 @@ export function ResourceForm({
                                                         }))
                                                     }
                                                 />
-                                            </div>
-                                        ))}
+                                            )}
+                                        </FieldLayout>
                                     </FieldGroup>
                                 </CardContent>
                             );

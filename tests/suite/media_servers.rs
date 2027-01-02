@@ -655,7 +655,8 @@ async fn managing_a_plex_server(app: Application) -> laravel::Result<()> {
         .equals("form.tabs.4.name", "plex")
         .equals("form.tabs.5.name", "networks")
         // Only the count: nothing serves a list of a user's networks (GHSA-hfj4-3rvv-295f)
-        .equals("form.tabs.5.sections.0.fields.0.name", "networks_count")
+        .equals("form.tabs.5.sections.0.fields.0.input.value", "0 networks enabled")
+        .equals("form.tabs.5.sections.0.fields.0.actions.0.url", "/networks")
         .missing("form.tabs.5.sections.0.fields.1")
         .equals("actions.0.name", "plex");
 
