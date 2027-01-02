@@ -691,7 +691,7 @@ async fn create(scoped: &Scoped, user: &User, columns: &[String], arguments: &Va
     if let Some(message) = write_guard::refusal(table, &fields, user).await? {
         return Ok(message);
     }
-    record_hooks::before_create(table, &mut fields);
+    record_hooks::before_create(table, &mut fields, crate::support::app_time::instant());
     if let Some(message) = record_hooks::refused(table, 0, &fields).await? {
         return Ok(message);
     }

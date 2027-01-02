@@ -14,7 +14,7 @@ use crate::http::handlers::ui::playlists::auths::form::username_taken;
 use crate::http::handlers::ui::playlists::combined::{self, CombinedPlaylist, Kind};
 use crate::http::handlers::ui::playlists::default_auth::breaks_stream_url;
 use crate::models::{Epg, Group, Playlist, PlaylistViewer, User};
-use crate::support::{app_time, strings};
+use crate::support::strings;
 
 /// A record as its page loads it, before a write.
 pub(super) enum Before {
@@ -167,7 +167,7 @@ async fn row_updated(
 }
 
 /// Set generated or default values the model's `creating` hook fills in, before inserting.
-pub(super) fn before_create(table: &str, fields: &mut Vec<(String, Option<String>)>) {
+pub(super) fn before_create(table: &str, fields: &mut Vec<(String, Option<String>)>, now: Timestamp) {
     let set_default = |fields: &mut Vec<(String, Option<String>)>, key: &str, val: String| {
         if let Some((_, existing)) = fields.iter_mut().find(|(col, _)| col == key) {
             if existing.as_deref().is_none_or(|s| s.trim().is_empty()) {
@@ -180,14 +180,14 @@ pub(super) fn before_create(table: &str, fields: &mut Vec<(String, Option<String
 
     match table {
         "custom_playlists" | "merged_playlists" => {
-            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+            set_default(fields, "uuid", strings::ordered_uuid(now));
         }
         "playlist_aliases" => {
-            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+            set_default(fields, "uuid", strings::ordered_uuid(now));
             fields.retain(|(col, _)| col != "short_urls");
         }
         "playlists" => {
-            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+            set_default(fields, "uuid", strings::ordered_uuid(now));
             set_default(
                 fields,
                 "sync_interval",
@@ -203,7 +203,7 @@ pub(super) fn before_create(table: &str, fields: &mut Vec<(String, Option<String
             }
         }
         "epgs" => {
-            set_default(fields, "uuid", strings::ordered_uuid(app_time::instant()));
+            set_default(fields, "uuid", strings::ordered_uuid(now));
             set_default(
                 fields,
                 "sync_interval",
@@ -271,6 +271,8 @@ pub(super) async fn delete(table: &str, user: &User, id: i64) -> laravel::Result
 
 #[cfg(test)]
 mod tests {
+    use laravel::time::Timestamp;
+
     use super::before_create;
 
     #[test]
@@ -282,7 +284,7 @@ mod tests {
                 Some(r#"{"url":"https://example.com/"}"#.to_owned()),
             ),
         ];
-        before_create("playlists", &mut fields);
+        before_create("playlists", &mut fields, Timestamp::UNIX_EPOCH);
         assert!(fields.iter().any(|(k, v)| k == "uuid" && v.is_some()));
         let interval = fields
             .iter()
@@ -303,7 +305,7 @@ mod tests {
             ("name".to_owned(), Some("Alias".to_owned())),
             ("short_urls".to_owned(), Some("{}".to_owned())),
         ];
-        before_create("playlist_aliases", &mut fields);
+        before_create("playlist_aliases", &mut fields, Timestamp::UNIX_EPOCH);
         assert!(fields.iter().any(|(k, v)| k == "uuid" && v.is_some()));
         assert!(fields.iter().all(|(k, _)| k != "short_urls"));
     }
@@ -311,7 +313,7 @@ mod tests {
     #[test]
     fn before_create_epg_uses_default_sync_interval() {
         let mut fields = vec![("name".to_owned(), Some("Guide".to_owned()))];
-        before_create("epgs", &mut fields);
+        before_create("epgs", &mut fields, Timestamp::UNIX_EPOCH);
         let interval = fields
             .iter()
             .find(|(k, _)| k == "sync_interval")
