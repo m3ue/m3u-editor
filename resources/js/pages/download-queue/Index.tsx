@@ -5,10 +5,11 @@ import { useEffect, useState } from 'react';
 import { HeaderIconButton } from '@/components/resource/action-button';
 import { tones } from '@/components/resource/data-table';
 import { StatCards } from '@/components/resource/stats';
+import { ScrollTabsList } from '@/components/scroll-tabs-list';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PageHeader } from '@/layouts/app-layout';
 import { __, trans_choice } from '@/lib/i18n';
@@ -278,14 +279,14 @@ export default function DownloadQueue({ title, groups }: PageProps<'download-que
                         <StatCards stats={queueStats(groups)} />
                         {sonarr.length > 0 && radarr.length > 0 ? (
                             <Tabs value={tabs.some((each) => each.name === tab) ? tab : 'all'} onValueChange={pick} className="gap-4">
-                                <TabsList className="self-center">
+                                <ScrollTabsList>
                                     {tabs.map((each) => (
                                         <TabsTrigger key={each.name} value={each.name} className="h-8 flex-none">
                                             {each.label}
                                             <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">{itemCount(each.groups).toLocaleString()}</Badge>
                                         </TabsTrigger>
                                     ))}
-                                </TabsList>
+                                </ScrollTabsList>
                                 {tabs.map((each) => (
                                     <TabsContent key={each.name} value={each.name}>
                                         <Groups groups={each.groups} />

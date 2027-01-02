@@ -14,13 +14,14 @@ import { FloatingPlayers } from '@/components/player/floating-players';
 import { RecordSheet } from '@/components/resource/record-sheet';
 import { QueueIndicator } from '@/components/queue-indicator';
 import { isActive, isCurrent, navigation, type NavPage } from '@/components/navigation';
+import { ScrollTabsList } from '@/components/scroll-tabs-list';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { CopilotButton, CopilotProvider } from '@/components/copilot';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SIDEBAR_EXPANDS_AT, useMinWidth } from '@/hooks/use-mobile';
 import { __ } from '@/lib/i18n';
@@ -338,12 +339,9 @@ function PageTabs() {
     }
 
     return (
-        <Tabs
-            value={shown ?? current.href}
-            className="shrink-0 lg:mr-3 max-lg:order-last max-lg:-mx-4 max-lg:w-[calc(100%+2rem)] max-lg:overflow-x-auto max-lg:overflow-y-hidden max-lg:scrollbar-none max-lg:px-4 max-lg:pt-2"
-        >
+        <Tabs value={shown ?? current.href} className="shrink-0 lg:mr-3 max-lg:order-last max-lg:w-full max-lg:pt-2">
             {/* Its full width on a row of its own, so the row scrolls rather than squeezing the tabs */}
-            <TabsList className="gap-1 max-lg:w-max">
+            <ScrollTabsList className="self-start" listClassName="gap-1">
                 {item.tabs.map((tab) => {
                     const open = tab.href === shown;
                     const Icon = tab.icon;
@@ -378,7 +376,7 @@ function PageTabs() {
                         </Tooltip>
                     );
                 })}
-            </TabsList>
+            </ScrollTabsList>
         </Tabs>
     );
 }

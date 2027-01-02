@@ -13,13 +13,14 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { ScrollTabsList } from '@/components/scroll-tabs-list';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { FieldGroup } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
 import { uploadErrors } from '@/lib/upload-errors';
 import { cn } from '@/lib/utils';
@@ -82,13 +83,13 @@ function Steps({
 }) {
     return (
         <div className="grid gap-2">
-            <ol className="flex items-center gap-2 overflow-x-auto pb-1">
+            <ol className="flex items-center gap-1 overflow-x-auto pb-1 lg:gap-2">
                 {tabs.map((candidate, index) => {
                     const done = index < current;
                     const active = index === current;
                     const errored = hasErrors(candidate);
                     return (
-                        <li key={candidate.name} className={cn('flex min-w-0 items-center gap-2', index < tabs.length - 1 && 'flex-1')}>
+                        <li key={candidate.name} className={cn('flex items-center gap-1 lg:gap-2', index < tabs.length - 1 && 'flex-1')}>
                             <button
                                 type="button"
                                 disabled={disabled || index > reached}
@@ -108,19 +109,23 @@ function Steps({
                                 >
                                     {done && !errored ? <Check className="size-4" /> : index + 1}
                                 </span>
-                                <span className={cn('whitespace-nowrap', active ? 'text-foreground' : 'text-muted-foreground max-md:sr-only')}>
+                                <span className={cn('whitespace-nowrap max-lg:sr-only', active ? 'text-foreground' : 'text-muted-foreground')}>
                                     {__(candidate.label)}
                                 </span>
                                 {errored && <span className="sr-only">{__('Has errors')}</span>}
                             </button>
                             {index < tabs.length - 1 && (
-                                <span className={cn('h-px min-w-4 flex-1 bg-border', index < current && 'bg-primary')} aria-hidden />
+                                <span className={cn('h-px min-w-2 flex-1 lg:min-w-4 bg-border', index < current && 'bg-primary')} aria-hidden />
                             )}
                         </li>
                     );
                 })}
             </ol>
-            <p className="text-xs text-muted-foreground md:sr-only">{__('Step :current of :total', { current: current + 1, total: tabs.length })}</p>
+            {/* A phone or tablet has room for the steps' numbers only, so the current one's name goes here */}
+            <p className="text-xs text-muted-foreground lg:sr-only">
+                {__('Step :current of :total', { current: current + 1, total: tabs.length })}
+                {tabs[current] && <span className="font-medium text-foreground"> · {__(tabs[current].label)}</span>}
+            </p>
         </div>
     );
 }
@@ -299,7 +304,7 @@ export function ResourceForm({
         <form ref={formRef} onSubmit={submit} className="grid scroll-mt-4 gap-4" data-save-shortcut>
             <Tabs value={tab} onValueChange={selectTab}>
                 {wizard && <Steps tabs={form.tabs} current={step} reached={reached} hasErrors={hasErrors} disabled={checking} onSelect={selectTab} />}
-                <TabsList className={cn('h-auto max-w-full flex-wrap self-center', (form.tabs.length < 2 || wizard) && 'hidden')}>
+                <ScrollTabsList className={cn((form.tabs.length < 2 || wizard) && 'hidden')}>
                     {form.tabs.map((candidate) => {
                         const Icon = candidate.icon ? icons[candidate.icon] : null;
                         return (
@@ -310,7 +315,7 @@ export function ResourceForm({
                             </TabsTrigger>
                         );
                     })}
-                </TabsList>
+                </ScrollTabsList>
                 {form.tabs.map((candidate) => (
                     <TabsContent key={candidate.name} value={candidate.name} className="grid gap-4">
                         {candidate.sections.map((section, index) => {

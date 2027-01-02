@@ -5,10 +5,11 @@ import { useState } from 'react';
 import { tones } from '@/components/resource/data-table';
 import { HeaderActions } from '@/components/resource/action-button';
 import { Markdown } from '@/components/markdown';
+import { ScrollTabsList } from '@/components/scroll-tabs-list';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
 import { type PageProps, type Release } from '@/wayfinder/pages';
@@ -82,14 +83,14 @@ export default function Index({ actions, releases, filter, counts }: PageProps<'
                     value={filter}
                     onValueChange={(key) => router.get('/release-logs', { filter: key }, { preserveScroll: true, preserveState: true })}
                 >
-                    <TabsList className="self-center">
+                    <ScrollTabsList>
                         {counts.map(([key, count]) => (
                             <TabsTrigger key={key} value={key} className="h-8 flex-none">
                                 {__(kinds[key]?.label ?? key)}
                                 <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">{count.toLocaleString()}</Badge>
                             </TabsTrigger>
                         ))}
-                    </TabsList>
+                    </ScrollTabsList>
                 </Tabs>
                 <Card className="gap-0 divide-y overflow-hidden py-0">
                     {releases.length > 0 ? (

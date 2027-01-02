@@ -31,12 +31,58 @@ const tabsListVariants = cva(
     },
 );
 
+/** Scrolls a row of tabs wider than its box sideways to the picked one: at once when it's drawn, then smoothly. */
+function usePickedTabInView() {
+    const ref = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+        const list = ref.current;
+        if (!list) {
+            return;
+        }
+        const show = (behavior: ScrollBehavior) => {
+            const picked = list.querySelector('[data-slot=tabs-trigger][data-state=active]');
+            // The list scrolls itself, or the box around it does
+            let scroller: HTMLElement | null = list;
+            while (scroller && (scroller.scrollWidth <= scroller.clientWidth || getComputedStyle(scroller).overflowX !== 'auto')) {
+                scroller = scroller.dataset.slot === 'tabs' ? null : scroller.parentElement;
+            }
+            if (!picked || !scroller) {
+                return;
+            }
+            const box = scroller.getBoundingClientRect();
+            const tab = picked.getBoundingClientRect();
+            // Not `scrollIntoView`, which may scroll the page too
+            scroller.scrollBy({ left: tab.left + tab.width / 2 - (box.left + box.width / 2), behavior });
+        };
+        show('instant');
+        const observer = new MutationObserver(() => show(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'));
+        observer.observe(list, { attributes: true, attributeFilter: ['data-state'], subtree: true });
+        // A font that loads late changes the tabs' widths
+        const resize = new ResizeObserver(() => show('instant'));
+        resize.observe(list);
+        return () => {
+            observer.disconnect();
+            resize.disconnect();
+        };
+    }, []);
+    return ref;
+}
+
 function TabsList({
     className,
     variant = 'default',
     ...props
-}: React.ComponentProps<typeof TabsPrimitive.List> & VariantProps<typeof tabsListVariants>) {
-    return <TabsPrimitive.List data-slot="tabs-list" data-variant={variant} className={cn(tabsListVariants({ variant }), className)} {...props} />;
+}: Omit<React.ComponentProps<typeof TabsPrimitive.List>, 'ref'> & VariantProps<typeof tabsListVariants>) {
+    const ref = usePickedTabInView();
+    return (
+        <TabsPrimitive.List
+            ref={ref}
+            data-slot="tabs-list"
+            data-variant={variant}
+            className={cn(tabsListVariants({ variant }), className)}
+            {...props}
+        />
+    );
 }
 
 function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {

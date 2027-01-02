@@ -6,12 +6,13 @@ import { EpgViewer } from '@/components/epg-viewer';
 import { HeaderActions } from '@/components/resource/action-button';
 import { CopyButton } from '@/components/resource/form-field';
 import { StatCards } from '@/components/resource/stats';
+import { ScrollTabsList } from '@/components/scroll-tabs-list';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
@@ -107,12 +108,12 @@ export default function Show({
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <div className="grid gap-4 p-4">
                 <Tabs defaultValue={stats.length > 0 ? 'details' : 'links'}>
-                    <TabsList className="self-center">
+                    <ScrollTabsList>
                         {stats.length > 0 && <TabsTrigger value="details">{__('Details')}</TabsTrigger>}
                         <TabsTrigger value="links">{__('Links')}</TabsTrigger>
                         {xtream && <TabsTrigger value="xtream">{__('Xtream API')}</TabsTrigger>}
                         {mediaflow && <TabsTrigger value="mediaflow">{__('MediaFlow Proxy')}</TabsTrigger>}
-                    </TabsList>
+                    </ScrollTabsList>
                     <TabsContent value="details">
                         <div className="grid gap-4">
                             {[stats, streaming]
