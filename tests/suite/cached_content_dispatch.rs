@@ -1335,7 +1335,7 @@ async fn the_cache_now_jobs_tell_the_user_how_it_went(_app: Application) -> lara
         .order_by(col("created_at").asc())
         .pluck::<Value>("data")
         .await?;
-    let titles: Vec<String> = titles
+    let mut titles: Vec<String> = titles
         .iter()
         .map(|data| {
             let data: Value = data
@@ -1345,6 +1345,7 @@ async fn the_cache_now_jobs_tell_the_user_how_it_went(_app: Application) -> lara
             data["title"].as_str().unwrap_or_default().to_owned()
         })
         .collect();
+    titles.sort();
     assert_eq!(titles, vec!["Cache download queued", "Queued 1 VOD for caching"]);
     Ok(())
 }

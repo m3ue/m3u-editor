@@ -99,7 +99,9 @@ impl Fixture {
                 db::raw!("data::json->>'body'").alias("body"),
             ])
             .filter(col("notifiable_id").eq(self.user_id))
+            // Kept to the second, so two sent in one come by title
             .order_by(col("created_at").asc())
+            .order_by("title")
             .get()
             .await
     }
@@ -312,8 +314,10 @@ async fn a_tmdb_lookup_without_a_key_says_so_and_the_strm_sync_still_runs(_app: 
     assert_eq!(pushed.len(), 1);
     assert_eq!(pushed[0].job().options.channel_ids, None);
     assert_eq!(pushed[0].job().context["notify"], json!(true));
-    let titles: Vec<String> = fixture.bell().await?.into_iter().map(|(title, _)| title).collect();
-    assert_eq!(titles, ["VOD Sync Completed", "TMDB Metadata Fetch Failed"]);
+    // Sorted, since the second may turn between the two
+    let mut titles: Vec<String> = fixture.bell().await?.into_iter().map(|(title, _)| title).collect();
+    titles.sort();
+    assert_eq!(titles, ["TMDB Metadata Fetch Failed", "VOD Sync Completed"]);
     Ok(())
 }
 
