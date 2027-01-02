@@ -14,6 +14,7 @@ use crate::models::User;
 use crate::support::settings::GeneralSettings;
 
 use crate::ai::{CUSTOM_URL_PROVIDERS, PROVIDERS, as_offered, default_model, default_url, requires_api_key};
+use crate::copilot::agent::{DEFAULT_MAX_STEPS, MAX_MAX_STEPS, MIN_MAX_STEPS};
 use crate::copilot::tools::GLOBAL_TOOLS;
 
 pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
@@ -28,6 +29,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         ("copilot_api_key", Value::Null),
         ("copilot_url", Value::Null),
         ("copilot_system_prompt", Value::Null),
+        ("copilot_max_steps", json!(DEFAULT_MAX_STEPS)),
     ] {
         values.insert(name.to_owned(), stored(&settings, name, default));
     }
@@ -121,6 +123,22 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                 .description("The system prompt sent to the AI on every conversation to configure its behaviour.")
                 .visible_when("copilot_enabled"),
                 FormSection::new(
+                    Some("Agent Behavior"),
+                    vec![
+                        Field::number(
+                            "copilot_max_steps",
+                            "Maximum Steps",
+                            Some(MIN_MAX_STEPS as i64),
+                            Some(MAX_MAX_STEPS as i64),
+                        )
+                        .placeholder(&DEFAULT_MAX_STEPS.to_string())
+                        .help("Maximum number of model steps (tool calls and retries) allowed per turn before stopping."),
+                    ],
+                )
+                .description("Control how the Copilot runs multi-step tasks.")
+                .columns(2)
+                .visible_when("copilot_enabled"),
+                FormSection::new(
                     Some("Global Tools"),
                     vec![
                         Field::checkboxes(
@@ -192,6 +210,8 @@ pub struct CopilotForm {
     #[validate(url, label = "Base URL")]
     copilot_url: Sometimes<Option<String>>,
     copilot_system_prompt: Sometimes<Option<String>>,
+    #[validate(min_value(1), max_value(100), label = "Maximum Steps")]
+    copilot_max_steps: Sometimes<Option<i64>>,
     copilot_global_tools: Sometimes<Vec<String>>,
     copilot_quick_actions: Sometimes<Vec<QuickAction>>,
 }
@@ -235,6 +255,7 @@ pub async fn update(user: Authenticated<User>, Valid(input): Valid<CopilotForm>)
     }
     changes.put("copilot_url", &input.copilot_url);
     changes.put("copilot_system_prompt", &input.copilot_system_prompt);
+    changes.put("copilot_max_steps", &input.copilot_max_steps);
     if let Sometimes::Present(tools) = &input.copilot_global_tools {
         let tools: Vec<&String> = tools
             .iter()
